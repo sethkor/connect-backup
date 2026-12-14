@@ -62,7 +62,7 @@ a template to use with [AWS SAM](https://aws.amazon.com/serverless/sam/) to depl
 `env-local.mk` and fill in the values for your environment (AWS profiles, region, SAM deployment bucket, backup bucket
 and the Connect instance ID, or none to back up every instance).  An existing deployment keeps its stack name
 (`STACK-NAME`).  `env-local.mk` is in `.gitignore`, so your values stay out of git; the SAM targets refuse to run
-without it.
+without it, or with any value but `CONNECT-INSTANCE-ID` left empty.
 
 ```
 cp env.mk.example env-local.mk

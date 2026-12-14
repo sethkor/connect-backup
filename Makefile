@@ -22,9 +22,15 @@ lambda:
 	env GOOS=linux GOARCH=amd64 go build -o connect-backup-lambda lambda/connect-backup-lambda.go
 	zip -qu9 connect-backup-lambda.zip ./connect-backup-lambda
 
+# Settings the SAM targets need: check-env refuses any left empty. CONNECT-INSTANCE-ID may be empty (every instance)
+REQUIRED-ENV := STACK-NAME BUILD-PROFILE DEPLOY-PROFILE REGION SAM-BUCKET BACKUP-BUCKET
+
 check-env:
 	@test -f env-local.mk || { echo "env-local.mk is missing: cp env.mk.example env-local.mk, then fill in your values" >&2; exit 1; }
 	@! grep -q -E '=(your-|00000000-)' env-local.mk || { echo "env-local.mk still has placeholder values from env.mk.example: fill in your own" >&2; exit 1; }
+	@for v in $(foreach v,$(REQUIRED-ENV),$(v)=$(if $(strip $($(v))),set)); do \
+		case $$v in *=) echo "$${v%=} is empty or missing in env-local.mk: set it (only CONNECT-INSTANCE-ID may be empty)" >&2; exit 1;; esac; \
+	done
 
 sam-package: check-env
 	sam package --profile $(BUILD-PROFILE) --region $(REGION) --template-file lambda/template.yaml --s3-bucket $(SAM-BUCKET) \
