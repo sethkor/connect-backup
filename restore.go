@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/ioutil"
 	"log"
 	"net/url"
 	"os"
@@ -296,7 +295,7 @@ func (cr ConnectRestore) readSource(destination interface{}) {
 	} else {
 		cr.location = fileSource
 		//Assume it's a file, try opening it
-		fileByte, err := ioutil.ReadFile(cr.Source)
+		fileByte, err := os.ReadFile(cr.Source)
 		if err != nil {
 			log.Fatal("Could not read source from file: " + err.Error())
 		}
