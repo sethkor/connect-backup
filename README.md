@@ -64,6 +64,9 @@ make lambda
 make sam-deploy
 ```
 
+The template still names the retired `go1.x` Lambda runtime, so a new deployment fails until
+[issue 55](https://github.com/sethkor/connect-backup/issues/55) moves it to `provided.al2023`.
+
 You can either set environment variables for the lambda or trigger the lambda with an event json that contains the connect instance id and S3 bucket URL like this:
 ```
 {
