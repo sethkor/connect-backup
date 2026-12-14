@@ -257,7 +257,8 @@ func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc *connect.Connect)
 		QueueConfigs:     queueConfigs,
 	}
 
-	_, err = connectSvc.AssociateRoutingProfileQueues(&associateQueueProfile)
+	// An error here is expected when the queues are already associated: the update below covers that case.
+	_, _ = connectSvc.AssociateRoutingProfileQueues(&associateQueueProfile)
 
 	updateQueueProfile := connect.UpdateRoutingProfileQueuesInput{
 		RoutingProfileId: aws.String(cr.NewName),
