@@ -1,2 +1,2 @@
-# The owner reviews every change, once the master ruleset requires a code owner's approval (require_code_owner_review)
+# The owner reviews every change: the default branch's ruleset requires a code owner's approval
 * @sethkor
