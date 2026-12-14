@@ -1,10 +1,10 @@
 {
-  "InstanceId": "946d3719-32f0-4ccc-a3de-713f52f6db7f",
-  "RoutingProfileId": "4b12d4e5-6edc-4daa-baff-31cf2b5b1704",
+  "InstanceId": "00000000-0000-0000-0000-000000000000",
+  "RoutingProfileId": "00000000-0000-0000-0000-000000000001",
   "QueueConfigs": [
     {
       "QueueReference": {
-        "QueueId": "197ed0b9-a3f3-4c66-8120-137d12cd1226",
+        "QueueId": "00000000-0000-0000-0000-000000000002",
         "Channel": "VOICE"
       },
       "Priority": 1,

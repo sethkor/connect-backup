@@ -1,6 +1,6 @@
 # Your own settings for the SAM targets: copy env.mk.example to env-local.mk (gitignored) and fill it in.
 -include env-local.mk
-.PHONY: lambda check-env sam-package sam-deploy sam-remove
+.PHONY: mac linux clean publish-test publish lambda check-env sam-package sam-deploy sam-remove
 
 mac:
 	env GOOS=darwin GOARCH=amd64 go build -o connect-backup cmd/main.go
@@ -24,6 +24,7 @@ lambda:
 
 check-env:
 	@test -f env-local.mk || { echo "env-local.mk is missing: cp env.mk.example env-local.mk, then fill in your values" >&2; exit 1; }
+	@! grep -q -E '=(your-|00000000-)' env-local.mk || { echo "env-local.mk still has placeholder values from env.mk.example: fill in your own" >&2; exit 1; }
 
 sam-package: check-env
 	sam package --profile $(BUILD-PROFILE) --region $(REGION) --template-file lambda/template.yaml --s3-bucket $(SAM-BUCKET) \
