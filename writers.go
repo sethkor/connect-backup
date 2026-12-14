@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"net/url"
 	"os"
 
@@ -188,7 +187,7 @@ func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
 		return err
 	}
 
-	return ioutil.WriteFile(fileName, json, 0644)
+	return os.WriteFile(fileName, json, 0644)
 }
 
 func (fw *FileWriter) writeList(name string, result interface{}) error {
@@ -225,7 +224,7 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 		return err
 	}
 
-	return ioutil.WriteFile(fw.path+fw.separator+filePrefix, prettyString.Bytes(), 0644)
+	return os.WriteFile(fw.path+fw.separator+filePrefix, prettyString.Bytes(), 0644)
 }
 
 func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error {
