@@ -1,5 +1,6 @@
-include env.mk
-.PHONY: lambda
+# Your own settings for the SAM targets: copy env.mk.example to env-local.mk (gitignored) and fill it in.
+-include env-local.mk
+.PHONY: lambda check-env sam-package sam-deploy sam-remove
 
 mac:
 	env GOOS=darwin GOARCH=amd64 go build -o connect-backup cmd/main.go
@@ -21,7 +22,10 @@ lambda:
 	env GOOS=linux GOARCH=amd64 go build -o connect-backup-lambda lambda/connect-backup-lambda.go
 	zip -qu9 connect-backup-lambda.zip ./connect-backup-lambda
 
-sam-package:
+check-env:
+	@test -f env-local.mk || { echo "env-local.mk is missing: cp env.mk.example env-local.mk, then fill in your values" >&2; exit 1; }
+
+sam-package: check-env
 	sam package --profile $(BUILD-PROFILE) --region $(REGION) --template-file lambda/template.yaml --s3-bucket $(SAM-BUCKET) \
 	--output-template-file packaged.yaml
 
@@ -30,7 +34,7 @@ sam-deploy: sam-package
 	--parameter-overrides ParameterKey=connectInstanceId,ParameterValue=$(CONNECT-INSTANCE-ID) \
 	ParameterKey=bucketName,ParameterValue=$(BACKUP-BUCKET)
 
-sam-remove:
+sam-remove: check-env
 	aws --profile $(DEPLOY-PROFILE) --region $(REGION) cloudformation delete-stack  --stack-name $(STACK-NAME)
 	aws --profile $(DEPLOY-PROFILE) --region $(REGION) cloudformation wait stack-delete-complete --stack-name $(STACK-NAME)
 
