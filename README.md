@@ -51,8 +51,9 @@ Let me know if you would like a particular os/arch binary regularly built.
 If you'd rather set up a lambda to periodically trigger a backup, clone the repo as it contains all the lambda bits and
 a template to use with [AWS SAM](https://aws.amazon.com/serverless/sam/) to deploy it.  Copy `env.mk.example` to
 `env-local.mk` and fill in the values for your environment (AWS profiles, region, SAM deployment bucket, backup bucket
-and Connect instance ID).  `env-local.mk` is in `.gitignore`, so your values stay out of git; the SAM targets refuse to
-run without it.
+and the Connect instance ID, or none to back up every instance).  An existing deployment keeps its stack name
+(`STACK-NAME`).  `env-local.mk` is in `.gitignore`, so your values stay out of git; the SAM targets refuse to run
+without it.
 
 ```
 cp env.mk.example env-local.mk
