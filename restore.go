@@ -28,7 +28,7 @@ type sourceType int
 
 const (
 	fileSource sourceType = iota
-	s3Source              = iota
+	s3Source
 )
 
 type ConnectRestore struct {
@@ -40,7 +40,6 @@ type ConnectRestore struct {
 	Element           ConnectElement
 	NewName           string
 	//destinationArn    arn.ARN
-	sourceArn arn.ARN
 }
 
 func (cr ConnectRestore) Restore() error {
@@ -271,7 +270,7 @@ func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc *connect.Connect)
 	return err
 }
 
-func (cr ConnectRestore) readSource(destination interface{}) {
+func (cr *ConnectRestore) readSource(destination interface{}) {
 	s3Location, _ := url.Parse(cr.Source)
 	if s3Location.Scheme == "s3" {
 		cr.location = s3Source
@@ -378,8 +377,8 @@ func (cr ConnectRestore) restoreFlow() error {
 
 	cr.readSource(&theFlow)
 
-	var err error = nil
-	cr.sourceArn, err = arn.Parse(*theFlow.Arn)
+	// The flow's ARN must parse; the value itself isn't used yet
+	_, err := arn.Parse(*theFlow.Arn)
 	if err != nil {
 		log.Fatal(err)
 	}
