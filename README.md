@@ -1,4 +1,13 @@
 # connect-backup
+
+[![CI](https://github.com/sethkor/connect-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/sethkor/connect-backup/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/sethkor/connect-backup/actions/workflows/codeql.yml/badge.svg)](https://github.com/sethkor/connect-backup/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sethkor/connect-backup/badge)](https://scorecard.dev/viewer/?uri=github.com/sethkor/connect-backup)
+[![Go Report Card](https://goreportcard.com/badge/github.com/sethkor/connect-backup)](https://goreportcard.com/report/github.com/sethkor/connect-backup)
+[![Go Reference](https://pkg.go.dev/badge/github.com/sethkor/connect-backup.svg)](https://pkg.go.dev/github.com/sethkor/connect-backup)
+[![Release](https://img.shields.io/github/v/release/sethkor/connect-backup)](https://github.com/sethkor/connect-backup/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 A tool to back-up and restore AWS Connect.  You can back-up to file, S3 or just to stdout.
 
 ```
@@ -299,5 +308,17 @@ Yes.  Let me know what you would like to see and I'll consider adding it to the 
 Yes, now that we finally have an AWS API I'll add usefull things over time.  You may also want to take a look at my tools
 for provisioning AWS Lex chat bots via yaml/json called [Lexbelt](https://github.com/sethkor/lexbelt)
 
+## Contributing and security
 
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says, never
+in a public issue.
 
+## AI assistance
+
+AI tools help with changes to this repository, its code and tests included. Every change is reviewed and tested before
+it's merged.
+
+## Sponsoring
+
+If connect-backup is useful to you, you can [sponsor its development](https://github.com/sponsors/sethkor). It's a
+thank-you: sponsorship buys no priority or support.

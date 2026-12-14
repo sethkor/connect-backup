@@ -95,13 +95,13 @@ func main() {
 
 	case pRenameFlowsCommand.FullCommand():
 		connectSvc := connect.New(sess)
-		result, err := connectSvc.DescribeInstance(&connect.DescribeInstanceInput{
+		result, describeErr := connectSvc.DescribeInstance(&connect.DescribeInstanceInput{
 			InstanceId: pInstance,
 		})
 
-		if err != nil {
+		if describeErr != nil {
 			log.Println("Connect Instance not found in this account.  This may also be an IAM permissions issue")
-			log.Fatal(err)
+			log.Fatal(describeErr)
 		}
 		cb := connect_backup.ConnectBackup{
 			ConnectInstance: *result.Instance,
