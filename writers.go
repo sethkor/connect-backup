@@ -57,27 +57,27 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 
 	var objectPrefix string
 
-	switch result.(type) {
+	switch r := result.(type) {
 	case connect.ContactFlow:
-		objectPrefix = string(Flows) + separator + *result.(connect.ContactFlow).Name + jsonExtn
+		objectPrefix = string(Flows) + separator + *r.Name + jsonExtn
 	case connect.ContactFlowModule:
-		objectPrefix = string(FlowModules) + separator + *result.(connect.ContactFlowModule).Name + jsonExtn
+		objectPrefix = string(FlowModules) + separator + *r.Name + jsonExtn
 	case connect.RoutingProfile:
-		objectPrefix = string(RoutingProfiles) + separator + *result.(connect.RoutingProfile).Name + jsonExtn
+		objectPrefix = string(RoutingProfiles) + separator + *r.Name + jsonExtn
 	case backupRoutingProfileQueueSummary:
-		objectPrefix = string(RoutingProfileQueues) + separator + result.(backupRoutingProfileQueueSummary).routingProfile + jsonExtn
+		objectPrefix = string(RoutingProfileQueues) + separator + r.routingProfile + jsonExtn
 	case connect.User:
-		objectPrefix = string(Users) + separator + *result.(connect.User).Username + jsonExtn
+		objectPrefix = string(Users) + separator + *r.Username + jsonExtn
 	case connect.HierarchyGroup:
-		objectPrefix = string(UserHierarchyGroups) + separator + *result.(connect.HierarchyGroup).Name + jsonExtn
+		objectPrefix = string(UserHierarchyGroups) + separator + *r.Name + jsonExtn
 	case connect.HoursOfOperation:
-		objectPrefix = string(HoursOfOperation) + separator + *result.(connect.HoursOfOperation).Name + jsonExtn
+		objectPrefix = string(HoursOfOperation) + separator + *r.Name + jsonExtn
 	case []*connect.QuickConnectSummary:
 		objectPrefix = string(QuickConnects) + separator + string(QuickConnects) + jsonExtn
 	case connect.HierarchyStructure:
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
 	case connect.Queue:
-		objectPrefix = string(Queues) + separator + *result.(connect.Queue).Name + jsonExtn
+		objectPrefix = string(Queues) + separator + *r.Name + jsonExtn
 	case connect.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
 	case []*connect.Attribute:

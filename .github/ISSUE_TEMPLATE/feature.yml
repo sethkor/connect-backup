@@ -1,0 +1,22 @@
+name: Feature request
+description: Something connect-backup should back up, restore or do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Features land one at a time, each with its tests, so a request may wait. Sponsoring doesn't change the order.
+        Don't paste account IDs, instance IDs, ARNs or data from a backup.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you'd like
+      description: The Amazon Connect resource or behaviour, and the AWS API calls involved if you know them.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What you'd use it for
+    validations:
+      required: true

@@ -373,7 +373,9 @@ func (cb ConnectBackup) backupQueues() error {
 					continue
 				}
 
-				err = cb.TheWriter.write(*result.Queue)
+				if err = cb.TheWriter.write(*result.Queue); err != nil {
+					log.Println("Error writing Queue "+*v.Id, " "+err.Error())
+				}
 			}
 		}
 		return true
@@ -500,9 +502,9 @@ func (cb ConnectBackup) backupItems() {
 
 func (cb ConnectBackup) Backup() error {
 
-	var err error = nil
+	var err error
 
-	var found bool = false
+	var found bool
 	if *cb.ConnectInstance.Id != "" {
 		err = cb.Svc.ListInstancesPages(&connect.ListInstancesInput{}, func(output *connect.ListInstancesOutput, b bool) bool {
 
