@@ -18,10 +18,9 @@ account IDs, instance IDs, bucket names and any data from a backup.
 
 ## What to expect
 
-- **An acknowledgement within 14 days** of the report. connect-backup is maintained in spare time, so a fix may take
-  longer; you'll hear how it's going.
 - **Supported:** the latest release only. Fixes go into a new release; older ones aren't patched.
-- The advisory is published with the fixed release, crediting you unless you'd rather not be named.
+- **Best effort, no SLA.** connect-backup is maintained in spare time. You'll get an acknowledgement when the report is
+  read, and the advisory is published with the fixed release, crediting you unless you'd rather not be named.
 - **Sponsoring buys no priority.** Every report is handled the same way.
 
 ## Scope
