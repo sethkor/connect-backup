@@ -11,29 +11,32 @@
 A tool to back-up and restore AWS Connect.  You can back-up to file, S3 or just to stdout.
 
 ```
-usage: connect-backup --instance=INSTANCE [<flags>] <command> [<args> ...]
+usage: connect-backup [<flags>] <command> [<args> ...]
 
 A tool to backup and restore your AWS Connect instance
 
+
 Flags:
-  -h, --help               Show context-sensitive help (also try --help-long and --help-man).
+  -h, --[no-]help          Show context-sensitive help (also try --help-long and
+                           --help-man).
       --profile=PROFILE    AWS credentials/config file profile to use
       --region=REGION      AWS region
       --instance=INSTANCE  The AWS Connect instance id to backup
-  -v, --version            Show application version.
+  -v, --[no-]version       Show application version.
 
 Commands:
-  help [<command>...]
+help [<command>...]
     Show help.
 
-  backup [<flags>]
+backup [<flags>]
     Backup your instance
 
-  restore --type=TYPE [<flags>] <json>
+restore --type=TYPE [<flags>] <json>
     Restore a connect component
 
-  rename-flows [<flags>]
-    Rename all call flows with a suffix
+rename-flows [<flags>]
+    Rename all demo call flows with a prefix. Defaults to just the AWS Demo
+    flows
 ```
 
 ## Getting connect-backup
@@ -243,7 +246,7 @@ enough to handle this.
 ## Renaming all the contact flows
 AWS Connect won't let you delete any contact flows. Ever.  Also every new instance you create comes with a bunch of example 
 contact flows you can never delete either.  This leads to your contact flow workspace jumbling up the contact flows you
-create and work with every day with the examples making things annoyingly hard to find.  Now you can use `--rename-flows`
+create and work with every day with the examples making things annoyingly hard to find.  Now you can use the `rename-flows` command,
 which will add a prefix to the default set of AWS demo contact flows that are created when your AWS Connect Instance is first created
 which can help you with sorting and put all the example flows at the bottom of  your contact flow list.  If you
 wish to rename **all** contact flows pass the `--all-flows` flag. The default prefix is `~` (you can supply a different one 
