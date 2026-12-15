@@ -31,6 +31,8 @@ func TestBuildPrefix(t *testing.T) {
 		{[]*connect.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
 		{connect.LexBot{}, "common/lex-bots.json"},
+		{[]*connect.LexBot{}, "common/lex-bots.json"},
+		{[]*connect.LexV2Bot{}, "common/lex-v2-bots.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefix("/", tt.in)
