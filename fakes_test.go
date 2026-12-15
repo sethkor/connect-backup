@@ -3,7 +3,6 @@ package connect_backup
 import (
 	"bytes"
 	"io"
-	"testing"
 
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/awserr"
@@ -314,14 +313,4 @@ func (f *fakeS3) keys() []string {
 		keys = append(keys, aws.StringValue(p.Key))
 	}
 	return keys
-}
-
-// mustRead returns an object's body, failing the test when it isn't there
-func (f *fakeS3) mustRead(t *testing.T, bucket, key string) []byte {
-	t.Helper()
-	body, ok := f.objects[bucket+"\x00"+key]
-	if !ok {
-		t.Fatalf("no object s3://%s/%s; written: %q", bucket, key, f.keys())
-	}
-	return body
 }
