@@ -20,6 +20,7 @@ connect-backup
 dist/
 packaged.yaml
 connect-backup-lambda
+bootstrap
 connect-backup-lambda.zip
 env-local.mk
 # The old name of env-local.mk, which held local values: never commit it again
