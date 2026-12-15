@@ -336,8 +336,10 @@ No, not yet anyway.  See [Restoring to another connect instance](#Restoring-to-a
 #### Can I back-up and restore saved flows?
 No.  Only published flows can be operated on.  This is a limitation of the AWS API.
 
-#### Why can't I restore routing profile queues?
-The AWS API appears to have a bug with the UpdateRoutingProfileQueue API currently
+#### How are routing profile queues restored?
+With their routing profile: restoring `routing-profiles/<name>.json` also reads the profile's queues from
+`routing-profile-queues/<routing-profile-id>.json` in the same backup (folder or S3 prefix), so restore from a whole
+backup, not a lone copy of the profile's file. Restore reads both before it changes anything.
 
 #### Why can't I restore a user hierarchy group to be empty?
 The AWS API doesn't accept an empty or nil value for this currently

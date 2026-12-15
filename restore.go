@@ -1,12 +1,13 @@
 package connect_backup
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -27,19 +28,10 @@ import (
 	"github.com/sethvargo/go-password/password"
 )
 
-type sourceType int
-
-const (
-	fileSource sourceType = iota
-	s3Source
-)
-
 type ConnectRestore struct {
 	ConnectInstanceId *string
 	Session           session.Session
 	Source            string
-	location          sourceType
-	url               url.URL
 	Element           ConnectElement
 	NewName           string
 	//destinationArn    arn.ARN
@@ -49,7 +41,7 @@ type ConnectRestore struct {
 }
 
 // connectAPI returns the Connect client to restore with: connectSvc when set, otherwise one made from Session
-func (cr ConnectRestore) connectAPI() connectiface.ConnectAPI {
+func (cr *ConnectRestore) connectAPI() connectiface.ConnectAPI {
 	if cr.connectSvc != nil {
 		return cr.connectSvc
 	}
@@ -57,14 +49,14 @@ func (cr ConnectRestore) connectAPI() connectiface.ConnectAPI {
 }
 
 // s3API returns the S3 client to read sources with: s3Svc when set, otherwise one made from Session
-func (cr ConnectRestore) s3API() s3iface.S3API {
+func (cr *ConnectRestore) s3API() s3iface.S3API {
 	if cr.s3Svc != nil {
 		return cr.s3Svc
 	}
 	return s3.New(&cr.Session)
 }
 
-func (cr ConnectRestore) Restore() error {
+func (cr *ConnectRestore) Restore() error {
 
 	switch cr.Element {
 	case Flows:
@@ -79,10 +71,10 @@ func (cr ConnectRestore) Restore() error {
 	}
 }
 
-func (cr ConnectRestore) restoreUser() error {
+func (cr *ConnectRestore) restoreUser() error {
 	var theUser connect.User
 
-	if err := cr.readSource(&theUser); err != nil {
+	if err := cr.readJSON(cr.Source, &theUser); err != nil {
 		return err
 	}
 
@@ -174,18 +166,30 @@ func (cr ConnectRestore) restoreUser() error {
 	return err
 }
 
-func (cr ConnectRestore) restoreRoutingProfile() error {
+func (cr *ConnectRestore) restoreRoutingProfile() error {
 
 	var theProfile connect.RoutingProfile
 
-	if err := cr.readSource(&theProfile); err != nil {
+	if err := cr.readJSON(cr.Source, &theProfile); err != nil {
+		return err
+	}
+	if theProfile.RoutingProfileId == nil {
+		return errors.New("no RoutingProfileId in routing profile source " + cr.Source)
+	}
+
+	// The backup writes the profile's queues beside it, in routing-profile-queues/ under a file named for the profile's
+	// ID. Read them before changing anything, so a missing or broken queues file leaves the profile as it was.
+	queuesSource := cr.siblingSource(RoutingProfileQueues, safeFileName(*theProfile.RoutingProfileId))
+	queueConfigs, err := cr.readQueueConfigs(queuesSource)
+	if err != nil {
 		return err
 	}
 
 	connectSvc := cr.connectAPI()
-	var err error
-	//if we have a new flow name then we are creating a new routing profile with the backup, rather than restoring over the top of
-	//the old flow.
+	routingProfileId := theProfile.RoutingProfileId
+
+	//if we have a new name then we are creating a new routing profile with the backup, rather than restoring over the
+	//top of the old one.
 	if cr.NewName != "" {
 		var newProfile connect.CreateRoutingProfileInput
 		awsutil.Copy(&newProfile, &theProfile)
@@ -194,79 +198,69 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 		newProfile.Tags = nil
 
 		result, err := connectSvc.CreateRoutingProfile(&newProfile)
-
 		if err != nil {
 			return fmt.Errorf("could not create routing profile: %w", err)
 		}
 
-		cr.NewName = *result.RoutingProfileId
+		routingProfileId = result.RoutingProfileId
 
 	} else {
-		//Update the existing flow in place, this requires several operations.
+		//Update the existing profile in place, this requires several operations.
 
 		//First update the profile name and description
 		_, err := connectSvc.UpdateRoutingProfileName(&connect.UpdateRoutingProfileNameInput{
-			RoutingProfileId: theProfile.RoutingProfileId,
+			RoutingProfileId: routingProfileId,
 			InstanceId:       cr.ConnectInstanceId,
 			Name:             theProfile.Name,
 			Description:      theProfile.Description,
 		})
-
 		if err != nil {
 			return fmt.Errorf("could not update routing profile name: %w", err)
 		}
 
 		//Then the concurrency
 		_, err = connectSvc.UpdateRoutingProfileConcurrency(&connect.UpdateRoutingProfileConcurrencyInput{
-			RoutingProfileId:   theProfile.RoutingProfileId,
+			RoutingProfileId:   routingProfileId,
 			InstanceId:         cr.ConnectInstanceId,
 			MediaConcurrencies: theProfile.MediaConcurrencies,
 		})
-
 		if err != nil {
 			return fmt.Errorf("could not update routing profile concurrency: %w", err)
 		}
 
 		//Now the default outbound queue
-		//First update the flow name
 		_, err = connectSvc.UpdateRoutingProfileDefaultOutboundQueue(&connect.UpdateRoutingProfileDefaultOutboundQueueInput{
-			RoutingProfileId:       theProfile.RoutingProfileId,
+			RoutingProfileId:       routingProfileId,
 			InstanceId:             cr.ConnectInstanceId,
 			DefaultOutboundQueueId: theProfile.DefaultOutboundQueueId,
 		})
-
 		if err != nil {
 			return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
 		}
-
-		cr.NewName = *theProfile.RoutingProfileId
-		if cr.location == fileSource {
-			cr.Source = filepath.Dir(filepath.Dir(cr.Source)) + string(os.PathSeparator) + string(RoutingProfileQueues) + "s/" + *theProfile.RoutingProfileId + jsonExtn
-		} else {
-			newPath := filepath.Dir(filepath.Dir(cr.url.Path)) + string(RoutingProfileQueues) + "s/" + *theProfile.RoutingProfileId + jsonExtn
-			cr.Source = "s3://" + cr.url.Host + newPath
-		}
-
 	}
 
-	err = cr.restoreRoutingProfileQueue(connectSvc)
-
-	return err
+	return cr.restoreRoutingProfileQueues(connectSvc, routingProfileId, queueConfigs)
 }
 
-func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc connectiface.ConnectAPI) error {
-
-	theProfileQueueConfig := make([]connect.RoutingProfileQueueConfigSummary, 0)
-
-	if err := cr.readSource(&theProfileQueueConfig); err != nil {
-		return err
+// readQueueConfigs reads a routing profile's backed-up queues and turns them into the configs Connect takes
+func (cr *ConnectRestore) readQueueConfigs(source string) ([]*connect.RoutingProfileQueueConfig, error) {
+	data, err := cr.readSource(source)
+	if err != nil {
+		return nil, err
 	}
 
-	var err error
+	// jsonutil can't fill a top-level list, so split the list here and read each entry with it
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return nil, fmt.Errorf("could not unmarshal routing profile queues %s: %w", source, err)
+	}
 
 	var queueConfigs []*connect.RoutingProfileQueueConfig
-
-	for _, v := range theProfileQueueConfig {
+	for _, item := range items {
+		var v connect.RoutingProfileQueueConfigSummary
+		if err := jsonutil.UnmarshalJSON(&v, bytes.NewReader(item)); err != nil {
+			return nil, fmt.Errorf("could not unmarshal routing profile queues %s: %w", source, err)
+		}
 		queueConfigs = append(queueConfigs, &connect.RoutingProfileQueueConfig{
 			Priority: v.Priority,
 			Delay:    v.Delay,
@@ -276,11 +270,19 @@ func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc connectiface.Conn
 			},
 		})
 	}
+	return queueConfigs, nil
+}
 
-	//For routing profiel queues if there queue is not associated you must associate it.  If it's associated then you
+func (cr *ConnectRestore) restoreRoutingProfileQueues(connectSvc connectiface.ConnectAPI, routingProfileId *string, queueConfigs []*connect.RoutingProfileQueueConfig) error {
+	// Connect takes at least one queue config, and a profile backed up with no queues has none to restore
+	if len(queueConfigs) == 0 {
+		return nil
+	}
+
+	//For routing profile queues if the queue is not associated you must associate it.  If it's associated then you
 	//must update it.  We just use brute force here and call both
 	associateQueueProfile := connect.AssociateRoutingProfileQueuesInput{
-		RoutingProfileId: aws.String(cr.NewName),
+		RoutingProfileId: routingProfileId,
 		InstanceId:       cr.ConnectInstanceId,
 		QueueConfigs:     queueConfigs,
 	}
@@ -289,14 +291,15 @@ func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc connectiface.Conn
 	_, _ = connectSvc.AssociateRoutingProfileQueues(&associateQueueProfile)
 
 	updateQueueProfile := connect.UpdateRoutingProfileQueuesInput{
-		RoutingProfileId: aws.String(cr.NewName),
+		RoutingProfileId: routingProfileId,
 		InstanceId:       cr.ConnectInstanceId,
 		QueueConfigs:     queueConfigs,
 	}
-	//First update the flow name
 
-	_, err = connectSvc.UpdateRoutingProfileQueues(&updateQueueProfile)
-	return err
+	if _, err := connectSvc.UpdateRoutingProfileQueues(&updateQueueProfile); err != nil {
+		return fmt.Errorf("could not update routing profile queues: %w", err)
+	}
+	return nil
 }
 
 // s3Object splits an s3://bucket/key source. The key is taken as written, not URL-decoded, as the aws CLI does:
@@ -310,37 +313,50 @@ func s3Object(source string) (bucket, key string, ok bool) {
 	return bucket, key, true
 }
 
-func (cr *ConnectRestore) readSource(destination interface{}) error {
+// siblingSource is another file of the backup cr.Source came from: fileName (a safeFileName) in element's folder,
+// beside the folder holding cr.Source. An s3:// source gives an s3:// key, built with "/" whatever the OS.
+func (cr *ConnectRestore) siblingSource(element ConnectElement, fileName string) string {
 	if bucket, key, ok := s3Object(cr.Source); ok {
-		cr.location = s3Source
-		cr.url = url.URL{Scheme: "s3", Host: bucket, Path: "/" + key}
-		var stream io.ReadCloser
-		s3Svc := cr.s3API()
+		return "s3://" + bucket + "/" + path.Join(path.Dir(path.Dir(key)), string(element), fileName)
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(cr.Source)), string(element), fileName)
+}
 
-		result, err := s3Svc.GetObject(&s3.GetObjectInput{
+// readSource reads a backup file: an s3:// object, its key as written, or otherwise a file
+func (cr *ConnectRestore) readSource(source string) ([]byte, error) {
+	if bucket, key, ok := s3Object(source); ok {
+		result, err := cr.s3API().GetObject(&s3.GetObjectInput{
 			Bucket: aws.String(bucket),
 			Key:    aws.String(key),
 		})
+		if err != nil {
+			return nil, fmt.Errorf("could not read source %s from S3: %w", source, err)
+		}
+		data, err := io.ReadAll(result.Body)
+		_ = result.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("could not read source %s from S3: %w", source, err)
+		}
+		return data, nil
+	}
 
-		if err != nil {
-			return fmt.Errorf("could not read source from S3: %w", err)
-		}
-		stream = result.Body
-		err = jsonutil.UnmarshalJSON(destination, stream)
-		if err != nil {
-			return fmt.Errorf("could not unmarshal JSON source: %w", err)
-		}
-	} else {
-		cr.location = fileSource
-		//Assume it's a file, try opening it
-		fileByte, err := os.ReadFile(cr.Source)
-		if err != nil {
-			return fmt.Errorf("could not read source from file: %w", err)
-		}
-		err = json.Unmarshal(fileByte, destination)
-		if err != nil {
-			return fmt.Errorf("could not unmarshal JSON source: %w", err)
-		}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return nil, fmt.Errorf("could not read source from file: %w", err)
+	}
+	return data, nil
+}
+
+// readJSON reads a backup file into destination, a pointer to a Connect struct. The backup writes with jsonutil
+// (timestamps as epoch seconds), so it's read back with jsonutil wherever it lives: encoding/json refuses those
+// timestamps.
+func (cr *ConnectRestore) readJSON(source string, destination interface{}) error {
+	data, err := cr.readSource(source)
+	if err != nil {
+		return err
+	}
+	if err := jsonutil.UnmarshalJSON(destination, bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("could not unmarshal json source %s: %w", source, err)
 	}
 	return nil
 }
@@ -409,12 +425,11 @@ func (cr *ConnectRestore) readSource(destination interface{}) error {
 //	return found
 //}
 
-func (cr ConnectRestore) restoreFlow() error {
+func (cr *ConnectRestore) restoreFlow() error {
 
-	//is the location S3 or file?
 	var theFlow connect.ContactFlow
 
-	if err := cr.readSource(&theFlow); err != nil {
+	if err := cr.readJSON(cr.Source, &theFlow); err != nil {
 		return err
 	}
 
