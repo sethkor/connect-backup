@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"io/fs"
 	"os"
@@ -125,3 +126,51 @@ func TestBackupUnknownInstance(t *testing.T) {
 		t.Errorf("wrote %q", files)
 	}
 }
+
+// TestBackupLexV2Fails checks a failed ListBots (Lex V2) is reported and doesn't stop the V1 bots being written
+// (https://github.com/sethkor/connect-backup/issues/59)
+func TestBackupLexV2Fails(t *testing.T) {
+	out := t.TempDir()
+	fw := &FileWriter{BasePath: out}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	denied := errors.New("AccessDeniedException: not authorized to perform connect:ListBots")
+	cb := ConnectBackup{
+		Svc:             &fakeConnect{listBotsErr: denied},
+		TheWriter:       fw,
+		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.backupLex(); !errors.Is(err, denied) {
+		t.Errorf("backupLex() = %v, want it to wrap %v", err, denied)
+	}
+	common := filepath.Join(out, testInstanceID, "common")
+	if _, err := os.Stat(filepath.Join(common, "lex-bots.json")); err != nil {
+		t.Errorf("V1 bots not written: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(common, "lex-v2-bots.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lex-v2-bots.json: %v, want it absent", err)
+	}
+}
+
+// TestBackupLexWriteError checks a failed write is returned, not dropped (it was, and nothing reported it)
+func TestBackupLexWriteError(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             &fakeConnect{},
+		TheWriter:       &failingWriter{},
+		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.backupLex(); !errors.Is(err, errWriteFailed) {
+		t.Errorf("backupLex() = %v, want it to wrap %v", err, errWriteFailed)
+	}
+}
+
+var errWriteFailed = errors.New("write failed")
+
+// failingWriter fails every write
+type failingWriter struct{}
+
+func (failingWriter) init(string) error                    { return nil }
+func (failingWriter) write(interface{}) error              { return errWriteFailed }
+func (failingWriter) writeList(string, interface{}) error  { return errWriteFailed }
+func (failingWriter) writeFlowString(string, string) error { return errWriteFailed }

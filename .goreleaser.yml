@@ -1,62 +1,86 @@
-# This is an example goreleaser.yaml file with some sane defaults.
-# Make sure to check the documentation at http://goreleaser.com
+# GoReleaser v2 (https://goreleaser.com). Run by .github/workflows/release.yml (Run workflow on master), on a tag it
+# makes locally on the checked commit; `make snapshot` makes a local build, nothing published.
+version: 2
+
 before:
   hooks:
-    # you may remove this if you don't use vgo
-    # - go mod download
-    # you may remove this if you don't need go generate
-    # - go generate ./...
+    - go mod download
+
 builds:
   - main: cmd/main.go
     env:
-    - CGO_ENABLED=0
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.CommitDate}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - darwin
       - linux
       - windows
     goarch:
       - amd64
-      - 386
+      - "386"
       - arm64
       - arm
     goarm:
-      - 6
-      - 7
+      - "6"
+      - "7"
     ignore:
-        - goos: darwin
-          goarch: 386
+      - goos: darwin
+        goarch: "386"
+      - goos: darwin
+        goarch: arm
+      # Go 1.26 removed the windows/arm port (go.mod's toolchain is newer)
+      - goos: windows
+        goarch: arm
 
 archives:
-  -
-    replacements:
-      darwin: Darwin
-      linux: Linux
-      windows: Windows
-
-    # Can be used to change the archive formats for specific GOOSs.
-    # Most common use case is to archive as zip on Windows.
-    # Default is empty.
+  - # The same names as before v2 removed `replacements`: connect-backup_<version>_Darwin_amd64.tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ title .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}
     format_overrides:
       - goos: windows
-        format: zip
-checksum:
-  name_template: 'checksums.txt'
-snapshot:
-  name_template: "{{ .Tag }}-next"
-changelog:
-  sort: asc
-  filters:
-    exclude:
-    - '^docs:'
-    - '^test:'
-brews:
-  -
-    tap:
+        formats: [zip]
+
+homebrew_casks:
+  - name: connect-backup
+    binaries: [connect-backup]
+    repository:
       owner: sethkor
       name: homebrew-tap
-    folder: Formula
-    description: "Fast S3 Tools built in GoLang Using Multiparts and Concurrency"
-    test: |
-      system "#{bin}/program --version"
+    directory: Casks   # the default; release.yml pushes from dist/homebrew/Casks/ to the tap's Casks/
+    # Written to dist/homebrew/Casks/ only: release.yml pushes it to the tap after the release is published, so the
+    # cask never points at a draft's downloads. (A cask replaced the old Formula/connect-backup.rb, which GoReleaser
+    # deprecated: https://goreleaser.com/deprecations#brews; release.yml adds connect-backup to the tap's
+    # tap_migrations.json, which moves formula installs to it.)
+    skip_upload: true
+    homepage: https://github.com/sethkor/connect-backup
+    description: "Back up and restore Amazon Connect instances"
+    # The macOS binaries aren't notarised, so Gatekeeper would refuse a quarantined one ("is damaged"). This is
+    # GoReleaser's documented answer short of paying for notarisation: drop the quarantine bit of the binary the cask
+    # installed, nothing else. Uses Homebrew's declarative steps (GoReleaser v2.19+).
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/connect-backup"]
+          end
 
+# A draft on the commit the checks ran on (release.yml has already made its tag on GitHub): release.yml attaches the
+# attestation, then publishes it (immutable after).
+release:
+  draft: true
+  target_commitish: "{{ .Commit }}"
 
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+# Release notes are GitHub's, generated from the merged pull requests' titles (categories in .github/release.yml),
+# not a raw commit list.
+changelog:
+  use: github-native

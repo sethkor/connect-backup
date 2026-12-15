@@ -4,9 +4,9 @@ import (
 	"log"
 	"os"
 
+	"github.com/alecthomas/kingpin/v2"
 	"github.com/aws/aws-sdk-go/service/connect"
 	"github.com/sethkor/connect-backup"
-	"gopkg.in/alecthomas/kingpin.v2"
 )
 
 var (

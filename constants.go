@@ -41,6 +41,7 @@ const (
 	Instance               ConnectElement = "instance"
 	Lambdas                ConnectElement = "lambdas"
 	LexBots                ConnectElement = "lex-bots"
+	LexV2Bots              ConnectElement = "lex-v2-bots"
 	Attributes             ConnectElement = "attributes"
 )
 

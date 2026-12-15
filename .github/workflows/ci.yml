@@ -1,7 +1,7 @@
-# Checks for every pull request and every push to master: build, vet and race-enabled tests on Linux, macOS and
-# Windows (the platforms releases are built for), golangci-lint, and govulncheck for known vulnerabilities in the code
-# paths connect-backup actually calls. govulncheck reads the Go vulnerability database, so the workflow also runs
-# weekly: a new advisory can turn an unchanged tree red.
+# Checks for every pull request, every push to master and every release (release.yml calls it): build, vet and
+# race-enabled tests on Linux, macOS and Windows (the platforms releases are built for), golangci-lint, and govulncheck
+# for known vulnerabilities in the code paths connect-backup actually calls. govulncheck reads the Go vulnerability
+# database, so the workflow also runs weekly: a new advisory can turn an unchanged tree red.
 # No secrets and a read-only token: pull requests from forks run here too, so nothing in this file may need more
 # (never pull_request_target). GitHub-hosted runners only: a public repository must have no self-hosted runner at
 # all, since a fork's pull request could name one itself. Self-contained: no reusable workflows from other
@@ -15,14 +15,16 @@ on:
     branches: [master]
   schedule:
     - cron: "23 5 * * 1"
+  workflow_call:   # release.yml runs it on the commit it's about to release
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run; a run on master isn't cancelled while it runs
+# A newer push to a pull request cancels its older run; a run on master isn't cancelled while it runs. A run
+# release.yml calls gets its own group, so a push to master can't cancel or queue the release's checks.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow_ref != format('{0}/.github/workflows/ci.yml@{1}', github.repository, github.ref) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
