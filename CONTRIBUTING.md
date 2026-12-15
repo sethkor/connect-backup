@@ -35,7 +35,26 @@ Go code; its findings go to the Security tab.
 
 ## Releases
 
-Only the repository owner makes releases.
+Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
+`master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
+else, any other branch, or a version that isn't above the last tag. It runs the CI checks again on that commit, then
+the workflow tags it and GoReleaser builds the binaries, archives and `checksums.txt`, and writes the release notes
+from the merged pull requests' titles (grouped by `.github/release.yml`). A signed build provenance attestation is
+attached as `connect-backup.sigstore.json` (README.md, "Verifying a download", says how to check it), the release is
+published, and only then is the Homebrew cask (`Casks/connect-backup.rb` in sethkor/homebrew-tap) updated. While the
+tap still has the old `Formula/connect-backup.rb`, that step then adds `"connect-backup": "connect-backup"` to the
+tap's `tap_migrations.json` (which moves formula installs to the cask on their next `brew update`, where the user
+trusts the cask) and deletes the formula, once.
+
+A run that fails after tagging leaves the tag (and perhaps an unpublished draft: delete the draft): release again
+with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
+`Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
+next release.
+
+So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
+editing the release: with immutable releases on, a published release can't be changed. The Homebrew token is a secret
+of the `release` environment, which only `master` can deploy to. The Lambda isn't part of a release: it's built and
+deployed with the Makefile's SAM targets (README.md, "Lambda").
 
 ## Licence of contributions
 

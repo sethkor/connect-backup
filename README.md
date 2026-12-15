@@ -42,19 +42,41 @@ Easiest way to install if you're on a Mac or Linux (amd64 or arm64)  is to use [
 Type:
 
 ```
-brew tap sethkor/tap
-brew install connect-backup
+brew update
+brew trust --cask sethkor/tap/connect-backup
+brew install --cask sethkor/tap/connect-backup
 ```
+
+It's a cask (GoReleaser deprecated formulas). Homebrew loads a cask from a tap outside Homebrew's own only once you
+trust it, hence `brew trust` (for this cask only; `--tap sethkor/tap` trusts the whole tap). Installed it before as a
+formula? Trust the cask as above and the next `brew update` moves it to the cask; if it has already run without the
+trust, `brew uninstall connect-backup` and install the cask as above. The macOS binary isn't notarised, so the cask
+clears its quarantine flag on install.
 
 For other platforms take a look at the releases in Github.  I build binaries for:
 
 |OS            | Architecture                           |
 |:------------ |:-------------------------------------- |
-|Mac (Darwin)  | amd64 (aka x86_64)                     |
-|Linux         | amd64, arm64, 386 (32 bit) |
-|Windows       | amd64, 386 (32 bit)                   |
+|Mac (Darwin)  | amd64 (aka x86_64), arm64              |
+|Linux         | amd64, arm64, 386 (32 bit), arm (v6, v7) |
+|Windows       | amd64, 386 (32 bit), arm64             |
 
 Let me know if you would like a particular os/arch binary regularly built.
+
+### Verifying a download
+
+Each release made by the release workflow (the one after v0.2.5 on) has `checksums.txt` (SHA-256 of every archive)
+and a signed build provenance attestation, made by the release workflow on `master`. To check an archive, with the
+[GitHub CLI](https://cli.github.com/):
+
+```
+sha256sum --ignore-missing -c checksums.txt        # macOS: shasum -a 256 --ignore-missing -c checksums.txt
+gh attestation verify connect-backup_1.2.3_Linux_amd64.tar.gz --repo sethkor/connect-backup \
+  --signer-workflow sethkor/connect-backup/.github/workflows/release.yml --source-ref refs/heads/master
+```
+
+The same attestation is attached to the release as `connect-backup.sigstore.json`, for checking offline with
+`gh attestation verify --bundle connect-backup.sigstore.json …`.
 
 ## Lambda
 If you'd rather set up a lambda to periodically trigger a backup, clone the repo as it contains all the lambda bits and

@@ -1,0 +1,158 @@
+# Release: only by the repository owner, only from master: Actions → Release → Run workflow on master, with a
+# version such as v0.3.0 (works from the GitHub mobile app too). Never on a pushed tag: the README's verify pins
+# --source-ref refs/heads/master, which a tag-push release's provenance (refs/tags/…) wouldn't match.
+# The CI checks run again on that commit, then the workflow tags it and GoReleaser builds the binaries, archives and
+# checksums, and makes a draft release with notes generated from the merged pull requests (.github/release.yml). A
+# signed build provenance attestation of every archive goes to GitHub's attestation store and is attached as
+# connect-backup.sigstore.json (OpenSSF Scorecard's Signed-Releases looks for it); then the draft is published, after
+# which immutable releases keep it as it is, and only then is the Homebrew cask GoReleaser wrote pushed to
+# sethkor/homebrew-tap as Casks/connect-backup.rb (and the old Formula/connect-backup.rb deleted, once the tap's
+# tap_migrations.json moves its installs to the cask).
+#
+# Needs HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, as a secret of the
+# `release` environment, which only master may deploy to: no workflow on any other branch can read it.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release from master, e.g. v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Who, which version, and from master
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          VERSION: ${{ inputs.version }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          [ "$EVENT" = workflow_dispatch ] || fail "releases are made with Run workflow, not $EVENT"
+          [ "$GITHUB_REF" = refs/heads/master ] || fail "run it on master, not $GITHUB_REF"
+          tag=$VERSION
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$tag' isn't a version like v1.2.3"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then fail "$tag already exists"; fi
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -n "$last" ] && [ "$(printf '%s\n%s\n' "$last" "$tag" | sort -V | tail -1)" != "$tag" ]; then
+            fail "$tag isn't above the last tag, $last"
+          fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    # $/: the self-repository form, which can't load a file changed at runtime (zizmor self-repository)
+    uses: $/.github/workflows/ci.yml
+
+  release:
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write      # create the tag and the release
+      id-token: write      # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # GoReleaser finds the previous tag for the release notes
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false     # a release is built from a clean module cache
+      - name: Tag the commit the checks ran on
+        # On GitHub too, before GoReleaser: its github-native notes need a tag GitHub knows. A run that fails after
+        # this leaves the tag, so release again with the next version (the release tags ruleset keeps tags in place).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
+          git tag "$TAG" "$GITHUB_SHA"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: Attach the attestation and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" connect-backup.sigstore.json
+          gh release upload "$TAG" connect-backup.sigstore.json --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+      - name: Update the Homebrew cask
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          tap=repos/sethkor/homebrew-tap/contents
+          # The blob sha of a file in the tap, empty if it isn't there; any other error fails the step, rather than
+          # being read as "not there" (which would skip the migration below).
+          sha_of() {
+            local out
+            if out=$(gh api "$tap/$1?ref=master" --jq .sha 2>&1); then echo "$out"
+            elif ! grep -q 'HTTP 404' <<<"$out"; then echo "reading $1 from the tap: $out" >&2; return 1
+            fi
+          }
+          f=dist/homebrew/Casks/connect-backup.rb
+          [ -s "$f" ] || fail "GoReleaser wrote no cask at $f"
+          # In the log, so a failed push can be finished by hand (CONTRIBUTING.md, Releases).
+          echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          sha=$(sha_of Casks/connect-backup.rb)
+          gh api -X PUT "$tap/Casks/connect-backup.rb" -f branch=master -f message="connect-backup $TAG" \
+            -f content="$(base64 -w0 "$f")" ${sha:+-f sha="$sha"} --jq '.commit.html_url'
+          # The formula from before GoReleaser deprecated brews would shadow the cask (brew prefers a formula to a
+          # cask of the same name), leaving its installs on its last version. Now that the cask is there: add
+          # connect-backup to the tap's tap_migrations.json (so `brew update` moves formula installs to the cask,
+          # where the user trusts the cask), then delete the formula. Each step is skipped once done, so a re-run or a
+          # later release changes nothing more.
+          old=$(sha_of Formula/connect-backup.rb)
+          [ -n "$old" ] || exit 0
+          msha=$(sha_of tap_migrations.json)
+          if [ -n "$msha" ]; then
+            gh api -H "Accept: application/vnd.github.raw" "$tap/tap_migrations.json?ref=master" >migrations.json
+          else
+            echo '{}' >migrations.json
+          fi
+          if ! jq -e 'has("connect-backup")' migrations.json >/dev/null; then
+            jq '. + {"connect-backup": "connect-backup"}' migrations.json >migrations.new
+            gh api -X PUT "$tap/tap_migrations.json" -f branch=master \
+              -f message="connect-backup $TAG: formula installs move to the cask" \
+              -f content="$(base64 -w0 migrations.new)" ${msha:+-f sha="$msha"} --jq '.commit.html_url'
+          fi
+          gh api -X DELETE "$tap/Formula/connect-backup.rb" -f branch=master -f sha="$old" \
+            -f message="connect-backup $TAG: the cask replaces the formula" --jq '.commit.html_url'

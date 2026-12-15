@@ -1,6 +1,6 @@
 # Your own settings for the SAM targets: copy env.mk.example to env-local.mk (gitignored) and fill it in.
 -include env-local.mk
-.PHONY: mac linux clean publish-test publish lambda check-env sam-package sam-deploy sam-remove
+.PHONY: mac linux clean snapshot lambda check-env sam-package sam-deploy sam-remove
 
 mac:
 	env GOOS=darwin GOARCH=amd64 go build -o connect-backup cmd/main.go
@@ -11,12 +11,12 @@ linux:
 
 clean:
 	rm -f connect-backup.linux connect-backup.linux.gz connect-backup bootstrap connect-backup-lambda.zip
+	rm -rf dist/
 
-publish-test:
-	goreleaser --snapshot --skip-publish --rm-dist
-
-publish:
-	goreleaser --rm-dist --skip-validate
+# A local release build into dist/, nothing published. Releases are made with Actions → Release → Run workflow on
+# master (CONTRIBUTING.md).
+snapshot:
+	goreleaser release --snapshot --clean --skip=publish
 
 # The Lambda runs on the OS-only runtime provided.al2023 on arm64 (lambda/template.yaml), which runs the zip's binary
 # named bootstrap; lambda.norpc leaves out the RPC mode only the retired go1.x runtime used
