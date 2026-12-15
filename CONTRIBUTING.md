@@ -35,7 +35,7 @@ CI (`.github/workflows/ci.yml`) also runs the tests on macOS and Windows and
 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) for known vulnerabilities in the code paths
 connect-backup calls, and [zizmor](https://github.com/zizmorcore/zizmor) checks the workflows. CodeQL analyses the
 Go code; its findings go to the Security tab. Test coverage (the total and each package's) is in the summary of the
-`test (ubuntu-latest)` job; `go test -cover ./...` gives the same figures locally.
+`test (ubuntu-latest)` job; locally, `go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1` gives the total.
 
 ## Releases
 
