@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/s3"
+	"github.com/aws/aws-sdk-go/service/s3/s3iface"
 )
 
 type Writer interface {
@@ -35,6 +36,8 @@ type S3Writer struct {
 	//	path        string
 	Sess *session.Session
 	BaseWriter
+	// s3Client replaces the client made from Sess when set (tests)
+	s3Client s3iface.S3API
 }
 
 type StdoutWriter struct {
@@ -227,12 +230,20 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	return os.WriteFile(fw.path+fw.separator+filePrefix, prettyString.Bytes(), 0644)
 }
 
+// s3API returns the S3 client to write with: s3Client when set, otherwise one made from Sess
+func (s3w *S3Writer) s3API() s3iface.S3API {
+	if s3w.s3Client != nil {
+		return s3w.s3Client
+	}
+	return s3.New(s3w.Sess)
+}
+
 func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error {
 	if s3w.Destination.Scheme != "s3" {
 		return errors.New("URL passes is not for S3")
 	}
 
-	svc := s3.New(s3w.Sess)
+	svc := s3w.s3API()
 
 	json, err := jsonutil.BuildJSON(result)
 
@@ -284,7 +295,7 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 		return err
 	}
 
-	svc := s3.New(s3w.Sess)
+	svc := s3w.s3API()
 
 	_, err = svc.PutObject(&s3.PutObjectInput{
 		ACL:    aws.String(s3.ObjectCannedACLBucketOwnerFullControl),
