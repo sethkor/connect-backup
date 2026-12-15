@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/aws/aws-sdk-go/private/protocol/json/jsonutil"
-
 	"github.com/aws/aws-sdk-go/service/connect"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -204,7 +202,7 @@ func (fw *StdoutWriter) init(instance string) error {
 
 func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
 
-	json, err := jsonutil.BuildJSON(result)
+	json, err := encodeBackup(result)
 
 	if err != nil {
 		return err
@@ -265,7 +263,7 @@ func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error 
 
 	svc := s3w.s3API()
 
-	json, err := jsonutil.BuildJSON(result)
+	json, err := encodeBackup(result)
 
 	if err != nil {
 		return err
@@ -329,7 +327,7 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 
 func (*StdoutWriter) write(result interface{}) error {
 
-	json, err := jsonutil.BuildJSON(result)
+	json, err := encodeBackup(result)
 
 	if err != nil {
 		return err
@@ -340,7 +338,7 @@ func (*StdoutWriter) write(result interface{}) error {
 
 func (*StdoutWriter) writeList(_ string, result interface{}) error {
 
-	json, err := jsonutil.BuildJSON(result)
+	json, err := encodeBackup(result)
 
 	if err != nil {
 		return err
