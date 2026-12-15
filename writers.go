@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path"
@@ -128,29 +129,43 @@ func (fw *FileWriter) init(instance string) error {
 	//ensure the needed child dirs are present
 	fw.separator = string(os.PathSeparator)
 	fw.path = fw.BasePath + fw.separator + instance + fw.separator
-	// MkdirAll leaves a folder that already exists as it is, so chmod tightens one an older version made 0744
-	for _, dir := range []string{
+	dirs := []string{
 		"", string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), common,
-	} {
+	}
+	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {
 			return err
 		}
-		if err := os.Chmod(fw.path+dir, backupDirMode); err != nil {
-			return err
-		}
+	}
+	// MkdirAll leaves a folder that already exists as it is, so tighten one an older version made 0744
+	for _, dir := range dirs {
+		tighten(fw.path+dir, backupDirMode)
 	}
 	return nil
 }
 
-// writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so chmod tightens one an
-// older version wrote 0644.
+// tighten sets a backup folder's or file's mode when it's looser. Best effort: a failure (a FAT or exFAT drive, a
+// folder someone else owns) is logged and the backup goes on, as it did before modes were tightened.
+func tighten(name string, mode os.FileMode) {
+	fi, err := os.Stat(name)
+	if err != nil || fi.Mode().Perm()&^mode == 0 {
+		return
+	}
+	if err := os.Chmod(name, mode); err != nil {
+		log.Println("Could not set mode " + mode.String() + " on " + name + ": " + err.Error())
+	}
+}
+
+// writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so tighten one an older
+// version wrote 0644.
 func writeFile(fileName string, data []byte) error {
 	if err := os.WriteFile(fileName, data, backupFileMode); err != nil {
 		return err
 	}
-	return os.Chmod(fileName, backupFileMode)
+	tighten(fileName, backupFileMode)
+	return nil
 }
 
 func (s3w *S3Writer) init(instance string) error {
