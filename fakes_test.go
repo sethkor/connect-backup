@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -14,22 +15,23 @@ import (
 
 // Fixture IDs: obviously fake, so nothing here looks like a real instance or account.
 const (
-	testInstanceID   = "00000000-0000-0000-0000-000000000000"
-	testFlowID       = "00000000-0000-0000-0000-000000000001"
-	testModuleID     = "00000000-0000-0000-0000-000000000002"
-	testUserID       = "00000000-0000-0000-0000-000000000003"
-	testGroupID      = "00000000-0000-0000-0000-000000000004"
-	testHoursID      = "00000000-0000-0000-0000-000000000005"
-	testQueueID      = "00000000-0000-0000-0000-000000000006"
-	testProfileID    = "00000000-0000-0000-0000-000000000007"
-	testPromptID     = "00000000-0000-0000-0000-000000000008"
-	testQuickID      = "00000000-0000-0000-0000-000000000009"
-	testLevelID      = "00000000-0000-0000-0000-00000000000a"
-	testSecProfileID = "00000000-0000-0000-0000-00000000000b"
-	testAgentQueueID = "00000000-0000-0000-0000-00000000000c"
-	testBucket       = "example-bucket"
-	testInstanceArn  = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
-	testFlowContent  = `{"Version":"2019-10-30","Actions":[]}`
+	testInstanceID    = "00000000-0000-0000-0000-000000000000"
+	testFlowID        = "00000000-0000-0000-0000-000000000001"
+	testModuleID      = "00000000-0000-0000-0000-000000000002"
+	testUserID        = "00000000-0000-0000-0000-000000000003"
+	testGroupID       = "00000000-0000-0000-0000-000000000004"
+	testHoursID       = "00000000-0000-0000-0000-000000000005"
+	testQueueID       = "00000000-0000-0000-0000-000000000006"
+	testProfileID     = "00000000-0000-0000-0000-000000000007"
+	testPromptID      = "00000000-0000-0000-0000-000000000008"
+	testQuickID       = "00000000-0000-0000-0000-000000000009"
+	testLevelID       = "00000000-0000-0000-0000-00000000000a"
+	testSecProfileID  = "00000000-0000-0000-0000-00000000000b"
+	testAgentQueueID  = "00000000-0000-0000-0000-00000000000c"
+	testBucket        = "example-bucket"
+	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
+	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
+	testLexV2AliasArn = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"
 )
 
 func testFlow() connect.ContactFlow {
@@ -61,6 +63,8 @@ func testUser() connect.User {
 type fakeConnect struct {
 	connectiface.ConnectAPI
 	calls []interface{}
+	// listBotsErr, when set, is ListBotsPages's answer (a role without connect:ListBots, say)
+	listBotsErr error
 }
 
 func (f *fakeConnect) ListInstancesPages(_ *connect.ListInstancesInput, fn func(*connect.ListInstancesOutput, bool) bool) error {
@@ -99,6 +103,20 @@ func (f *fakeConnect) ListLexBotsPages(_ *connect.ListLexBotsInput, fn func(*con
 	fn(&connect.ListLexBotsOutput{LexBots: []*connect.LexBot{{
 		LexRegion: aws.String("us-east-1"),
 		Name:      aws.String("ExampleBot"),
+	}}}, true)
+	return nil
+}
+
+// ListBotsPages answers for Lex V2 only, the one version backupLex asks it for: V1 bots come from ListLexBotsPages
+func (f *fakeConnect) ListBotsPages(in *connect.ListBotsInput, fn func(*connect.ListBotsOutput, bool) bool) error {
+	if f.listBotsErr != nil {
+		return f.listBotsErr
+	}
+	if aws.StringValue(in.LexVersion) != connect.LexVersionV2 {
+		return fmt.Errorf("fake ListBots: LexVersion %q, want %q", aws.StringValue(in.LexVersion), connect.LexVersionV2)
+	}
+	fn(&connect.ListBotsOutput{LexBots: []*connect.LexBotConfig{{
+		LexV2Bot: &connect.LexV2Bot{AliasArn: aws.String(testLexV2AliasArn)},
 	}}}, true)
 	return nil
 }
