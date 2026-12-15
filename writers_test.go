@@ -174,13 +174,26 @@ func TestS3WriterKeys(t *testing.T) {
 	}
 }
 
-// TestFileWriterModes checks backups are readable by their owner only: folders 0700, files 0600
-// (https://github.com/sethkor/connect-backup/issues/63). Windows has no such modes.
+// TestFileWriterModes checks backups are readable by their owner only: folders 0700, files 0600, including the
+// folders and rewritten files of an older backup (https://github.com/sethkor/connect-backup/issues/63). Windows has
+// no such modes.
 func TestFileWriterModes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no Unix permission bits")
 	}
 	base := t.TempDir()
+	// A backup an older version made: a folder 0744 and a file 0644, which this run rewrites
+	flows := filepath.Join(base, testInstanceID, string(Flows))
+	if err := os.MkdirAll(flows, 0o744); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(flows, 0o744); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(flows, "example-flow.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	fw := &FileWriter{BasePath: base}
 	if err := fw.init(testInstanceID); err != nil {
 		t.Fatal(err)
