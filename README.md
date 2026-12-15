@@ -3,6 +3,7 @@
 [![CI](https://github.com/sethkor/connect-backup/actions/workflows/ci.yml/badge.svg)](https://github.com/sethkor/connect-backup/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/sethkor/connect-backup/actions/workflows/codeql.yml/badge.svg)](https://github.com/sethkor/connect-backup/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sethkor/connect-backup/badge)](https://scorecard.dev/viewer/?uri=github.com/sethkor/connect-backup)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18185/badge)](https://www.bestpractices.dev/projects/18185)
 [![Go Reference](https://pkg.go.dev/badge/github.com/sethkor/connect-backup.svg)](https://pkg.go.dev/github.com/sethkor/connect-backup)
 [![Release](https://img.shields.io/github/v/release/sethkor/connect-backup)](https://github.com/sethkor/connect-backup/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
