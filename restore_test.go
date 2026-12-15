@@ -278,6 +278,56 @@ func TestS3Object(t *testing.T) {
 	}
 }
 
+// TestReadSourceCleansS3Key reads s3:// sources with a "//", a leading "/", a "." or a ".." in the key: GetObject must get
+// the cleaned key, as aws-sdk-go v1 sent it (https://github.com/sethkor/connect-backup/issues/98), and a source with
+// no object key left must fail without a GetObject.
+func TestReadSourceCleansS3Key(t *testing.T) {
+	const key = "prefix/flows/Sales%2FSupport.json"
+	tests := []struct {
+		source string
+		ok     bool
+	}{
+		{"s3://" + testBucket + "/" + key, true},
+		{"s3://" + testBucket + "//" + key, true},
+		{"s3://" + testBucket + "/prefix//flows/Sales%2FSupport.json", true},
+		{"s3://" + testBucket + "/prefix/./flows/Sales%2FSupport.json", true},
+		{"s3://" + testBucket + "/prefix/x/../flows/Sales%2FSupport.json", true},
+		{"s3://" + testBucket + "/../prefix/flows/Sales%2FSupport.json", true},
+		{"s3://" + testBucket, false},
+		{"s3://" + testBucket + "/", false},
+		{"s3://" + testBucket + "//", false},
+		{"s3://" + testBucket + "/.", false},
+		{"s3://" + testBucket + "/./", false},
+		{"s3://" + testBucket + "/..", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.source, func(t *testing.T) {
+			s3Fake := newFakeS3()
+			s3Fake.objects[testBucket+"\x00"+key] = []byte("{}")
+			cr := ConnectRestore{s3Svc: s3Fake}
+			data, err := cr.readSource(context.Background(), tt.source)
+			if !tt.ok {
+				if err == nil {
+					t.Errorf("readSource(%q) = %q, want an error", tt.source, data)
+				}
+				if len(s3Fake.gets) != 0 {
+					t.Errorf("GetObject keys = %q, want none", s3Fake.gets)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("readSource(%q): %v", tt.source, err)
+			}
+			if len(s3Fake.gets) != 1 || s3Fake.gets[0] != key {
+				t.Errorf("GetObject keys = %q, want [%q]", s3Fake.gets, key)
+			}
+			if string(data) != "{}" {
+				t.Errorf("data = %q, want %q", data, "{}")
+			}
+		})
+	}
+}
+
 // TestRestoreRoutingProfileRoundTrip backs a routing profile and its queues up to a folder and to S3, then restores
 // each in place and as a new profile: the queues must be read from routing-profile-queues/ beside the profile and
 // associated with the profile restored to (https://github.com/sethkor/connect-backup/issues/61). The profile's name
