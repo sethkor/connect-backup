@@ -10,7 +10,7 @@ linux:
 	zip -qu9 lexbelt.linux.zip ./lexbelt.linux
 
 clean:
-	rm connect-backup.linux connect-backup.linux.gz connect-backup connect-backup-lambda connect-backup-lambda.linux connect-backup-lambda.linux.gz
+	rm -f connect-backup.linux connect-backup.linux.gz connect-backup bootstrap connect-backup-lambda.zip
 
 publish-test:
 	goreleaser --snapshot --skip-publish --rm-dist
@@ -18,13 +18,22 @@ publish-test:
 publish:
 	goreleaser --rm-dist --skip-validate
 
+# The Lambda runs on the OS-only runtime provided.al2023 on arm64 (lambda/template.yaml), which runs the zip's binary
+# named bootstrap; lambda.norpc leaves out the RPC mode only the retired go1.x runtime used
 lambda:
-	env GOOS=linux GOARCH=amd64 go build -o connect-backup-lambda lambda/connect-backup-lambda.go
-	zip -qu9 connect-backup-lambda.zip ./connect-backup-lambda
+	env GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags lambda.norpc -trimpath -o bootstrap ./lambda
+	rm -f connect-backup-lambda.zip
+	zip -q9 connect-backup-lambda.zip bootstrap
+
+# Settings the SAM targets need: check-env refuses any left empty. CONNECT-INSTANCE-ID may be empty (every instance)
+REQUIRED-ENV := STACK-NAME BUILD-PROFILE DEPLOY-PROFILE REGION SAM-BUCKET BACKUP-BUCKET
 
 check-env:
 	@test -f env-local.mk || { echo "env-local.mk is missing: cp env.mk.example env-local.mk, then fill in your values" >&2; exit 1; }
 	@! grep -q -E '=(your-|00000000-)' env-local.mk || { echo "env-local.mk still has placeholder values from env.mk.example: fill in your own" >&2; exit 1; }
+	@for v in $(foreach v,$(REQUIRED-ENV),$(v)=$(if $(strip $($(v))),set)); do \
+		case $$v in *=) echo "$${v%=} is empty or missing in env-local.mk: set it (only CONNECT-INSTANCE-ID may be empty)" >&2; exit 1;; esac; \
+	done
 
 sam-package: check-env
 	sam package --profile $(BUILD-PROFILE) --region $(REGION) --template-file lambda/template.yaml --s3-bucket $(SAM-BUCKET) \

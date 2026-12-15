@@ -62,7 +62,7 @@ a template to use with [AWS SAM](https://aws.amazon.com/serverless/sam/) to depl
 `env-local.mk` and fill in the values for your environment (AWS profiles, region, SAM deployment bucket, backup bucket
 and the Connect instance ID, or none to back up every instance).  An existing deployment keeps its stack name
 (`STACK-NAME`).  `env-local.mk` is in `.gitignore`, so your values stay out of git; the SAM targets refuse to run
-without it.
+without it, or with any value but `CONNECT-INSTANCE-ID` left empty.
 
 ```
 cp env.mk.example env-local.mk
@@ -74,8 +74,8 @@ make lambda
 make sam-deploy
 ```
 
-The template still names the retired `go1.x` Lambda runtime, so a new deployment fails until
-[issue 55](https://github.com/sethkor/connect-backup/issues/55) moves it to `provided.al2023`.
+`make lambda` builds the function for the `provided.al2023` runtime on arm64 (Graviton): a Linux arm64 binary named
+`bootstrap`, zipped into `connect-backup-lambda.zip`, which the template deploys.
 
 You can either set environment variables for the lambda or trigger the lambda with an event json that contains the connect instance id and S3 bucket URL like this:
 ```
