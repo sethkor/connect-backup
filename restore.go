@@ -16,10 +16,12 @@ import (
 	"github.com/aws/aws-sdk-go/private/protocol/json/jsonutil"
 
 	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go/service/connect/connectiface"
 
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/s3"
+	"github.com/aws/aws-sdk-go/service/s3/s3iface"
 
 	"github.com/sethvargo/go-password/password"
 )
@@ -40,6 +42,25 @@ type ConnectRestore struct {
 	Element           ConnectElement
 	NewName           string
 	//destinationArn    arn.ARN
+	// connectSvc and s3Svc replace the clients made from Session when set (tests)
+	connectSvc connectiface.ConnectAPI
+	s3Svc      s3iface.S3API
+}
+
+// connectAPI returns the Connect client to restore with: connectSvc when set, otherwise one made from Session
+func (cr ConnectRestore) connectAPI() connectiface.ConnectAPI {
+	if cr.connectSvc != nil {
+		return cr.connectSvc
+	}
+	return connect.New(&cr.Session)
+}
+
+// s3API returns the S3 client to read sources with: s3Svc when set, otherwise one made from Session
+func (cr ConnectRestore) s3API() s3iface.S3API {
+	if cr.s3Svc != nil {
+		return cr.s3Svc
+	}
+	return s3.New(&cr.Session)
 }
 
 func (cr ConnectRestore) Restore() error {
@@ -62,7 +83,7 @@ func (cr ConnectRestore) restoreUser() error {
 
 	cr.readSource(&theUser)
 
-	connectSvc := connect.New(&cr.Session)
+	connectSvc := cr.connectAPI()
 
 	var err error
 
@@ -156,7 +177,7 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 
 	cr.readSource(&theProfile)
 
-	connectSvc := connect.New(&cr.Session)
+	connectSvc := cr.connectAPI()
 	var err error
 	//if we have a new flow name then we are creating a new routing profile with the backup, rather than restoring over the top of
 	//the old flow.
@@ -228,7 +249,7 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 	return err
 }
 
-func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc *connect.Connect) error {
+func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc connectiface.ConnectAPI) error {
 
 	theProfileQueueConfig := make([]connect.RoutingProfileQueueConfigSummary, 0)
 
@@ -277,7 +298,7 @@ func (cr *ConnectRestore) readSource(destination interface{}) {
 		cr.location = s3Source
 		cr.url = *s3Location
 		var stream io.ReadCloser
-		s3Svc := s3.New(&cr.Session)
+		s3Svc := cr.s3API()
 
 		result, err := s3Svc.GetObject(&s3.GetObjectInput{
 			Bucket: aws.String(s3Location.Host),
@@ -384,7 +405,7 @@ func (cr ConnectRestore) restoreFlow() error {
 		log.Fatal(err)
 	}
 
-	connectSvc := connect.New(&cr.Session)
+	connectSvc := cr.connectAPI()
 
 	//Check to see if the source is from the same connect account, instance or region.
 	//if !cr.checkSourceConnectInstance(*theFlow.Arn) {

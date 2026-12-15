@@ -6,10 +6,11 @@ import (
 	"github.com/aws/aws-sdk-go/aws"
 
 	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go/service/connect/connectiface"
 )
 
 type ConnectBackup struct {
-	Svc             *connect.Connect
+	Svc             connectiface.ConnectAPI
 	TheWriter       Writer
 	RawFlow         bool
 	ConnectInstance connect.Instance
