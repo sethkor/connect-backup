@@ -111,7 +111,8 @@ func TestBackupGolden(t *testing.T) {
 	}
 }
 
-// TestBackupUnknownInstance checks that an instance ID the account doesn't have writes nothing
+// TestBackupUnknownInstance checks that an instance ID the account doesn't have is an error and writes nothing
+// (https://github.com/sethkor/connect-backup/issues/60: it exited 0)
 func TestBackupUnknownInstance(t *testing.T) {
 	out := t.TempDir()
 	cb := ConnectBackup{
@@ -119,8 +120,8 @@ func TestBackupUnknownInstance(t *testing.T) {
 		TheWriter:       &FileWriter{BasePath: out},
 		ConnectInstance: connect.Instance{Id: aws.String("00000000-0000-0000-0000-0000000000ff")},
 	}
-	if err := cb.Backup(); err != nil {
-		t.Fatal(err)
+	if err := cb.Backup(); err == nil {
+		t.Error("Backup() of an unknown instance gave no error")
 	}
 	if files := listFiles(t, out); len(files) != 0 {
 		t.Errorf("wrote %q", files)

@@ -129,6 +129,14 @@ make sam-remove
 but remember to make sure your bucket is empty first (including all object versions) otherwise you won't be able to drop
 the stack.
 
+## When something fails
+A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
+At the end it logs a summary on stderr (files written and failed per resource type) and, if anything failed, every
+failure with the item it was for. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
+invocation fail, so a scheduler or alarm sees it. An `--instance` ID that isn't found, a `--flow-name` that matches no
+flow and a flow `rename-flows` couldn't rename are failures too. `restore` stops at its first failure and exits
+non-zero.
+
 ## What is included in the backup
 - [X] Published Call Flows (The AWS API restricts this to published flows only)
 - [X] Raw Call flows as json objects without AWS Connect provisioning metadata

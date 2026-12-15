@@ -3,8 +3,8 @@ package connect_backup
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -82,7 +82,9 @@ func (cr ConnectRestore) Restore() error {
 func (cr ConnectRestore) restoreUser() error {
 	var theUser connect.User
 
-	cr.readSource(&theUser)
+	if err := cr.readSource(&theUser); err != nil {
+		return err
+	}
 
 	connectSvc := cr.connectAPI()
 
@@ -99,7 +101,7 @@ func (cr ConnectRestore) restoreUser() error {
 
 		res, err := password.Generate(64, 10, 10, false, false)
 		if err != nil {
-			log.Fatal("Could not generate new temporary password: " + err.Error())
+			return fmt.Errorf("could not generate new temporary password: %w", err)
 		}
 		newProfile.Password = aws.String(res)
 		newProfile.Tags = nil
@@ -107,7 +109,7 @@ func (cr ConnectRestore) restoreUser() error {
 		_, err = connectSvc.CreateUser(&newProfile)
 
 		if err != nil {
-			log.Fatal("Could not Create User: " + err.Error())
+			return fmt.Errorf("could not create user: %w", err)
 
 		}
 
@@ -122,7 +124,7 @@ func (cr ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Identity Info: " + err.Error())
+			return fmt.Errorf("could not update user identity info: %w", err)
 
 		}
 
@@ -133,7 +135,7 @@ func (cr ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Security Profile: " + err.Error())
+			return fmt.Errorf("could not update user security profile: %w", err)
 		}
 
 		_, err = connectSvc.UpdateUserPhoneConfig(&connect.UpdateUserPhoneConfigInput{
@@ -143,7 +145,7 @@ func (cr ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Phone config: " + err.Error())
+			return fmt.Errorf("could not update user phone config: %w", err)
 		}
 
 		_, err = connectSvc.UpdateUserRoutingProfile(&connect.UpdateUserRoutingProfileInput{
@@ -153,7 +155,7 @@ func (cr ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Routing Profile: " + err.Error())
+			return fmt.Errorf("could not update user routing profile: %w", err)
 		}
 
 		if theUser.HierarchyGroupId != nil {
@@ -163,7 +165,7 @@ func (cr ConnectRestore) restoreUser() error {
 				HierarchyGroupId: theUser.HierarchyGroupId,
 			})
 			if err != nil {
-				log.Fatal("Could not Update User Hierarchy: " + err.Error())
+				return fmt.Errorf("could not update user hierarchy: %w", err)
 			}
 
 		}
@@ -176,7 +178,9 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 
 	var theProfile connect.RoutingProfile
 
-	cr.readSource(&theProfile)
+	if err := cr.readSource(&theProfile); err != nil {
+		return err
+	}
 
 	connectSvc := cr.connectAPI()
 	var err error
@@ -192,7 +196,7 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 		result, err := connectSvc.CreateRoutingProfile(&newProfile)
 
 		if err != nil {
-			log.Fatal("Could not Create Routing Profile: " + err.Error())
+			return fmt.Errorf("could not create routing profile: %w", err)
 		}
 
 		cr.NewName = *result.RoutingProfileId
@@ -209,7 +213,7 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update Routing Profile Name: " + err.Error())
+			return fmt.Errorf("could not update routing profile name: %w", err)
 		}
 
 		//Then the concurrency
@@ -220,7 +224,7 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update Routing Profile Concurrency: " + err.Error())
+			return fmt.Errorf("could not update routing profile concurrency: %w", err)
 		}
 
 		//Now the default outbound queue
@@ -232,7 +236,7 @@ func (cr ConnectRestore) restoreRoutingProfile() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update Routing Profile Default outbound Queue: " + err.Error())
+			return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
 		}
 
 		cr.NewName = *theProfile.RoutingProfileId
@@ -254,7 +258,9 @@ func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc connectiface.Conn
 
 	theProfileQueueConfig := make([]connect.RoutingProfileQueueConfigSummary, 0)
 
-	cr.readSource(&theProfileQueueConfig)
+	if err := cr.readSource(&theProfileQueueConfig); err != nil {
+		return err
+	}
 
 	var err error
 
@@ -304,7 +310,7 @@ func s3Object(source string) (bucket, key string, ok bool) {
 	return bucket, key, true
 }
 
-func (cr *ConnectRestore) readSource(destination interface{}) {
+func (cr *ConnectRestore) readSource(destination interface{}) error {
 	if bucket, key, ok := s3Object(cr.Source); ok {
 		cr.location = s3Source
 		cr.url = url.URL{Scheme: "s3", Host: bucket, Path: "/" + key}
@@ -317,26 +323,26 @@ func (cr *ConnectRestore) readSource(destination interface{}) {
 		})
 
 		if err != nil {
-			log.Fatal("Could not read source from S3: " + err.Error())
+			return fmt.Errorf("could not read source from S3: %w", err)
 		}
 		stream = result.Body
 		err = jsonutil.UnmarshalJSON(destination, stream)
 		if err != nil {
-			log.Fatal("Could not unmarshal json source: " + err.Error())
+			return fmt.Errorf("could not unmarshal JSON source: %w", err)
 		}
 	} else {
 		cr.location = fileSource
 		//Assume it's a file, try opening it
 		fileByte, err := os.ReadFile(cr.Source)
 		if err != nil {
-			log.Fatal("Could not read source from file: " + err.Error())
+			return fmt.Errorf("could not read source from file: %w", err)
 		}
 		err = json.Unmarshal(fileByte, destination)
 		if err != nil {
-			log.Fatal("Could not unmarshal json source: " + err.Error())
+			return fmt.Errorf("could not unmarshal JSON source: %w", err)
 		}
 	}
-
+	return nil
 }
 
 //func (cr ConnectRestore) checkSourceConnectInstance(sourceArn string) bool {
@@ -408,12 +414,14 @@ func (cr ConnectRestore) restoreFlow() error {
 	//is the location S3 or file?
 	var theFlow connect.ContactFlow
 
-	cr.readSource(&theFlow)
+	if err := cr.readSource(&theFlow); err != nil {
+		return err
+	}
 
 	// The flow's ARN must parse; the value itself isn't used yet
-	_, err := arn.Parse(*theFlow.Arn)
+	_, err := arn.Parse(aws.StringValue(theFlow.Arn))
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("the flow's ARN: %w", err)
 	}
 
 	connectSvc := cr.connectAPI()
@@ -447,7 +455,7 @@ func (cr ConnectRestore) restoreFlow() error {
 	}
 
 	if err != nil {
-		log.Fatal("Could not restore Contact Flow: " + err.Error())
+		return fmt.Errorf("could not restore contact flow: %w", err)
 	}
 
 	return err

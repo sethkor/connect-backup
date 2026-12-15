@@ -100,15 +100,17 @@ func HandleRequest(ctx context.Context, backupRequest Request) (Response, error)
 		RawFlow:   flowsRaw,
 	}
 
-	err = cb.Backup()
+	return runBackup(cb)
+}
 
-	if err != nil {
+// runBackup backs up and answers. Any failure, a partial one included, is returned, so the invocation fails.
+func runBackup(cb connect_backup.ConnectBackup) (Response, error) {
+	if err := cb.Backup(); err != nil {
 		log.Println("There was an error performing the backup")
 		return Response{Answer: "There was an error performing the backup"}, err
 	}
 
 	return Response{Answer: "Processing Successful"}, nil
-
 }
 
 func main() {
