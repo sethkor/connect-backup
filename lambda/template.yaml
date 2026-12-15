@@ -76,7 +76,7 @@ Resources:
             - Effect: Allow
               Action:
                 - s3:PutObject
-                - s3:PutObjectACL
+                # Add s3:PutObjectACL if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !GetAtt s3Bucket.Arn
             - Effect: Allow
               Action:

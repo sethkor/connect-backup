@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 func TestBuildPrefix(t *testing.T) {
@@ -176,6 +177,50 @@ func TestS3WriterKeys(t *testing.T) {
 			for _, p := range fake.puts {
 				if aws.ToString(p.Bucket) != testBucket {
 					t.Errorf("bucket = %q, want %q", aws.ToString(p.Bucket), testBucket)
+				}
+			}
+		})
+	}
+}
+
+// TestS3WriterACL checks objects are put with no ACL by default and with bucket-owner-full-control only when asked,
+// on both write paths (https://github.com/sethkor/connect-backup/issues/78)
+func TestS3WriterACL(t *testing.T) {
+	tests := []struct {
+		name  string
+		owner bool
+		want  s3types.ObjectCannedACL
+	}{
+		{"default", false, ""},
+		{"bucket owner full control", true, s3types.ObjectCannedACLBucketOwnerFullControl},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dest, err := url.Parse("s3://" + testBucket + "/prefix")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := newFakeS3()
+			s3w := &S3Writer{Destination: *dest, s3Client: fake, BucketOwnerFullControl: tt.owner}
+			if err := s3w.init(testInstanceID); err != nil {
+				t.Fatal(err)
+			}
+			// write and writeList go through writeRawObj; writeFlowString puts its own object
+			if err := s3w.write(testFlow()); err != nil {
+				t.Fatal(err)
+			}
+			if err := s3w.writeList(string(Prompts), []types.PromptSummary{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s3w.writeFlowString("example-flow", testFlowContent); err != nil {
+				t.Fatal(err)
+			}
+			if len(fake.puts) != 3 {
+				t.Fatalf("%d objects put, want 3", len(fake.puts))
+			}
+			for _, p := range fake.puts {
+				if p.ACL != tt.want {
+					t.Errorf("%s: ACL = %q, want %q", aws.ToString(p.Key), p.ACL, tt.want)
 				}
 			}
 		})

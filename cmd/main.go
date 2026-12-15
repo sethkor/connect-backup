@@ -21,6 +21,7 @@ var (
 	pBackupCommand = app.Command("backup", "Backup your instance")
 	pFile          = pBackupCommand.Flag("file", "Write output to file with the provided path").ExistingDir()
 	pS3            = pBackupCommand.Flag("s3", "Write file to S3 destination with path as a url").URL()
+	pBucketOwner   = pBackupCommand.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
 	pRawFlow       = pBackupCommand.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
 	pFlowName      = pBackupCommand.Flag("flow-name", "name of a specific flow to backup/export").String()
 
@@ -68,8 +69,9 @@ func main() {
 			}
 		} else if *pS3 != nil {
 			theWriter = &connect_backup.S3Writer{
-				Destination: *(*pS3),
-				Config:      cfg,
+				Destination:            *(*pS3),
+				Config:                 cfg,
+				BucketOwnerFullControl: *pBucketOwner,
 			}
 		}
 

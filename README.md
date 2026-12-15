@@ -111,6 +111,10 @@ You can either set environment variables for the lambda or trigger the lambda wi
 `FlowsRaw`, which is  boolean and doesn't need quotes, follows the same logic as `--flows-raw` on the command line (see below) where the contact flow is also written 
 to it's own file in S3 with pretty print json.  If the value is omitted it is treated as false.
 
+`BucketOwnerFullControl`, also a boolean, follows `--bucket-owner-full-control` on the command line (see
+[Writing to another account's bucket](#writing-to-another-accounts-bucket)).  If it's omitted, the environment variable
+`BUCKET_OWNER_FULL_CONTROL` is used, and if that isn't set either it's false.
+
 `ConnectInstanceId` is only required if you wish to backup a specific connect instance.  Omitting this will backup all 
 instances (IAM policy permitting).
 
@@ -250,15 +254,24 @@ wish to rename **all** contact flows pass the `--all-flows` flag. The default pr
 to use) which will mean it will sort the renamed flows at the bottom.  You can run this when you first create a connect
 instance or any time after.  As the Name is really only metadata, renaming flows won't impact any references or live call flows.
 
+## Writing to another account's bucket
+By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
+(Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
+account that still uses ACLs, pass `--bucket-owner-full-control` with `--s3` (or set `BucketOwnerFullControl` for the
+Lambda) so every object is written with the `bucket-owner-full-control` ACL and the bucket's owner can read it.  Earlier
+versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
+
 ## IAM Policy
 You will need the following IAM access ata minimum.  The Lambda example deploys this policy for you.  The resource scope
 is lest as `*` to cover the use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the comments below).
+
+`s3:PutObjectACL` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
+Lambda).
 
 ```
             - Effect: Allow
               Action:
                 - s3:PutObject
-                - s3:PutObjectACL
               Resource: !GetAtt s3Bucket.Arn
             - Effect: Allow
               Action:
