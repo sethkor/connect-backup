@@ -315,9 +315,22 @@ func (cr *ConnectRestore) siblingSource(element ConnectElement, fileName string)
 	return filepath.Join(filepath.Dir(filepath.Dir(cr.Source)), string(element), fileName)
 }
 
-// readSource reads a backup file: an s3:// object, its key as written, or otherwise a file
+// cleanS3Key cleans an s3:// source's key as aws-sdk-go v1 did when it cleaned the request path (path.Clean of the key
+// under "/", then no leading "/"), so a "//", "." or leading "/" in the source still names the object, and a ".."
+// stops at the bucket. v2 sends a key as given. It reports false when no object key is left, such as for "", "/" or
+// ".", rather than ask S3 for one.
+func cleanS3Key(key string) (string, bool) {
+	key = strings.TrimPrefix(path.Clean("/"+key), "/")
+	return key, key != ""
+}
+
+// readSource reads a backup file: an s3:// object, its key cleaned (cleanS3Key), or otherwise a file
 func (cr *ConnectRestore) readSource(ctx context.Context, source string) ([]byte, error) {
 	if bucket, key, ok := s3Object(source); ok {
+		key, ok = cleanS3Key(key)
+		if !ok {
+			return nil, fmt.Errorf("could not read source %s from S3: no object key", source)
+		}
 		result, err := cr.s3API().GetObject(ctx, &s3.GetObjectInput{
 			Bucket: aws.String(bucket),
 			Key:    aws.String(key),

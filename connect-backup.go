@@ -19,8 +19,9 @@ import (
 // and the failures come back together from Backup (or BackupFlowByName, RenameFlows) as one error made with
 // errors.Join, each wrapped with the item it was for. A caller that gets an error knows the backup is incomplete.
 //
-// Expected states aren't failures: a flow that was saved but never published (DescribeContactFlow can't describe it),
-// or an item deleted between being listed and described, is logged, skipped and counted as skipped.
+// Expected states aren't failures in a full backup: a flow that was saved but never published (DescribeContactFlow
+// can't describe it), or an item deleted between being listed and described, is logged, skipped and counted as
+// skipped. BackupFlowByName fails on them instead: the one flow asked for wasn't backed up.
 type ConnectBackup struct {
 	Svc             ConnectAPI
 	TheWriter       Writer
@@ -166,23 +167,31 @@ func (cb ConnectBackup) backupFlowModules(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// backupFlow describes and writes one flow (and its raw form with RawFlow)
+// backupFlow describes and writes one flow (and its raw form with RawFlow). A flow that can't be described because
+// it's in an expected state (never published, deleted since it was listed) is skipped.
 func (cb ConnectBackup) backupFlow(ctx context.Context, v types.ContactFlowSummary) error {
 	name := aws.ToString(v.Name)
-	result, err := cb.Svc.DescribeContactFlow(ctx, &connect.DescribeContactFlowInput{
-		InstanceId:    cb.ConnectInstance.Id,
-		ContactFlowId: v.Id,
-	})
-
+	result, err := cb.describeFlow(ctx, v)
 	if err != nil {
 		return cb.describeFailed(Flows, err, "describe flow %q", name)
 	}
+	return cb.writeFlow(result.ContactFlow, name)
+}
 
-	errs := []error{cb.done(Flows, wrapf(cb.TheWriter.write(*result.ContactFlow), "write flow %q", name))}
+func (cb ConnectBackup) describeFlow(ctx context.Context, v types.ContactFlowSummary) (*connect.DescribeContactFlowOutput, error) {
+	return cb.Svc.DescribeContactFlow(ctx, &connect.DescribeContactFlowInput{
+		InstanceId:    cb.ConnectInstance.Id,
+		ContactFlowId: v.Id,
+	})
+}
+
+// writeFlow writes a described flow, and its raw form with RawFlow
+func (cb ConnectBackup) writeFlow(flow *types.ContactFlow, name string) error {
+	errs := []error{cb.done(Flows, wrapf(cb.TheWriter.write(*flow), "write flow %q", name))}
 
 	if cb.RawFlow {
 		errs = append(errs, cb.done(FlowsRaw, wrapf(cb.TheWriter.writeFlowString(
-			aws.ToString(result.ContactFlow.Name), aws.ToString(result.ContactFlow.Content)),
+			aws.ToString(flow.Name), aws.ToString(flow.Content)),
 			"write raw flow %q", name)))
 	}
 	return errors.Join(errs...)
@@ -205,12 +214,22 @@ func (cb ConnectBackup) backupFlows(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// BackupFlowByName backs up the flows named name. Finding none is an error.
+// BackupFlowByName backs up the flows named name, from the instance whose ID ConnectInstance holds, under the same
+// path a full backup of that instance uses. Finding none is an error, and so is a flow it can't describe, an
+// unpublished one included: unlike a full backup, which skips it, the flow asked for wasn't backed up.
 func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error {
 	if cb.tally == nil {
 		cb.tally = newTally()
 	}
 	defer cb.tally.log()
+
+	id := aws.ToString(cb.ConnectInstance.Id)
+	if id == "" {
+		return errors.New("backing up a flow by name needs an instance ID")
+	}
+	if err := cb.TheWriter.init(id); err != nil {
+		return wrapf(err, "instance %s: prepare the destination", id)
+	}
 
 	log.Println("Backing up Flow " + name)
 	foundFlow := false
@@ -224,7 +243,12 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 				continue
 			}
 			foundFlow = true
-			errs = append(errs, cb.backupFlow(ctx, v))
+			result, err := cb.describeFlow(ctx, v)
+			if err != nil {
+				errs = append(errs, cb.done(Flows, fmt.Errorf("describe flow %q: %w", name, err)))
+				continue
+			}
+			errs = append(errs, cb.writeFlow(result.ContactFlow, name))
 		}
 	})
 	if err != nil {
