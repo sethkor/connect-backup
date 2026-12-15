@@ -28,6 +28,7 @@ const (
 	testLevelID       = "00000000-0000-0000-0000-00000000000a"
 	testSecProfileID  = "00000000-0000-0000-0000-00000000000b"
 	testAgentQueueID  = "00000000-0000-0000-0000-00000000000c"
+	testNewProfileID  = "00000000-0000-0000-0000-00000000000d"
 	testBucket        = "example-bucket"
 	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
@@ -65,6 +66,8 @@ type fakeConnect struct {
 	calls []interface{}
 	// listBotsErr, when set, is ListBotsPages's answer (a role without connect:ListBots, say)
 	listBotsErr error
+	// routingProfile, when set, is DescribeRoutingProfile's answer in place of the default profile
+	routingProfile *connect.RoutingProfile
 }
 
 func (f *fakeConnect) ListInstancesPages(_ *connect.ListInstancesInput, fn func(*connect.ListInstancesOutput, bool) bool) error {
@@ -204,6 +207,9 @@ func (f *fakeConnect) ListRoutingProfilesPages(_ *connect.ListRoutingProfilesInp
 }
 
 func (f *fakeConnect) DescribeRoutingProfile(_ *connect.DescribeRoutingProfileInput) (*connect.DescribeRoutingProfileOutput, error) {
+	if f.routingProfile != nil {
+		return &connect.DescribeRoutingProfileOutput{RoutingProfile: f.routingProfile}, nil
+	}
 	return &connect.DescribeRoutingProfileOutput{RoutingProfile: &connect.RoutingProfile{
 		DefaultOutboundQueueId: aws.String(testQueueID),
 		Name:                   aws.String("example-routing-profile"),
@@ -293,6 +299,36 @@ func (f *fakeConnect) UpdateUserPhoneConfig(in *connect.UpdateUserPhoneConfigInp
 func (f *fakeConnect) UpdateUserRoutingProfile(in *connect.UpdateUserRoutingProfileInput) (*connect.UpdateUserRoutingProfileOutput, error) {
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserRoutingProfileOutput{}, nil
+}
+
+func (f *fakeConnect) CreateRoutingProfile(in *connect.CreateRoutingProfileInput) (*connect.CreateRoutingProfileOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.CreateRoutingProfileOutput{RoutingProfileId: aws.String(testNewProfileID)}, nil
+}
+
+func (f *fakeConnect) UpdateRoutingProfileName(in *connect.UpdateRoutingProfileNameInput) (*connect.UpdateRoutingProfileNameOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateRoutingProfileNameOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateRoutingProfileConcurrency(in *connect.UpdateRoutingProfileConcurrencyInput) (*connect.UpdateRoutingProfileConcurrencyOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateRoutingProfileConcurrencyOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateRoutingProfileDefaultOutboundQueue(in *connect.UpdateRoutingProfileDefaultOutboundQueueInput) (*connect.UpdateRoutingProfileDefaultOutboundQueueOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateRoutingProfileDefaultOutboundQueueOutput{}, nil
+}
+
+func (f *fakeConnect) AssociateRoutingProfileQueues(in *connect.AssociateRoutingProfileQueuesInput) (*connect.AssociateRoutingProfileQueuesOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateRoutingProfileQueuesOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateRoutingProfileQueues(in *connect.UpdateRoutingProfileQueuesInput) (*connect.UpdateRoutingProfileQueuesOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateRoutingProfileQueuesOutput{}, nil
 }
 
 // fakeS3 is an in-memory bucket store keyed by bucket and the exact object key, so a test sees the keys as written.
