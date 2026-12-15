@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"errors"
 	"log"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -342,17 +343,38 @@ func (cb ConnectBackup) backupLambdas() error {
 func (cb ConnectBackup) backupLex() error {
 	log.Println("Backing up Lex Bots")
 
+	// ListLexBots returns Lex V1 bots only
 	var allOutputs []*connect.LexBot
-	err := cb.Svc.ListLexBotsPages(&connect.ListLexBotsInput{
+	errV1 := cb.Svc.ListLexBotsPages(&connect.ListLexBotsInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}, func(output *connect.ListLexBotsOutput, b bool) bool {
 
 		allOutputs = append(allOutputs, output.LexBots...)
 		return true
 	})
+	if errV1 == nil {
+		errV1 = cb.TheWriter.write(allOutputs)
+	}
 
-	_ = cb.TheWriter.write(allOutputs)
-	return err
+	// Lex V2 bots come only from ListBots with LexVersion V2. A failure here (an IAM role without connect:ListBots,
+	// say) doesn't stop the V1 bots being written: both errors are returned.
+	var v2Outputs []*connect.LexV2Bot
+	errV2 := cb.Svc.ListBotsPages(&connect.ListBotsInput{
+		InstanceId: cb.ConnectInstance.Id,
+		LexVersion: aws.String(connect.LexVersionV2),
+	}, func(output *connect.ListBotsOutput, b bool) bool {
+		for _, v := range output.LexBots {
+			if v.LexV2Bot != nil {
+				v2Outputs = append(v2Outputs, v.LexV2Bot)
+			}
+		}
+		return true
+	})
+	if errV2 == nil {
+		errV2 = cb.TheWriter.write(v2Outputs)
+	}
+
+	return errors.Join(errV1, errV2)
 }
 
 func (cb ConnectBackup) backupQueues() error {

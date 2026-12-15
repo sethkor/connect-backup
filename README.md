@@ -122,7 +122,7 @@ the stack.
 - [X] Instance
 - [X] Instance Attributes
 - [X] Lambda Functions ARN
-- [X] Lex Bots ARN (But there seems to be a bug in the AWS API with no results being returned.  It's only in preview)
+- [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
 the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a seperate json in 
@@ -236,6 +236,8 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
                 - connect:ListHoursOfOperations
                 - connect:ListQueues
                 - connect:ListLambdaFunctions
+                - connect:ListLexBots
+                - connect:ListBots
                 - connect:DescribeUserHierarchyStructure
                 - connect:DescribeInstance
                 - connect:DescribeQueue

@@ -87,8 +87,10 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(Attributes) + jsonExtn
 	case lambdaStrings:
 		objectPrefix = common + separator + string(Lambdas) + jsonExtn
-	case connect.LexBot:
+	case connect.LexBot, []*connect.LexBot:
 		objectPrefix = common + separator + string(LexBots) + jsonExtn
+	case []*connect.LexV2Bot:
+		objectPrefix = common + separator + string(LexV2Bots) + jsonExtn
 	default:
 		return "", errors.New("unexpected type passed to writer")
 	}
