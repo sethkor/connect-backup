@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/aws/aws-sdk-go/aws/arn"
 
@@ -302,7 +303,8 @@ func (cr *ConnectRestore) readSource(destination interface{}) {
 
 		result, err := s3Svc.GetObject(&s3.GetObjectInput{
 			Bucket: aws.String(s3Location.Host),
-			Key:    aws.String(s3Location.Path),
+			// An s3:// URL's path starts with "/", which isn't part of the key
+			Key: aws.String(strings.TrimPrefix(s3Location.Path, "/")),
 		})
 
 		if err != nil {
