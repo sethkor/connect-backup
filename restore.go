@@ -1,8 +1,6 @@
 package connect_backup
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,8 +12,6 @@ import (
 	"github.com/aws/aws-sdk-go/aws/arn"
 
 	"github.com/aws/aws-sdk-go/aws/awsutil"
-
-	"github.com/aws/aws-sdk-go/private/protocol/json/jsonutil"
 
 	"github.com/aws/aws-sdk-go/service/connect"
 	"github.com/aws/aws-sdk-go/service/connect/connectiface"
@@ -249,18 +245,13 @@ func (cr *ConnectRestore) readQueueConfigs(source string) ([]*connect.RoutingPro
 		return nil, err
 	}
 
-	// jsonutil can't fill a top-level list, so split the list here and read each entry with it
-	var items []json.RawMessage
-	if err := json.Unmarshal(data, &items); err != nil {
+	var items []connect.RoutingProfileQueueConfigSummary
+	if err := decodeBackup(data, &items); err != nil {
 		return nil, fmt.Errorf("could not unmarshal routing profile queues %s: %w", source, err)
 	}
 
 	var queueConfigs []*connect.RoutingProfileQueueConfig
-	for _, item := range items {
-		var v connect.RoutingProfileQueueConfigSummary
-		if err := jsonutil.UnmarshalJSON(&v, bytes.NewReader(item)); err != nil {
-			return nil, fmt.Errorf("could not unmarshal routing profile queues %s: %w", source, err)
-		}
+	for _, v := range items {
 		queueConfigs = append(queueConfigs, &connect.RoutingProfileQueueConfig{
 			Priority: v.Priority,
 			Delay:    v.Delay,
@@ -347,15 +338,14 @@ func (cr *ConnectRestore) readSource(source string) ([]byte, error) {
 	return data, nil
 }
 
-// readJSON reads a backup file into destination, a pointer to a Connect struct. The backup writes with jsonutil
-// (timestamps as epoch seconds), so it's read back with jsonutil wherever it lives: encoding/json refuses those
-// timestamps.
+// readJSON reads a backup file into destination, a pointer to a Connect struct, in the backup format (backupjson.go):
+// encoding/json refuses its timestamps, epoch seconds.
 func (cr *ConnectRestore) readJSON(source string, destination interface{}) error {
 	data, err := cr.readSource(source)
 	if err != nil {
 		return err
 	}
-	if err := jsonutil.UnmarshalJSON(destination, bytes.NewReader(data)); err != nil {
+	if err := decodeBackup(data, destination); err != nil {
 		return fmt.Errorf("could not unmarshal json source %s: %w", source, err)
 	}
 	return nil
