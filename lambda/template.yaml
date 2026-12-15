@@ -93,6 +93,7 @@ Resources:
                 - connect:ListQueues
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
+                - connect:ListBots
                 - connect:DescribeUserHierarchyStructure
                 - connect:DescribeInstance
                 - connect:DescribeQueue
