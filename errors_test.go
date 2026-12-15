@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/aws/awserr"
 	"github.com/aws/aws-sdk-go/service/connect"
 )
 
@@ -299,5 +301,81 @@ func TestRestoreReturnsErrors(t *testing.T) {
 	cr = ConnectRestore{Element: Flows, Source: bad, connectSvc: &fakeConnect{}}
 	if err := cr.Restore(); err == nil {
 		t.Error("restoring a file that isn't JSON gave no error")
+	}
+}
+
+// TestBackupSkipsExpectedStates checks a flow saved but never published, or an item deleted between being listed and
+// described, is skipped and counted as skipped, not failed: the backup succeeds without it
+func TestBackupSkipsExpectedStates(t *testing.T) {
+	notPublished := awserr.New(connect.ErrCodeContactFlowNotPublishedException, "the flow isn't published", nil)
+	notFound := awserr.New(connect.ErrCodeResourceNotFoundException, "the resource was not found", nil)
+	tests := []struct {
+		method  string
+		err     error
+		kind    ConnectElement
+		missing []string
+	}{
+		{"DescribeContactFlow", notPublished, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
+		{"DescribeContactFlow", notFound, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
+		{"DescribeContactFlowModule", notFound, FlowModules, []string{"flows-module/", "flows-raw/example-module.json"}},
+		{"DescribeUser", notFound, Users, []string{"users/"}},
+		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
+		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/"}},
+		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
+		{"DescribeQueue", notFound, Queues, []string{"queues/"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+"/"+tt.err.(awserr.Error).Code(), func(t *testing.T) {
+			out := t.TempDir()
+			cb := ConnectBackup{
+				Svc:             failing(tt.method, tt.err),
+				TheWriter:       &FileWriter{BasePath: out},
+				RawFlow:         true,
+				ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+				tally:           newTally(),
+			}
+			if err := cb.Backup(); err != nil {
+				t.Fatalf("Backup() = %v, want nil: the item is skipped", err)
+			}
+			if got, want := listFiles(t, out), goldenWithout(t, tt.missing...); !slices.Equal(got, want) {
+				t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+			}
+			if cb.tally.skipped[tt.kind] != 1 || cb.tally.failed[tt.kind] != 0 {
+				t.Errorf("%s: %d skipped, %d failed, want 1 and 0", tt.kind, cb.tally.skipped[tt.kind], cb.tally.failed[tt.kind])
+			}
+		})
+	}
+}
+
+// pathErrWriter fails every write the way a file write fails: with the file's path, which for a user holds the
+// username
+type pathErrWriter struct{ failingWriter }
+
+func (pathErrWriter) write(interface{}) error {
+	return &fs.PathError{Op: "open", Path: filepath.Join("backup", "users", "example.user.json"), Err: fs.ErrPermission}
+}
+
+// TestBackupUserErrorsHaveNoUsername checks a user's failure names the user by ID: usernames stay out of the logs
+func TestBackupUserErrorsHaveNoUsername(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             failing("DescribeUser", errBoom),
+		TheWriter:       pathErrWriter{},
+		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+	}
+	err := cb.backupUsers()
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("backupUsers() = %v, want it to wrap %v", err, errBoom)
+	}
+	if !strings.Contains(err.Error(), testUserID) || strings.Contains(err.Error(), "example.user") {
+		t.Errorf("describe error %q: want the user's ID and no username", err)
+	}
+
+	cb.Svc = &fakeConnect{}
+	err = cb.backupUsers()
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("backupUsers() = %v, want it to wrap %v", err, fs.ErrPermission)
+	}
+	if !strings.Contains(err.Error(), testUserID) || strings.Contains(err.Error(), "example.user") {
+		t.Errorf("write error %q: want the user's ID and no username", err)
 	}
 }

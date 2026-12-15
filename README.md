@@ -131,8 +131,10 @@ the stack.
 
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
-At the end it logs a summary on stderr (files written and failed per resource type) and, if anything failed, every
-failure with the item it was for. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
+At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
+every failure with the item it was for (users by ID, never by username). Expected states aren't failures: a flow that
+was saved but never published (the API can't describe it) and an item deleted between being listed and described are
+logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
 invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow and a flow `rename-flows` couldn't rename are failures too. `restore` stops at its first failure and exits

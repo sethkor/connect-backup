@@ -3,9 +3,11 @@ package connect_backup
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/aws/awserr"
 
 	"github.com/aws/aws-sdk-go/service/connect"
 	"github.com/aws/aws-sdk-go/service/connect/connectiface"
@@ -16,6 +18,9 @@ import (
 // A failed Connect call or write doesn't stop a backup: the item is skipped, the backup goes on with everything else,
 // and the failures come back together from Backup (or BackupFlowByName, RenameFlows) as one error made with
 // errors.Join, each wrapped with the item it was for. A caller that gets an error knows the backup is incomplete.
+//
+// Expected states aren't failures: a flow that was saved but never published (DescribeContactFlow can't describe it),
+// or an item deleted between being listed and described, is logged, skipped and counted as skipped.
 type ConnectBackup struct {
 	Svc             connectiface.ConnectAPI
 	TheWriter       Writer
@@ -26,29 +31,41 @@ type ConnectBackup struct {
 	tally *tally
 }
 
-// tally counts the files a backup wrote and failed to write, per resource type
+// tally counts the files a backup wrote, failed to write and skipped, per resource type
 type tally struct {
 	order   []ConnectElement
 	written map[ConnectElement]int
 	failed  map[ConnectElement]int
+	skipped map[ConnectElement]int
 }
 
 func newTally() *tally {
-	return &tally{written: map[ConnectElement]int{}, failed: map[ConnectElement]int{}}
+	return &tally{written: map[ConnectElement]int{}, failed: map[ConnectElement]int{}, skipped: map[ConnectElement]int{}}
+}
+
+func (t *tally) count(kind ConnectElement, counts map[ConnectElement]int) {
+	if t.written[kind] == 0 && t.failed[kind] == 0 && t.skipped[kind] == 0 {
+		t.order = append(t.order, kind)
+	}
+	counts[kind]++
 }
 
 func (t *tally) add(kind ConnectElement, err error) {
 	if t == nil {
 		return
 	}
-	if t.written[kind] == 0 && t.failed[kind] == 0 {
-		t.order = append(t.order, kind)
-	}
 	if err != nil {
-		t.failed[kind]++
+		t.count(kind, t.failed)
 	} else {
-		t.written[kind]++
+		t.count(kind, t.written)
 	}
+}
+
+func (t *tally) skip(kind ConnectElement) {
+	if t == nil {
+		return
+	}
+	t.count(kind, t.skipped)
 }
 
 // log prints the summary: written and failed per resource type, in the order they were backed up
@@ -56,15 +73,51 @@ func (t *tally) log() {
 	if t == nil || len(t.order) == 0 {
 		return
 	}
-	log.Println("Summary: written and failed per resource type")
+	log.Println("Summary: written, failed and skipped per resource type")
 	for _, kind := range t.order {
-		log.Printf("  %-26s %5d written %5d failed", kind, t.written[kind], t.failed[kind])
+		log.Printf("  %-26s %5d written %5d failed %5d skipped", kind, t.written[kind], t.failed[kind], t.skipped[kind])
 	}
 }
 
 // done counts one item of kind, written or failed, and returns err
 func (cb ConnectBackup) done(kind ConnectElement, err error) error {
 	cb.tally.add(kind, err)
+	return err
+}
+
+// expected reports whether a describe error is an expected state rather than a failure: a flow that was saved but
+// never published, or an item deleted since it was listed
+func expected(err error) bool {
+	var aerr awserr.Error
+	if !errors.As(err, &aerr) {
+		return false
+	}
+	switch aerr.Code() {
+	case connect.ErrCodeContactFlowNotPublishedException, connect.ErrCodeResourceNotFoundException:
+		return true
+	}
+	return false
+}
+
+// describeFailed handles a failed describe of one listed item: an expected state is logged, counted as skipped and
+// returns nil; anything else is counted as failed and returned, wrapped with what failed
+func (cb ConnectBackup) describeFailed(kind ConnectElement, err error, format string, args ...interface{}) error {
+	what := fmt.Sprintf(format, args...)
+	if expected(err) {
+		cb.tally.skip(kind)
+		log.Printf("Skipped %s: %v", what, err)
+		return nil
+	}
+	return cb.done(kind, fmt.Errorf("%s: %w", what, err))
+}
+
+// withoutPath drops the file name from a write error: a user's file is named for the username, which stays out of
+// the logs (writers.go)
+func withoutPath(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
+	}
 	return err
 }
 
@@ -91,7 +144,7 @@ func (cb ConnectBackup) backupFlowModules() error {
 			})
 
 			if err != nil {
-				errs = append(errs, cb.done(FlowModules, wrapf(err, "describe flow module %q", name)))
+				errs = append(errs, cb.describeFailed(FlowModules, err, "describe flow module %q", name))
 				continue
 			}
 
@@ -123,7 +176,7 @@ func (cb ConnectBackup) backupFlow(v *connect.ContactFlowSummary) error {
 	})
 
 	if err != nil {
-		return cb.done(Flows, wrapf(err, "describe flow %q", name))
+		return cb.describeFailed(Flows, err, "describe flow %q", name)
 	}
 
 	errs := []error{cb.done(Flows, wrapf(cb.TheWriter.write(*result.ContactFlow), "write flow %q", name))}
@@ -192,7 +245,8 @@ func (cb ConnectBackup) backupUsers() error {
 		InstanceId: cb.ConnectInstance.Id,
 	}, func(output *connect.ListUsersOutput, b bool) bool {
 		for _, v := range output.UserSummaryList {
-			name := aws.StringValue(v.Username)
+			// Users are named by ID: usernames stay out of the logs (writers.go)
+			id := aws.StringValue(v.Id)
 
 			result, err := cb.Svc.DescribeUser(&connect.DescribeUserInput{
 				InstanceId: cb.ConnectInstance.Id,
@@ -200,10 +254,10 @@ func (cb ConnectBackup) backupUsers() error {
 			})
 
 			if err != nil {
-				errs = append(errs, cb.done(Users, wrapf(err, "describe user %q", name)))
+				errs = append(errs, cb.describeFailed(Users, err, "describe user %s", id))
 				continue
 			}
-			errs = append(errs, cb.done(Users, wrapf(cb.TheWriter.write(*result.User), "write user %q", name)))
+			errs = append(errs, cb.done(Users, wrapf(withoutPath(cb.TheWriter.write(*result.User)), "write user %s", id)))
 
 		}
 		return true
@@ -231,7 +285,7 @@ func (cb ConnectBackup) backupUserHierarchyGroups() error {
 			})
 
 			if err != nil {
-				errs = append(errs, cb.done(UserHierarchyGroups, wrapf(err, "describe user hierarchy group %q", name)))
+				errs = append(errs, cb.describeFailed(UserHierarchyGroups, err, "describe user hierarchy group %q", name))
 				continue
 			}
 			errs = append(errs, cb.done(UserHierarchyGroups,
@@ -277,13 +331,16 @@ func (cb ConnectBackup) backupRoutingProfile() error {
 			})
 
 			if err != nil {
-				errs = append(errs, cb.done(RoutingProfiles, wrapf(err, "describe routing profile %q", name)))
+				errs = append(errs, cb.describeFailed(RoutingProfiles, err, "describe routing profile %q", name))
+				if expected(err) {
+					continue // deleted since it was listed: it has no queues to back up
+				}
 			} else {
 				errs = append(errs, cb.done(RoutingProfiles,
 					wrapf(cb.TheWriter.write(*result.RoutingProfile), "write routing profile %q", name)))
 			}
 
-			// The profile's queues are listed by its ID, so they're backed up even when describing the profile failed
+			// The profile's queues are listed by its ID, so they're backed up even when describing the profile failed otherwise
 			errs = append(errs, wrapf(cb.backupRoutingProfileQueues(aws.StringValue(v.Id)),
 				"routing profile %q", name))
 
@@ -353,7 +410,7 @@ func (cb ConnectBackup) backupHours() error {
 				HoursOfOperationId: v.Id,
 			})
 			if err != nil {
-				errs = append(errs, cb.done(HoursOfOperation, wrapf(err, "describe hours of operation %q", name)))
+				errs = append(errs, cb.describeFailed(HoursOfOperation, err, "describe hours of operation %q", name))
 				continue
 			}
 
@@ -464,7 +521,7 @@ func (cb ConnectBackup) backupQueues() error {
 				})
 
 				if err != nil {
-					errs = append(errs, cb.done(Queues, wrapf(err, "describe queue %q", name)))
+					errs = append(errs, cb.describeFailed(Queues, err, "describe queue %q", name))
 					continue
 				}
 
