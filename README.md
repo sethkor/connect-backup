@@ -129,6 +129,17 @@ make sam-remove
 but remember to make sure your bucket is empty first (including all object versions) otherwise you won't be able to drop
 the stack.
 
+## When something fails
+A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
+At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
+every failure with the item it was for (users by ID, never by username). Expected states aren't failures: a flow that
+was saved but never published (the API can't describe it) and an item deleted between being listed and described are
+logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
+invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
+flow and a flow `rename-flows` couldn't rename are failures too. `restore` stops at its first failure and exits
+non-zero.
+
 ## What is included in the backup
 - [X] Published Call Flows (The AWS API restricts this to published flows only)
 - [X] Raw Call flows as json objects without AWS Connect provisioning metadata
@@ -259,13 +270,16 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
               Resource: "*"
             - Effect: Allow
               Action:
-                - connect:ListContactFlow
+                - connect:ListContactFlows
+                - connect:ListQuickConnects
                 - connect:ListRoutingProfiles
                 - connect:ListUserHierarchyGroups
                 - connect:ListUsers
                 - connect:ListPrompts
                 - connect:ListHoursOfOperations
                 - connect:ListQueues
+                - connect:ListContactFlowModules
+                - connect:ListInstanceAttributes
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
@@ -277,9 +291,13 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
             - Effect: Allow
               Action:
                 - connect:DescribeContactFlow
-                - connect:ListContactFlows
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeContactFlowModule
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
             - Effect: Allow
               Action:
                 - connect:DescribeUser
@@ -288,6 +306,7 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
             - Effect: Allow
               Action:
                 - connect:DescribeRoutingProfile
+                - connect:ListRoutingProfileQueues
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/routing-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/routing-profile/*"
             - Effect: Allow
@@ -295,11 +314,6 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
                 - connect:DescribeUserHierarchyGroup
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-group/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-group/*"
-            - Effect: Allow
-              Action:
-                - connect:ListQuickConnects
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/transfer-destination/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/transfer-destination/*"
             - Effect: Allow
               Action:
                 - connect:DescribeHoursOfOperation

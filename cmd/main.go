@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go/service/connect/connectiface"
 	"github.com/sethkor/connect-backup"
 )
 
@@ -94,27 +96,29 @@ func main() {
 		err = cr.Restore()
 
 	case pRenameFlowsCommand.FullCommand():
-		connectSvc := connect.New(sess)
-		result, describeErr := connectSvc.DescribeInstance(&connect.DescribeInstanceInput{
-			InstanceId: pInstance,
-		})
-
-		if describeErr != nil {
-			log.Println("Connect Instance not found in this account.  This may also be an IAM permissions issue")
-			log.Fatal(describeErr)
-		}
-		cb := connect_backup.ConnectBackup{
-			ConnectInstance: *result.Instance,
-			Svc:             connect.New(sess),
-		}
-
-		err = cb.RenameFlows(*pPrefix, *pAllFlows)
+		err = renameFlows(connect.New(sess), pInstance, *pPrefix, *pAllFlows)
 	default:
 		app.FatalUsage("")
 	}
 
+	// Any failure, a partial one included, exits non-zero
 	if err != nil {
 		log.Fatal(err)
 	}
 
+}
+
+// renameFlows checks the instance exists, then renames its flows. Every failure is returned, so main exits non-zero.
+func renameFlows(svc connectiface.ConnectAPI, instanceID *string, prefix string, allFlows bool) error {
+	result, err := svc.DescribeInstance(&connect.DescribeInstanceInput{
+		InstanceId: instanceID,
+	})
+	if err != nil {
+		return fmt.Errorf("connect instance not found in this account (or an IAM permissions issue): %w", err)
+	}
+	cb := connect_backup.ConnectBackup{
+		ConnectInstance: *result.Instance,
+		Svc:             svc,
+	}
+	return cb.RenameFlows(prefix, allFlows)
 }

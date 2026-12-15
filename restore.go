@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -94,7 +93,7 @@ func (cr *ConnectRestore) restoreUser() error {
 
 		res, err := password.Generate(64, 10, 10, false, false)
 		if err != nil {
-			log.Fatal("Could not generate new temporary password: " + err.Error())
+			return fmt.Errorf("could not generate new temporary password: %w", err)
 		}
 		newProfile.Password = aws.String(res)
 		newProfile.Tags = nil
@@ -102,7 +101,7 @@ func (cr *ConnectRestore) restoreUser() error {
 		_, err = connectSvc.CreateUser(&newProfile)
 
 		if err != nil {
-			log.Fatal("Could not Create User: " + err.Error())
+			return fmt.Errorf("could not create user: %w", err)
 
 		}
 
@@ -117,7 +116,7 @@ func (cr *ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Identity Info: " + err.Error())
+			return fmt.Errorf("could not update user identity info: %w", err)
 
 		}
 
@@ -128,7 +127,7 @@ func (cr *ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Security Profile: " + err.Error())
+			return fmt.Errorf("could not update user security profile: %w", err)
 		}
 
 		_, err = connectSvc.UpdateUserPhoneConfig(&connect.UpdateUserPhoneConfigInput{
@@ -138,7 +137,7 @@ func (cr *ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Phone config: " + err.Error())
+			return fmt.Errorf("could not update user phone config: %w", err)
 		}
 
 		_, err = connectSvc.UpdateUserRoutingProfile(&connect.UpdateUserRoutingProfileInput{
@@ -148,7 +147,7 @@ func (cr *ConnectRestore) restoreUser() error {
 		})
 
 		if err != nil {
-			log.Fatal("Could not Update User Routing Profile: " + err.Error())
+			return fmt.Errorf("could not update user routing profile: %w", err)
 		}
 
 		if theUser.HierarchyGroupId != nil {
@@ -158,7 +157,7 @@ func (cr *ConnectRestore) restoreUser() error {
 				HierarchyGroupId: theUser.HierarchyGroupId,
 			})
 			if err != nil {
-				log.Fatal("Could not Update User Hierarchy: " + err.Error())
+				return fmt.Errorf("could not update user hierarchy: %w", err)
 			}
 
 		}
@@ -435,9 +434,9 @@ func (cr *ConnectRestore) restoreFlow() error {
 	}
 
 	// The flow's ARN must parse; the value itself isn't used yet
-	_, err := arn.Parse(*theFlow.Arn)
+	_, err := arn.Parse(aws.StringValue(theFlow.Arn))
 	if err != nil {
-		log.Fatal(err)
+		return fmt.Errorf("the flow's ARN: %w", err)
 	}
 
 	connectSvc := cr.connectAPI()
@@ -471,7 +470,7 @@ func (cr *ConnectRestore) restoreFlow() error {
 	}
 
 	if err != nil {
-		log.Fatal("Could not restore Contact Flow: " + err.Error())
+		return fmt.Errorf("could not restore contact flow: %w", err)
 	}
 
 	return err

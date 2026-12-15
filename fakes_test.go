@@ -68,9 +68,23 @@ type fakeConnect struct {
 	listBotsErr error
 	// routingProfile, when set, is DescribeRoutingProfile's answer in place of the default profile
 	routingProfile *connect.RoutingProfile
+	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
+	errs map[string]error
+	// promptPages and profileQueuePages, when set, replace the one page ListPromptsPages and
+	// ListRoutingProfileQueuesPages answer with
+	promptPages       [][]*connect.PromptSummary
+	profileQueuePages [][]*connect.RoutingProfileQueueConfigSummary
+}
+
+// failing returns a fakeConnect whose method fails with err
+func failing(method string, err error) *fakeConnect {
+	return &fakeConnect{errs: map[string]error{method: err}}
 }
 
 func (f *fakeConnect) ListInstancesPages(_ *connect.ListInstancesInput, fn func(*connect.ListInstancesOutput, bool) bool) error {
+	if err := f.errs["ListInstancesPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListInstancesOutput{InstanceSummaryList: []*connect.InstanceSummary{{
 		Id:            aws.String(testInstanceID),
 		InstanceAlias: aws.String("example-instance"),
@@ -79,6 +93,9 @@ func (f *fakeConnect) ListInstancesPages(_ *connect.ListInstancesInput, fn func(
 }
 
 func (f *fakeConnect) DescribeInstance(_ *connect.DescribeInstanceInput) (*connect.DescribeInstanceOutput, error) {
+	if err := f.errs["DescribeInstance"]; err != nil {
+		return nil, err
+	}
 	return &connect.DescribeInstanceOutput{Instance: &connect.Instance{
 		Arn:                 aws.String(testInstanceArn),
 		Id:                  aws.String(testInstanceID),
@@ -88,6 +105,9 @@ func (f *fakeConnect) DescribeInstance(_ *connect.DescribeInstanceInput) (*conne
 }
 
 func (f *fakeConnect) ListInstanceAttributesPages(_ *connect.ListInstanceAttributesInput, fn func(*connect.ListInstanceAttributesOutput, bool) bool) error {
+	if err := f.errs["ListInstanceAttributesPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListInstanceAttributesOutput{Attributes: []*connect.Attribute{{
 		AttributeType: aws.String(connect.InstanceAttributeTypeContactflowLogs),
 		Value:         aws.String("true"),
@@ -96,6 +116,9 @@ func (f *fakeConnect) ListInstanceAttributesPages(_ *connect.ListInstanceAttribu
 }
 
 func (f *fakeConnect) ListLambdaFunctionsPages(_ *connect.ListLambdaFunctionsInput, fn func(*connect.ListLambdaFunctionsOutput, bool) bool) error {
+	if err := f.errs["ListLambdaFunctionsPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListLambdaFunctionsOutput{LambdaFunctions: []*string{
 		aws.String("arn:aws:lambda:us-east-1:000000000000:function:example-function"),
 	}}, true)
@@ -103,6 +126,9 @@ func (f *fakeConnect) ListLambdaFunctionsPages(_ *connect.ListLambdaFunctionsInp
 }
 
 func (f *fakeConnect) ListLexBotsPages(_ *connect.ListLexBotsInput, fn func(*connect.ListLexBotsOutput, bool) bool) error {
+	if err := f.errs["ListLexBotsPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListLexBotsOutput{LexBots: []*connect.LexBot{{
 		LexRegion: aws.String("us-east-1"),
 		Name:      aws.String("ExampleBot"),
@@ -112,6 +138,9 @@ func (f *fakeConnect) ListLexBotsPages(_ *connect.ListLexBotsInput, fn func(*con
 
 // ListBotsPages answers for Lex V2 only, the one version backupLex asks it for: V1 bots come from ListLexBotsPages
 func (f *fakeConnect) ListBotsPages(in *connect.ListBotsInput, fn func(*connect.ListBotsOutput, bool) bool) error {
+	if err := f.errs["ListBotsPages"]; err != nil {
+		return err
+	}
 	if f.listBotsErr != nil {
 		return f.listBotsErr
 	}
@@ -124,14 +153,29 @@ func (f *fakeConnect) ListBotsPages(in *connect.ListBotsInput, fn func(*connect.
 	return nil
 }
 
-func (f *fakeConnect) ListPrompts(_ *connect.ListPromptsInput) (*connect.ListPromptsOutput, error) {
-	return &connect.ListPromptsOutput{PromptSummaryList: []*connect.PromptSummary{{
-		Id:   aws.String(testPromptID),
-		Name: aws.String("example-prompt"),
-	}}}, nil
+func (f *fakeConnect) ListPromptsPages(_ *connect.ListPromptsInput, fn func(*connect.ListPromptsOutput, bool) bool) error {
+	if err := f.errs["ListPromptsPages"]; err != nil {
+		return err
+	}
+	pages := f.promptPages
+	if pages == nil {
+		pages = [][]*connect.PromptSummary{{{
+			Id:   aws.String(testPromptID),
+			Name: aws.String("example-prompt"),
+		}}}
+	}
+	for i, page := range pages {
+		if !fn(&connect.ListPromptsOutput{PromptSummaryList: page}, i == len(pages)-1) {
+			break
+		}
+	}
+	return nil
 }
 
 func (f *fakeConnect) ListHoursOfOperationsPages(_ *connect.ListHoursOfOperationsInput, fn func(*connect.ListHoursOfOperationsOutput, bool) bool) error {
+	if err := f.errs["ListHoursOfOperationsPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListHoursOfOperationsOutput{HoursOfOperationSummaryList: []*connect.HoursOfOperationSummary{{
 		Id: aws.String(testHoursID),
 	}}}, true)
@@ -139,6 +183,9 @@ func (f *fakeConnect) ListHoursOfOperationsPages(_ *connect.ListHoursOfOperation
 }
 
 func (f *fakeConnect) DescribeHoursOfOperation(_ *connect.DescribeHoursOfOperationInput) (*connect.DescribeHoursOfOperationOutput, error) {
+	if err := f.errs["DescribeHoursOfOperation"]; err != nil {
+		return nil, err
+	}
 	return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &connect.HoursOfOperation{
 		HoursOfOperationId: aws.String(testHoursID),
 		Name:               aws.String("example-hours"),
@@ -147,6 +194,9 @@ func (f *fakeConnect) DescribeHoursOfOperation(_ *connect.DescribeHoursOfOperati
 }
 
 func (f *fakeConnect) ListQuickConnectsPages(_ *connect.ListQuickConnectsInput, fn func(*connect.ListQuickConnectsOutput, bool) bool) error {
+	if err := f.errs["ListQuickConnectsPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListQuickConnectsOutput{QuickConnectSummaryList: []*connect.QuickConnectSummary{{
 		Id:               aws.String(testQuickID),
 		Name:             aws.String("example-quick-connect"),
@@ -156,6 +206,9 @@ func (f *fakeConnect) ListQuickConnectsPages(_ *connect.ListQuickConnectsInput, 
 }
 
 func (f *fakeConnect) ListContactFlowsPages(_ *connect.ListContactFlowsInput, fn func(*connect.ListContactFlowsOutput, bool) bool) error {
+	if err := f.errs["ListContactFlowsPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListContactFlowsOutput{ContactFlowSummaryList: []*connect.ContactFlowSummary{{
 		Id:   aws.String(testFlowID),
 		Name: aws.String("example-flow"),
@@ -164,11 +217,17 @@ func (f *fakeConnect) ListContactFlowsPages(_ *connect.ListContactFlowsInput, fn
 }
 
 func (f *fakeConnect) DescribeContactFlow(_ *connect.DescribeContactFlowInput) (*connect.DescribeContactFlowOutput, error) {
+	if err := f.errs["DescribeContactFlow"]; err != nil {
+		return nil, err
+	}
 	flow := testFlow()
 	return &connect.DescribeContactFlowOutput{ContactFlow: &flow}, nil
 }
 
 func (f *fakeConnect) ListContactFlowModulesPages(_ *connect.ListContactFlowModulesInput, fn func(*connect.ListContactFlowModulesOutput, bool) bool) error {
+	if err := f.errs["ListContactFlowModulesPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListContactFlowModulesOutput{ContactFlowModulesSummaryList: []*connect.ContactFlowModuleSummary{{
 		Id:   aws.String(testModuleID),
 		Name: aws.String("example-module"),
@@ -177,6 +236,9 @@ func (f *fakeConnect) ListContactFlowModulesPages(_ *connect.ListContactFlowModu
 }
 
 func (f *fakeConnect) DescribeContactFlowModule(_ *connect.DescribeContactFlowModuleInput) (*connect.DescribeContactFlowModuleOutput, error) {
+	if err := f.errs["DescribeContactFlowModule"]; err != nil {
+		return nil, err
+	}
 	return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: &connect.ContactFlowModule{
 		Content: aws.String(testFlowContent),
 		Id:      aws.String(testModuleID),
@@ -186,6 +248,9 @@ func (f *fakeConnect) DescribeContactFlowModule(_ *connect.DescribeContactFlowMo
 }
 
 func (f *fakeConnect) ListUsersPages(_ *connect.ListUsersInput, fn func(*connect.ListUsersOutput, bool) bool) error {
+	if err := f.errs["ListUsersPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListUsersOutput{UserSummaryList: []*connect.UserSummary{{
 		Id:       aws.String(testUserID),
 		Username: aws.String("example.user"),
@@ -194,11 +259,17 @@ func (f *fakeConnect) ListUsersPages(_ *connect.ListUsersInput, fn func(*connect
 }
 
 func (f *fakeConnect) DescribeUser(_ *connect.DescribeUserInput) (*connect.DescribeUserOutput, error) {
+	if err := f.errs["DescribeUser"]; err != nil {
+		return nil, err
+	}
 	user := testUser()
 	return &connect.DescribeUserOutput{User: &user}, nil
 }
 
 func (f *fakeConnect) ListRoutingProfilesPages(_ *connect.ListRoutingProfilesInput, fn func(*connect.ListRoutingProfilesOutput, bool) bool) error {
+	if err := f.errs["ListRoutingProfilesPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListRoutingProfilesOutput{RoutingProfileSummaryList: []*connect.RoutingProfileSummary{{
 		Id:   aws.String(testProfileID),
 		Name: aws.String("example-routing-profile"),
@@ -207,6 +278,9 @@ func (f *fakeConnect) ListRoutingProfilesPages(_ *connect.ListRoutingProfilesInp
 }
 
 func (f *fakeConnect) DescribeRoutingProfile(_ *connect.DescribeRoutingProfileInput) (*connect.DescribeRoutingProfileOutput, error) {
+	if err := f.errs["DescribeRoutingProfile"]; err != nil {
+		return nil, err
+	}
 	if f.routingProfile != nil {
 		return &connect.DescribeRoutingProfileOutput{RoutingProfile: f.routingProfile}, nil
 	}
@@ -218,17 +292,31 @@ func (f *fakeConnect) DescribeRoutingProfile(_ *connect.DescribeRoutingProfileIn
 }
 
 func (f *fakeConnect) ListRoutingProfileQueuesPages(_ *connect.ListRoutingProfileQueuesInput, fn func(*connect.ListRoutingProfileQueuesOutput, bool) bool) error {
-	fn(&connect.ListRoutingProfileQueuesOutput{RoutingProfileQueueConfigSummaryList: []*connect.RoutingProfileQueueConfigSummary{{
-		Channel:   aws.String(connect.ChannelVoice),
-		Delay:     aws.Int64(0),
-		Priority:  aws.Int64(1),
-		QueueId:   aws.String(testQueueID),
-		QueueName: aws.String("example-queue"),
-	}}}, true)
+	if err := f.errs["ListRoutingProfileQueuesPages"]; err != nil {
+		return err
+	}
+	pages := f.profileQueuePages
+	if pages == nil {
+		pages = [][]*connect.RoutingProfileQueueConfigSummary{{{
+			Channel:   aws.String(connect.ChannelVoice),
+			Delay:     aws.Int64(0),
+			Priority:  aws.Int64(1),
+			QueueId:   aws.String(testQueueID),
+			QueueName: aws.String("example-queue"),
+		}}}
+	}
+	for i, page := range pages {
+		if !fn(&connect.ListRoutingProfileQueuesOutput{RoutingProfileQueueConfigSummaryList: page}, i == len(pages)-1) {
+			break
+		}
+	}
 	return nil
 }
 
 func (f *fakeConnect) ListUserHierarchyGroupsPages(_ *connect.ListUserHierarchyGroupsInput, fn func(*connect.ListUserHierarchyGroupsOutput, bool) bool) error {
+	if err := f.errs["ListUserHierarchyGroupsPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListUserHierarchyGroupsOutput{UserHierarchyGroupSummaryList: []*connect.HierarchyGroupSummary{{
 		Id: aws.String(testGroupID),
 	}}}, true)
@@ -236,6 +324,9 @@ func (f *fakeConnect) ListUserHierarchyGroupsPages(_ *connect.ListUserHierarchyG
 }
 
 func (f *fakeConnect) DescribeUserHierarchyGroup(_ *connect.DescribeUserHierarchyGroupInput) (*connect.DescribeUserHierarchyGroupOutput, error) {
+	if err := f.errs["DescribeUserHierarchyGroup"]; err != nil {
+		return nil, err
+	}
 	return &connect.DescribeUserHierarchyGroupOutput{HierarchyGroup: &connect.HierarchyGroup{
 		Id:      aws.String(testGroupID),
 		LevelId: aws.String("1"),
@@ -244,6 +335,9 @@ func (f *fakeConnect) DescribeUserHierarchyGroup(_ *connect.DescribeUserHierarch
 }
 
 func (f *fakeConnect) DescribeUserHierarchyStructure(_ *connect.DescribeUserHierarchyStructureInput) (*connect.DescribeUserHierarchyStructureOutput, error) {
+	if err := f.errs["DescribeUserHierarchyStructure"]; err != nil {
+		return nil, err
+	}
 	return &connect.DescribeUserHierarchyStructureOutput{HierarchyStructure: &connect.HierarchyStructure{
 		LevelOne: &connect.HierarchyLevel{
 			Id:   aws.String(testLevelID),
@@ -253,6 +347,9 @@ func (f *fakeConnect) DescribeUserHierarchyStructure(_ *connect.DescribeUserHier
 }
 
 func (f *fakeConnect) ListQueuesPages(_ *connect.ListQueuesInput, fn func(*connect.ListQueuesOutput, bool) bool) error {
+	if err := f.errs["ListQueuesPages"]; err != nil {
+		return err
+	}
 	fn(&connect.ListQueuesOutput{QueueSummaryList: []*connect.QueueSummary{
 		{Id: aws.String(testQueueID), Name: aws.String("example-queue"), QueueType: aws.String(connect.QueueTypeStandard)},
 		// Agent queues are skipped: DescribeQueue below would return the standard queue for it
@@ -262,6 +359,9 @@ func (f *fakeConnect) ListQueuesPages(_ *connect.ListQueuesInput, fn func(*conne
 }
 
 func (f *fakeConnect) DescribeQueue(_ *connect.DescribeQueueInput) (*connect.DescribeQueueOutput, error) {
+	if err := f.errs["DescribeQueue"]; err != nil {
+		return nil, err
+	}
 	return &connect.DescribeQueueOutput{Queue: &connect.Queue{
 		Name:    aws.String("example-queue"),
 		QueueId: aws.String(testQueueID),
@@ -272,31 +372,49 @@ func (f *fakeConnect) DescribeQueue(_ *connect.DescribeQueueInput) (*connect.Des
 // Restore calls: each records its input
 
 func (f *fakeConnect) UpdateContactFlowContent(in *connect.UpdateContactFlowContentInput) (*connect.UpdateContactFlowContentOutput, error) {
+	if err := f.errs["UpdateContactFlowContent"]; err != nil {
+		return nil, err
+	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateContactFlowContentOutput{}, nil
 }
 
 func (f *fakeConnect) CreateContactFlow(in *connect.CreateContactFlowInput) (*connect.CreateContactFlowOutput, error) {
+	if err := f.errs["CreateContactFlow"]; err != nil {
+		return nil, err
+	}
 	f.calls = append(f.calls, in)
 	return &connect.CreateContactFlowOutput{}, nil
 }
 
 func (f *fakeConnect) UpdateUserIdentityInfo(in *connect.UpdateUserIdentityInfoInput) (*connect.UpdateUserIdentityInfoOutput, error) {
+	if err := f.errs["UpdateUserIdentityInfo"]; err != nil {
+		return nil, err
+	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserIdentityInfoOutput{}, nil
 }
 
 func (f *fakeConnect) UpdateUserSecurityProfiles(in *connect.UpdateUserSecurityProfilesInput) (*connect.UpdateUserSecurityProfilesOutput, error) {
+	if err := f.errs["UpdateUserSecurityProfiles"]; err != nil {
+		return nil, err
+	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserSecurityProfilesOutput{}, nil
 }
 
 func (f *fakeConnect) UpdateUserPhoneConfig(in *connect.UpdateUserPhoneConfigInput) (*connect.UpdateUserPhoneConfigOutput, error) {
+	if err := f.errs["UpdateUserPhoneConfig"]; err != nil {
+		return nil, err
+	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserPhoneConfigOutput{}, nil
 }
 
 func (f *fakeConnect) UpdateUserRoutingProfile(in *connect.UpdateUserRoutingProfileInput) (*connect.UpdateUserRoutingProfileOutput, error) {
+	if err := f.errs["UpdateUserRoutingProfile"]; err != nil {
+		return nil, err
+	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserRoutingProfileOutput{}, nil
 }
@@ -367,4 +485,13 @@ func (f *fakeS3) keys() []string {
 		keys = append(keys, aws.StringValue(p.Key))
 	}
 	return keys
+}
+
+// UpdateContactFlowName is RenameFlows's call; it records its input
+func (f *fakeConnect) UpdateContactFlowName(in *connect.UpdateContactFlowNameInput) (*connect.UpdateContactFlowNameOutput, error) {
+	if err := f.errs["UpdateContactFlowName"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateContactFlowNameOutput{}, nil
 }
