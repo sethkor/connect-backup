@@ -23,6 +23,9 @@ type Request struct {
 	ConnectInstanceId string `json:"ConnectInstanceId" yaml:"ConnectInstanceId"`
 	S3DestURL         string `json:"S3DestURL" yaml:"S3DestURL"`
 	FlowsRaw          *bool  `json:"FlowsRaw" yaml:"FlowsRaw"`
+	// BucketOwnerFullControl puts the objects with the bucket-owner-full-control ACL (BUCKET_OWNER_FULL_CONTROL when
+	// omitted, false when neither is set)
+	BucketOwnerFullControl *bool `json:"BucketOwnerFullControl" yaml:"BucketOwnerFullControl"`
 }
 
 func HandleRequest(ctx context.Context, backupRequest Request) (Response, error) {
@@ -67,25 +70,11 @@ func HandleRequest(ctx context.Context, backupRequest Request) (Response, error)
 	}
 	log.Println("S3 URL: " + s3Url.String())
 
-	var flowsRaw = false
-	if backupRequest.FlowsRaw != nil {
-		flowsRaw = *backupRequest.FlowsRaw
-	} else {
-		log.Println("The FlowsRaw in the event was blank, using the environment var FLOWS_RAW")
-
-		flowsRawEnvString := os.Getenv("FLOWS_RAW")
-		if flowsRawEnvString == "" {
-			log.Println("No FlowsRaw passed in either the event or as an environment variable FLOWS_RAW, I am setting this to false and continuing")
-		} else {
-			var err error
-			flowsRaw, err = strconv.ParseBool(flowsRawEnvString)
-			if err != nil {
-				log.Println("The FLOWS_RAW env variable was not a bool that can be parsed, I am setting this to false and continuing")
-				flowsRaw = false
-			}
-		}
-	}
+	flowsRaw := boolSetting("FlowsRaw", backupRequest.FlowsRaw, "FLOWS_RAW")
+	bucketOwnerFullControl := boolSetting("BucketOwnerFullControl", backupRequest.BucketOwnerFullControl,
+		"BUCKET_OWNER_FULL_CONTROL")
 	log.Println("FlowsRaw : " + strconv.FormatBool(flowsRaw))
+	log.Println("BucketOwnerFullControl : " + strconv.FormatBool(bucketOwnerFullControl))
 
 	//connectSvc := connect.New(sess)
 	//result, err := connectSvc.DescribeInstance(&connect.DescribeInstanceInput{
@@ -100,12 +89,37 @@ func HandleRequest(ctx context.Context, backupRequest Request) (Response, error)
 	cb := connect_backup.ConnectBackup{ConnectInstance: types.Instance{
 		Id: &instanceId,
 	},
-		Svc:       svc,
-		TheWriter: &connect_backup.S3Writer{Destination: *s3Url, Config: cfg},
-		RawFlow:   flowsRaw,
+		Svc: svc,
+		TheWriter: &connect_backup.S3Writer{
+			Destination:            *s3Url,
+			Config:                 cfg,
+			BucketOwnerFullControl: bucketOwnerFullControl,
+		},
+		RawFlow: flowsRaw,
 	}
 
 	return runBackup(ctx, cb)
+}
+
+// boolSetting is a true/false setting: the event's value when it has one, otherwise the environment variable env, and
+// false when neither is set or env isn't a bool
+func boolSetting(name string, event *bool, env string) bool {
+	if event != nil {
+		return *event
+	}
+	log.Printf("The %s in the event was blank, using the environment var %s", name, env)
+
+	envString := os.Getenv(env)
+	if envString == "" {
+		log.Printf("No %s passed in either the event or as an environment variable %s, I am setting this to false and continuing", name, env)
+		return false
+	}
+	value, err := strconv.ParseBool(envString)
+	if err != nil {
+		log.Printf("The %s env variable was not a bool that can be parsed, I am setting this to false and continuing", env)
+		return false
+	}
+	return value
 }
 
 // runBackup backs up and answers. Any failure, a partial one included, is returned, so the invocation fails.

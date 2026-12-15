@@ -60,3 +60,30 @@ func TestRunBackupFails(t *testing.T) {
 		})
 	}
 }
+
+// TestBoolSetting checks the event's value wins, then the environment variable, and false is the default
+// (https://github.com/sethkor/connect-backup/issues/78)
+func TestBoolSetting(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name  string
+		event *bool
+		env   string
+		want  bool
+	}{
+		{"neither set", nil, "", false},
+		{"env true", nil, "true", true},
+		{"env false", nil, "false", false},
+		{"env not a bool", nil, "yes please", false},
+		{"event true over env false", &yes, "false", true},
+		{"event false over env true", &no, "true", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("BUCKET_OWNER_FULL_CONTROL", tt.env)
+			if got := boolSetting("BucketOwnerFullControl", tt.event, "BUCKET_OWNER_FULL_CONTROL"); got != tt.want {
+				t.Errorf("boolSetting() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
