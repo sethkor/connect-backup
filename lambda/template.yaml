@@ -53,8 +53,10 @@ Resources:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
       CodeUri: ../connect-backup-lambda.zip
-      Handler: connect-backup-lambda
-      Runtime: go1.x
+      Handler: bootstrap # Ignored by the OS-only runtime, which runs the zip's bootstrap binary (make lambda)
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
       Tracing: Active # https://docs.aws.amazon.com/lambda/latest/dg/lambda-x-ray.html
       FunctionName: ConnectBackup
       Description: A Lambda that will trigger backup of AWS Connect data to S3.

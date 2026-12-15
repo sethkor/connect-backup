@@ -74,8 +74,8 @@ make lambda
 make sam-deploy
 ```
 
-The template still names the retired `go1.x` Lambda runtime, so a new deployment fails until
-[issue 55](https://github.com/sethkor/connect-backup/issues/55) moves it to `provided.al2023`.
+`make lambda` builds the function for the `provided.al2023` runtime on arm64 (Graviton): a Linux arm64 binary named
+`bootstrap`, zipped into `connect-backup-lambda.zip`, which the template deploys.
 
 You can either set environment variables for the lambda or trigger the lambda with an event json that contains the connect instance id and S3 bucket URL like this:
 ```
