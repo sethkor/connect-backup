@@ -51,7 +51,7 @@ func encodeBackup(v interface{}) ([]byte, error) {
 // encodeValue writes v. A nil pointer writes nothing, as jsonutil did: a struct member that's nil is left out before
 // this is reached, so that only matters for a nil inside a list or map, which the SDKs don't return.
 func encodeValue(buf *bytes.Buffer, v reflect.Value, tag reflect.StructTag) error {
-	for v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return nil
 		}
@@ -160,7 +160,7 @@ func jsonFields(t reflect.Type) []jsonField {
 // string-valued member (an enum that wasn't set)
 func unset(v reflect.Value) bool {
 	switch v.Kind() {
-	case reflect.Ptr, reflect.Slice, reflect.Map, reflect.Interface:
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return v.IsNil()
 	case reflect.String:
 		return v.Len() == 0
@@ -244,7 +244,7 @@ func writeJSONString(buf *bytes.Buffer, s string) {
 // newer version restores. Empty content is an error.
 func decodeBackup(data []byte, v interface{}) error {
 	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return errNotPointer
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -265,7 +265,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 	if data == nil {
 		return nil
 	}
-	if v.Kind() == reflect.Ptr {
+	if v.Kind() == reflect.Pointer {
 		elem := reflect.New(v.Type().Elem())
 		if !v.IsNil() {
 			elem = v
