@@ -268,7 +268,8 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
               Resource: "*"
             - Effect: Allow
               Action:
-                - connect:ListContactFlow
+                - connect:ListContactFlows
+                - connect:ListQuickConnects
                 - connect:ListRoutingProfiles
                 - connect:ListUserHierarchyGroups
                 - connect:ListUsers
@@ -288,7 +289,6 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
             - Effect: Allow
               Action:
                 - connect:DescribeContactFlow
-                - connect:ListContactFlows
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
@@ -312,11 +312,6 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
                 - connect:DescribeUserHierarchyGroup
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-group/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-group/*"
-            - Effect: Allow
-              Action:
-                - connect:ListQuickConnects
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/transfer-destination/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/transfer-destination/*"
             - Effect: Allow
               Action:
                 - connect:DescribeHoursOfOperation
