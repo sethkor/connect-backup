@@ -1,7 +1,8 @@
 # Checks for every pull request, every push to master and every release (release.yml calls it): build, vet and
-# race-enabled tests on Linux, macOS and Windows (the platforms releases are built for), golangci-lint, and govulncheck
-# for known vulnerabilities in the code paths connect-backup actually calls. govulncheck reads the Go vulnerability
-# database, so the workflow also runs weekly: a new advisory can turn an unchanged tree red.
+# race-enabled tests on Linux, macOS and Windows (the platforms releases are built for; Linux's run reports coverage in
+# the job summary), golangci-lint, and govulncheck for known vulnerabilities in the code paths connect-backup actually
+# calls. govulncheck reads the Go vulnerability database, so the workflow also runs weekly: a new advisory can turn an
+# unchanged tree red.
 # No secrets and a read-only token: pull requests from forks run here too, so nothing in this file may need more
 # (never pull_request_target). GitHub-hosted runners only: a public repository must have no self-hosted runner at
 # all, since a fork's pull request could name one itself. Self-contained: no reusable workflows from other
@@ -45,7 +46,28 @@ jobs:
           go-version-file: go.mod
       - run: go build ./...
       - run: go vet ./...
-      - run: go test -race -count=1 ./...
+      - name: go test
+        if: matrix.os != 'ubuntu-latest'
+        run: go test -race -count=1 ./...
+      # Linux only: the same tests with a coverage profile, so they run once per platform. The total and each
+      # package's figure go to the job summary; nothing leaves the runner.
+      - name: go test (with coverage)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash   # -o pipefail, so a failing test still fails the step through tee
+        run: go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./... | tee test.out
+      - name: Coverage summary
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')
+          echo "Total coverage: $total"
+          {
+            echo "### Test coverage: $total of statements"
+            echo
+            echo '```'
+            grep 'coverage:' test.out | sed -E 's/^ok[[:space:]]+//'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-latest
