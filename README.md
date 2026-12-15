@@ -167,6 +167,10 @@ your-connect-backup-workspace
        └──users
 ````
 
+Backups hold user records (names, emails, hierarchy), so in a folder they're readable by their owner only: folders are
+created `0700` and files written `0600`. A backup into a folder an older version made tightens its folders and the
+files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix).
+
 If you wish to only backup or export a single contact flow, pass `--flow-name` to the backup comand.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`

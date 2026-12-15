@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
+	"path"
+	"strings"
 
 	"github.com/aws/aws-sdk-go/private/protocol/json/jsonutil"
 
@@ -118,61 +121,59 @@ func prettyJSON(flow string) (bytes.Buffer, error) {
 	return prettyJSON, err
 }
 
+// Backups hold user records, so their folders and files are for their owner only
+const (
+	backupDirMode  os.FileMode = 0700
+	backupFileMode os.FileMode = 0600
+)
+
 func (fw *FileWriter) init(instance string) error {
 	//ensure the needed child dirs are present
 	fw.separator = string(os.PathSeparator)
 	fw.path = fw.BasePath + fw.separator + instance + fw.separator
-	err := os.MkdirAll(fw.path+string(Flows), 0744)
-	if err != nil {
+	dirs := []string{
+		"", string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
+		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
+		string(Queues), common,
+	}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {
+			return err
+		}
+	}
+	// MkdirAll leaves a folder that already exists as it is, so tighten one an older version made 0744
+	for _, dir := range dirs {
+		tighten(fw.path+dir, backupDirMode)
+	}
+	return nil
+}
+
+// tighten sets a backup folder's or file's mode when it's looser. Best effort: a failure (a FAT or exFAT drive, a
+// folder someone else owns) is logged and the backup goes on, as it did before modes were tightened.
+func tighten(name string, mode os.FileMode) {
+	fi, err := os.Stat(name)
+	if err != nil || fi.Mode().Perm()&^mode == 0 {
+		return
+	}
+	if err := os.Chmod(name, mode); err != nil {
+		log.Println("Could not set mode " + mode.String() + " on " + name + ": " + err.Error())
+	}
+}
+
+// writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so tighten one an older
+// version wrote 0644.
+func writeFile(fileName string, data []byte) error {
+	if err := os.WriteFile(fileName, data, backupFileMode); err != nil {
 		return err
 	}
-	err = os.MkdirAll(fw.path+string(FlowModules), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(FlowsRaw), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(RoutingProfiles), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(RoutingProfileQueues), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(Users), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(UserHierarchyGroups), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(Prompts), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(HoursOfOperation), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(QuickConnects), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+string(Queues), 0744)
-	if err != nil {
-		return err
-	}
-	err = os.MkdirAll(fw.path+common, 0744)
-	return err
+	tighten(fileName, backupFileMode)
+	return nil
 }
 
 func (s3w *S3Writer) init(instance string) error {
 	s3w.separator = "/"
-	s3w.path = s3w.Destination.Path + s3w.separator + instance + s3w.separator
+	// Keys have no leading slash and no empty folders: prefix/instance, or just instance without a prefix
+	s3w.path = strings.TrimPrefix(path.Join(s3w.Destination.Path, instance), "/")
 
 	return nil
 }
@@ -192,7 +193,7 @@ func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
 		return err
 	}
 
-	return os.WriteFile(fileName, json, 0644)
+	return writeFile(fileName, json)
 }
 
 func (fw *FileWriter) writeList(name string, result interface{}) error {
@@ -229,7 +230,7 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 		return err
 	}
 
-	return os.WriteFile(fw.path+fw.separator+filePrefix, prettyString.Bytes(), 0644)
+	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes())
 }
 
 // s3API returns the S3 client to write with: s3Client when set, otherwise one made from Sess
@@ -257,7 +258,7 @@ func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error 
 		ACL:    aws.String(s3.ObjectCannedACLBucketOwnerFullControl),
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(json),
-		Key:    aws.String(s3w.path + s3w.separator + objectPrefix),
+		Key:    aws.String(path.Join(s3w.path, objectPrefix)),
 	})
 
 	return err
@@ -303,7 +304,7 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 		ACL:    aws.String(s3.ObjectCannedACLBucketOwnerFullControl),
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(prettyString.Bytes()),
-		Key:    aws.String(s3w.path + "/" + objectPrefix),
+		Key:    aws.String(path.Join(s3w.path, objectPrefix)),
 	})
 
 	return err
