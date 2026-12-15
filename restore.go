@@ -293,18 +293,27 @@ func (cr ConnectRestore) restoreRoutingProfileQueue(connectSvc connectiface.Conn
 	return err
 }
 
+// s3Object splits an s3://bucket/key source. The key is taken as written, not URL-decoded, as the aws CLI does:
+// backup keys hold percent-escapes for unsafe characters in object names (safeFileName), which decoding would turn
+// back into "/" and the like, and a "%", "?" or "#" in a key is part of it.
+func s3Object(source string) (bucket, key string, ok bool) {
+	if len(source) < len("s3://") || !strings.EqualFold(source[:len("s3://")], "s3://") {
+		return "", "", false
+	}
+	bucket, key, _ = strings.Cut(source[len("s3://"):], "/")
+	return bucket, key, true
+}
+
 func (cr *ConnectRestore) readSource(destination interface{}) {
-	s3Location, _ := url.Parse(cr.Source)
-	if s3Location.Scheme == "s3" {
+	if bucket, key, ok := s3Object(cr.Source); ok {
 		cr.location = s3Source
-		cr.url = *s3Location
+		cr.url = url.URL{Scheme: "s3", Host: bucket, Path: "/" + key}
 		var stream io.ReadCloser
 		s3Svc := cr.s3API()
 
 		result, err := s3Svc.GetObject(&s3.GetObjectInput{
-			Bucket: aws.String(s3Location.Host),
-			// An s3:// URL's path starts with "/", which isn't part of the key
-			Key: aws.String(strings.TrimPrefix(s3Location.Path, "/")),
+			Bucket: aws.String(bucket),
+			Key:    aws.String(key),
 		})
 
 		if err != nil {

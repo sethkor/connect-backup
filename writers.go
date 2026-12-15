@@ -65,25 +65,25 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 
 	switch r := result.(type) {
 	case connect.ContactFlow:
-		objectPrefix = string(Flows) + separator + *r.Name + jsonExtn
+		objectPrefix = string(Flows) + separator + safeFileName(*r.Name)
 	case connect.ContactFlowModule:
-		objectPrefix = string(FlowModules) + separator + *r.Name + jsonExtn
+		objectPrefix = string(FlowModules) + separator + safeFileName(*r.Name)
 	case connect.RoutingProfile:
-		objectPrefix = string(RoutingProfiles) + separator + *r.Name + jsonExtn
+		objectPrefix = string(RoutingProfiles) + separator + safeFileName(*r.Name)
 	case backupRoutingProfileQueueSummary:
-		objectPrefix = string(RoutingProfileQueues) + separator + r.routingProfile + jsonExtn
+		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(r.routingProfile)
 	case connect.User:
-		objectPrefix = string(Users) + separator + *r.Username + jsonExtn
+		objectPrefix = string(Users) + separator + safeFileName(*r.Username)
 	case connect.HierarchyGroup:
-		objectPrefix = string(UserHierarchyGroups) + separator + *r.Name + jsonExtn
+		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(*r.Name)
 	case connect.HoursOfOperation:
-		objectPrefix = string(HoursOfOperation) + separator + *r.Name + jsonExtn
+		objectPrefix = string(HoursOfOperation) + separator + safeFileName(*r.Name)
 	case []*connect.QuickConnectSummary:
 		objectPrefix = string(QuickConnects) + separator + string(QuickConnects) + jsonExtn
 	case connect.HierarchyStructure:
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
 	case connect.Queue:
-		objectPrefix = string(Queues) + separator + *r.Name + jsonExtn
+		objectPrefix = string(Queues) + separator + safeFileName(*r.Name)
 	case connect.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
 	case []*connect.Attribute:
@@ -106,9 +106,9 @@ func buildPrefixList(name string, separator string, result interface{}) (string,
 
 	switch result.(type) {
 	case []*connect.RoutingProfileQueueConfigSummary:
-		objectPrefix = string(RoutingProfileQueues) + separator + name + jsonExtn
+		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(name)
 	case []*connect.PromptSummary:
-		objectPrefix = string(Prompts) + separator + name + jsonExtn
+		objectPrefix = string(Prompts) + separator + safeFileName(name)
 	default:
 		return "", errors.New("unexpected type passed to writer")
 	}
@@ -223,7 +223,7 @@ func (fw *FileWriter) write(result interface{}) error {
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	//for each contact flow, write to a file with the name contact flow.
 
-	filePrefix := string(FlowsRaw) + fw.separator + fileName + jsonExtn
+	filePrefix := string(FlowsRaw) + fw.separator + safeFileName(fileName)
 
 	prettyString, err := prettyJSON(flow)
 	if err != nil {
@@ -287,7 +287,7 @@ func (s3w *S3Writer) writeList(name string, result interface{}) error {
 func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 	//for each contact flow, write to a file with the name contact flow.
 
-	objectPrefix := string(FlowsRaw) + s3w.separator + fileName + jsonExtn
+	objectPrefix := string(FlowsRaw) + s3w.separator + safeFileName(fileName)
 
 	if s3w.Destination.Scheme != "s3" {
 		return errors.New("URL passes is not for S3")

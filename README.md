@@ -171,6 +171,10 @@ Backups hold user records (names, emails, hierarchy), so in a folder they're rea
 created `0700` and files written `0600`. A backup into a folder an older version made tightens its folders and the
 files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix).
 
+`<name>` is the element's name with any character that's unsafe in a file name or S3 key (`/`, `\`, `<>:"|?*`,
+control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`; other names are
+used as they are. Restore takes an `s3://` source's key as written, escapes included.
+
 If you wish to only backup or export a single contact flow, pass `--flow-name` to the backup comand.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`

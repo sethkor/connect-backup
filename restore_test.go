@@ -192,3 +192,85 @@ func TestRestoreRefusesOtherElements(t *testing.T) {
 		t.Error("restoring queues gave no error")
 	}
 }
+
+// TestRestoreFlowWithSlashRoundTrip backs up a flow whose name has a "/" to a folder and to S3, and restores each
+// from its escaped file name: restore takes the flow's ID and content from the file, not its name
+// (https://github.com/sethkor/connect-backup/issues/85)
+func TestRestoreFlowWithSlashRoundTrip(t *testing.T) {
+	flow := testFlow()
+	flow.Name = aws.String("Sales/Support")
+
+	base := t.TempDir()
+	fw := &FileWriter{BasePath: base}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.write(flow); err != nil {
+		t.Fatal(err)
+	}
+
+	dest, err := url.Parse("s3://" + testBucket + "/prefix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3Fake := newFakeS3()
+	s3w := &S3Writer{Destination: *dest, s3Client: s3Fake}
+	if err := s3w.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s3w.write(flow); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, source := range []string{
+		filepath.Join(base, testInstanceID, string(Flows), "Sales%2FSupport.json"),
+		"s3://" + testBucket + "/prefix/" + testInstanceID + "/flows/Sales%2FSupport.json",
+	} {
+		t.Run(source, func(t *testing.T) {
+			fake := &fakeConnect{}
+			cr := ConnectRestore{
+				ConnectInstanceId: aws.String(testInstanceID),
+				Source:            source,
+				Element:           Flows,
+				connectSvc:        fake,
+				s3Svc:             s3Fake,
+			}
+			if err := cr.Restore(); err != nil {
+				t.Fatal(err)
+			}
+			if len(fake.calls) != 1 {
+				t.Fatalf("calls = %d, want 1: %v", len(fake.calls), fake.calls)
+			}
+			in, ok := fake.calls[0].(*connect.UpdateContactFlowContentInput)
+			if !ok {
+				t.Fatalf("call is %T, want *connect.UpdateContactFlowContentInput", fake.calls[0])
+			}
+			if got := aws.StringValue(in.ContactFlowId); got != testFlowID {
+				t.Errorf("ContactFlowId = %q, want %q", got, testFlowID)
+			}
+			if got := aws.StringValue(in.Content); got != testFlowContent {
+				t.Errorf("Content = %q, want %q", got, testFlowContent)
+			}
+		})
+	}
+}
+
+func TestS3Object(t *testing.T) {
+	tests := []struct {
+		source, bucket, key string
+		ok                  bool
+	}{
+		{"s3://example-bucket/prefix/flows/Sales%2FSupport.json", "example-bucket", "prefix/flows/Sales%2FSupport.json", true},
+		{"S3://example-bucket/100% sure.json", "example-bucket", "100% sure.json", true},
+		{"s3://example-bucket/a#1?.json", "example-bucket", "a#1?.json", true},
+		{"s3://example-bucket", "example-bucket", "", true},
+		{"/tmp/flows/Sales%2FSupport.json", "", "", false},
+		{"s3:/", "", "", false},
+	}
+	for _, tt := range tests {
+		bucket, key, ok := s3Object(tt.source)
+		if bucket != tt.bucket || key != tt.key || ok != tt.ok {
+			t.Errorf("s3Object(%q) = %q, %q, %v, want %q, %q, %v", tt.source, bucket, key, ok, tt.bucket, tt.key, tt.ok)
+		}
+	}
+}
