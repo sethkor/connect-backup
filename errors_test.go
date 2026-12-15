@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -224,27 +225,80 @@ func TestBackupRoutingProfileQueuesPaged(t *testing.T) {
 	}
 }
 
-// TestBackupFlowByName checks a flow name that isn't there, and a flow that can't be described, are errors
+// TestBackupFlowByName checks the flow lands where a full backup puts it, under the base path, without the caller
+// preparing the writer; and that a flow name that isn't there, a flow that can't be described, an unpublished one
+// included, and a missing instance ID are errors
 func TestBackupFlowByName(t *testing.T) {
 	out := t.TempDir()
-	fw := &FileWriter{BasePath: out}
-	if err := fw.init(testInstanceID); err != nil {
-		t.Fatal(err)
-	}
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
-		TheWriter:       fw,
+		TheWriter:       &FileWriter{BasePath: out},
+		RawFlow:         true,
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
-		t.Errorf("BackupFlowByName(example-flow) = %v", err)
+		t.Fatalf("BackupFlowByName(example-flow) = %v", err)
 	}
+	want := []string{testInstanceID + "/flows-raw/example-flow.json", testInstanceID + "/flows/example-flow.json"}
+	if got := listFiles(t, out); !slices.Equal(got, want) {
+		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+
 	if err := cb.BackupFlowByName(context.Background(), "no-such-flow"); err == nil {
 		t.Error("BackupFlowByName(no-such-flow) gave no error")
 	}
 	cb.Svc = failing("DescribeContactFlow", errBoom)
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errBoom) {
 		t.Errorf("BackupFlowByName() = %v, want it to wrap %v", err, errBoom)
+	}
+
+	notPublished := &types.ContactFlowNotPublishedException{Message: aws.String("the flow isn't published")}
+	cb.Svc = failing("DescribeContactFlow", notPublished)
+	cb.tally = newTally()
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.As(err, new(*types.ContactFlowNotPublishedException)) {
+		t.Errorf("unpublished: BackupFlowByName() = %v, want it to wrap %v", err, notPublished)
+	}
+	if cb.tally.failed[Flows] != 1 || cb.tally.skipped[Flows] != 0 {
+		t.Errorf("unpublished: %d failed, %d skipped, want 1 and 0", cb.tally.failed[Flows], cb.tally.skipped[Flows])
+	}
+
+	cb = ConnectBackup{Svc: &fakeConnect{}, TheWriter: &FileWriter{BasePath: t.TempDir()}}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err == nil {
+		t.Error("BackupFlowByName() with no instance ID gave no error")
+	}
+}
+
+// TestBackupFlowByNameS3 checks the flow's key is under the destination's prefix and instance, not at the bucket root,
+// without the caller preparing the writer
+func TestBackupFlowByNameS3(t *testing.T) {
+	dest, err := url.Parse("s3://" + testBucket + "/prefix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeS3()
+	cb := ConnectBackup{
+		Svc:             &fakeConnect{},
+		TheWriter:       &S3Writer{Destination: *dest, s3Client: fake},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
+		t.Fatalf("BackupFlowByName(example-flow) = %v", err)
+	}
+	want := []string{"prefix/" + testInstanceID + "/flows/example-flow.json"}
+	if got := fake.keys(); !slices.Equal(got, want) {
+		t.Errorf("keys = %q, want %q", got, want)
+	}
+}
+
+// TestBackupFlowByNameInitFails checks a writer that can't prepare the destination fails the flow's backup
+func TestBackupFlowByNameInitFails(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             &fakeConnect{},
+		TheWriter:       initFailingWriter{},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errInitFailed) {
+		t.Errorf("BackupFlowByName() = %v, want it to wrap %v", err, errInitFailed)
 	}
 }
 

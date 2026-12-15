@@ -114,6 +114,10 @@ You can either set environment variables for the lambda or trigger the lambda wi
 `FlowsRaw`, which is  boolean and doesn't need quotes, follows the same logic as `--flows-raw` on the command line (see below) where the contact flow is also written 
 to it's own file in S3 with pretty print json.  If the value is omitted it is treated as false.
 
+`BucketOwnerFullControl`, also a boolean, follows `--bucket-owner-full-control` on the command line (see
+[Writing to another account's bucket](#writing-to-another-accounts-bucket)).  If it's omitted, the environment variable
+`BUCKET_OWNER_FULL_CONTROL` is used, and if that isn't set either it's false.
+
 `ConnectInstanceId` is only required if you wish to backup a specific connect instance.  Omitting this will backup all 
 instances (IAM policy permitting).
 
@@ -140,7 +144,8 @@ was saved but never published (the API can't describe it) and an item deleted be
 logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
 invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
-flow and a flow `rename-flows` couldn't rename are failures too. `restore` stops at its first failure and exits
+flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
+are failures too. `restore` stops at its first failure and exits
 non-zero.
 
 ## What is included in the backup
@@ -188,9 +193,12 @@ files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the ke
 `<name>` is the element's name with any character that's unsafe in a file name or S3 key (`/`, `\`, `<>:"|?*`,
 control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`. A Windows device name
 (`CON`, `NUL`, …), a `%` followed by two hex digits and bytes that aren't UTF-8 are encoded too, and a name over 255
-bytes is cut and ends in a hash of the full name; any other name is used as it is. Restore takes an `s3://` source's key as written, escapes included.
+bytes is cut and ends in a hash of the full name; any other name is used as it is. Restore takes an `s3://` source's key as written, escapes included (not URL-decoded), but tidies its path as the
+aws-sdk-go v1 versions did: `s3://bucket//prefix/a.json` and `s3://bucket/prefix//a.json` both read `prefix/a.json`.
 
-If you wish to only backup or export a single contact flow, pass `--flow-name` to the backup comand.
+If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
+The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
+`--s3`).
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
@@ -253,15 +261,24 @@ wish to rename **all** contact flows pass the `--all-flows` flag. The default pr
 to use) which will mean it will sort the renamed flows at the bottom.  You can run this when you first create a connect
 instance or any time after.  As the Name is really only metadata, renaming flows won't impact any references or live call flows.
 
+## Writing to another account's bucket
+By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
+(Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
+account that still uses ACLs, pass `--bucket-owner-full-control` with `--s3` (or set `BucketOwnerFullControl` for the
+Lambda) so every object is written with the `bucket-owner-full-control` ACL and the bucket's owner can read it.  Earlier
+versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
+
 ## IAM Policy
 You will need the following IAM access ata minimum.  The Lambda example deploys this policy for you.  The resource scope
 is lest as `*` to cover the use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the comments below).
+
+`s3:PutObjectACL` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
+Lambda).
 
 ```
             - Effect: Allow
               Action:
                 - s3:PutObject
-                - s3:PutObjectACL
               Resource: !GetAtt s3Bucket.Arn
             - Effect: Allow
               Action:

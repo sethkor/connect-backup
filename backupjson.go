@@ -150,8 +150,8 @@ func jsonFields(t reflect.Type) []jsonField {
 // string-valued member (an enum that wasn't set).
 //
 // aws-sdk-go v1 held every member by pointer, so it left out exactly what the API didn't send. v2 holds members with a
-// default by value (RoutingProfile.IsDefault, UserPhoneConfig.AutoAccept, RoutingProfileQueueConfigSummary.Delay) and
-// can't tell one the API didn't send from its zero, so those are always written, false or 0 included: as v1 wrote them
+// default by value (RoutingProfile.IsDefault, UserPhoneConfig.AutoAccept, UserPhoneConfig.AfterContactWorkTimeLimit,
+// RoutingProfileQueueConfigSummary.Delay) and can't tell one the API didn't send from its zero, so those are always written, false or 0 included: as v1 wrote them
 // for every value Connect returned. Restore reads a missing one as the same zero.
 func unset(v reflect.Value) bool {
 	switch v.Kind() {

@@ -38,6 +38,9 @@ type S3Writer struct {
 	Destination url.URL
 	//	path        string
 	Config aws.Config
+	// BucketOwnerFullControl puts every object with the bucket-owner-full-control canned ACL, for a bucket in another
+	// account that still uses ACLs. Off, objects are put with no ACL.
+	BucketOwnerFullControl bool
 	BaseWriter
 	// s3Client replaces the client made from Config when set (tests)
 	s3Client S3API
@@ -255,6 +258,14 @@ func (s3w *S3Writer) s3API() S3API {
 	return s3.NewFromConfig(s3w.Config)
 }
 
+// acl is the canned ACL to put objects with: bucket-owner-full-control when asked, otherwise none
+func (s3w *S3Writer) acl() s3types.ObjectCannedACL {
+	if s3w.BucketOwnerFullControl {
+		return s3types.ObjectCannedACLBucketOwnerFullControl
+	}
+	return ""
+}
+
 // writeRawObj and writeFlowString put objects with context.Background(): the Writer interface takes no context, and a
 // backup that's stopped (a Lambda timeout) ends the process anyway.
 func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error {
@@ -271,7 +282,7 @@ func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error 
 	}
 
 	_, err = svc.PutObject(context.Background(), &s3.PutObjectInput{
-		ACL:    s3types.ObjectCannedACLBucketOwnerFullControl,
+		ACL:    s3w.acl(),
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(json),
 		Key:    aws.String(path.Join(s3w.path, objectPrefix)),
@@ -317,7 +328,7 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 	svc := s3w.s3API()
 
 	_, err = svc.PutObject(context.Background(), &s3.PutObjectInput{
-		ACL:    s3types.ObjectCannedACLBucketOwnerFullControl,
+		ACL:    s3w.acl(),
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(prettyString.Bytes()),
 		Key:    aws.String(path.Join(s3w.path, objectPrefix)),
