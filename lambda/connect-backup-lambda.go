@@ -45,9 +45,9 @@ func HandleRequest(ctx context.Context, backupRequest Request) (Response, error)
 	if s3destination == "" {
 		s3destination = os.Getenv("S3_DEST_URL")
 		if s3destination == "" {
-			const msg = "No S3DestURL passed in either the event or as an environment variable S3_DEST_URL"
-			log.Println(msg)
-			return Response{Answer: msg}, errors.New(msg)
+			err := errors.New("no S3DestURL passed in either the event or as an environment variable S3_DEST_URL")
+			log.Println(err)
+			return Response{Answer: "No S3DestURL passed in either the event or as an environment variable S3_DEST_URL"}, err
 		}
 		log.Println("The S3DestURL in the event was blank, using the environment var S3_DEST_URL")
 	}
