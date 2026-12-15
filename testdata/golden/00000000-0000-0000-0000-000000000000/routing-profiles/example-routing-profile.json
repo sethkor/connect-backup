@@ -1,1 +1,1 @@
-{"DefaultOutboundQueueId":"00000000-0000-0000-0000-000000000006","Name":"example-routing-profile","RoutingProfileId":"00000000-0000-0000-0000-000000000007"}
+{"DefaultOutboundQueueId":"00000000-0000-0000-0000-000000000006","IsDefault":false,"Name":"example-routing-profile","RoutingProfileId":"00000000-0000-0000-0000-000000000007"}

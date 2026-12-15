@@ -13,8 +13,7 @@ import (
 )
 
 // formatCase is a value as the backup format writes it. The want strings are what aws-sdk-go v1's jsonutil wrote for
-// the same values (https://github.com/sethkor/connect-backup/pull/96 checked them against it), less the false bools
-// v2 holds by value (see unset in backupjson.go): they pin the format.
+// the same values (https://github.com/sethkor/connect-backup/pull/96 checked them against it): they pin the format.
 type formatCase struct {
 	name  string
 	value interface{}
@@ -47,8 +46,7 @@ func formatCases() []formatCase {
 			want: `{"Arn":"` + testInstanceArn + `/agent/` + testUserID + `","Id":"` + testUserID + `",` +
 				`"IdentityInfo":{"Email":"a&b<c>@example.com","FirstName":"Zoë","LastName":"O\"Brien\\\n\t\u0001"},` +
 				`"LastModifiedTime":1700000000.123,` +
-				// v1 wrote "AutoAccept":false here when Connect sent it
-				`"PhoneConfig":{"AfterContactWorkTimeLimit":0,"PhoneType":"SOFT_PHONE"},` +
+				`"PhoneConfig":{"AfterContactWorkTimeLimit":0,"AutoAccept":false,"PhoneType":"SOFT_PHONE"},` +
 				`"RoutingProfileId":"` + testProfileID + `","SecurityProfileIds":["b","a"],"Tags":{"a":"<&>","z":"1"},` +
 				`"Username":"example.user"}`,
 		},
@@ -98,8 +96,7 @@ func formatCases() []formatCase {
 				NumberOfAssociatedQueues: aws.Int64(0),
 				RoutingProfileId:         aws.String(testProfileID),
 			},
-			// v1 wrote "IsDefault":false here when Connect sent it
-			want: `{"AssociatedQueueIds":[],"DefaultOutboundQueueId":"` + testQueueID + `",` +
+			want: `{"AssociatedQueueIds":[],"DefaultOutboundQueueId":"` + testQueueID + `","IsDefault":false,` +
 				`"MediaConcurrencies":[{"Channel":"VOICE","Concurrency":1}],"Name":"example-routing-profile",` +
 				`"NumberOfAssociatedQueues":0,"RoutingProfileId":"` + testProfileID + `"}`,
 		},
