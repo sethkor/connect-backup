@@ -457,6 +457,7 @@ type fakeS3 struct {
 	S3API
 	objects map[string][]byte
 	puts    []*s3.PutObjectInput
+	gets    []string // the keys GetObject was asked for, in order
 }
 
 func newFakeS3() *fakeS3 {
@@ -474,6 +475,7 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 }
 
 func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.gets = append(f.gets, aws.ToString(in.Key))
 	body, ok := f.objects[aws.ToString(in.Bucket)+"\x00"+aws.ToString(in.Key)]
 	if !ok {
 		return nil, &s3types.NoSuchKey{Message: aws.String("no such key: " + aws.ToString(in.Key))}
