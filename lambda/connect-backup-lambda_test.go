@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/connect"
-	"github.com/aws/aws-sdk-go/service/connect/connectiface"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/sethkor/connect-backup"
 )
 
@@ -15,19 +16,18 @@ var errBoom = errors.New("boom: the Connect call failed")
 // fakeConnect lists one instance, or fails with listErr. A call it doesn't implement panics through the nil
 // embedded interface.
 type fakeConnect struct {
-	connectiface.ConnectAPI
+	connect_backup.ConnectAPI
 	listErr error
 }
 
-func (f *fakeConnect) ListInstancesPages(_ *connect.ListInstancesInput, fn func(*connect.ListInstancesOutput, bool) bool) error {
+func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesInput, _ ...func(*connect.Options)) (*connect.ListInstancesOutput, error) {
 	if f.listErr != nil {
-		return f.listErr
+		return nil, f.listErr
 	}
-	fn(&connect.ListInstancesOutput{InstanceSummaryList: []*connect.InstanceSummary{{
+	return &connect.ListInstancesOutput{InstanceSummaryList: []types.InstanceSummary{{
 		Id:            aws.String("00000000-0000-0000-0000-000000000000"),
 		InstanceAlias: aws.String("example-instance"),
-	}}}, true)
-	return nil
+	}}}, nil
 }
 
 // TestRunBackupFails checks a failed backup fails the invocation: it used to answer "Processing Successful"
@@ -43,10 +43,10 @@ func TestRunBackupFails(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resp, err := runBackup(connect_backup.ConnectBackup{
+			resp, err := runBackup(context.Background(), connect_backup.ConnectBackup{
 				Svc:             tt.svc,
 				TheWriter:       &connect_backup.StdoutWriter{},
-				ConnectInstance: connect.Instance{Id: aws.String(tt.id)},
+				ConnectInstance: types.Instance{Id: aws.String(tt.id)},
 			})
 			if err == nil {
 				t.Fatal("runBackup() gave no error")

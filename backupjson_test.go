@@ -1,20 +1,19 @@
 package connect_backup
 
 import (
-	"bytes"
+	"context"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/private/protocol/json/jsonutil"
-	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
 // formatCase is a value as the backup format writes it. The want strings are what aws-sdk-go v1's jsonutil wrote for
-// these values, and stay the same when the SDK changes: they pin the format.
+// the same values (https://github.com/sethkor/connect-backup/pull/96 checked them against it): they pin the format.
 type formatCase struct {
 	name  string
 	value interface{}
@@ -25,23 +24,23 @@ func formatCases() []formatCase {
 	return []formatCase{
 		{
 			name: "user",
-			value: connect.User{
+			value: types.User{
 				Arn: aws.String(testInstanceArn + "/agent/" + testUserID),
 				Id:  aws.String(testUserID),
-				IdentityInfo: &connect.UserIdentityInfo{
+				IdentityInfo: &types.UserIdentityInfo{
 					Email:     aws.String("a&b<c>@example.com"),
 					FirstName: aws.String("Zoë"),
 					LastName:  aws.String("O\"Brien\\\n\t\x01"),
 				},
 				LastModifiedTime: aws.Time(time.Unix(1700000000, 123000000).UTC()),
-				PhoneConfig: &connect.UserPhoneConfig{
-					AfterContactWorkTimeLimit: aws.Int64(0),
-					AutoAccept:                aws.Bool(false),
-					PhoneType:                 aws.String(connect.PhoneTypeSoftPhone),
+				PhoneConfig: &types.UserPhoneConfig{
+					AfterContactWorkTimeLimit: 0,
+					AutoAccept:                false,
+					PhoneType:                 types.PhoneTypeSoftPhone,
 				},
 				RoutingProfileId:   aws.String(testProfileID),
-				SecurityProfileIds: []*string{aws.String("b"), aws.String("a")},
-				Tags:               map[string]*string{"z": aws.String("1"), "a": aws.String("<&>")},
+				SecurityProfileIds: []string{"b", "a"},
+				Tags:               map[string]string{"z": "1", "a": "<&>"},
 				Username:           aws.String("example.user"),
 			},
 			want: `{"Arn":"` + testInstanceArn + `/agent/` + testUserID + `","Id":"` + testUserID + `",` +
@@ -53,11 +52,11 @@ func formatCases() []formatCase {
 		},
 		{
 			name: "hours of operation",
-			value: connect.HoursOfOperation{
-				Config: []*connect.HoursOfOperationConfig{{
-					Day:       aws.String(connect.HoursOfOperationDaysMonday),
-					EndTime:   &connect.HoursOfOperationTimeSlice{Hours: aws.Int64(17), Minutes: aws.Int64(0)},
-					StartTime: &connect.HoursOfOperationTimeSlice{Hours: aws.Int64(9), Minutes: aws.Int64(30)},
+			value: types.HoursOfOperation{
+				Config: []types.HoursOfOperationConfig{{
+					Day:       types.HoursOfOperationDaysMonday,
+					EndTime:   &types.HoursOfOperationTimeSlice{Hours: aws.Int32(17), Minutes: aws.Int32(0)},
+					StartTime: &types.HoursOfOperationTimeSlice{Hours: aws.Int32(9), Minutes: aws.Int32(30)},
 				}},
 				HoursOfOperationId: aws.String(testHoursID),
 				LastModifiedTime:   aws.Time(time.Unix(1700000000, 0).UTC()),
@@ -70,14 +69,14 @@ func formatCases() []formatCase {
 		},
 		{
 			name: "queue",
-			value: connect.Queue{
+			value: types.Queue{
 				LastModifiedTime:     aws.Time(time.Unix(1700000000, 500000000).UTC()),
-				MaxContacts:          aws.Int64(10),
+				MaxContacts:          aws.Int32(10),
 				Name:                 aws.String("Été"),
-				OutboundCallerConfig: &connect.OutboundCallerConfig{OutboundCallerIdName: aws.String("Example")},
+				OutboundCallerConfig: &types.OutboundCallerConfig{OutboundCallerIdName: aws.String("Example")},
 				QueueId:              aws.String(testQueueID),
-				Status:               aws.String(connect.QueueStatusEnabled),
-				Tags:                 map[string]*string{},
+				Status:               types.QueueStatusEnabled,
+				Tags:                 map[string]string{},
 			},
 			want: `{"LastModifiedTime":1700000000.5,"MaxContacts":10,"Name":"Été",` +
 				`"OutboundCallerConfig":{"OutboundCallerIdName":"Example"},"QueueId":"` + testQueueID + `",` +
@@ -85,13 +84,13 @@ func formatCases() []formatCase {
 		},
 		{
 			name: "routing profile",
-			value: connect.RoutingProfile{
-				AssociatedQueueIds:     []*string{},
+			value: types.RoutingProfile{
+				AssociatedQueueIds:     []string{},
 				DefaultOutboundQueueId: aws.String(testQueueID),
-				IsDefault:              aws.Bool(false),
-				MediaConcurrencies: []*connect.MediaConcurrency{{
-					Channel:     aws.String(connect.ChannelVoice),
-					Concurrency: aws.Int64(1),
+				IsDefault:              false,
+				MediaConcurrencies: []types.MediaConcurrency{{
+					Channel:     types.ChannelVoice,
+					Concurrency: aws.Int32(1),
 				}},
 				Name:                     aws.String("example-routing-profile"),
 				NumberOfAssociatedQueues: aws.Int64(0),
@@ -103,10 +102,10 @@ func formatCases() []formatCase {
 		},
 		{
 			name: "routing profile queues",
-			value: []*connect.RoutingProfileQueueConfigSummary{{
-				Channel:   aws.String(connect.ChannelChat),
-				Delay:     aws.Int64(5),
-				Priority:  aws.Int64(2),
+			value: []types.RoutingProfileQueueConfigSummary{{
+				Channel:   types.ChannelChat,
+				Delay:     5,
+				Priority:  aws.Int32(2),
 				QueueId:   aws.String(testQueueID),
 				QueueName: aws.String("example-queue"),
 			}},
@@ -114,19 +113,19 @@ func formatCases() []formatCase {
 		},
 		{
 			name:  "lambdas",
-			value: lambdaStrings{aws.String("arn:aws:lambda:us-east-1:000000000000:function:a"), aws.String("b")},
+			value: lambdaStrings{"arn:aws:lambda:us-east-1:000000000000:function:a", "b"},
 			want:  `["arn:aws:lambda:us-east-1:000000000000:function:a","b"]`,
 		},
 		{
 			name:  "empty list",
-			value: []*connect.Attribute{},
+			value: []types.Attribute{},
 			want:  `[]`,
 		},
 	}
 }
 
-// TestBackupFormatMatchesJsonutil checks encodeBackup writes what jsonutil wrote, byte for byte
-func TestBackupFormatMatchesJsonutil(t *testing.T) {
+// TestBackupFormatPinned checks encodeBackup writes each value as pinned, byte for byte
+func TestBackupFormatPinned(t *testing.T) {
 	for _, tt := range formatCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := encodeBackup(tt.value)
@@ -136,19 +135,11 @@ func TestBackupFormatMatchesJsonutil(t *testing.T) {
 			if string(got) != tt.want {
 				t.Errorf("encodeBackup:\ngot:  %s\nwant: %s", got, tt.want)
 			}
-			old, err := jsonutil.BuildJSON(tt.value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(got, old) {
-				t.Errorf("encodeBackup differs from jsonutil:\ngot:      %s\njsonutil: %s", got, old)
-			}
 		})
 	}
 }
 
-// TestBackupFormatRoundTrip reads each pinned file back into the value it was written from, and checks jsonutil reads
-// a struct the same way
+// TestBackupFormatRoundTrip reads each pinned file back into the value it was written from
 func TestBackupFormatRoundTrip(t *testing.T) {
 	for _, tt := range formatCases() {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,23 +150,13 @@ func TestBackupFormatRoundTrip(t *testing.T) {
 			if !reflect.DeepEqual(got.Elem().Interface(), tt.value) {
 				t.Errorf("decodeBackup:\ngot:  %#v\nwant: %#v", got.Elem().Interface(), tt.value)
 			}
-			if reflect.TypeOf(tt.value).Kind() != reflect.Struct {
-				return // jsonutil can't fill a top-level list
-			}
-			old := reflect.New(reflect.TypeOf(tt.value))
-			if err := jsonutil.UnmarshalJSON(old.Interface(), strings.NewReader(tt.want)); err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(got.Interface(), old.Interface()) {
-				t.Errorf("decodeBackup differs from jsonutil:\ngot:      %#v\njsonutil: %#v", got.Elem().Interface(), old.Elem().Interface())
-			}
 		})
 	}
 }
 
 // TestBackupFormatTimestamps covers timestamps: written to the millisecond, read from epoch seconds or ISO 8601
 func TestBackupFormatTimestamps(t *testing.T) {
-	q := connect.Queue{LastModifiedTime: aws.Time(time.Unix(1700000000, 999999999).In(time.FixedZone("AEST", 10*3600)))}
+	q := types.Queue{LastModifiedTime: aws.Time(time.Unix(1700000000, 999999999).In(time.FixedZone("AEST", 10*3600)))}
 	got, err := encodeBackup(q)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +166,7 @@ func TestBackupFormatTimestamps(t *testing.T) {
 	}
 
 	for _, in := range []string{`{"LastModifiedTime":1700000000.999}`, `{"LastModifiedTime":"2023-11-14T22:13:20.999Z"}`} {
-		var back connect.Queue
+		var back types.Queue
 		if err := decodeBackup([]byte(in), &back); err != nil {
 			t.Fatal(err)
 		}
@@ -198,16 +179,16 @@ func TestBackupFormatTimestamps(t *testing.T) {
 // TestBackupFormatDecodeLeniency: members a file has that the type doesn't are ignored, a null is unset, and an empty
 // or mistyped file is an error
 func TestBackupFormatDecodeLeniency(t *testing.T) {
-	var q connect.Queue
+	var q types.Queue
 	if err := decodeBackup([]byte(`{"Name":"q","NotAMember":{"x":[1]},"Description":null}`), &q); err != nil {
 		t.Fatal(err)
 	}
-	if aws.StringValue(q.Name) != "q" || q.Description != nil {
+	if aws.ToString(q.Name) != "q" || q.Description != nil {
 		t.Errorf("decodeBackup = %#v", q)
 	}
 
-	for _, in := range []string{``, `{"Name":1}`, `{"MaxContacts":"1"}`, `[]`, `{`} {
-		var q connect.Queue
+	for _, in := range []string{``, `{"Name":1}`, `{"MaxContacts":"1"}`, `{"MaxContacts":1.5}`, `{"MaxContacts":4294967296}`, `[]`, `{`} {
+		var q types.Queue
 		if err := decodeBackup([]byte(in), &q); err == nil {
 			t.Errorf("decodeBackup(%q) = nil, want an error", in)
 		}
@@ -227,7 +208,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			Element:           Flows,
 			connectSvc:        fake,
 		}
-		if err := cr.Restore(); err != nil {
+		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		if len(fake.calls) != 1 {
@@ -237,7 +218,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		if !ok {
 			t.Fatalf("call = %#v, want UpdateContactFlowContent", fake.calls[0])
 		}
-		if aws.StringValue(in.ContactFlowId) != testFlowID || aws.StringValue(in.Content) != testFlowContent {
+		if aws.ToString(in.ContactFlowId) != testFlowID || aws.ToString(in.Content) != testFlowContent {
 			t.Errorf("UpdateContactFlowContent = %#v", in)
 		}
 	})
@@ -250,25 +231,25 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			Element:           Users,
 			connectSvc:        fake,
 		}
-		if err := cr.Restore(); err != nil {
+		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		if len(fake.calls) != 4 {
 			t.Fatalf("calls = %d, want 4: %#v", len(fake.calls), fake.calls)
 		}
 		identity, ok := fake.calls[0].(*connect.UpdateUserIdentityInfoInput)
-		if !ok || aws.StringValue(identity.UserId) != testUserID || aws.StringValue(identity.IdentityInfo.LastName) != "User" {
+		if !ok || aws.ToString(identity.UserId) != testUserID || aws.ToString(identity.IdentityInfo.LastName) != "User" {
 			t.Errorf("call 0 = %#v, want UpdateUserIdentityInfo for the user", fake.calls[0])
 		}
 		security, ok := fake.calls[1].(*connect.UpdateUserSecurityProfilesInput)
 		if !ok {
 			t.Fatalf("call 1 = %#v, want UpdateUserSecurityProfiles", fake.calls[1])
 		}
-		if got := aws.StringValueSlice(security.SecurityProfileIds); len(got) != 1 || got[0] != testSecProfileID {
+		if got := security.SecurityProfileIds; len(got) != 1 || got[0] != testSecProfileID {
 			t.Errorf("SecurityProfileIds = %q, want [%q]", got, testSecProfileID)
 		}
 		routing, ok := fake.calls[3].(*connect.UpdateUserRoutingProfileInput)
-		if !ok || aws.StringValue(routing.RoutingProfileId) != testProfileID {
+		if !ok || aws.ToString(routing.RoutingProfileId) != testProfileID {
 			t.Errorf("call 3 = %#v, want the routing profile", fake.calls[3])
 		}
 	})
@@ -281,7 +262,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			Element:           RoutingProfiles,
 			connectSvc:        fake,
 		}
-		if err := cr.Restore(); err != nil {
+		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		// Name, concurrency, default outbound queue, then the queues from routing-profile-queues/: associate, update
@@ -289,7 +270,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			t.Fatalf("calls = %d, want 5: %#v", len(fake.calls), fake.calls)
 		}
 		name, ok := fake.calls[0].(*connect.UpdateRoutingProfileNameInput)
-		if !ok || aws.StringValue(name.Name) != "example-routing-profile" {
+		if !ok || aws.ToString(name.Name) != "example-routing-profile" {
 			t.Errorf("call 0 = %#v, want UpdateRoutingProfileName", fake.calls[0])
 		}
 		queues, ok := fake.calls[4].(*connect.UpdateRoutingProfileQueuesInput)
@@ -297,8 +278,8 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			t.Fatalf("call 4 = %#v, want UpdateRoutingProfileQueues with one queue", fake.calls[4])
 		}
 		qc := queues.QueueConfigs[0]
-		if aws.StringValue(qc.QueueReference.QueueId) != testQueueID || aws.StringValue(qc.QueueReference.Channel) != connect.ChannelVoice ||
-			aws.Int64Value(qc.Delay) != 0 || aws.Int64Value(qc.Priority) != 1 {
+		if aws.ToString(qc.QueueReference.QueueId) != testQueueID || qc.QueueReference.Channel != types.ChannelVoice ||
+			aws.ToInt32(qc.Delay) != 0 || aws.ToInt32(qc.Priority) != 1 {
 			t.Errorf("queue config = %#v", qc)
 		}
 	})

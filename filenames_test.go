@@ -10,8 +10,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
 // unescapeFileName undoes safeFileName for a name short enough not to be cut: each %XX followed by two hex digits
@@ -192,7 +192,7 @@ func TestFileWriterStaysInFolder(t *testing.T) {
 		if err := fw.writeFlowString(name, testFlowContent); err != nil {
 			t.Errorf("writeFlowString %q: %v", name, err)
 		}
-		queue := connect.Queue{Name: aws.String(name), QueueId: aws.String(testQueueID)}
+		queue := types.Queue{Name: aws.String(name), QueueId: aws.String(testQueueID)}
 		if err := fw.write(queue); err != nil {
 			t.Errorf("write queue %q: %v", name, err)
 		}

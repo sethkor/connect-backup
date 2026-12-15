@@ -22,18 +22,12 @@ import (
 // (https://github.com/sethkor/connect-backup/issues/57) without changing what a backup holds or which backups restore:
 //
 //   - objects list their members by name, in byte order (the order v1's structs declared them in), with no spaces
-//   - unset members (nil pointers, slices and maps, and empty enum values) are left out; set ones are written, zero or not
+//   - unset members are left out (see unset); set ones are written, zero or not
 //   - timestamps are epoch seconds, a JSON number with up to three decimals (milliseconds)
 //   - strings escape only '"', '\\' and control characters: "<", ">", "&" and non-ASCII are written as they are
 //   - map keys are sorted; []byte is base64
 //
 // encoding/json can't be used: it writes timestamps as RFC 3339 strings and refuses epoch seconds when reading.
-
-const (
-	timestampFormatTag = "timestampFormat"
-	iso8601Format      = "iso8601"
-	iso8601OutputTime  = "2006-01-02T15:04:05.999999999Z"
-)
 
 var (
 	timeType      = reflect.TypeOf(time.Time{})
@@ -44,13 +38,13 @@ var (
 // encodeBackup returns v as a backup file's content
 func encodeBackup(v interface{}) ([]byte, error) {
 	var buf bytes.Buffer
-	err := encodeValue(&buf, reflect.ValueOf(v), "")
+	err := encodeValue(&buf, reflect.ValueOf(v))
 	return buf.Bytes(), err
 }
 
 // encodeValue writes v. A nil pointer writes nothing, as jsonutil did: a struct member that's nil is left out before
 // this is reached, so that only matters for a nil inside a list or map, which the SDKs don't return.
-func encodeValue(buf *bytes.Buffer, v reflect.Value, tag reflect.StructTag) error {
+func encodeValue(buf *bytes.Buffer, v reflect.Value) error {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return nil
@@ -62,7 +56,8 @@ func encodeValue(buf *bytes.Buffer, v reflect.Value, tag reflect.StructTag) erro
 	}
 
 	if v.Type() == timeType {
-		return encodeTime(buf, v.Interface().(time.Time), tag)
+		encodeTime(buf, v.Interface().(time.Time))
+		return nil
 	}
 
 	switch v.Kind() {
@@ -82,7 +77,7 @@ func encodeValue(buf *bytes.Buffer, v reflect.Value, tag reflect.StructTag) erro
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			if err := encodeValue(buf, v.Index(i), ""); err != nil {
+			if err := encodeValue(buf, v.Index(i)); err != nil {
 				return err
 			}
 		}
@@ -101,7 +96,7 @@ func encodeValue(buf *bytes.Buffer, v reflect.Value, tag reflect.StructTag) erro
 			}
 			writeJSONString(buf, k.String())
 			buf.WriteByte(':')
-			if err := encodeValue(buf, v.MapIndex(k), ""); err != nil {
+			if err := encodeValue(buf, v.MapIndex(k)); err != nil {
 				return err
 			}
 		}
@@ -137,27 +132,27 @@ type jsonField struct {
 	index int
 }
 
-// jsonFields lists the members of struct type t that go in a backup, sorted by name. Unexported members are left out,
-// and so are those aws-sdk-go v1 kept out of a request body.
+// jsonFields lists the exported members of struct type t, sorted by name
 func jsonFields(t reflect.Type) []jsonField {
 	var fields []jsonField
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if f.PkgPath != "" || f.Tag.Get("json") == "-" || f.Tag.Get("location") != "" || f.Tag.Get("ignore") != "" {
+		if f.PkgPath != "" {
 			continue
 		}
-		name := f.Name
-		if loc := f.Tag.Get("locationName"); loc != "" {
-			name = loc
-		}
-		fields = append(fields, jsonField{name: name, index: i})
+		fields = append(fields, jsonField{name: f.Name, index: i})
 	}
 	sort.SliceStable(fields, func(i, j int) bool { return fields[i].name < fields[j].name })
 	return fields
 }
 
 // unset reports whether a struct member is left out of a backup: a nil pointer, slice, map or interface, or an empty
-// string-valued member (an enum that wasn't set)
+// string-valued member (an enum that wasn't set).
+//
+// aws-sdk-go v1 held every member by pointer, so it left out exactly what the API didn't send. v2 holds members with a
+// default by value (RoutingProfile.IsDefault, UserPhoneConfig.AutoAccept, RoutingProfileQueueConfigSummary.Delay) and
+// can't tell one the API didn't send from its zero, so those are always written, false or 0 included: as v1 wrote them
+// for every value Connect returned. Restore reads a missing one as the same zero.
 func unset(v reflect.Value) bool {
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
@@ -182,7 +177,7 @@ func encodeStruct(buf *bytes.Buffer, v reflect.Value) error {
 		first = false
 		writeJSONString(buf, f.name)
 		buf.WriteByte(':')
-		if err := encodeValue(buf, member, v.Type().Field(f.index).Tag); err != nil {
+		if err := encodeValue(buf, member); err != nil {
 			return err
 		}
 	}
@@ -190,19 +185,10 @@ func encodeStruct(buf *bytes.Buffer, v reflect.Value) error {
 	return nil
 }
 
-// encodeTime writes epoch seconds to the millisecond, or an ISO 8601 string for a member tagged so
-func encodeTime(buf *bytes.Buffer, t time.Time, tag reflect.StructTag) error {
-	t = t.UTC().Truncate(time.Millisecond)
-	switch format := tag.Get(timestampFormatTag); format {
-	case "", "unixTimestamp":
-		ms := t.UnixNano() / int64(time.Millisecond)
-		buf.WriteString(strconv.FormatFloat(float64(ms)/1e3, 'f', -1, 64))
-	case iso8601Format:
-		buf.WriteString(`"` + t.Format(iso8601OutputTime) + `"`)
-	default:
-		return fmt.Errorf("backup format: unsupported timestamp format %q", format)
-	}
-	return nil
+// encodeTime writes epoch seconds to the millisecond
+func encodeTime(buf *bytes.Buffer, t time.Time) {
+	ms := t.UTC().Truncate(time.Millisecond).UnixNano() / int64(time.Millisecond)
+	buf.WriteString(strconv.FormatFloat(float64(ms)/1e3, 'f', -1, 64))
 }
 
 const hexDigits = "0123456789abcdef"
@@ -256,12 +242,12 @@ func decodeBackup(data []byte, v interface{}) error {
 		}
 		return err
 	}
-	return decodeValue(rv.Elem(), out, "")
+	return decodeValue(rv.Elem(), out)
 }
 
 // decodeValue sets v, which is settable, from data, a value encoding/json decoded with UseNumber. A JSON null leaves
 // v as it is.
-func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error {
+func decodeValue(v reflect.Value, data interface{}) error {
 	if data == nil {
 		return nil
 	}
@@ -270,7 +256,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 		if !v.IsNil() {
 			elem = v
 		}
-		if err := decodeValue(elem.Elem(), data, tag); err != nil {
+		if err := decodeValue(elem.Elem(), data); err != nil {
 			return err
 		}
 		v.Set(elem)
@@ -278,7 +264,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 	}
 
 	if v.Type() == timeType {
-		t, err := decodeTime(data, tag)
+		t, err := decodeTime(data)
 		if err != nil {
 			return err
 		}
@@ -293,7 +279,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 			return fmt.Errorf("backup format: %s: want an object, got %T", v.Type(), data)
 		}
 		for _, f := range jsonFields(v.Type()) {
-			if err := decodeValue(v.Field(f.index), obj[f.name], v.Type().Field(f.index).Tag); err != nil {
+			if err := decodeValue(v.Field(f.index), obj[f.name]); err != nil {
 				return fmt.Errorf("%s: %w", f.name, err)
 			}
 		}
@@ -316,7 +302,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 		}
 		s := reflect.MakeSlice(v.Type(), len(list), len(list))
 		for i, item := range list {
-			if err := decodeValue(s.Index(i), item, ""); err != nil {
+			if err := decodeValue(s.Index(i), item); err != nil {
 				return err
 			}
 		}
@@ -331,7 +317,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 		}
 		for k, item := range obj {
 			elem := reflect.New(v.Type().Elem()).Elem()
-			if err := decodeValue(elem, item, ""); err != nil {
+			if err := decodeValue(elem, item); err != nil {
 				return err
 			}
 			v.SetMapIndex(reflect.ValueOf(k).Convert(v.Type().Key()), elem)
@@ -355,11 +341,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 		}
 		i, err := n.Int64()
 		if err != nil {
-			f, ferr := n.Float64()
-			if ferr != nil {
-				return ferr
-			}
-			i = int64(f)
+			return fmt.Errorf("backup format: %s: %w", v.Type(), err)
 		}
 		if v.OverflowInt(i) {
 			return fmt.Errorf("backup format: %s: %d is out of range", v.Type(), i)
@@ -395,7 +377,7 @@ func decodeFloat(data interface{}) (float64, error) {
 }
 
 // decodeTime reads epoch seconds (to the millisecond, as written) or an ISO 8601 string
-func decodeTime(data interface{}, tag reflect.StructTag) (time.Time, error) {
+func decodeTime(data interface{}) (time.Time, error) {
 	switch d := data.(type) {
 	case json.Number:
 		f, ok := new(big.Float).SetString(d.String())
@@ -405,9 +387,6 @@ func decodeTime(data interface{}, tag reflect.StructTag) (time.Time, error) {
 		ms, _ := f.Mul(f, millisPerSec).Int64()
 		return time.Unix(0, ms*int64(time.Millisecond)).UTC(), nil
 	case string:
-		if format := tag.Get(timestampFormatTag); format != "" && format != iso8601Format && format != "unixTimestamp" {
-			return time.Time{}, fmt.Errorf("backup format: unsupported timestamp format %q", format)
-		}
 		return time.Parse(time.RFC3339Nano, d)
 	}
 	return time.Time{}, fmt.Errorf("backup format: want a timestamp, got %T", data)

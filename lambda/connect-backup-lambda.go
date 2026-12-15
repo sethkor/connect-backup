@@ -10,7 +10,8 @@ import (
 	"strconv"
 
 	"github.com/aws/aws-lambda-go/lambda"
-	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/sethkor/connect-backup"
 )
 
@@ -27,8 +28,12 @@ type Request struct {
 func HandleRequest(ctx context.Context, backupRequest Request) (Response, error) {
 	log.Print(backupRequest)
 
-	sess := connect_backup.GetAwsSession("", "")
-	svc := connect.New(sess)
+	cfg, err := connect_backup.LoadAWSConfig(ctx, "", "")
+	if err != nil {
+		log.Println("Could not load the AWS configuration: " + err.Error())
+		return Response{Answer: "Could not load the AWS configuration"}, err
+	}
+	svc := connect.NewFromConfig(cfg)
 
 	instanceId := backupRequest.ConnectInstanceId
 	if instanceId == "" {
@@ -92,20 +97,20 @@ func HandleRequest(ctx context.Context, backupRequest Request) (Response, error)
 	//	return Response{Answer: "Could not fetch the instance specified"}, err
 	//}
 
-	cb := connect_backup.ConnectBackup{ConnectInstance: connect.Instance{
+	cb := connect_backup.ConnectBackup{ConnectInstance: types.Instance{
 		Id: &instanceId,
 	},
 		Svc:       svc,
-		TheWriter: &connect_backup.S3Writer{Destination: *s3Url, Sess: sess},
+		TheWriter: &connect_backup.S3Writer{Destination: *s3Url, Config: cfg},
 		RawFlow:   flowsRaw,
 	}
 
-	return runBackup(cb)
+	return runBackup(ctx, cb)
 }
 
 // runBackup backs up and answers. Any failure, a partial one included, is returned, so the invocation fails.
-func runBackup(cb connect_backup.ConnectBackup) (Response, error) {
-	if err := cb.Backup(); err != nil {
+func runBackup(ctx context.Context, cb connect_backup.ConnectBackup) (Response, error) {
+	if err := cb.Backup(ctx); err != nil {
 		log.Println("There was an error performing the backup")
 		return Response{Answer: "There was an error performing the backup"}, err
 	}

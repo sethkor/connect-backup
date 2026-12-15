@@ -1,14 +1,16 @@
 package connect_backup
 
 import (
+	"context"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
 // backupFlowToFolder writes testFlow with FileWriter and returns the backup file's path
@@ -35,7 +37,7 @@ func TestRestoreFlowRoundTrip(t *testing.T) {
 		Element:           Flows,
 		connectSvc:        fake,
 	}
-	if err := cr.Restore(); err != nil {
+	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 1 {
@@ -45,13 +47,13 @@ func TestRestoreFlowRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("call is %T, want *connect.UpdateContactFlowContentInput", fake.calls[0])
 	}
-	if got := aws.StringValue(in.ContactFlowId); got != testFlowID {
+	if got := aws.ToString(in.ContactFlowId); got != testFlowID {
 		t.Errorf("ContactFlowId = %q, want %q", got, testFlowID)
 	}
-	if got := aws.StringValue(in.InstanceId); got != testInstanceID {
+	if got := aws.ToString(in.InstanceId); got != testInstanceID {
 		t.Errorf("InstanceId = %q, want %q", got, testInstanceID)
 	}
-	if got := aws.StringValue(in.Content); got != testFlowContent {
+	if got := aws.ToString(in.Content); got != testFlowContent {
 		t.Errorf("Content = %q, want %q", got, testFlowContent)
 	}
 }
@@ -66,7 +68,7 @@ func TestRestoreFlowNewName(t *testing.T) {
 		NewName:           "example-flow-copy",
 		connectSvc:        fake,
 	}
-	if err := cr.Restore(); err != nil {
+	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 1 {
@@ -76,17 +78,17 @@ func TestRestoreFlowNewName(t *testing.T) {
 	if !ok {
 		t.Fatalf("call is %T, want *connect.CreateContactFlowInput", fake.calls[0])
 	}
-	if got := aws.StringValue(in.Name); got != "example-flow-copy" {
+	if got := aws.ToString(in.Name); got != "example-flow-copy" {
 		t.Errorf("Name = %q, want example-flow-copy", got)
 	}
-	if got := aws.StringValue(in.InstanceId); got != testInstanceID {
+	if got := aws.ToString(in.InstanceId); got != testInstanceID {
 		t.Errorf("InstanceId = %q, want %q", got, testInstanceID)
 	}
-	if got := aws.StringValue(in.Content); got != testFlowContent {
+	if got := aws.ToString(in.Content); got != testFlowContent {
 		t.Errorf("Content = %q, want %q", got, testFlowContent)
 	}
-	if got := aws.StringValue(in.Type); got != connect.ContactFlowTypeContactFlow {
-		t.Errorf("Type = %q, want %q", got, connect.ContactFlowTypeContactFlow)
+	if got := in.Type; got != types.ContactFlowTypeContactFlow {
+		t.Errorf("Type = %q, want %q", got, types.ContactFlowTypeContactFlow)
 	}
 }
 
@@ -117,7 +119,7 @@ func TestRestoreFlowFromS3RoundTrip(t *testing.T) {
 		connectSvc:        fake,
 		s3Svc:             s3Fake,
 	}
-	if err := cr.Restore(); err != nil {
+	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.calls) != 1 {
@@ -127,7 +129,7 @@ func TestRestoreFlowFromS3RoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("call is %T, want *connect.UpdateContactFlowContentInput", fake.calls[0])
 	}
-	if got := aws.StringValue(in.Content); got != testFlowContent {
+	if got := aws.ToString(in.Content); got != testFlowContent {
 		t.Errorf("Content = %q, want %q", got, testFlowContent)
 	}
 }
@@ -150,7 +152,7 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 		Element:           Users,
 		connectSvc:        fake,
 	}
-	if err := cr.Restore(); err != nil {
+	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,17 +164,17 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("call 0 is %T, want *connect.UpdateUserIdentityInfoInput", fake.calls[0])
 	}
-	if got := aws.StringValue(identity.UserId); got != testUserID {
+	if got := aws.ToString(identity.UserId); got != testUserID {
 		t.Errorf("UserId = %q, want %q", got, testUserID)
 	}
-	if got := aws.StringValue(identity.IdentityInfo.FirstName); got != "Example" {
+	if got := aws.ToString(identity.IdentityInfo.FirstName); got != "Example" {
 		t.Errorf("FirstName = %q, want Example", got)
 	}
 	security, ok := fake.calls[1].(*connect.UpdateUserSecurityProfilesInput)
 	if !ok {
 		t.Fatalf("call 1 is %T, want *connect.UpdateUserSecurityProfilesInput", fake.calls[1])
 	}
-	if got := aws.StringValueSlice(security.SecurityProfileIds); len(got) != 1 || got[0] != testSecProfileID {
+	if got := security.SecurityProfileIds; len(got) != 1 || got[0] != testSecProfileID {
 		t.Errorf("SecurityProfileIds = %q, want [%q]", got, testSecProfileID)
 	}
 	if _, ok := fake.calls[2].(*connect.UpdateUserPhoneConfigInput); !ok {
@@ -182,14 +184,14 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("call 3 is %T, want *connect.UpdateUserRoutingProfileInput", fake.calls[3])
 	}
-	if got := aws.StringValue(routing.RoutingProfileId); got != testProfileID {
+	if got := aws.ToString(routing.RoutingProfileId); got != testProfileID {
 		t.Errorf("RoutingProfileId = %q, want %q", got, testProfileID)
 	}
 }
 
 func TestRestoreRefusesOtherElements(t *testing.T) {
 	cr := ConnectRestore{Element: Queues, connectSvc: &fakeConnect{}}
-	if err := cr.Restore(); err == nil {
+	if err := cr.Restore(context.Background()); err == nil {
 		t.Error("restoring queues gave no error")
 	}
 }
@@ -236,7 +238,7 @@ func TestRestoreFlowWithSlashRoundTrip(t *testing.T) {
 				connectSvc:        fake,
 				s3Svc:             s3Fake,
 			}
-			if err := cr.Restore(); err != nil {
+			if err := cr.Restore(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			if len(fake.calls) != 1 {
@@ -246,10 +248,10 @@ func TestRestoreFlowWithSlashRoundTrip(t *testing.T) {
 			if !ok {
 				t.Fatalf("call is %T, want *connect.UpdateContactFlowContentInput", fake.calls[0])
 			}
-			if got := aws.StringValue(in.ContactFlowId); got != testFlowID {
+			if got := aws.ToString(in.ContactFlowId); got != testFlowID {
 				t.Errorf("ContactFlowId = %q, want %q", got, testFlowID)
 			}
-			if got := aws.StringValue(in.Content); got != testFlowContent {
+			if got := aws.ToString(in.Content); got != testFlowContent {
 				t.Errorf("Content = %q, want %q", got, testFlowContent)
 			}
 		})
@@ -281,13 +283,13 @@ func TestS3Object(t *testing.T) {
 // associated with the profile restored to (https://github.com/sethkor/connect-backup/issues/61). The profile's name
 // has a "/", so its file name is escaped, and it has a LastModifiedTime, which the backup writes as epoch seconds.
 func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
-	profile := &connect.RoutingProfile{
+	profile := &types.RoutingProfile{
 		DefaultOutboundQueueId: aws.String(testQueueID),
 		Description:            aws.String("example description"),
 		LastModifiedTime:       aws.Time(time.Unix(1700000000, 0)),
-		MediaConcurrencies: []*connect.MediaConcurrency{{
-			Channel:     aws.String(connect.ChannelVoice),
-			Concurrency: aws.Int64(1),
+		MediaConcurrencies: []types.MediaConcurrency{{
+			Channel:     types.ChannelVoice,
+			Concurrency: aws.Int32(1),
 		}},
 		Name:             aws.String("Sales/Support"),
 		RoutingProfileId: aws.String(testProfileID),
@@ -300,9 +302,9 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 		cb := ConnectBackup{
 			Svc:             &fakeConnect{routingProfile: profile},
 			TheWriter:       w,
-			ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+			ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 		}
-		if err := cb.backupRoutingProfile(); err != nil {
+		if err := cb.backupRoutingProfile(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -333,7 +335,7 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					connectSvc:        fake,
 					s3Svc:             s3Fake,
 				}
-				if err := cr.Restore(); err != nil {
+				if err := cr.Restore(context.Background()); err != nil {
 					t.Fatal(err)
 				}
 
@@ -347,24 +349,24 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					if !ok {
 						t.Fatalf("call 0 is %T, want *connect.UpdateRoutingProfileNameInput", fake.calls[0])
 					}
-					if got := aws.StringValue(nameIn.Name); got != "Sales/Support" {
+					if got := aws.ToString(nameIn.Name); got != "Sales/Support" {
 						t.Errorf("Name = %q, want Sales/Support", got)
 					}
-					if got := aws.StringValue(nameIn.RoutingProfileId); got != testProfileID {
+					if got := aws.ToString(nameIn.RoutingProfileId); got != testProfileID {
 						t.Errorf("RoutingProfileId = %q, want %q", got, testProfileID)
 					}
 					concurrency, ok := fake.calls[1].(*connect.UpdateRoutingProfileConcurrencyInput)
 					if !ok {
 						t.Fatalf("call 1 is %T, want *connect.UpdateRoutingProfileConcurrencyInput", fake.calls[1])
 					}
-					if len(concurrency.MediaConcurrencies) != 1 || aws.Int64Value(concurrency.MediaConcurrencies[0].Concurrency) != 1 {
+					if len(concurrency.MediaConcurrencies) != 1 || aws.ToInt32(concurrency.MediaConcurrencies[0].Concurrency) != 1 {
 						t.Errorf("MediaConcurrencies = %v, want one with concurrency 1", concurrency.MediaConcurrencies)
 					}
 					outbound, ok := fake.calls[2].(*connect.UpdateRoutingProfileDefaultOutboundQueueInput)
 					if !ok {
 						t.Fatalf("call 2 is %T, want *connect.UpdateRoutingProfileDefaultOutboundQueueInput", fake.calls[2])
 					}
-					if got := aws.StringValue(outbound.DefaultOutboundQueueId); got != testQueueID {
+					if got := aws.ToString(outbound.DefaultOutboundQueueId); got != testQueueID {
 						t.Errorf("DefaultOutboundQueueId = %q, want %q", got, testQueueID)
 					}
 					queueCalls = fake.calls[3:]
@@ -376,13 +378,13 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					if !ok {
 						t.Fatalf("call 0 is %T, want *connect.CreateRoutingProfileInput", fake.calls[0])
 					}
-					if got := aws.StringValue(create.Name); got != newName {
+					if got := aws.ToString(create.Name); got != newName {
 						t.Errorf("Name = %q, want %q", got, newName)
 					}
-					if got := aws.StringValue(create.InstanceId); got != testInstanceID {
+					if got := aws.ToString(create.InstanceId); got != testInstanceID {
 						t.Errorf("InstanceId = %q, want %q", got, testInstanceID)
 					}
-					if got := aws.StringValue(create.DefaultOutboundQueueId); got != testQueueID {
+					if got := aws.ToString(create.DefaultOutboundQueueId); got != testQueueID {
 						t.Errorf("DefaultOutboundQueueId = %q, want %q", got, testQueueID)
 					}
 					wantProfileID = testNewProfileID
@@ -399,18 +401,18 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 				}
 				for _, c := range []struct {
 					profileID *string
-					configs   []*connect.RoutingProfileQueueConfig
+					configs   []types.RoutingProfileQueueConfig
 				}{{associate.RoutingProfileId, associate.QueueConfigs}, {update.RoutingProfileId, update.QueueConfigs}} {
-					if got := aws.StringValue(c.profileID); got != wantProfileID {
+					if got := aws.ToString(c.profileID); got != wantProfileID {
 						t.Errorf("queues RoutingProfileId = %q, want %q", got, wantProfileID)
 					}
 					if len(c.configs) != 1 {
 						t.Fatalf("QueueConfigs = %v, want one", c.configs)
 					}
 					q := c.configs[0]
-					if aws.StringValue(q.QueueReference.QueueId) != testQueueID ||
-						aws.StringValue(q.QueueReference.Channel) != connect.ChannelVoice ||
-						aws.Int64Value(q.Priority) != 1 || aws.Int64Value(q.Delay) != 0 {
+					if aws.ToString(q.QueueReference.QueueId) != testQueueID ||
+						q.QueueReference.Channel != types.ChannelVoice ||
+						aws.ToInt32(q.Priority) != 1 || aws.ToInt32(q.Delay) != 0 {
 						t.Errorf("QueueConfig = %v, want queue %q, VOICE, priority 1, delay 0", q, testQueueID)
 					}
 				}
@@ -427,7 +429,7 @@ func TestRestoreRoutingProfileMissingQueues(t *testing.T) {
 	if err := fw.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
-	if err := fw.write(connect.RoutingProfile{
+	if err := fw.write(types.RoutingProfile{
 		Name:             aws.String("example-routing-profile"),
 		RoutingProfileId: aws.String(testProfileID),
 	}); err != nil {
@@ -441,7 +443,7 @@ func TestRestoreRoutingProfileMissingQueues(t *testing.T) {
 		Element:           RoutingProfiles,
 		connectSvc:        fake,
 	}
-	if err := cr.Restore(); err == nil {
+	if err := cr.Restore(context.Background()); err == nil {
 		t.Error("restore with no queues file gave no error")
 	}
 	if len(fake.calls) != 0 {
