@@ -22,7 +22,7 @@ import (
 // (https://github.com/sethkor/connect-backup/issues/57) without changing what a backup holds or which backups restore:
 //
 //   - objects list their members by name, in byte order (the order v1's structs declared them in), with no spaces
-//   - unset members (nil pointers, slices and maps, and empty enum values) are left out; set ones are written, zero or not
+//   - unset members are left out (see unset); set ones are written, zero or not
 //   - timestamps are epoch seconds, a JSON number with up to three decimals (milliseconds)
 //   - strings escape only '"', '\\' and control characters: "<", ">", "&" and non-ASCII are written as they are
 //   - map keys are sorted; []byte is base64
@@ -156,14 +156,21 @@ func jsonFields(t reflect.Type) []jsonField {
 	return fields
 }
 
-// unset reports whether a struct member is left out of a backup: a nil pointer, slice, map or interface, or an empty
-// string-valued member (an enum that wasn't set)
+// unset reports whether a struct member is left out of a backup: a nil pointer, slice, map or interface, an empty
+// string-valued member (an enum that wasn't set) or a false bool.
+//
+// aws-sdk-go v1 held every member by pointer, so it left out exactly what the API didn't send. v2 holds members with a
+// default by value, and can't tell one the API didn't send from its zero. A false bool (RoutingProfile.IsDefault,
+// UserPhoneConfig.AutoAccept) is left out and a zero number (RoutingProfileQueueConfigSummary.Delay, which the API
+// always sends) is written, which keeps testdata/golden as v1 wrote it; either way it restores as the same value.
 func unset(v reflect.Value) bool {
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return v.IsNil()
 	case reflect.String:
 		return v.Len() == 0
+	case reflect.Bool:
+		return !v.Bool()
 	}
 	return false
 }
@@ -355,11 +362,7 @@ func decodeValue(v reflect.Value, data interface{}, tag reflect.StructTag) error
 		}
 		i, err := n.Int64()
 		if err != nil {
-			f, ferr := n.Float64()
-			if ferr != nil {
-				return ferr
-			}
-			i = int64(f)
+			return fmt.Errorf("backup format: %s: %w", v.Type(), err)
 		}
 		if v.OverflowInt(i) {
 			return fmt.Errorf("backup format: %s: %d is out of range", v.Type(), i)

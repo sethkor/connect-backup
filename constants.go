@@ -45,4 +45,4 @@ const (
 	Attributes             ConnectElement = "attributes"
 )
 
-type lambdaStrings []*string
+type lambdaStrings []string

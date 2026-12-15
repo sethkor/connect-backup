@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -9,9 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/awserr"
-	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 // Failures are returned, never fatal, and a backup goes on past them
@@ -39,22 +41,22 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		missing []string // files, or folders ending in "/", the failure leaves out
 	}{
 		{"DescribeRoutingProfile", []string{"routing-profiles/"}},
-		{"ListRoutingProfileQueuesPages", []string{"routing-profile-queues/"}},
-		{"ListRoutingProfilesPages", []string{"routing-profiles/", "routing-profile-queues/"}},
-		{"ListPromptsPages", []string{"prompts/"}},
+		{"ListRoutingProfileQueues", []string{"routing-profile-queues/"}},
+		{"ListRoutingProfiles", []string{"routing-profiles/", "routing-profile-queues/"}},
+		{"ListPrompts", []string{"prompts/"}},
 		{"DescribeContactFlow", []string{"flows/", "flows-raw/example-flow.json"}},
-		{"ListContactFlowsPages", []string{"flows/", "flows-raw/example-flow.json"}},
+		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", []string{"users/"}},
 		{"DescribeUserHierarchyGroup", []string{"user-hierarchy-groups/"}},
 		{"DescribeUserHierarchyStructure", []string{"common/user-hierarchy-structures.json"}},
 		{"DescribeHoursOfOperation", []string{"hours-of-operation/"}},
 		{"DescribeQueue", []string{"queues/"}},
-		{"ListQuickConnectsPages", []string{"quick-connects/"}},
-		{"ListLambdaFunctionsPages", []string{"common/lambdas.json"}},
-		{"ListLexBotsPages", []string{"common/lex-bots.json"}},
+		{"ListQuickConnects", []string{"quick-connects/"}},
+		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
+		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
-		{"ListInstanceAttributesPages", []string{"common/attributes.json"}},
+		{"ListInstanceAttributes", []string{"common/attributes.json"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method, func(t *testing.T) {
@@ -63,9 +65,9 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 				Svc:             failing(tt.method, errBoom),
 				TheWriter:       &FileWriter{BasePath: out},
 				RawFlow:         true,
-				ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 			}
-			err := cb.Backup()
+			err := cb.Backup(context.Background())
 			if !errors.Is(err, errBoom) {
 				t.Fatalf("Backup() = %v, want it to wrap %v", err, errBoom)
 			}
@@ -86,10 +88,10 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		Svc:             fake,
 		TheWriter:       &failingWriter{},
 		RawFlow:         true,
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 		tally:           newTally(),
 	}
-	err := cb.Backup()
+	err := cb.Backup(context.Background())
 	if !errors.Is(err, errWriteFailed) {
 		t.Fatalf("Backup() = %v, want it to wrap %v", err, errWriteFailed)
 	}
@@ -113,10 +115,10 @@ func TestBackupTally(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             failing("DescribeQueue", errBoom),
 		TheWriter:       &FileWriter{BasePath: t.TempDir()},
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 		tally:           newTally(),
 	}
-	if err := cb.Backup(); !errors.Is(err, errBoom) {
+	if err := cb.Backup(context.Background()); !errors.Is(err, errBoom) {
 		t.Fatalf("Backup() = %v, want it to wrap %v", err, errBoom)
 	}
 	if got := cb.tally.failed[Queues]; got != 1 {
@@ -142,9 +144,9 @@ func TestBackupInitFails(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
 		TheWriter:       initFailingWriter{},
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.Backup(); !errors.Is(err, errInitFailed) {
+	if err := cb.Backup(context.Background()); !errors.Is(err, errInitFailed) {
 		t.Errorf("Backup() = %v, want it to wrap %v", err, errInitFailed)
 	}
 }
@@ -153,11 +155,11 @@ func TestBackupInitFails(t *testing.T) {
 func TestBackupListInstancesFails(t *testing.T) {
 	for _, id := range []string{testInstanceID, ""} {
 		cb := ConnectBackup{
-			Svc:             failing("ListInstancesPages", errBoom),
+			Svc:             failing("ListInstances", errBoom),
 			TheWriter:       &FileWriter{BasePath: t.TempDir()},
-			ConnectInstance: connect.Instance{Id: aws.String(id)},
+			ConnectInstance: types.Instance{Id: aws.String(id)},
 		}
-		if err := cb.Backup(); !errors.Is(err, errBoom) {
+		if err := cb.Backup(context.Background()); !errors.Is(err, errBoom) {
 			t.Errorf("instance %q: Backup() = %v, want it to wrap %v", id, err, errBoom)
 		}
 	}
@@ -171,14 +173,14 @@ func TestBackupPromptsPaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	cb := ConnectBackup{
-		Svc: &fakeConnect{promptPages: [][]*connect.PromptSummary{
+		Svc: &fakeConnect{promptPages: [][]types.PromptSummary{
 			{{Id: aws.String(testPromptID), Name: aws.String("first-page-prompt")}},
 			{{Id: aws.String(testPromptID), Name: aws.String("second-page-prompt")}},
 		}},
 		TheWriter:       fw,
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.backupPrompts(); err != nil {
+	if err := cb.backupPrompts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, testInstanceID, "prompts", "prompts.json"))
@@ -201,14 +203,14 @@ func TestBackupRoutingProfileQueuesPaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	cb := ConnectBackup{
-		Svc: &fakeConnect{profileQueuePages: [][]*connect.RoutingProfileQueueConfigSummary{
+		Svc: &fakeConnect{profileQueuePages: [][]types.RoutingProfileQueueConfigSummary{
 			{{QueueId: aws.String(testQueueID), QueueName: aws.String("first-page-queue")}},
 			{{QueueId: aws.String(testQueueID), QueueName: aws.String("second-page-queue")}},
 		}},
 		TheWriter:       fw,
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.backupRoutingProfileQueues(testProfileID); err != nil {
+	if err := cb.backupRoutingProfileQueues(context.Background(), testProfileID); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, testInstanceID, "routing-profile-queues", testProfileID+".json"))
@@ -232,16 +234,16 @@ func TestBackupFlowByName(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
 		TheWriter:       fw,
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.BackupFlowByName("example-flow"); err != nil {
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
 		t.Errorf("BackupFlowByName(example-flow) = %v", err)
 	}
-	if err := cb.BackupFlowByName("no-such-flow"); err == nil {
+	if err := cb.BackupFlowByName(context.Background(), "no-such-flow"); err == nil {
 		t.Error("BackupFlowByName(no-such-flow) gave no error")
 	}
 	cb.Svc = failing("DescribeContactFlow", errBoom)
-	if err := cb.BackupFlowByName("example-flow"); !errors.Is(err, errBoom) {
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errBoom) {
 		t.Errorf("BackupFlowByName() = %v, want it to wrap %v", err, errBoom)
 	}
 }
@@ -249,23 +251,23 @@ func TestBackupFlowByName(t *testing.T) {
 // TestRenameFlows checks a rename that fails is returned (it was only logged)
 func TestRenameFlows(t *testing.T) {
 	fake := &fakeConnect{}
-	cb := ConnectBackup{Svc: fake, ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)}}
-	if err := cb.RenameFlows("~", true); err != nil {
+	cb := ConnectBackup{Svc: fake, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	if err := cb.RenameFlows(context.Background(), "~", true); err != nil {
 		t.Fatalf("RenameFlows() = %v", err)
 	}
 	if len(fake.calls) != 1 {
 		t.Fatalf("%d calls, want 1", len(fake.calls))
 	}
-	if got := aws.StringValue(fake.calls[0].(*connect.UpdateContactFlowNameInput).Name); got != "~example-flow" {
+	if got := aws.ToString(fake.calls[0].(*connect.UpdateContactFlowNameInput).Name); got != "~example-flow" {
 		t.Errorf("renamed to %q, want ~example-flow", got)
 	}
 
 	cb.Svc = failing("UpdateContactFlowName", errBoom)
-	if err := cb.RenameFlows("~", true); !errors.Is(err, errBoom) {
+	if err := cb.RenameFlows(context.Background(), "~", true); !errors.Is(err, errBoom) {
 		t.Errorf("RenameFlows() = %v, want it to wrap %v", err, errBoom)
 	}
-	cb.Svc = failing("ListContactFlowsPages", errBoom)
-	if err := cb.RenameFlows("~", true); !errors.Is(err, errBoom) {
+	cb.Svc = failing("ListContactFlows", errBoom)
+	if err := cb.RenameFlows(context.Background(), "~", true); !errors.Is(err, errBoom) {
 		t.Errorf("RenameFlows() = %v, want it to wrap %v", err, errBoom)
 	}
 }
@@ -275,7 +277,7 @@ func TestRestoreReturnsErrors(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.json")
 	for _, el := range []ConnectElement{Flows, RoutingProfiles, Users} {
 		cr := ConnectRestore{Element: el, Source: missing, connectSvc: &fakeConnect{}}
-		if err := cr.Restore(); !errors.Is(err, os.ErrNotExist) {
+		if err := cr.Restore(context.Background()); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s from a missing file: Restore() = %v, want it to wrap %v", el, err, os.ErrNotExist)
 		}
 	}
@@ -290,7 +292,7 @@ func TestRestoreReturnsErrors(t *testing.T) {
 		ConnectInstanceId: aws.String(testInstanceID),
 		connectSvc:        failing("UpdateContactFlowContent", errBoom),
 	}
-	if err := cr.Restore(); !errors.Is(err, errBoom) {
+	if err := cr.Restore(context.Background()); !errors.Is(err, errBoom) {
 		t.Errorf("Restore() = %v, want it to wrap %v", err, errBoom)
 	}
 
@@ -299,7 +301,7 @@ func TestRestoreReturnsErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	cr = ConnectRestore{Element: Flows, Source: bad, connectSvc: &fakeConnect{}}
-	if err := cr.Restore(); err == nil {
+	if err := cr.Restore(context.Background()); err == nil {
 		t.Error("restoring a file that isn't JSON gave no error")
 	}
 }
@@ -307,8 +309,8 @@ func TestRestoreReturnsErrors(t *testing.T) {
 // TestBackupSkipsExpectedStates checks a flow saved but never published, or an item deleted between being listed and
 // described, is skipped and counted as skipped, not failed: the backup succeeds without it
 func TestBackupSkipsExpectedStates(t *testing.T) {
-	notPublished := awserr.New(connect.ErrCodeContactFlowNotPublishedException, "the flow isn't published", nil)
-	notFound := awserr.New(connect.ErrCodeResourceNotFoundException, "the resource was not found", nil)
+	notPublished := &types.ContactFlowNotPublishedException{Message: aws.String("the flow isn't published")}
+	notFound := &types.ResourceNotFoundException{Message: aws.String("the resource was not found")}
 	tests := []struct {
 		method  string
 		err     error
@@ -325,16 +327,16 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeQueue", notFound, Queues, []string{"queues/"}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.method+"/"+tt.err.(awserr.Error).Code(), func(t *testing.T) {
+		t.Run(tt.method+"/"+tt.err.(smithy.APIError).ErrorCode(), func(t *testing.T) {
 			out := t.TempDir()
 			cb := ConnectBackup{
 				Svc:             failing(tt.method, tt.err),
 				TheWriter:       &FileWriter{BasePath: out},
 				RawFlow:         true,
-				ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 				tally:           newTally(),
 			}
-			if err := cb.Backup(); err != nil {
+			if err := cb.Backup(context.Background()); err != nil {
 				t.Fatalf("Backup() = %v, want nil: the item is skipped", err)
 			}
 			if got, want := listFiles(t, out), goldenWithout(t, tt.missing...); !slices.Equal(got, want) {
@@ -360,9 +362,9 @@ func TestBackupUserErrorsHaveNoUsername(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             failing("DescribeUser", errBoom),
 		TheWriter:       pathErrWriter{},
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	err := cb.backupUsers()
+	err := cb.backupUsers(context.Background())
 	if !errors.Is(err, errBoom) {
 		t.Fatalf("backupUsers() = %v, want it to wrap %v", err, errBoom)
 	}
@@ -371,7 +373,7 @@ func TestBackupUserErrorsHaveNoUsername(t *testing.T) {
 	}
 
 	cb.Svc = &fakeConnect{}
-	err = cb.backupUsers()
+	err = cb.backupUsers(context.Background())
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("backupUsers() = %v, want it to wrap %v", err, fs.ErrPermission)
 	}

@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
 
 	"github.com/alecthomas/kingpin/v2"
-	"github.com/aws/aws-sdk-go/service/connect"
-	"github.com/aws/aws-sdk-go/service/connect/connectiface"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/sethkor/connect-backup"
 )
 
@@ -52,8 +53,11 @@ func main() {
 	app.VersionFlag.Short('v')
 
 	command := kingpin.MustParse(app.Parse(os.Args[1:]))
-	var err error
-	sess := connect_backup.GetAwsSession(*pProfile, *pRegion)
+	ctx := context.Background()
+	cfg, err := connect_backup.LoadAWSConfig(ctx, *pProfile, *pRegion)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	switch command {
 	case pBackupCommand.FullCommand():
@@ -65,38 +69,38 @@ func main() {
 		} else if *pS3 != nil {
 			theWriter = &connect_backup.S3Writer{
 				Destination: *(*pS3),
-				Sess:        sess,
+				Config:      cfg,
 			}
 		}
 
 		cb := connect_backup.ConnectBackup{
-			ConnectInstance: connect.Instance{
+			ConnectInstance: types.Instance{
 				Id: pInstance,
 			},
 			TheWriter: theWriter,
-			Svc:       connect.New(sess),
+			Svc:       connect.NewFromConfig(cfg),
 			RawFlow:   *pRawFlow,
 		}
 
 		if *pFlowName == "" {
-			err = cb.Backup()
+			err = cb.Backup(ctx)
 		} else {
-			err = cb.BackupFlowByName(*pFlowName)
+			err = cb.BackupFlowByName(ctx, *pFlowName)
 		}
 
 	case pRestoreCommand.FullCommand():
 
 		cr := connect_backup.ConnectRestore{
 			ConnectInstanceId: pInstance,
-			Session:           *sess,
+			Config:            cfg,
 			Source:            *pSource,
 			Element:           connect_backup.ConnectElement(*pType),
 			NewName:           *pCreate,
 		}
-		err = cr.Restore()
+		err = cr.Restore(ctx)
 
 	case pRenameFlowsCommand.FullCommand():
-		err = renameFlows(connect.New(sess), pInstance, *pPrefix, *pAllFlows)
+		err = renameFlows(ctx, connect.NewFromConfig(cfg), pInstance, *pPrefix, *pAllFlows)
 	default:
 		app.FatalUsage("")
 	}
@@ -109,8 +113,8 @@ func main() {
 }
 
 // renameFlows checks the instance exists, then renames its flows. Every failure is returned, so main exits non-zero.
-func renameFlows(svc connectiface.ConnectAPI, instanceID *string, prefix string, allFlows bool) error {
-	result, err := svc.DescribeInstance(&connect.DescribeInstanceInput{
+func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID *string, prefix string, allFlows bool) error {
+	result, err := svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{
 		InstanceId: instanceID,
 	})
 	if err != nil {
@@ -120,5 +124,5 @@ func renameFlows(svc connectiface.ConnectAPI, instanceID *string, prefix string,
 		ConnectInstance: *result.Instance,
 		Svc:             svc,
 	}
-	return cb.RenameFlows(prefix, allFlows)
+	return cb.RenameFlows(ctx, prefix, allFlows)
 }

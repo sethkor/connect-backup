@@ -1,0 +1,120 @@
+package connect_backup
+
+import (
+	"context"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/ratelimit"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+// Retries as aws-sdk-go v1 made them: 30 retries after the first attempt, backing off to at most 300 seconds. Connect's
+// API limits are low and a backup makes a call per item, so throttling is retried as long as v1 did, with no client-side
+// retry quota to run out.
+const (
+	maxAttempts = 31
+	maxBackoff  = 300 * time.Second
+)
+
+// LoadAWSConfig loads the AWS configuration from the environment and the shared config and credentials files, with
+// profile and region when they're given
+func LoadAWSConfig(ctx context.Context, profile string, region string) (aws.Config, error) {
+	opts := []func(*config.LoadOptions) error{
+		config.WithRetryer(func() aws.Retryer {
+			return retry.NewStandard(func(o *retry.StandardOptions) {
+				o.MaxAttempts = maxAttempts
+				o.MaxBackoff = maxBackoff
+				o.RateLimiter = ratelimit.None
+			})
+		}),
+	}
+	if profile != "" {
+		opts = append(opts, config.WithSharedConfigProfile(profile))
+	}
+	if region != "" {
+		opts = append(opts, config.WithRegion(region))
+	}
+	return config.LoadDefaultConfig(ctx, opts...)
+}
+
+// ConnectAPI is the Connect calls connect-backup makes. *connect.Client is one; tests use a fake.
+type ConnectAPI interface {
+	// Backup
+	ListInstances(context.Context, *connect.ListInstancesInput, ...func(*connect.Options)) (*connect.ListInstancesOutput, error)
+	DescribeInstance(context.Context, *connect.DescribeInstanceInput, ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error)
+	ListInstanceAttributes(context.Context, *connect.ListInstanceAttributesInput, ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error)
+	ListLambdaFunctions(context.Context, *connect.ListLambdaFunctionsInput, ...func(*connect.Options)) (*connect.ListLambdaFunctionsOutput, error)
+	ListLexBots(context.Context, *connect.ListLexBotsInput, ...func(*connect.Options)) (*connect.ListLexBotsOutput, error)
+	ListBots(context.Context, *connect.ListBotsInput, ...func(*connect.Options)) (*connect.ListBotsOutput, error)
+	ListPrompts(context.Context, *connect.ListPromptsInput, ...func(*connect.Options)) (*connect.ListPromptsOutput, error)
+	ListHoursOfOperations(context.Context, *connect.ListHoursOfOperationsInput, ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error)
+	DescribeHoursOfOperation(context.Context, *connect.DescribeHoursOfOperationInput, ...func(*connect.Options)) (*connect.DescribeHoursOfOperationOutput, error)
+	ListQuickConnects(context.Context, *connect.ListQuickConnectsInput, ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error)
+	ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error)
+	DescribeContactFlow(context.Context, *connect.DescribeContactFlowInput, ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error)
+	ListContactFlowModules(context.Context, *connect.ListContactFlowModulesInput, ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error)
+	DescribeContactFlowModule(context.Context, *connect.DescribeContactFlowModuleInput, ...func(*connect.Options)) (*connect.DescribeContactFlowModuleOutput, error)
+	ListUsers(context.Context, *connect.ListUsersInput, ...func(*connect.Options)) (*connect.ListUsersOutput, error)
+	DescribeUser(context.Context, *connect.DescribeUserInput, ...func(*connect.Options)) (*connect.DescribeUserOutput, error)
+	ListRoutingProfiles(context.Context, *connect.ListRoutingProfilesInput, ...func(*connect.Options)) (*connect.ListRoutingProfilesOutput, error)
+	DescribeRoutingProfile(context.Context, *connect.DescribeRoutingProfileInput, ...func(*connect.Options)) (*connect.DescribeRoutingProfileOutput, error)
+	ListRoutingProfileQueues(context.Context, *connect.ListRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.ListRoutingProfileQueuesOutput, error)
+	ListUserHierarchyGroups(context.Context, *connect.ListUserHierarchyGroupsInput, ...func(*connect.Options)) (*connect.ListUserHierarchyGroupsOutput, error)
+	DescribeUserHierarchyGroup(context.Context, *connect.DescribeUserHierarchyGroupInput, ...func(*connect.Options)) (*connect.DescribeUserHierarchyGroupOutput, error)
+	DescribeUserHierarchyStructure(context.Context, *connect.DescribeUserHierarchyStructureInput, ...func(*connect.Options)) (*connect.DescribeUserHierarchyStructureOutput, error)
+	ListQueues(context.Context, *connect.ListQueuesInput, ...func(*connect.Options)) (*connect.ListQueuesOutput, error)
+	DescribeQueue(context.Context, *connect.DescribeQueueInput, ...func(*connect.Options)) (*connect.DescribeQueueOutput, error)
+
+	// rename-flows
+	UpdateContactFlowName(context.Context, *connect.UpdateContactFlowNameInput, ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error)
+
+	// Restore
+	UpdateContactFlowContent(context.Context, *connect.UpdateContactFlowContentInput, ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error)
+	CreateContactFlow(context.Context, *connect.CreateContactFlowInput, ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error)
+	CreateUser(context.Context, *connect.CreateUserInput, ...func(*connect.Options)) (*connect.CreateUserOutput, error)
+	UpdateUserIdentityInfo(context.Context, *connect.UpdateUserIdentityInfoInput, ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error)
+	UpdateUserSecurityProfiles(context.Context, *connect.UpdateUserSecurityProfilesInput, ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error)
+	UpdateUserPhoneConfig(context.Context, *connect.UpdateUserPhoneConfigInput, ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error)
+	UpdateUserRoutingProfile(context.Context, *connect.UpdateUserRoutingProfileInput, ...func(*connect.Options)) (*connect.UpdateUserRoutingProfileOutput, error)
+	UpdateUserHierarchy(context.Context, *connect.UpdateUserHierarchyInput, ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error)
+	CreateRoutingProfile(context.Context, *connect.CreateRoutingProfileInput, ...func(*connect.Options)) (*connect.CreateRoutingProfileOutput, error)
+	UpdateRoutingProfileName(context.Context, *connect.UpdateRoutingProfileNameInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileNameOutput, error)
+	UpdateRoutingProfileConcurrency(context.Context, *connect.UpdateRoutingProfileConcurrencyInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileConcurrencyOutput, error)
+	UpdateRoutingProfileDefaultOutboundQueue(context.Context, *connect.UpdateRoutingProfileDefaultOutboundQueueInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileDefaultOutboundQueueOutput, error)
+	AssociateRoutingProfileQueues(context.Context, *connect.AssociateRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.AssociateRoutingProfileQueuesOutput, error)
+	UpdateRoutingProfileQueues(context.Context, *connect.UpdateRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileQueuesOutput, error)
+}
+
+// S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.
+type S3API interface {
+	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
+	GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+}
+
+var (
+	_ ConnectAPI = (*connect.Client)(nil)
+	_ S3API      = (*s3.Client)(nil)
+)
+
+// paginator is a Connect list paginator whose pages are O
+type paginator[O any] interface {
+	HasMorePages() bool
+	NextPage(context.Context, ...func(*connect.Options)) (O, error)
+}
+
+// eachPage calls fn with every page p lists, and stops at the first error, which it returns: the pages before it have
+// been handled
+func eachPage[O any](ctx context.Context, p paginator[O], fn func(O)) error {
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return err
+		}
+		fn(page)
+	}
+	return nil
+}

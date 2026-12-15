@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,12 +15,10 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/aws/aws-sdk-go/service/connect"
-
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/session"
-	"github.com/aws/aws-sdk-go/service/s3"
-	"github.com/aws/aws-sdk-go/service/s3/s3iface"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 type Writer interface {
@@ -38,10 +37,10 @@ type FileWriter struct {
 type S3Writer struct {
 	Destination url.URL
 	//	path        string
-	Sess *session.Session
+	Config aws.Config
 	BaseWriter
-	// s3Client replaces the client made from Sess when set (tests)
-	s3Client s3iface.S3API
+	// s3Client replaces the client made from Config when set (tests)
+	s3Client S3API
 }
 
 type StdoutWriter struct {
@@ -65,35 +64,35 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 	var objectPrefix string
 
 	switch r := result.(type) {
-	case connect.ContactFlow:
+	case types.ContactFlow:
 		objectPrefix = string(Flows) + separator + safeFileName(*r.Name)
-	case connect.ContactFlowModule:
+	case types.ContactFlowModule:
 		objectPrefix = string(FlowModules) + separator + safeFileName(*r.Name)
-	case connect.RoutingProfile:
+	case types.RoutingProfile:
 		objectPrefix = string(RoutingProfiles) + separator + safeFileName(*r.Name)
 	case backupRoutingProfileQueueSummary:
 		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(r.routingProfile)
-	case connect.User:
+	case types.User:
 		objectPrefix = string(Users) + separator + safeFileName(*r.Username)
-	case connect.HierarchyGroup:
+	case types.HierarchyGroup:
 		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(*r.Name)
-	case connect.HoursOfOperation:
+	case types.HoursOfOperation:
 		objectPrefix = string(HoursOfOperation) + separator + safeFileName(*r.Name)
-	case []*connect.QuickConnectSummary:
+	case []types.QuickConnectSummary:
 		objectPrefix = string(QuickConnects) + separator + string(QuickConnects) + jsonExtn
-	case connect.HierarchyStructure:
+	case types.HierarchyStructure:
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
-	case connect.Queue:
+	case types.Queue:
 		objectPrefix = string(Queues) + separator + safeFileName(*r.Name)
-	case connect.Instance:
+	case types.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
-	case []*connect.Attribute:
+	case []types.Attribute:
 		objectPrefix = common + separator + string(Attributes) + jsonExtn
 	case lambdaStrings:
 		objectPrefix = common + separator + string(Lambdas) + jsonExtn
-	case connect.LexBot, []*connect.LexBot:
+	case types.LexBot, []types.LexBot:
 		objectPrefix = common + separator + string(LexBots) + jsonExtn
-	case []*connect.LexV2Bot:
+	case []types.LexV2Bot:
 		objectPrefix = common + separator + string(LexV2Bots) + jsonExtn
 	default:
 		return "", errors.New("unexpected type passed to writer")
@@ -106,9 +105,9 @@ func buildPrefixList(name string, separator string, result interface{}) (string,
 	var objectPrefix string
 
 	switch result.(type) {
-	case []*connect.RoutingProfileQueueConfigSummary:
+	case []types.RoutingProfileQueueConfigSummary:
 		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(name)
-	case []*connect.PromptSummary:
+	case []types.PromptSummary:
 		objectPrefix = string(Prompts) + separator + safeFileName(name)
 	default:
 		return "", errors.New("unexpected type passed to writer")
@@ -248,14 +247,16 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes())
 }
 
-// s3API returns the S3 client to write with: s3Client when set, otherwise one made from Sess
-func (s3w *S3Writer) s3API() s3iface.S3API {
+// s3API returns the S3 client to write with: s3Client when set, otherwise one made from Config
+func (s3w *S3Writer) s3API() S3API {
 	if s3w.s3Client != nil {
 		return s3w.s3Client
 	}
-	return s3.New(s3w.Sess)
+	return s3.NewFromConfig(s3w.Config)
 }
 
+// writeRawObj and writeFlowString put objects with context.Background(): the Writer interface takes no context, and a
+// backup that's stopped (a Lambda timeout) ends the process anyway.
 func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error {
 	if s3w.Destination.Scheme != "s3" {
 		return errors.New("URL passes is not for S3")
@@ -269,8 +270,8 @@ func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error 
 		return err
 	}
 
-	_, err = svc.PutObject(&s3.PutObjectInput{
-		ACL:    aws.String(s3.ObjectCannedACLBucketOwnerFullControl),
+	_, err = svc.PutObject(context.Background(), &s3.PutObjectInput{
+		ACL:    s3types.ObjectCannedACLBucketOwnerFullControl,
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(json),
 		Key:    aws.String(path.Join(s3w.path, objectPrefix)),
@@ -315,8 +316,8 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 
 	svc := s3w.s3API()
 
-	_, err = svc.PutObject(&s3.PutObjectInput{
-		ACL:    aws.String(s3.ObjectCannedACLBucketOwnerFullControl),
+	_, err = svc.PutObject(context.Background(), &s3.PutObjectInput{
+		ACL:    s3types.ObjectCannedACLBucketOwnerFullControl,
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(prettyString.Bytes()),
 		Key:    aws.String(path.Join(s3w.path, objectPrefix)),

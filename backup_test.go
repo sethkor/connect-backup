@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"io/fs"
@@ -11,8 +12,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata/ from this run")
@@ -63,9 +64,9 @@ func TestBackupGolden(t *testing.T) {
 		Svc:             &fakeConnect{},
 		TheWriter:       &FileWriter{BasePath: out},
 		RawFlow:         true,
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.Backup(); err != nil {
+	if err := cb.Backup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,9 +119,9 @@ func TestBackupUnknownInstance(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
 		TheWriter:       &FileWriter{BasePath: out},
-		ConnectInstance: connect.Instance{Id: aws.String("00000000-0000-0000-0000-0000000000ff")},
+		ConnectInstance: types.Instance{Id: aws.String("00000000-0000-0000-0000-0000000000ff")},
 	}
-	if err := cb.Backup(); err == nil {
+	if err := cb.Backup(context.Background()); err == nil {
 		t.Error("Backup() of an unknown instance gave no error")
 	}
 	if files := listFiles(t, out); len(files) != 0 {
@@ -140,9 +141,9 @@ func TestBackupLexV2Fails(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{listBotsErr: denied},
 		TheWriter:       fw,
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.backupLex(); !errors.Is(err, denied) {
+	if err := cb.backupLex(context.Background()); !errors.Is(err, denied) {
 		t.Errorf("backupLex() = %v, want it to wrap %v", err, denied)
 	}
 	common := filepath.Join(out, testInstanceID, "common")
@@ -159,9 +160,9 @@ func TestBackupLexWriteError(t *testing.T) {
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
 		TheWriter:       &failingWriter{},
-		ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.backupLex(); !errors.Is(err, errWriteFailed) {
+	if err := cb.backupLex(context.Background()); !errors.Is(err, errWriteFailed) {
 		t.Errorf("backupLex() = %v, want it to wrap %v", err, errWriteFailed)
 	}
 }

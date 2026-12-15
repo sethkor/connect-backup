@@ -2,8 +2,11 @@ package connect_backup
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io/fs"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,11 +16,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/credentials"
-	"github.com/aws/aws-sdk-go/aws/session"
-	"github.com/aws/aws-sdk-go/service/connect"
-	"github.com/aws/aws-sdk-go/service/s3"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 func TestBuildPrefix(t *testing.T) {
@@ -26,22 +28,22 @@ func TestBuildPrefix(t *testing.T) {
 		in   interface{}
 		want string
 	}{
-		{connect.ContactFlow{Name: name}, "flows/example.json"},
-		{connect.ContactFlowModule{Name: name}, "flows-module/example.json"},
-		{connect.RoutingProfile{Name: name}, "routing-profiles/example.json"},
+		{types.ContactFlow{Name: name}, "flows/example.json"},
+		{types.ContactFlowModule{Name: name}, "flows-module/example.json"},
+		{types.RoutingProfile{Name: name}, "routing-profiles/example.json"},
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
-		{connect.User{Username: name}, "users/example.json"},
-		{connect.HierarchyGroup{Name: name}, "user-hierarchy-groups/example.json"},
-		{connect.HoursOfOperation{Name: name}, "hours-of-operation/example.json"},
-		{[]*connect.QuickConnectSummary{}, "quick-connects/quick-connects.json"},
-		{connect.HierarchyStructure{}, "common/user-hierarchy-structures.json"},
-		{connect.Queue{Name: name}, "queues/example.json"},
-		{connect.Instance{}, "common/instance.json"},
-		{[]*connect.Attribute{}, "common/attributes.json"},
+		{types.User{Username: name}, "users/example.json"},
+		{types.HierarchyGroup{Name: name}, "user-hierarchy-groups/example.json"},
+		{types.HoursOfOperation{Name: name}, "hours-of-operation/example.json"},
+		{[]types.QuickConnectSummary{}, "quick-connects/quick-connects.json"},
+		{types.HierarchyStructure{}, "common/user-hierarchy-structures.json"},
+		{types.Queue{Name: name}, "queues/example.json"},
+		{types.Instance{}, "common/instance.json"},
+		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
-		{connect.LexBot{}, "common/lex-bots.json"},
-		{[]*connect.LexBot{}, "common/lex-bots.json"},
-		{[]*connect.LexV2Bot{}, "common/lex-v2-bots.json"},
+		{types.LexBot{}, "common/lex-bots.json"},
+		{[]types.LexBot{}, "common/lex-bots.json"},
+		{[]types.LexV2Bot{}, "common/lex-v2-bots.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefix("/", tt.in)
@@ -55,7 +57,7 @@ func TestBuildPrefix(t *testing.T) {
 	}
 
 	// Pointers and unknown types are refused
-	for _, in := range []interface{}{&connect.ContactFlow{Name: name}, "a string", nil} {
+	for _, in := range []interface{}{&types.ContactFlow{Name: name}, "a string", nil} {
 		if _, err := buildPrefix("/", in); err == nil {
 			t.Errorf("buildPrefix(%T) gave no error", in)
 		}
@@ -67,8 +69,8 @@ func TestBuildPrefixList(t *testing.T) {
 		in   interface{}
 		want string
 	}{
-		{[]*connect.RoutingProfileQueueConfigSummary{}, "routing-profile-queues/example.json"},
-		{[]*connect.PromptSummary{}, "prompts/example.json"},
+		{[]types.RoutingProfileQueueConfigSummary{}, "routing-profile-queues/example.json"},
+		{[]types.PromptSummary{}, "prompts/example.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefixList("example", "/", tt.in)
@@ -80,7 +82,7 @@ func TestBuildPrefixList(t *testing.T) {
 			t.Errorf("buildPrefixList(%T) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
-	if _, err := buildPrefixList("example", "/", connect.ContactFlow{}); err == nil {
+	if _, err := buildPrefixList("example", "/", types.ContactFlow{}); err == nil {
 		t.Error("buildPrefixList(connect.ContactFlow) gave no error")
 	}
 }
@@ -162,7 +164,7 @@ func TestS3WriterKeys(t *testing.T) {
 			if err := s3w.write(testFlow()); err != nil {
 				t.Fatal(err)
 			}
-			if err := s3w.writeList(string(Prompts), []*connect.PromptSummary{}); err != nil {
+			if err := s3w.writeList(string(Prompts), []types.PromptSummary{}); err != nil {
 				t.Fatal(err)
 			}
 			if err := s3w.writeFlowString("example-flow", testFlowContent); err != nil {
@@ -172,8 +174,8 @@ func TestS3WriterKeys(t *testing.T) {
 				t.Errorf("keys = %q, want %q", got, tt.want)
 			}
 			for _, p := range fake.puts {
-				if aws.StringValue(p.Bucket) != testBucket {
-					t.Errorf("bucket = %q, want %q", aws.StringValue(p.Bucket), testBucket)
+				if aws.ToString(p.Bucket) != testBucket {
+					t.Errorf("bucket = %q, want %q", aws.ToString(p.Bucket), testBucket)
 				}
 			}
 		})
@@ -207,7 +209,7 @@ func TestFileWriterModes(t *testing.T) {
 	if err := fw.write(testFlow()); err != nil {
 		t.Fatal(err)
 	}
-	if err := fw.writeList(string(Prompts), []*connect.PromptSummary{}); err != nil {
+	if err := fw.writeList(string(Prompts), []types.PromptSummary{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := fw.writeFlowString("example-flow", testFlowContent); err != nil {
@@ -261,31 +263,35 @@ func TestS3WriterRefusesOtherSchemes(t *testing.T) {
 	}
 }
 
-// TestS3KeysMatchOldLayout checks the new keys address the same objects as the old ones: aws-sdk-go v1 cleans the
-// request path (path.Clean, unless DisableRestProtocolURICleaning is set, which connect-backup never sets), so the
-// old keys' leading and doubled slashes never reached S3. Backups made before the fix therefore have the same keys.
-// Building a request makes no network call.
+// recordingHTTPClient records the path of every request and sends none
+type recordingHTTPClient struct{ paths []string }
+
+func (c *recordingHTTPClient) Do(r *http.Request) (*http.Response, error) {
+	c.paths = append(c.paths, r.URL.EscapedPath())
+	return nil, errors.New("no network in tests")
+}
+
+// TestS3KeysMatchOldLayout checks the keys address the same objects as the old ones: aws-sdk-go v1 cleaned the
+// request path (path.Clean), so the old keys' leading and doubled slashes never reached S3, and backups made before the
+// fix have the keys written now. The request v2 makes for a key is the path v1 made for the old one. No request is
+// sent.
 func TestS3KeysMatchOldLayout(t *testing.T) {
-	sess, err := session.NewSession(&aws.Config{
-		Region:           aws.String("us-east-1"),
-		Credentials:      credentials.NewStaticCredentials("AKIDEXAMPLE", "SECRETEXAMPLE", ""),
-		S3ForcePathStyle: aws.Bool(true),
+	httpClient := &recordingHTTPClient{}
+	svc := s3.New(s3.Options{
+		Region:       "us-east-1",
+		Credentials:  credentials.NewStaticCredentialsProvider("AKIDEXAMPLE", "SECRETEXAMPLE", ""),
+		UsePathStyle: true,
+		HTTPClient:   httpClient,
+		Retryer:      aws.NopRetryer{},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := s3.New(sess)
-	requestPath := func(key string) string {
-		req, _ := svc.GetObjectRequest(&s3.GetObjectInput{Bucket: aws.String(testBucket), Key: aws.String(key)})
-		if err := req.Build(); err != nil {
-			t.Fatalf("build request for %q: %v", key, err)
-		}
-		return req.HTTPRequest.URL.Path
-	}
-	oldKey := "/prefix/" + testInstanceID + "//flows/example-flow.json"
 	newKey := "prefix/" + testInstanceID + "/flows/example-flow.json"
-	if o, n := requestPath(oldKey), requestPath(newKey); o != n {
-		t.Errorf("old key requests %q, new key requests %q", o, n)
+	if _, err := svc.GetObject(context.Background(), &s3.GetObjectInput{Bucket: aws.String(testBucket), Key: aws.String(newKey)}); err == nil {
+		t.Fatal("GetObject sent a request")
+	}
+	// The path aws-sdk-go v1 requested for the old key "/prefix/<instance>//flows/example-flow.json"
+	want := "/" + testBucket + "/prefix/" + testInstanceID + "/flows/example-flow.json"
+	if len(httpClient.paths) != 1 || httpClient.paths[0] != want {
+		t.Errorf("request paths = %q, want [%q]", httpClient.paths, want)
 	}
 }
 
