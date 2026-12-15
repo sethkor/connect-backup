@@ -137,7 +137,8 @@ was saved but never published (the API can't describe it) and an item deleted be
 logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
 invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
-flow and a flow `rename-flows` couldn't rename are failures too. `restore` stops at its first failure and exits
+flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
+are failures too. `restore` stops at its first failure and exits
 non-zero.
 
 ## What is included in the backup
@@ -187,7 +188,9 @@ control characters) percent-encoded, so a flow named `Sales/Support` is `flows/S
 (`CON`, `NUL`, …), a `%` followed by two hex digits and bytes that aren't UTF-8 are encoded too, and a name over 255
 bytes is cut and ends in a hash of the full name; any other name is used as it is. Restore takes an `s3://` source's key as written, escapes included.
 
-If you wish to only backup or export a single contact flow, pass `--flow-name` to the backup comand.
+If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
+The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
+`--s3`).
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
