@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/aws/aws-sdk-go/private/protocol/json/jsonutil"
 
@@ -143,31 +146,45 @@ func (fw *FileWriter) init(instance string) error {
 	}
 	// MkdirAll leaves a folder that already exists as it is, so tighten one an older version made 0744
 	for _, dir := range dirs {
-		tighten(fw.path+dir, backupDirMode)
+		if err := tighten(fw.path+dir, backupDirMode); err != nil {
+			log.Println("Could not set mode " + backupDirMode.String() + " on " + fw.path + dir + ": " + err.Error())
+		}
 	}
 	return nil
 }
 
-// tighten sets a backup folder's or file's mode when it's looser. Best effort: a failure (a FAT or exFAT drive, a
-// folder someone else owns) is logged and the backup goes on, as it did before modes were tightened.
-func tighten(name string, mode os.FileMode) {
+// chmod is os.Chmod; tests replace it to see when it's called and to make it fail
+var chmod = os.Chmod
+
+// fileModeFailureLogged is set once a backup file's mode couldn't be set and that's been logged: a drive that takes no
+// modes then gives one line per process (a CLI run), not one per file, and no file's name (users/<username>.json)
+// reaches the logs
+var fileModeFailureLogged atomic.Bool
+
+// tighten sets a backup folder's or file's mode when it's looser. Best effort: the caller logs a failure (a FAT or
+// exFAT drive, a folder someone else owns) and the backup goes on, as it did before modes were tightened.
+func tighten(name string, mode os.FileMode) error {
 	fi, err := os.Stat(name)
 	if err != nil || fi.Mode().Perm()&^mode == 0 {
-		return
+		return nil
 	}
-	if err := os.Chmod(name, mode); err != nil {
-		log.Println("Could not set mode " + mode.String() + " on " + name + ": " + err.Error())
-	}
+	return chmod(name, mode)
 }
 
-// writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so tighten one an older
-// version wrote 0644.
+// writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so a file an older version
+// wrote 0644 is tightened before its new content goes in. A failure is logged once per process with the folder, not the
+// file: file names hold usernames.
 func writeFile(fileName string, data []byte) error {
-	if err := os.WriteFile(fileName, data, backupFileMode); err != nil {
-		return err
+	if err := tighten(fileName, backupFileMode); err != nil && fileModeFailureLogged.CompareAndSwap(false, true) {
+		reason := err
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			reason = pathErr.Err // its Path is the file's
+		}
+		log.Println("Could not set mode " + backupFileMode.String() + " on backup files in " + filepath.Dir(fileName) +
+			" (logged once, the backup goes on): " + reason.Error())
 	}
-	tighten(fileName, backupFileMode)
-	return nil
+	return os.WriteFile(fileName, data, backupFileMode)
 }
 
 func (s3w *S3Writer) init(instance string) error {
