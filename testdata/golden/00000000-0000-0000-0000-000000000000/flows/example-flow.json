@@ -1,0 +1,1 @@
+{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/contact-flow/00000000-0000-0000-0000-000000000001","Content":"{\"Version\":\"2019-10-30\",\"Actions\":[]}","Id":"00000000-0000-0000-0000-000000000001","Name":"example-flow","Type":"CONTACT_FLOW"}

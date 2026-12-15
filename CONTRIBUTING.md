@@ -13,7 +13,10 @@ Thanks for your interest in connect-backup.
 
 - **One change per pull request**, with its tests and docs in the same pull request.
 - **New features come with tests.** Tests must run without AWS credentials or network access: stub the AWS API
-  rather than calling it.
+  rather than calling it. `fakes_test.go` has in-memory fakes of the Connect and S3 clients, which
+  `ConnectBackup.Svc`, `S3Writer` and `ConnectRestore` accept in place of real ones.
+- **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
+  them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,
   tests, fixtures or descriptions. Use placeholders such as `00000000-0000-0000-0000-000000000000`.
 
