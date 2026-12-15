@@ -57,6 +57,10 @@ Resources:
       Runtime: provided.al2023
       Architectures:
         - arm64
+      # A failed backup fails the invocation; the next scheduled run tries again, so Lambda's own retries (2 by
+      # default for an async invocation) would only repeat the whole backup against the Connect API quota
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
       Tracing: Active # https://docs.aws.amazon.com/lambda/latest/dg/lambda-x-ray.html
       FunctionName: ConnectBackup
       Description: A Lambda that will trigger backup of AWS Connect data to S3.
@@ -91,6 +95,8 @@ Resources:
                 - connect:ListPrompts
                 - connect:ListHoursOfOperations
                 - connect:ListQueues
+                - connect:ListContactFlowModules
+                - connect:ListInstanceAttributes
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:DescribeUserHierarchyStructure
@@ -106,12 +112,18 @@ Resources:
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
               Action:
+                - connect:DescribeContactFlowModule
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
+            - Effect: Allow
+              Action:
                 - connect:DescribeUser
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent/*"
             - Effect: Allow
               Action:
                 - connect:DescribeRoutingProfile
+                - connect:ListRoutingProfileQueues
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/routing-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/routing-profile/*"
             - Effect: Allow

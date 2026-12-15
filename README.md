@@ -133,7 +133,8 @@ the stack.
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
 At the end it logs a summary on stderr (files written and failed per resource type) and, if anything failed, every
 failure with the item it was for. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
-invocation fail, so a scheduler or alarm sees it. An `--instance` ID that isn't found, a `--flow-name` that matches no
+invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow and a flow `rename-flows` couldn't rename are failures too. `restore` stops at its first failure and exits
 non-zero.
 
@@ -274,6 +275,8 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
                 - connect:ListPrompts
                 - connect:ListHoursOfOperations
                 - connect:ListQueues
+                - connect:ListContactFlowModules
+                - connect:ListInstanceAttributes
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
@@ -290,12 +293,18 @@ is lest as `*` to cover the use case of backing up all connect instances, but th
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
               Action:
+                - connect:DescribeContactFlowModule
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
+            - Effect: Allow
+              Action:
                 - connect:DescribeUser
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent/*"
             - Effect: Allow
               Action:
                 - connect:DescribeRoutingProfile
+                - connect:ListRoutingProfileQueues
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/routing-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/routing-profile/*"
             - Effect: Allow
