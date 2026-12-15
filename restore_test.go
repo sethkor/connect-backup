@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/service/connect"
@@ -271,6 +272,196 @@ func TestS3Object(t *testing.T) {
 		bucket, key, ok := s3Object(tt.source)
 		if bucket != tt.bucket || key != tt.key || ok != tt.ok {
 			t.Errorf("s3Object(%q) = %q, %q, %v, want %q, %q, %v", tt.source, bucket, key, ok, tt.bucket, tt.key, tt.ok)
+		}
+	}
+}
+
+// TestRestoreRoutingProfileRoundTrip backs a routing profile and its queues up to a folder and to S3, then restores
+// each in place and as a new profile: the queues must be read from routing-profile-queues/ beside the profile and
+// associated with the profile restored to (https://github.com/sethkor/connect-backup/issues/61). The profile's name
+// has a "/", so its file name is escaped, and it has a LastModifiedTime, which the backup writes as epoch seconds.
+func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
+	profile := &connect.RoutingProfile{
+		DefaultOutboundQueueId: aws.String(testQueueID),
+		Description:            aws.String("example description"),
+		LastModifiedTime:       aws.Time(time.Unix(1700000000, 0)),
+		MediaConcurrencies: []*connect.MediaConcurrency{{
+			Channel:     aws.String(connect.ChannelVoice),
+			Concurrency: aws.Int64(1),
+		}},
+		Name:             aws.String("Sales/Support"),
+		RoutingProfileId: aws.String(testProfileID),
+	}
+	backup := func(w Writer) {
+		t.Helper()
+		if err := w.init(testInstanceID); err != nil {
+			t.Fatal(err)
+		}
+		cb := ConnectBackup{
+			Svc:             &fakeConnect{routingProfile: profile},
+			TheWriter:       w,
+			ConnectInstance: connect.Instance{Id: aws.String(testInstanceID)},
+		}
+		if err := cb.backupRoutingProfile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	base := t.TempDir()
+	backup(&FileWriter{BasePath: base})
+
+	dest, err := url.Parse("s3://" + testBucket + "/prefix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3Fake := newFakeS3()
+	backup(&S3Writer{Destination: *dest, s3Client: s3Fake})
+
+	sources := map[string]string{
+		"file": filepath.Join(base, testInstanceID, string(RoutingProfiles), "Sales%2FSupport.json"),
+		"s3":   "s3://" + testBucket + "/prefix/" + testInstanceID + "/routing-profiles/Sales%2FSupport.json",
+	}
+	for name, source := range sources {
+		for _, newName := range []string{"", "example-copy"} {
+			t.Run(name+"/"+map[bool]string{true: "in-place", false: "new"}[newName == ""], func(t *testing.T) {
+				fake := &fakeConnect{}
+				cr := ConnectRestore{
+					ConnectInstanceId: aws.String(testInstanceID),
+					Source:            source,
+					Element:           RoutingProfiles,
+					NewName:           newName,
+					connectSvc:        fake,
+					s3Svc:             s3Fake,
+				}
+				if err := cr.Restore(); err != nil {
+					t.Fatal(err)
+				}
+
+				wantProfileID := testProfileID
+				var queueCalls []interface{}
+				if newName == "" {
+					if len(fake.calls) != 5 {
+						t.Fatalf("calls = %d, want 5: %v", len(fake.calls), fake.calls)
+					}
+					nameIn, ok := fake.calls[0].(*connect.UpdateRoutingProfileNameInput)
+					if !ok {
+						t.Fatalf("call 0 is %T, want *connect.UpdateRoutingProfileNameInput", fake.calls[0])
+					}
+					if got := aws.StringValue(nameIn.Name); got != "Sales/Support" {
+						t.Errorf("Name = %q, want Sales/Support", got)
+					}
+					if got := aws.StringValue(nameIn.RoutingProfileId); got != testProfileID {
+						t.Errorf("RoutingProfileId = %q, want %q", got, testProfileID)
+					}
+					concurrency, ok := fake.calls[1].(*connect.UpdateRoutingProfileConcurrencyInput)
+					if !ok {
+						t.Fatalf("call 1 is %T, want *connect.UpdateRoutingProfileConcurrencyInput", fake.calls[1])
+					}
+					if len(concurrency.MediaConcurrencies) != 1 || aws.Int64Value(concurrency.MediaConcurrencies[0].Concurrency) != 1 {
+						t.Errorf("MediaConcurrencies = %v, want one with concurrency 1", concurrency.MediaConcurrencies)
+					}
+					outbound, ok := fake.calls[2].(*connect.UpdateRoutingProfileDefaultOutboundQueueInput)
+					if !ok {
+						t.Fatalf("call 2 is %T, want *connect.UpdateRoutingProfileDefaultOutboundQueueInput", fake.calls[2])
+					}
+					if got := aws.StringValue(outbound.DefaultOutboundQueueId); got != testQueueID {
+						t.Errorf("DefaultOutboundQueueId = %q, want %q", got, testQueueID)
+					}
+					queueCalls = fake.calls[3:]
+				} else {
+					if len(fake.calls) != 3 {
+						t.Fatalf("calls = %d, want 3: %v", len(fake.calls), fake.calls)
+					}
+					create, ok := fake.calls[0].(*connect.CreateRoutingProfileInput)
+					if !ok {
+						t.Fatalf("call 0 is %T, want *connect.CreateRoutingProfileInput", fake.calls[0])
+					}
+					if got := aws.StringValue(create.Name); got != newName {
+						t.Errorf("Name = %q, want %q", got, newName)
+					}
+					if got := aws.StringValue(create.InstanceId); got != testInstanceID {
+						t.Errorf("InstanceId = %q, want %q", got, testInstanceID)
+					}
+					if got := aws.StringValue(create.DefaultOutboundQueueId); got != testQueueID {
+						t.Errorf("DefaultOutboundQueueId = %q, want %q", got, testQueueID)
+					}
+					wantProfileID = testNewProfileID
+					queueCalls = fake.calls[1:]
+				}
+
+				associate, ok := queueCalls[0].(*connect.AssociateRoutingProfileQueuesInput)
+				if !ok {
+					t.Fatalf("queue call 0 is %T, want *connect.AssociateRoutingProfileQueuesInput", queueCalls[0])
+				}
+				update, ok := queueCalls[1].(*connect.UpdateRoutingProfileQueuesInput)
+				if !ok {
+					t.Fatalf("queue call 1 is %T, want *connect.UpdateRoutingProfileQueuesInput", queueCalls[1])
+				}
+				for _, c := range []struct {
+					profileID *string
+					configs   []*connect.RoutingProfileQueueConfig
+				}{{associate.RoutingProfileId, associate.QueueConfigs}, {update.RoutingProfileId, update.QueueConfigs}} {
+					if got := aws.StringValue(c.profileID); got != wantProfileID {
+						t.Errorf("queues RoutingProfileId = %q, want %q", got, wantProfileID)
+					}
+					if len(c.configs) != 1 {
+						t.Fatalf("QueueConfigs = %v, want one", c.configs)
+					}
+					q := c.configs[0]
+					if aws.StringValue(q.QueueReference.QueueId) != testQueueID ||
+						aws.StringValue(q.QueueReference.Channel) != connect.ChannelVoice ||
+						aws.Int64Value(q.Priority) != 1 || aws.Int64Value(q.Delay) != 0 {
+						t.Errorf("QueueConfig = %v, want queue %q, VOICE, priority 1, delay 0", q, testQueueID)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestRestoreRoutingProfileMissingQueues checks a restore whose queues file is missing fails before it changes the
+// profile
+func TestRestoreRoutingProfileMissingQueues(t *testing.T) {
+	base := t.TempDir()
+	fw := &FileWriter{BasePath: base}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.write(connect.RoutingProfile{
+		Name:             aws.String("example-routing-profile"),
+		RoutingProfileId: aws.String(testProfileID),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeConnect{}
+	cr := ConnectRestore{
+		ConnectInstanceId: aws.String(testInstanceID),
+		Source:            filepath.Join(base, testInstanceID, string(RoutingProfiles), "example-routing-profile.json"),
+		Element:           RoutingProfiles,
+		connectSvc:        fake,
+	}
+	if err := cr.Restore(); err == nil {
+		t.Error("restore with no queues file gave no error")
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("calls = %v, want none", fake.calls)
+	}
+}
+
+func TestSiblingSource(t *testing.T) {
+	tests := []struct{ source, want string }{
+		{"s3://example-bucket/prefix/" + testInstanceID + "/routing-profiles/Sales%2FSupport.json",
+			"s3://example-bucket/prefix/" + testInstanceID + "/routing-profile-queues/" + testProfileID + ".json"},
+		{"s3://example-bucket/" + testInstanceID + "/routing-profiles/a.json",
+			"s3://example-bucket/" + testInstanceID + "/routing-profile-queues/" + testProfileID + ".json"},
+		{filepath.Join("backup", testInstanceID, "routing-profiles", "a.json"),
+			filepath.Join("backup", testInstanceID, "routing-profile-queues", testProfileID+".json")},
+	}
+	for _, tt := range tests {
+		cr := ConnectRestore{Source: tt.source}
+		if got := cr.siblingSource(RoutingProfileQueues, safeFileName(testProfileID)); got != tt.want {
+			t.Errorf("siblingSource(%q) = %q, want %q", tt.source, got, tt.want)
 		}
 	}
 }
