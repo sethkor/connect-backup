@@ -1,14 +1,19 @@
 package connect_backup
 
 import (
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/aws/credentials"
+	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/connect"
+	"github.com/aws/aws-sdk-go/service/s3"
 )
 
 func TestBuildPrefix(t *testing.T) {
@@ -116,23 +121,26 @@ func TestFileWriterRefusesUnknownType(t *testing.T) {
 	}
 }
 
-// TestS3WriterKeys pins the object keys the S3 writer asks for today.
-// The doubled and leading slashes are https://github.com/sethkor/connect-backup/issues/62.
+// TestS3WriterKeys checks the object keys have no leading slash and no empty folders, whatever the destination URL
+// looks like (https://github.com/sethkor/connect-backup/issues/62)
 func TestS3WriterKeys(t *testing.T) {
+	keys := func(prefix string) []string {
+		return []string{
+			prefix + testInstanceID + "/flows/example-flow.json",
+			prefix + testInstanceID + "/prompts/prompts.json",
+			prefix + testInstanceID + "/flows-raw/example-flow.json",
+		}
+	}
 	tests := []struct {
 		dest string
 		want []string
 	}{
-		{"s3://example-bucket/prefix", []string{
-			"/prefix/" + testInstanceID + "//flows/example-flow.json",
-			"/prefix/" + testInstanceID + "//prompts/prompts.json",
-			"/prefix/" + testInstanceID + "//flows-raw/example-flow.json",
-		}},
-		{"s3://example-bucket", []string{
-			"/" + testInstanceID + "//flows/example-flow.json",
-			"/" + testInstanceID + "//prompts/prompts.json",
-			"/" + testInstanceID + "//flows-raw/example-flow.json",
-		}},
+		{"s3://example-bucket/prefix", keys("prefix/")},
+		{"s3://example-bucket/prefix/", keys("prefix/")},
+		{"s3://example-bucket//prefix//", keys("prefix/")},
+		{"s3://example-bucket/a/b", keys("a/b/")},
+		{"s3://example-bucket", keys("")},
+		{"s3://example-bucket/", keys("")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dest, func(t *testing.T) {
@@ -166,6 +174,56 @@ func TestS3WriterKeys(t *testing.T) {
 	}
 }
 
+// TestFileWriterModes checks backups are readable by their owner only: folders 0700, files 0600
+// (https://github.com/sethkor/connect-backup/issues/63). Windows has no such modes.
+func TestFileWriterModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
+	base := t.TempDir()
+	fw := &FileWriter{BasePath: base}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.write(testFlow()); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.writeList(string(Prompts), []*connect.PromptSummary{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.writeFlowString("example-flow", testFlowContent); err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(base, testInstanceID)
+	checked := 0
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		want := fs.FileMode(0o600)
+		if d.IsDir() {
+			want = 0o700
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Errorf("%s: mode %o, want %o", p, got, want)
+		}
+		checked++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The instance folder, its 12 child folders and the 3 files
+	if checked != 16 {
+		t.Errorf("checked %d paths, want 16", checked)
+	}
+}
+
 func TestS3WriterRefusesOtherSchemes(t *testing.T) {
 	dest, _ := url.Parse("https://example.com/prefix")
 	fake := newFakeS3()
@@ -181,5 +239,33 @@ func TestS3WriterRefusesOtherSchemes(t *testing.T) {
 	}
 	if len(fake.puts) != 0 {
 		t.Errorf("wrote %q", fake.keys())
+	}
+}
+
+// TestS3KeysMatchOldLayout checks the new keys address the same objects as the old ones: aws-sdk-go v1 cleans the
+// request path (path.Clean, unless DisableRestProtocolURICleaning is set, which connect-backup never sets), so the
+// old keys' leading and doubled slashes never reached S3. Backups made before the fix therefore have the same keys.
+// Building a request makes no network call.
+func TestS3KeysMatchOldLayout(t *testing.T) {
+	sess, err := session.NewSession(&aws.Config{
+		Region:           aws.String("us-east-1"),
+		Credentials:      credentials.NewStaticCredentials("AKIDEXAMPLE", "SECRETEXAMPLE", ""),
+		S3ForcePathStyle: aws.Bool(true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := s3.New(sess)
+	requestPath := func(key string) string {
+		req, _ := svc.GetObjectRequest(&s3.GetObjectInput{Bucket: aws.String(testBucket), Key: aws.String(key)})
+		if err := req.Build(); err != nil {
+			t.Fatalf("build request for %q: %v", key, err)
+		}
+		return req.HTTPRequest.URL.Path
+	}
+	oldKey := "/prefix/" + testInstanceID + "//flows/example-flow.json"
+	newKey := "prefix/" + testInstanceID + "/flows/example-flow.json"
+	if o, n := requestPath(oldKey), requestPath(newKey); o != n {
+		t.Errorf("old key requests %q, new key requests %q", o, n)
 	}
 }
