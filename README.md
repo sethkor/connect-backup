@@ -172,8 +172,9 @@ created `0700` and files written `0600`. A backup into a folder an older version
 files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix).
 
 `<name>` is the element's name with any character that's unsafe in a file name or S3 key (`/`, `\`, `<>:"|?*`,
-control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`; other names are
-used as they are. Restore takes an `s3://` source's key as written, escapes included.
+control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`. A Windows device name
+(`CON`, `NUL`, …), a `%` followed by two hex digits and bytes that aren't UTF-8 are encoded too, and a name over 255
+bytes is cut and ends in a hash of the full name; any other name is used as it is. Restore takes an `s3://` source's key as written, escapes included.
 
 If you wish to only backup or export a single contact flow, pass `--flow-name` to the backup comand.
 
