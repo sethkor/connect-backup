@@ -194,7 +194,8 @@ files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the ke
 control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`. A Windows device name
 (`CON`, `NUL`, …), a `%` followed by two hex digits and bytes that aren't UTF-8 are encoded too, and a name over 255
 bytes is cut and ends in a hash of the full name; any other name is used as it is. Restore takes an `s3://` source's key as written, escapes included (not URL-decoded), but tidies its path as the
-aws-sdk-go v1 versions did: `s3://bucket//prefix/a.json` and `s3://bucket/prefix//a.json` both read `prefix/a.json`.
+aws-sdk-go v1 versions did: `s3://bucket//prefix/a.json` and `s3://bucket/prefix//a.json` both read `prefix/a.json`,
+and a trailing `/` is kept, so `s3://bucket/prefix/a.json/` asks for `prefix/a.json/` (normally missing).
 
 If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
 The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
@@ -205,11 +206,14 @@ The default behaviour is to backup every connect instance found unless you speci
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
 
-- [X] Published Call Flows (The AWS API restricts this to published flows only)
-- [X] Routing Profiles including Routing Profile Queues
-- [X] User Data (except Passwords)
+- [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
+- [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
+- [X] User Data (except Passwords): `--type users`
 - [ ] User Hierarchy Groups
-- [X] User Hierarchy 
+- [ ] User Hierarchy Structure
+
+`--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
+backed-up folder is backup only for now.
 
 The `--create` flg will allow you to create a new element, rather than overwriting the existing one.
 
@@ -265,7 +269,8 @@ instance or any time after.  As the Name is really only metadata, renaming flows
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
 (Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
 account that still uses ACLs, pass `--bucket-owner-full-control` with `--s3` (or set `BucketOwnerFullControl` for the
-Lambda) so every object is written with the `bucket-owner-full-control` ACL and the bucket's owner can read it.  Earlier
+Lambda) so every object is written with the `bucket-owner-full-control` ACL and the bucket's owner can read it (with `--file`
+or stdout output the flag is refused, since no ACL applies there).  Earlier
 versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
 
 ## IAM Policy

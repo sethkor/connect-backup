@@ -46,6 +46,22 @@ func (cr *ConnectRestore) s3API() S3API {
 	return s3.NewFromConfig(cr.Config)
 }
 
+// RestoreTypes are the elements Restore handles, in the order restore --type lists them. restore --type's values and
+// help text are built from it, so they can't drift from Restore's switch (TestRestoreHandlesEveryType).
+var RestoreTypes = []ConnectElement{Flows, RoutingProfiles, Users}
+
+// RestoreTypeNames is RestoreTypes as strings, for restore --type
+func RestoreTypeNames() []string {
+	names := make([]string, len(RestoreTypes))
+	for i, t := range RestoreTypes {
+		names[i] = string(t)
+	}
+	return names
+}
+
+// ErrUnsupportedRestoreType is returned, wrapped, by Restore for an element it can't restore
+var ErrUnsupportedRestoreType = errors.New("restore type not supported")
+
 func (cr *ConnectRestore) Restore(ctx context.Context) error {
 
 	switch cr.Element {
@@ -57,7 +73,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreUser(ctx)
 
 	default:
-		return errors.New("only restoration of contact flows is supported for now")
+		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,
+			strings.Join(RestoreTypeNames(), ", "))
 	}
 }
 
@@ -316,12 +333,19 @@ func (cr *ConnectRestore) siblingSource(element ConnectElement, fileName string)
 }
 
 // cleanS3Key cleans an s3:// source's key as aws-sdk-go v1 did when it cleaned the request path (path.Clean of the key
-// under "/", then no leading "/"), so a "//", "." or leading "/" in the source still names the object, and a ".."
-// stops at the bucket. v2 sends a key as given. It reports false when no object key is left, such as for "", "/" or
-// ".", rather than ask S3 for one.
+// under "/", then no leading "/", and a trailing "/" kept), so a "//", "." or leading "/" in the source still names the
+// object, and a ".." stops at the bucket. v2 sends a key as given. A trailing "/" is kept because v1 put it back after
+// cleaning: "prefix/flows/a.json/" asks for that key, normally missing, not for "prefix/flows/a.json". It reports false
+// when no object key is left, such as for "", "/" or ".", rather than ask S3 for one.
 func cleanS3Key(key string) (string, bool) {
-	key = strings.TrimPrefix(path.Clean("/"+key), "/")
-	return key, key != ""
+	cleaned := strings.TrimPrefix(path.Clean("/"+key), "/")
+	if cleaned == "" {
+		return "", false
+	}
+	if strings.HasSuffix(key, "/") {
+		cleaned += "/"
+	}
+	return cleaned, true
 }
 
 // readSource reads a backup file: an s3:// object, its key cleaned (cleanS3Key), or otherwise a file

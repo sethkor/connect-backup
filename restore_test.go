@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -189,10 +190,64 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 	}
 }
 
+// TestRestoreRefusesOtherElements checks Restore refuses an element it can't restore, the user hierarchy types
+// included, with an error naming it and the supported types, before any call
+// (https://github.com/sethkor/connect-backup/issues/106)
 func TestRestoreRefusesOtherElements(t *testing.T) {
-	cr := ConnectRestore{Element: Queues, connectSvc: &fakeConnect{}}
-	if err := cr.Restore(context.Background()); err == nil {
-		t.Error("restoring queues gave no error")
+	for _, element := range []ConnectElement{Queues, UserHierarchyGroups, UserHierarchyStructure} {
+		fake := &fakeConnect{}
+		cr := ConnectRestore{Element: element, connectSvc: fake}
+		err := cr.Restore(context.Background())
+		if !errors.Is(err, ErrUnsupportedRestoreType) {
+			t.Errorf("restoring %s: Restore() = %v, want ErrUnsupportedRestoreType", element, err)
+			continue
+		}
+		for _, want := range append([]string{string(element)}, RestoreTypeNames()...) {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("restoring %s: error %q doesn't name %q", element, err, want)
+			}
+		}
+		if len(fake.calls) != 0 {
+			t.Errorf("restoring %s: calls = %v, want none", element, fake.calls)
+		}
+	}
+}
+
+// TestRestoreHandlesEveryType checks every type restore --type offers (RestoreTypes) reaches its restore: each fails
+// reading a missing source, not as an unsupported type (https://github.com/sethkor/connect-backup/issues/106)
+func TestRestoreHandlesEveryType(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	for _, element := range RestoreTypes {
+		cr := ConnectRestore{Element: element, Source: missing, connectSvc: &fakeConnect{}}
+		err := cr.Restore(context.Background())
+		if err == nil || errors.Is(err, ErrUnsupportedRestoreType) {
+			t.Errorf("restoring %s from a missing file: Restore() = %v, want a read error", element, err)
+		}
+	}
+}
+
+// TestCleanS3Key checks keys are cleaned as aws-sdk-go v1 cleaned them, a trailing "/" kept
+// (https://github.com/sethkor/connect-backup/issues/101)
+func TestCleanS3Key(t *testing.T) {
+	tests := []struct {
+		key, want string
+		ok        bool
+	}{
+		{"prefix/flows/a.json", "prefix/flows/a.json", true},
+		{"/prefix//flows/./a.json", "prefix/flows/a.json", true},
+		{"../prefix/x/../flows/a.json", "prefix/flows/a.json", true},
+		{"prefix/flows/a.json/", "prefix/flows/a.json/", true},
+		{"prefix//flows/a.json//", "prefix/flows/a.json/", true},
+		{"", "", false},
+		{"/", "", false},
+		{"./", "", false},
+		{"../", "", false},
+	}
+	for _, tt := range tests {
+		got, ok := cleanS3Key(tt.key)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("cleanS3Key(%q) = %q, %v, want %q, %v", tt.key, got, ok, tt.want, tt.ok)
+		}
 	}
 }
 

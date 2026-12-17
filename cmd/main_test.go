@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -63,5 +64,45 @@ func TestRenameFlows(t *testing.T) {
 	}
 	if err := renameFlows(context.Background(), &fakeConnect{describeErr: errBoom}, id, "~", true); !errors.Is(err, errBoom) {
 		t.Errorf("an unknown instance: renameFlows() = %v, want it to wrap %v", err, errBoom)
+	}
+}
+
+// TestRestoreTypeEnum checks restore --type takes exactly the types Restore handles, and refuses the user hierarchy
+// types it can't restore yet (https://github.com/sethkor/connect-backup/issues/106)
+func TestRestoreTypeEnum(t *testing.T) {
+	for _, name := range connect_backup.RestoreTypeNames() {
+		if cmd, err := app.Parse([]string{"restore", "--type", name, "backup.json"}); err != nil || cmd != "restore" {
+			t.Errorf("restore --type %s: Parse() = %q, %v, want restore", name, cmd, err)
+		}
+	}
+	for _, name := range []string{"flow", string(connect_backup.UserHierarchyGroups), string(connect_backup.UserHierarchyStructure)} {
+		if _, err := app.Parse([]string{"restore", "--type", name, "backup.json"}); err == nil {
+			t.Errorf("restore --type %s: Parse() gave no error", name)
+		}
+	}
+}
+
+// TestCheckBackupFlags checks --bucket-owner-full-control is refused unless the backup goes to S3
+// (https://github.com/sethkor/connect-backup/issues/105)
+func TestCheckBackupFlags(t *testing.T) {
+	dest := &url.URL{Scheme: "s3", Host: "example-bucket"}
+	tests := []struct {
+		name    string
+		file    string
+		s3      *url.URL
+		owner   bool
+		wantErr bool
+	}{
+		{"stdout", "", nil, false, false},
+		{"s3", "", dest, false, false},
+		{"s3 with the ACL", "", dest, true, false},
+		{"stdout with the ACL", "", nil, true, true},
+		{"file with the ACL", "backup", nil, true, true},
+		{"file and s3 with the ACL", "backup", dest, true, true},
+	}
+	for _, tt := range tests {
+		if err := checkBackupFlags(tt.file, tt.s3, tt.owner); (err != nil) != tt.wantErr {
+			t.Errorf("%s: checkBackupFlags() = %v, want error %v", tt.name, err, tt.wantErr)
+		}
 	}
 }
