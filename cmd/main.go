@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -26,12 +29,9 @@ var (
 	pFlowName      = pBackupCommand.Flag("flow-name", "name of a specific flow to backup/export").String()
 
 	pRestoreCommand = app.Command("restore", "Restore a connect component")
-	pType           = pRestoreCommand.Flag("type", "Type to restore.  must be one of flow,routing-profile,user,user-hierarchy-group,user-hierarchy-structure").Required().Enum(
-		string(connect_backup.Flows),
-		string(connect_backup.RoutingProfiles),
-		string(connect_backup.Users),
-		string(connect_backup.UserHierarchyGroups),
-		string(connect_backup.UserHierarchyStructure))
+	// The values and the help come from the types Restore handles, so they can't drift from it
+	pType = pRestoreCommand.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")).Required().Enum(
+		connect_backup.RestoreTypeNames()...)
 	pCreate = pRestoreCommand.Flag("create", "Restore contact flow as a new created flow with new name instead of overwriting").String()
 	pSource = pRestoreCommand.Arg("json", "Location of restoration json (s3 URL or file)").Required().String()
 	//pDestInstanceArn = pRestoreCommand.Flag("dest-arn", "Arn of the connect instance to restore to if different to the source").String()
@@ -54,6 +54,11 @@ func main() {
 	app.VersionFlag.Short('v')
 
 	command := kingpin.MustParse(app.Parse(os.Args[1:]))
+	if command == pBackupCommand.FullCommand() {
+		if err := checkBackupFlags(*pFile, *pS3, *pBucketOwner); err != nil {
+			app.Fatalf("%s", err)
+		}
+	}
 	ctx := context.Background()
 	cfg, err := connect_backup.LoadAWSConfig(ctx, *pProfile, *pRegion)
 	if err != nil {
@@ -127,4 +132,13 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 		Svc:             svc,
 	}
 	return cb.RenameFlows(ctx, prefix, allFlows)
+}
+
+// checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3, and no --file, which takes
+// precedence): no ACL applies to a file or to stdout, so the flag would be silently ignored
+func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl bool) error {
+	if bucketOwnerFullControl && (s3 == nil || file != "") {
+		return errors.New("--bucket-owner-full-control applies only to a backup to S3: use it with --s3 and without --file")
+	}
+	return nil
 }
