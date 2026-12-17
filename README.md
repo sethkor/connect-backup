@@ -123,7 +123,9 @@ instances (IAM policy permitting).
 
 The sam template in `lambda/template.yaml` contains a single sample `AWS::Events::Rule` with an Input that constructs 
 this JSON.  You can add additional `AWS::Events::Rule` to back up other connect instances (or the same one to different 
-destinations).  If you are using the same backup bucket to backup multiple connect instances, try adding the connect
+destinations).  The template's role can write only to the template's own bucket (`${s3Bucket.Arn}/*` in its S3
+statement): for a rule or `S3DestURL` that points at another bucket, add that bucket's `arn:aws:s3:::<bucket>/*` to the
+statement, or the backup fails with AccessDenied.  If you are using the same backup bucket to backup multiple connect instances, try adding the connect
 instance id as a prefix in the `S3DestURL` value of the json.
 
 You can also specify the connect instance is and s3 destination URL as environment vars and leave the event blank.  This
@@ -274,13 +276,14 @@ which also gets CloudWatch Logs access (`AWSLambdaBasicExecutionRole`).  The res
 use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the
 comments below).  Outside the template, replace `${s3Bucket.Arn}` with your bucket's ARN.
 
-`s3:PutObjectAcl` is needed only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the Lambda).
+`s3:PutObjectAcl` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
+Lambda): the template leaves it out, since its own bucket is in the same account.
 
 ```
             - Effect: Allow
               Action:
                 - s3:PutObject
-                - s3:PutObjectAcl # Only with BucketOwnerFullControl (--bucket-owner-full-control)
+                # Add s3:PutObjectAcl if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow
               Action:

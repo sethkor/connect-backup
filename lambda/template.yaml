@@ -78,7 +78,7 @@ Resources:
             - Effect: Allow
               Action:
                 - s3:PutObject
-                - s3:PutObjectAcl # Only with BucketOwnerFullControl (--bucket-owner-full-control)
+                # Add s3:PutObjectAcl if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow
               Action:
