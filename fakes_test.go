@@ -422,6 +422,22 @@ func (f *fakeConnect) UpdateUserRoutingProfile(_ context.Context, in *connect.Up
 	return &connect.UpdateUserRoutingProfileOutput{}, nil
 }
 
+func (f *fakeConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
+	if err := f.errs["CreateUser"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.CreateUserOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
+	if err := f.errs["UpdateUserHierarchy"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserHierarchyOutput{}, nil
+}
+
 func (f *fakeConnect) CreateRoutingProfile(_ context.Context, in *connect.CreateRoutingProfileInput, _ ...func(*connect.Options)) (*connect.CreateRoutingProfileOutput, error) {
 	f.calls = append(f.calls, in)
 	return &connect.CreateRoutingProfileOutput{RoutingProfileId: aws.String(testNewProfileID)}, nil

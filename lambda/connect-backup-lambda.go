@@ -10,8 +10,10 @@ import (
 	"strconv"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/sethkor/connect-backup"
 )
 
@@ -28,15 +30,33 @@ type Request struct {
 	BucketOwnerFullControl *bool `json:"BucketOwnerFullControl" yaml:"BucketOwnerFullControl"`
 }
 
+// handler is what an invocation reaches AWS through: the configuration loader and the clients made from it.
+// HandleRequest uses the real ones (awsHandler); tests use fakes, so nothing calls AWS.
+type handler struct {
+	loadConfig func(ctx context.Context, profile, region string) (aws.Config, error)
+	connect    func(aws.Config) connect_backup.ConnectAPI
+	s3         func(aws.Config) connect_backup.S3API
+}
+
+var awsHandler = handler{
+	loadConfig: connect_backup.LoadAWSConfig,
+	connect:    func(cfg aws.Config) connect_backup.ConnectAPI { return connect.NewFromConfig(cfg) },
+	s3:         func(cfg aws.Config) connect_backup.S3API { return s3.NewFromConfig(cfg) },
+}
+
 func HandleRequest(ctx context.Context, backupRequest Request) (Response, error) {
+	return awsHandler.handle(ctx, backupRequest)
+}
+
+func (h handler) handle(ctx context.Context, backupRequest Request) (Response, error) {
 	log.Print(backupRequest)
 
-	cfg, err := connect_backup.LoadAWSConfig(ctx, "", "")
+	cfg, err := h.loadConfig(ctx, "", "")
 	if err != nil {
 		log.Println("Could not load the AWS configuration: " + err.Error())
 		return Response{Answer: "Could not load the AWS configuration"}, err
 	}
-	svc := connect.NewFromConfig(cfg)
+	svc := h.connect(cfg)
 
 	instanceId := backupRequest.ConnectInstanceId
 	if instanceId == "" {
@@ -94,6 +114,7 @@ func HandleRequest(ctx context.Context, backupRequest Request) (Response, error)
 			Destination:            *s3Url,
 			Config:                 cfg,
 			BucketOwnerFullControl: bucketOwnerFullControl,
+			S3Client:               h.s3(cfg),
 		},
 		RawFlow: flowsRaw,
 	}

@@ -4,41 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/alecthomas/kingpin/v2"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/sethkor/connect-backup"
-)
-
-var (
-	app       = kingpin.New("connect-backup", "A tool to backup and restore your AWS Connect instance")
-	pProfile  = app.Flag("profile", "AWS credentials/config file profile to use").String()
-	pRegion   = app.Flag("region", "AWS region").String()
-	pInstance = app.Flag("instance", "The AWS Connect instance id to backup").String()
-
-	pBackupCommand = app.Command("backup", "Backup your instance")
-	pFile          = pBackupCommand.Flag("file", "Write output to file with the provided path").ExistingDir()
-	pS3            = pBackupCommand.Flag("s3", "Write file to S3 destination with path as a url").URL()
-	pBucketOwner   = pBackupCommand.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
-	pRawFlow       = pBackupCommand.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
-	pFlowName      = pBackupCommand.Flag("flow-name", "name of a specific flow to backup/export").String()
-
-	pRestoreCommand = app.Command("restore", "Restore a connect component")
-	// The values and the help come from the types Restore handles, so they can't drift from it
-	pType = pRestoreCommand.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")).Required().Enum(
-		connect_backup.RestoreTypeNames()...)
-	pCreate = pRestoreCommand.Flag("create", "Restore contact flow as a new created flow with new name instead of overwriting").String()
-	pSource = pRestoreCommand.Arg("json", "Location of restoration json (s3 URL or file)").Required().String()
-	//pDestInstanceArn = pRestoreCommand.Flag("dest-arn", "Arn of the connect instance to restore to if different to the source").String()
-
-	pRenameFlowsCommand = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
-	pPrefix             = pRenameFlowsCommand.Flag("prefix", "Prefix to use").Default("~").String()
-	pAllFlows           = pRenameFlowsCommand.Flag("all-flows", "Rename all flows").Default("false").Bool()
 )
 
 var (
@@ -47,76 +24,166 @@ var (
 	date    = "unknown"
 )
 
-func main() {
+// cli is the command line: the application and the values its flags and arguments parse into. newCLI makes a fresh
+// one, so each run (each test) parses into its own values.
+type cli struct {
+	app      *kingpin.Application
+	profile  *string
+	region   *string
+	instance *string
 
+	backup      *kingpin.CmdClause
+	file        *string
+	s3          **url.URL
+	bucketOwner *bool
+	rawFlow     *bool
+	flowName    *string
+
+	restore *kingpin.CmdClause
+	typ     *string
+	create  *string
+	source  *string
+
+	renameFlows *kingpin.CmdClause
+	prefix      *string
+	allFlows    *bool
+}
+
+func newCLI() *cli {
+	c := &cli{app: kingpin.New("connect-backup", "A tool to backup and restore your AWS Connect instance")}
+	app := c.app
 	app.Version(version + " " + date + " " + commit)
 	app.HelpFlag.Short('h')
 	app.VersionFlag.Short('v')
 
-	command := kingpin.MustParse(app.Parse(os.Args[1:]))
-	if command == pBackupCommand.FullCommand() {
-		if err := checkBackupFlags(*pFile, *pS3, *pBucketOwner); err != nil {
-			app.Fatalf("%s", err)
+	c.profile = app.Flag("profile", "AWS credentials/config file profile to use").String()
+	c.region = app.Flag("region", "AWS region").String()
+	c.instance = app.Flag("instance", "The AWS Connect instance id to backup").String()
+
+	c.backup = app.Command("backup", "Backup your instance")
+	c.file = c.backup.Flag("file", "Write output to file with the provided path").ExistingDir()
+	c.s3 = c.backup.Flag("s3", "Write file to S3 destination with path as a url").URL()
+	c.bucketOwner = c.backup.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
+	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
+	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
+
+	c.restore = app.Command("restore", "Restore a connect component")
+	// The values and the help come from the types Restore handles, so they can't drift from it
+	c.typ = c.restore.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")).Required().Enum(
+		connect_backup.RestoreTypeNames()...)
+	c.create = c.restore.Flag("create", "Restore contact flow as a new created flow with new name instead of overwriting").String()
+	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file)").Required().String()
+	//pDestInstanceArn = pRestoreCommand.Flag("dest-arn", "Arn of the connect instance to restore to if different to the source").String()
+
+	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
+	c.prefix = c.renameFlows.Flag("prefix", "Prefix to use").Default("~").String()
+	c.allFlows = c.renameFlows.Flag("all-flows", "Rename all flows").Default("false").Bool()
+	return c
+}
+
+// deps is what a run reaches AWS through: the configuration loader and the clients made from it. main uses the real
+// ones (awsDeps); tests pass fakes, so nothing calls AWS.
+type deps struct {
+	loadConfig func(ctx context.Context, profile, region string) (aws.Config, error)
+	connect    func(aws.Config) connect_backup.ConnectAPI
+	s3         func(aws.Config) connect_backup.S3API
+	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers
+	stderr io.Writer
+}
+
+func awsDeps() deps {
+	return deps{
+		loadConfig: connect_backup.LoadAWSConfig,
+		connect:    func(cfg aws.Config) connect_backup.ConnectAPI { return connect.NewFromConfig(cfg) },
+		s3:         func(cfg aws.Config) connect_backup.S3API { return s3.NewFromConfig(cfg) },
+	}
+}
+
+func main() {
+	os.Exit(run(context.Background(), os.Args[1:], awsDeps()))
+}
+
+// run runs the command line args and returns the exit status: 0, or 1 for any failure, a partial one included. A usage
+// error is written as kingpin writes it ("connect-backup: error: ..."); any other failure is logged.
+func run(ctx context.Context, args []string, d deps) int {
+	c := newCLI()
+	if d.stderr != nil {
+		c.app.ErrorWriter(d.stderr)
+		c.app.UsageWriter(d.stderr)
+	}
+
+	command, err := c.app.Parse(args)
+	if err != nil {
+		c.app.Errorf("%s, try --help", err)
+		return 1
+	}
+	if command == c.backup.FullCommand() {
+		if err := checkBackupFlags(*c.file, *c.s3, *c.bucketOwner); err != nil {
+			c.app.Errorf("%s", err)
+			return 1
 		}
 	}
-	ctx := context.Background()
-	cfg, err := connect_backup.LoadAWSConfig(ctx, *pProfile, *pRegion)
+
+	if err := c.execute(ctx, command, d); err != nil {
+		log.Print(err)
+		return 1
+	}
+	return 0
+}
+
+// execute runs the parsed command
+func (c *cli) execute(ctx context.Context, command string, d deps) error {
+	cfg, err := d.loadConfig(ctx, *c.profile, *c.region)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	switch command {
-	case pBackupCommand.FullCommand():
+	case c.backup.FullCommand():
 		var theWriter connect_backup.Writer = &connect_backup.StdoutWriter{}
-		if *pFile != "" {
+		if *c.file != "" {
 			theWriter = &connect_backup.FileWriter{
-				BasePath: *pFile + string(os.PathSeparator),
+				BasePath: *c.file + string(os.PathSeparator),
 			}
-		} else if *pS3 != nil {
+		} else if *c.s3 != nil {
 			theWriter = &connect_backup.S3Writer{
-				Destination:            *(*pS3),
+				Destination:            *(*c.s3),
 				Config:                 cfg,
-				BucketOwnerFullControl: *pBucketOwner,
+				BucketOwnerFullControl: *c.bucketOwner,
+				S3Client:               d.s3(cfg),
 			}
 		}
 
 		cb := connect_backup.ConnectBackup{
 			ConnectInstance: types.Instance{
-				Id: pInstance,
+				Id: c.instance,
 			},
 			TheWriter: theWriter,
-			Svc:       connect.NewFromConfig(cfg),
-			RawFlow:   *pRawFlow,
+			Svc:       d.connect(cfg),
+			RawFlow:   *c.rawFlow,
 		}
 
-		if *pFlowName == "" {
-			err = cb.Backup(ctx)
-		} else {
-			err = cb.BackupFlowByName(ctx, *pFlowName)
+		if *c.flowName == "" {
+			return cb.Backup(ctx)
 		}
+		return cb.BackupFlowByName(ctx, *c.flowName)
 
-	case pRestoreCommand.FullCommand():
-
+	case c.restore.FullCommand():
 		cr := connect_backup.ConnectRestore{
-			ConnectInstanceId: pInstance,
+			ConnectInstanceId: c.instance,
 			Config:            cfg,
-			Source:            *pSource,
-			Element:           connect_backup.ConnectElement(*pType),
-			NewName:           *pCreate,
+			Source:            *c.source,
+			Element:           connect_backup.ConnectElement(*c.typ),
+			NewName:           *c.create,
+			ConnectSvc:        d.connect(cfg),
+			S3Svc:             d.s3(cfg),
 		}
-		err = cr.Restore(ctx)
+		return cr.Restore(ctx)
 
-	case pRenameFlowsCommand.FullCommand():
-		err = renameFlows(ctx, connect.NewFromConfig(cfg), pInstance, *pPrefix, *pAllFlows)
-	default:
-		app.FatalUsage("")
+	case c.renameFlows.FullCommand():
+		return renameFlows(ctx, d.connect(cfg), c.instance, *c.prefix, *c.allFlows)
 	}
-
-	// Any failure, a partial one included, exits non-zero
-	if err != nil {
-		log.Fatal(err)
-	}
-
+	return fmt.Errorf("unknown command %q", command)
 }
 
 // renameFlows checks the instance exists, then renames its flows. Every failure is returned, so main exits non-zero.

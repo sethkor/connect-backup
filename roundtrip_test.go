@@ -1,0 +1,209 @@
+package connect_backup
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+// wantRestore gives, for each type Restore handles, the calls restoring it should make: built from what the source
+// instance holds (its Describe and List answers), not from the backup files, so a field the backup or the restore drops
+// shows up. newName is restore --create's name, "" for an in-place restore.
+var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName string) []interface{}{
+	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		flow := out.ContactFlow
+		if newName != "" {
+			return []interface{}{&connect.CreateContactFlowInput{
+				Content: flow.Content, Description: flow.Description, InstanceId: aws.String(testInstanceID),
+				Name: aws.String(newName), Status: flow.Status, Type: flow.Type,
+			}}
+		}
+		return []interface{}{&connect.UpdateContactFlowContentInput{
+			ContactFlowId: flow.Id, Content: flow.Content, InstanceId: aws.String(testInstanceID),
+		}}
+	},
+	Users: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		out, err := src.DescribeUser(context.Background(), &connect.DescribeUserInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, id := out.User, aws.String(testInstanceID)
+		if newName != "" {
+			return []interface{}{&connect.CreateUserInput{
+				HierarchyGroupId: u.HierarchyGroupId, IdentityInfo: u.IdentityInfo, InstanceId: id,
+				PhoneConfig: u.PhoneConfig, RoutingProfileId: u.RoutingProfileId, SecurityProfileIds: u.SecurityProfileIds,
+				Username: aws.String(newName),
+				Password: aws.String(maskedPassword),
+			}}
+		}
+		calls := []interface{}{
+			&connect.UpdateUserIdentityInfoInput{InstanceId: id, UserId: u.Id, IdentityInfo: u.IdentityInfo},
+			&connect.UpdateUserSecurityProfilesInput{InstanceId: id, UserId: u.Id, SecurityProfileIds: u.SecurityProfileIds},
+			&connect.UpdateUserPhoneConfigInput{InstanceId: id, UserId: u.Id, PhoneConfig: u.PhoneConfig},
+			&connect.UpdateUserRoutingProfileInput{InstanceId: id, UserId: u.Id, RoutingProfileId: u.RoutingProfileId},
+		}
+		if u.HierarchyGroupId != nil {
+			calls = append(calls, &connect.UpdateUserHierarchyInput{InstanceId: id, UserId: u.Id,
+				HierarchyGroupId: u.HierarchyGroupId})
+		}
+		return calls
+	},
+	RoutingProfiles: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		out, err := src.DescribeRoutingProfile(context.Background(), &connect.DescribeRoutingProfileInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, id := out.RoutingProfile, aws.String(testInstanceID)
+		queues, err := src.ListRoutingProfileQueues(context.Background(), &connect.ListRoutingProfileQueuesInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var configs []types.RoutingProfileQueueConfig
+		for _, q := range queues.RoutingProfileQueueConfigSummaryList {
+			configs = append(configs, types.RoutingProfileQueueConfig{
+				Priority: q.Priority, Delay: aws.Int32(q.Delay),
+				QueueReference: &types.RoutingProfileQueueReference{QueueId: q.QueueId, Channel: q.Channel},
+			})
+		}
+
+		var calls []interface{}
+		profileID := p.RoutingProfileId
+		if newName != "" {
+			calls = append(calls, &connect.CreateRoutingProfileInput{
+				AgentAvailabilityTimer: p.AgentAvailabilityTimer, DefaultOutboundQueueId: p.DefaultOutboundQueueId,
+				Description: p.Description, InstanceId: id, MediaConcurrencies: p.MediaConcurrencies,
+				Name: aws.String(newName),
+			})
+			// The queues go to the profile Connect just created
+			profileID = aws.String(testNewProfileID)
+		} else {
+			calls = append(calls,
+				&connect.UpdateRoutingProfileNameInput{RoutingProfileId: profileID, InstanceId: id, Name: p.Name,
+					Description: p.Description},
+				&connect.UpdateRoutingProfileConcurrencyInput{RoutingProfileId: profileID, InstanceId: id,
+					MediaConcurrencies: p.MediaConcurrencies},
+				&connect.UpdateRoutingProfileDefaultOutboundQueueInput{RoutingProfileId: profileID, InstanceId: id,
+					DefaultOutboundQueueId: p.DefaultOutboundQueueId},
+			)
+		}
+		return append(calls,
+			&connect.AssociateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
+			&connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
+		)
+	},
+}
+
+// maskedPassword stands in for the random temporary password a new user gets
+const maskedPassword = "(generated)"
+
+// mask replaces what a restore legitimately makes up, a new user's random password, so the calls compare
+func mask(calls []interface{}) {
+	for _, c := range calls {
+		if in, ok := c.(*connect.CreateUserInput); ok && in.Password != nil {
+			in.Password = aws.String(maskedPassword)
+		}
+	}
+}
+
+// TestWholeBackupRoundTrip backs the whole fake instance up to a folder, then restores every file of every type
+// Restore handles into a fresh instance, in place and as a new copy, and checks the restore gave Connect what the
+// source instance held
+func TestWholeBackupRoundTrip(t *testing.T) {
+	src := &fakeConnect{}
+	base := t.TempDir()
+	cb := ConnectBackup{
+		Svc:             src,
+		TheWriter:       &FileWriter{BasePath: base},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, element := range RestoreTypes {
+		want, ok := wantRestore[element]
+		if !ok {
+			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
+			continue
+		}
+		dir := filepath.Join(base, testInstanceID, string(element))
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", element, err)
+		}
+		if len(files) == 0 {
+			t.Fatalf("%s: no files backed up", element)
+		}
+		for _, f := range files {
+			for _, newName := range []string{"", "example-copy"} {
+				t.Run(string(element)+"/"+f.Name()+"/"+map[bool]string{true: "in-place", false: "new"}[newName == ""], func(t *testing.T) {
+					dst := &fakeConnect{}
+					cr := ConnectRestore{
+						ConnectInstanceId: aws.String(testInstanceID),
+						Source:            filepath.Join(dir, f.Name()),
+						Element:           element,
+						NewName:           newName,
+						ConnectSvc:        dst,
+					}
+					if err := cr.Restore(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+					mask(dst.calls)
+					if wantCalls := want(t, src, newName); !reflect.DeepEqual(dst.calls, wantCalls) {
+						t.Errorf("restore calls differ from the source instance\ngot:  %s\nwant: %s",
+							describeCalls(dst.calls), describeCalls(wantCalls))
+					}
+				})
+			}
+		}
+	}
+}
+
+// describeCalls prints calls with their pointers followed, for a failure message
+func describeCalls(calls []interface{}) string {
+	s := ""
+	for _, c := range calls {
+		s += "\n  " + reflect.TypeOf(c).Elem().Name() + " " + dump(reflect.ValueOf(c))
+	}
+	return s
+}
+
+func dump(v reflect.Value) string {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return "nil"
+		}
+		return dump(v.Elem())
+	case reflect.Struct:
+		s := "{"
+		for i := 0; i < v.NumField(); i++ {
+			if !v.Type().Field(i).IsExported() {
+				continue
+			}
+			if f := v.Field(i); !f.IsZero() {
+				s += v.Type().Field(i).Name + ":" + dump(f) + " "
+			}
+		}
+		return s + "}"
+	case reflect.Slice:
+		s := "["
+		for i := 0; i < v.Len(); i++ {
+			s += dump(v.Index(i)) + " "
+		}
+		return s + "]"
+	default:
+		return fmt.Sprint(v.Interface())
+	}
+}

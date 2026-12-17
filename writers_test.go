@@ -158,7 +158,7 @@ func TestS3WriterKeys(t *testing.T) {
 				t.Fatal(err)
 			}
 			fake := newFakeS3()
-			s3w := &S3Writer{Destination: *dest, s3Client: fake}
+			s3w := &S3Writer{Destination: *dest, S3Client: fake}
 			if err := s3w.init(testInstanceID); err != nil {
 				t.Fatal(err)
 			}
@@ -201,7 +201,7 @@ func TestS3WriterACL(t *testing.T) {
 				t.Fatal(err)
 			}
 			fake := newFakeS3()
-			s3w := &S3Writer{Destination: *dest, s3Client: fake, BucketOwnerFullControl: tt.owner}
+			s3w := &S3Writer{Destination: *dest, S3Client: fake, BucketOwnerFullControl: tt.owner}
 			if err := s3w.init(testInstanceID); err != nil {
 				t.Fatal(err)
 			}
@@ -293,7 +293,7 @@ func TestFileWriterModes(t *testing.T) {
 func TestS3WriterRefusesOtherSchemes(t *testing.T) {
 	dest, _ := url.Parse("https://example.com/prefix")
 	fake := newFakeS3()
-	s3w := &S3Writer{Destination: *dest, s3Client: fake}
+	s3w := &S3Writer{Destination: *dest, S3Client: fake}
 	if err := s3w.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}

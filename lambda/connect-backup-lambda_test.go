@@ -3,31 +3,285 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/sethkor/connect-backup"
+)
+
+// Fixture IDs: obviously fake, so nothing here looks like a real instance or account.
+const (
+	testInstanceID  = "00000000-0000-0000-0000-000000000000"
+	testOtherID     = "00000000-0000-0000-0000-0000000000ff"
+	testFlowID      = "00000000-0000-0000-0000-000000000002"
+	testBucket      = "example-bucket"
+	testInstanceArn = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 )
 
 var errBoom = errors.New("boom: the Connect call failed")
 
-// fakeConnect lists one instance, or fails with listErr. A call it doesn't implement panics through the nil
-// embedded interface.
+// fakeConnect is an account with one instance holding one flow; every other list is empty. errs makes a call fail:
+// the error under the method's name is its answer. calls records the methods called, in order. A call it doesn't
+// implement panics through the nil embedded interface. (The root package's fakes are in its _test files, which other
+// packages can't import.)
 type fakeConnect struct {
 	connect_backup.ConnectAPI
-	listErr error
+	errs  map[string]error
+	calls []string
+}
+
+func (f *fakeConnect) call(method string) error {
+	f.calls = append(f.calls, method)
+	return f.errs[method]
 }
 
 func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesInput, _ ...func(*connect.Options)) (*connect.ListInstancesOutput, error) {
-	if f.listErr != nil {
-		return nil, f.listErr
+	if err := f.call("ListInstances"); err != nil {
+		return nil, err
 	}
 	return &connect.ListInstancesOutput{InstanceSummaryList: []types.InstanceSummary{{
-		Id:            aws.String("00000000-0000-0000-0000-000000000000"),
+		Id:            aws.String(testInstanceID),
 		InstanceAlias: aws.String("example-instance"),
 	}}}, nil
+}
+
+func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(testInstanceID)}},
+		f.call("DescribeInstance")
+}
+
+func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListInstanceAttributesInput, _ ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error) {
+	return &connect.ListInstanceAttributesOutput{}, f.call("ListInstanceAttributes")
+}
+
+func (f *fakeConnect) ListLambdaFunctions(_ context.Context, _ *connect.ListLambdaFunctionsInput, _ ...func(*connect.Options)) (*connect.ListLambdaFunctionsOutput, error) {
+	return &connect.ListLambdaFunctionsOutput{}, f.call("ListLambdaFunctions")
+}
+
+func (f *fakeConnect) ListLexBots(_ context.Context, _ *connect.ListLexBotsInput, _ ...func(*connect.Options)) (*connect.ListLexBotsOutput, error) {
+	return &connect.ListLexBotsOutput{}, f.call("ListLexBots")
+}
+
+func (f *fakeConnect) ListBots(_ context.Context, _ *connect.ListBotsInput, _ ...func(*connect.Options)) (*connect.ListBotsOutput, error) {
+	return &connect.ListBotsOutput{}, f.call("ListBots")
+}
+
+func (f *fakeConnect) ListPrompts(_ context.Context, _ *connect.ListPromptsInput, _ ...func(*connect.Options)) (*connect.ListPromptsOutput, error) {
+	return &connect.ListPromptsOutput{}, f.call("ListPrompts")
+}
+
+func (f *fakeConnect) ListHoursOfOperations(_ context.Context, _ *connect.ListHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error) {
+	return &connect.ListHoursOfOperationsOutput{}, f.call("ListHoursOfOperations")
+}
+
+func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickConnectsInput, _ ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error) {
+	return &connect.ListQuickConnectsOutput{}, f.call("ListQuickConnects")
+}
+
+func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	return &connect.ListContactFlowsOutput{ContactFlowSummaryList: []types.ContactFlowSummary{{
+		Id: aws.String(testFlowID), Name: aws.String("example-flow"),
+	}}}, f.call("ListContactFlows")
+}
+
+func (f *fakeConnect) DescribeContactFlow(_ context.Context, _ *connect.DescribeContactFlowInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error) {
+	return &connect.DescribeContactFlowOutput{ContactFlow: &types.ContactFlow{
+		Arn:     aws.String(testInstanceArn + "/contact-flow/" + testFlowID),
+		Content: aws.String(`{"Version":"2019-10-30","Actions":[]}`),
+		Id:      aws.String(testFlowID),
+		Name:    aws.String("example-flow"),
+		Type:    types.ContactFlowTypeContactFlow,
+	}}, f.call("DescribeContactFlow")
+}
+
+func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+	return &connect.ListContactFlowModulesOutput{}, f.call("ListContactFlowModules")
+}
+
+func (f *fakeConnect) ListUsers(_ context.Context, _ *connect.ListUsersInput, _ ...func(*connect.Options)) (*connect.ListUsersOutput, error) {
+	return &connect.ListUsersOutput{}, f.call("ListUsers")
+}
+
+func (f *fakeConnect) ListRoutingProfiles(_ context.Context, _ *connect.ListRoutingProfilesInput, _ ...func(*connect.Options)) (*connect.ListRoutingProfilesOutput, error) {
+	return &connect.ListRoutingProfilesOutput{}, f.call("ListRoutingProfiles")
+}
+
+func (f *fakeConnect) ListUserHierarchyGroups(_ context.Context, _ *connect.ListUserHierarchyGroupsInput, _ ...func(*connect.Options)) (*connect.ListUserHierarchyGroupsOutput, error) {
+	return &connect.ListUserHierarchyGroupsOutput{}, f.call("ListUserHierarchyGroups")
+}
+
+func (f *fakeConnect) DescribeUserHierarchyStructure(_ context.Context, _ *connect.DescribeUserHierarchyStructureInput, _ ...func(*connect.Options)) (*connect.DescribeUserHierarchyStructureOutput, error) {
+	return &connect.DescribeUserHierarchyStructureOutput{HierarchyStructure: &types.HierarchyStructure{}},
+		f.call("DescribeUserHierarchyStructure")
+}
+
+func (f *fakeConnect) ListQueues(_ context.Context, _ *connect.ListQueuesInput, _ ...func(*connect.Options)) (*connect.ListQueuesOutput, error) {
+	return &connect.ListQueuesOutput{}, f.call("ListQueues")
+}
+
+// fakeS3 records the objects put
+type fakeS3 struct {
+	connect_backup.S3API
+	puts []*s3.PutObjectInput
+}
+
+func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if _, err := io.ReadAll(in.Body); err != nil {
+		return nil, err
+	}
+	f.puts = append(f.puts, in)
+	return &s3.PutObjectOutput{}, nil
+}
+
+// testHandler is a handler on fakes, recording what it was asked for
+type testHandler struct {
+	connect   *fakeConnect
+	s3        *fakeS3
+	configErr error
+	loaded    bool
+}
+
+func newTestHandler() *testHandler {
+	return &testHandler{connect: &fakeConnect{}, s3: &fakeS3{}}
+}
+
+func (th *testHandler) handle(req Request) (Response, error) {
+	return handler{
+		loadConfig: func(context.Context, string, string) (aws.Config, error) {
+			th.loaded = true
+			return aws.Config{}, th.configErr
+		},
+		connect: func(aws.Config) connect_backup.ConnectAPI { return th.connect },
+		s3:      func(aws.Config) connect_backup.S3API { return th.s3 },
+	}.handle(context.Background(), req)
+}
+
+// clearEnv unsets the handler's environment variables for the test
+func clearEnv(t *testing.T) {
+	for _, env := range []string{"CONNECT_INSTANCE_ID", "S3_DEST_URL", "FLOWS_RAW", "BUCKET_OWNER_FULL_CONTROL"} {
+		t.Setenv(env, "")
+	}
+}
+
+// TestHandleSettings checks where the instance, destination and switches come from: the event first, then the
+// environment variables, and every object goes where they say with the ACL they say
+func TestHandleSettings(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name      string
+		req       Request
+		env       map[string]string
+		wantKey   string // the prefix every key has
+		wantACL   s3types.ObjectCannedACL
+		wantRaw   bool
+		wantOther bool // the instance asked for isn't the account's: the backup fails
+	}{
+		{name: "all from the event",
+			req:     Request{ConnectInstanceId: testInstanceID, S3DestURL: "s3://" + testBucket + "/event", BucketOwnerFullControl: &yes, FlowsRaw: &yes},
+			wantKey: "event/" + testInstanceID + "/", wantACL: s3types.ObjectCannedACLBucketOwnerFullControl, wantRaw: true},
+		{name: "all from the environment",
+			env: map[string]string{"CONNECT_INSTANCE_ID": testInstanceID, "S3_DEST_URL": "s3://" + testBucket + "/env",
+				"BUCKET_OWNER_FULL_CONTROL": "true", "FLOWS_RAW": "true"},
+			wantKey: "env/" + testInstanceID + "/", wantACL: s3types.ObjectCannedACLBucketOwnerFullControl, wantRaw: true},
+		{name: "the event over the environment",
+			req: Request{ConnectInstanceId: testInstanceID, S3DestURL: "s3://" + testBucket + "/event", BucketOwnerFullControl: &no, FlowsRaw: &no},
+			env: map[string]string{"CONNECT_INSTANCE_ID": testOtherID, "S3_DEST_URL": "s3://" + testBucket + "/env",
+				"BUCKET_OWNER_FULL_CONTROL": "true", "FLOWS_RAW": "true"},
+			wantKey: "event/" + testInstanceID + "/"},
+		{name: "no instance: every instance",
+			env:     map[string]string{"S3_DEST_URL": "s3://" + testBucket},
+			wantKey: testInstanceID + "/"},
+		{name: "an instance the account hasn't got",
+			req:       Request{ConnectInstanceId: testOtherID, S3DestURL: "s3://" + testBucket},
+			wantOther: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearEnv(t)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			th := newTestHandler()
+			resp, err := th.handle(tt.req)
+			if tt.wantOther {
+				if err == nil || resp.Answer == "Processing Successful" {
+					t.Errorf("handle() = %q, %v, want a failure", resp.Answer, err)
+				}
+				return
+			}
+			if err != nil || resp.Answer != "Processing Successful" {
+				t.Fatalf("handle() = %q, %v", resp.Answer, err)
+			}
+			if len(th.s3.puts) == 0 {
+				t.Fatal("nothing put")
+			}
+			raw := false
+			for _, p := range th.s3.puts {
+				key := aws.ToString(p.Key)
+				if aws.ToString(p.Bucket) != testBucket || !strings.HasPrefix(key, tt.wantKey) {
+					t.Errorf("put s3://%s/%s, want it under s3://%s/%s", aws.ToString(p.Bucket), key, testBucket, tt.wantKey)
+				}
+				if p.ACL != tt.wantACL {
+					t.Errorf("%s put with ACL %q, want %q", key, p.ACL, tt.wantACL)
+				}
+				raw = raw || strings.Contains(key, "/flows-raw/")
+			}
+			if raw != tt.wantRaw {
+				t.Errorf("raw flows written: %v, want %v", raw, tt.wantRaw)
+			}
+		})
+	}
+}
+
+// TestHandleErrors checks each failure fails the invocation with its answer, and that a missing or bad destination is
+// refused before Connect is called
+func TestHandleErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		req        Request
+		configErr  error
+		errs       map[string]error
+		wantAnswer string
+		noConnect  bool
+	}{
+		{name: "no AWS configuration", req: Request{S3DestURL: "s3://" + testBucket}, configErr: errBoom,
+			wantAnswer: "Could not load the AWS configuration", noConnect: true},
+		{name: "no destination", wantAnswer: "No S3DestURL", noConnect: true},
+		{name: "a malformed destination", req: Request{S3DestURL: "s3://bad host/"},
+			wantAnswer: "was malformed", noConnect: true},
+		{name: "a destination that isn't S3", req: Request{S3DestURL: "https://" + testBucket + "/prefix"},
+			wantAnswer: "was malformed", noConnect: true},
+		{name: "the backup fails", req: Request{S3DestURL: "s3://" + testBucket},
+			errs: map[string]error{"ListQueues": errBoom}, wantAnswer: "There was an error performing the backup"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearEnv(t)
+			th := newTestHandler()
+			th.configErr = tt.configErr
+			th.connect.errs = tt.errs
+			resp, err := th.handle(tt.req)
+			if err == nil {
+				t.Fatal("handle() gave no error")
+			}
+			if !strings.Contains(resp.Answer, tt.wantAnswer) {
+				t.Errorf("answer %q, want %q", resp.Answer, tt.wantAnswer)
+			}
+			if tt.noConnect && len(th.connect.calls) != 0 {
+				t.Errorf("Connect called: %q", th.connect.calls)
+			}
+			if tt.errs != nil && !errors.Is(err, errBoom) {
+				t.Errorf("handle() = %v, want it to wrap %v", err, errBoom)
+			}
+		})
+	}
 }
 
 // TestRunBackupFails checks a failed backup fails the invocation: it used to answer "Processing Successful"
@@ -38,8 +292,8 @@ func TestRunBackupFails(t *testing.T) {
 		svc  *fakeConnect
 		id   string
 	}{
-		{"list instances fails", &fakeConnect{listErr: errBoom}, ""},
-		{"instance not found", &fakeConnect{}, "00000000-0000-0000-0000-0000000000ff"},
+		{"list instances fails", &fakeConnect{errs: map[string]error{"ListInstances": errBoom}}, ""},
+		{"instance not found", &fakeConnect{}, testOtherID},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -51,11 +305,14 @@ func TestRunBackupFails(t *testing.T) {
 			if err == nil {
 				t.Fatal("runBackup() gave no error")
 			}
-			if tt.svc.listErr != nil && !errors.Is(err, tt.svc.listErr) {
-				t.Errorf("runBackup() = %v, want it to wrap %v", err, tt.svc.listErr)
+			if listErr := tt.svc.errs["ListInstances"]; listErr != nil && !errors.Is(err, listErr) {
+				t.Errorf("runBackup() = %v, want it to wrap %v", err, listErr)
 			}
 			if resp.Answer == "Processing Successful" {
 				t.Errorf("answer %q after a failure", resp.Answer)
+			}
+			if !slices.Equal(tt.svc.calls, []string{"ListInstances"}) {
+				t.Errorf("calls %q, want only ListInstances", tt.svc.calls)
 			}
 		})
 	}
