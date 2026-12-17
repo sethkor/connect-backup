@@ -89,6 +89,9 @@ type deps struct {
 	s3         func(aws.Config) connect_backup.S3API
 	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers
 	stderr io.Writer
+	// terminate, when set, replaces kingpin's os.Exit, which it calls itself for --help, --version and no command
+	// (usage, then exit 0)
+	terminate func(int)
 }
 
 func awsDeps() deps {
@@ -110,6 +113,9 @@ func run(ctx context.Context, args []string, d deps) int {
 	if d.stderr != nil {
 		c.app.ErrorWriter(d.stderr)
 		c.app.UsageWriter(d.stderr)
+	}
+	if d.terminate != nil {
+		c.app.Terminate(d.terminate)
 	}
 
 	command, err := c.app.Parse(args)

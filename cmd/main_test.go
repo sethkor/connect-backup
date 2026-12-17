@@ -279,7 +279,14 @@ func newTestRun() *testRun {
 }
 
 func (r *testRun) run(args ...string) int {
-	return run(context.Background(), args, deps{
+	return run(context.Background(), args, r.deps())
+}
+
+// exitCalled is what testRun's terminate panics with: kingpin asked to exit with this status
+type exitCalled int
+
+func (r *testRun) deps() deps {
+	return deps{
 		loadConfig: func(_ context.Context, profile, region string) (aws.Config, error) {
 			r.loaded, r.profile, r.region = true, profile, region
 			return aws.Config{Region: "us-east-1"}, r.configErr
@@ -292,8 +299,28 @@ func (r *testRun) run(args ...string) int {
 			r.clientsFor = append(r.clientsFor, cfg)
 			return r.s3
 		},
-		stderr: &r.stderr,
-	})
+		stderr:    &r.stderr,
+		terminate: func(code int) { panic(exitCalled(code)) },
+	}
+}
+
+// TestRunExitsInKingpin checks no command, --help and --version print and exit 0 from inside kingpin, as before,
+// without loading any AWS configuration
+func TestRunExitsInKingpin(t *testing.T) {
+	for _, args := range [][]string{nil, {"--help"}, {"backup", "--help"}, {"--version"}} {
+		r := newTestRun()
+		var exited any
+		captureStdout(t, func() {
+			defer func() { exited = recover() }()
+			r.run(args...)
+		})
+		if exited != exitCalled(0) {
+			t.Errorf("%q: ended with %v, want kingpin's exit 0", args, exited)
+		}
+		if r.loaded {
+			t.Errorf("%q: the AWS configuration was loaded", args)
+		}
+	}
 }
 
 // wantFiles checks each of files, slash-separated, exists under dir
@@ -543,7 +570,6 @@ func TestRunUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no command", nil, "command not specified"},
 		{"unknown command", []string{"frobnicate"}, "expected command"},
 		{"unknown flag", []string{"backup", "--frobnicate"}, "unknown long flag"},
 		{"restore without --type", []string{"restore", "backup.json"}, "'--type' not provided"},
