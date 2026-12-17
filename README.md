@@ -269,20 +269,22 @@ Lambda) so every object is written with the `bucket-owner-full-control` ACL and 
 versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
 
 ## IAM Policy
-You will need the following IAM access ata minimum.  The Lambda example deploys this policy for you.  The resource scope
-is lest as `*` to cover the use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the comments below).
+A backup needs the following IAM access at a minimum: these are the statements `lambda/template.yaml` gives the Lambda,
+which also gets CloudWatch Logs access (`AWSLambdaBasicExecutionRole`).  The resource scope is left as `*` to cover the
+use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the
+comments below).  Outside the template, replace `${s3Bucket.Arn}` with your bucket's ARN.
 
-`s3:PutObjectACL` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
-Lambda).
+`s3:PutObjectAcl` is needed only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the Lambda).
 
 ```
             - Effect: Allow
               Action:
                 - s3:PutObject
-              Resource: !GetAtt s3Bucket.Arn
+                - s3:PutObjectAcl # Only with BucketOwnerFullControl (--bucket-owner-full-control)
+              Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow
               Action:
-                - ds:DescribeDirectories
+                - ds:DescribeDirectories # Connect's ListInstances and DescribeInstance need it
               Resource: "*"
             - Effect: Allow
               Action:
@@ -290,22 +292,22 @@ Lambda).
               Resource: "*"
             - Effect: Allow
               Action:
+                - connect:DescribeInstance
+                - connect:ListInstanceAttributes
                 - connect:ListContactFlows
+                - connect:ListContactFlowModules
                 - connect:ListQuickConnects
                 - connect:ListRoutingProfiles
                 - connect:ListUserHierarchyGroups
+                - connect:DescribeUserHierarchyStructure
                 - connect:ListUsers
                 - connect:ListPrompts
                 - connect:ListHoursOfOperations
                 - connect:ListQueues
-                - connect:ListContactFlowModules
-                - connect:ListInstanceAttributes
+                - connect:DescribeQueue
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
-                - connect:DescribeUserHierarchyStructure
-                - connect:DescribeInstance
-                - connect:DescribeQueue
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -338,8 +340,19 @@ Lambda).
               Action:
                 - connect:DescribeHoursOfOperation
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
- #             Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
- ```
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
+```
+
+Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
+
+| Command | Actions |
+|---|---|
+| `restore` from S3 | `s3:GetObject` on the backup's objects |
+| `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
+| `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
+| `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
+| `rename-flows` | `connect:DescribeInstance` (with `ds:DescribeDirectories`), `connect:ListContactFlows`, `connect:UpdateContactFlowName` |
+
 ## FAQ
 #### Can I take a backup json and restore it manually via the AWS Connect Console?
 No.  The export/import function on the console supports a completley different format to the AWs API leveraged by `connect-backup`

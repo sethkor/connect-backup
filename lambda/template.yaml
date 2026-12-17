@@ -69,18 +69,20 @@ Resources:
           CONNECT_INSTANCE_ID: !Ref connectInstanceId #The AWS Connect Instance ID
           S3_DEST_URL: !Sub "s3://${s3Bucket}" #The S3 destination for the backup as a URL e.g. s3://your-backup-bucket/prefix
       #if you are only backing up a single instance, the resource scope can be tightened as per the commented out examples
+      # CloudWatch Logs only (AWSLambdaBasicExecutionRole); S3 access is the backup bucket's objects only, below. SAM adds
+      # the X-Ray write policy itself for Tracing: Active. README's "IAM Policy" shows these same statements.
       Policies:
-        - AWSLambdaExecute # Managed Policy
+        - AWSLambdaBasicExecutionRole # Managed Policy
         - Version: '2012-10-17' # Policy Document
           Statement:
             - Effect: Allow
               Action:
                 - s3:PutObject
-                # Add s3:PutObjectACL if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
-              Resource: !GetAtt s3Bucket.Arn
+                - s3:PutObjectAcl # Only with BucketOwnerFullControl (--bucket-owner-full-control)
+              Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow
               Action:
-                - ds:DescribeDirectories
+                - ds:DescribeDirectories # Connect's ListInstances and DescribeInstance need it
               Resource: "*"
             - Effect: Allow
               Action:
@@ -88,22 +90,22 @@ Resources:
               Resource: "*"
             - Effect: Allow
               Action:
+                - connect:DescribeInstance
+                - connect:ListInstanceAttributes
                 - connect:ListContactFlows
+                - connect:ListContactFlowModules
                 - connect:ListQuickConnects
                 - connect:ListRoutingProfiles
                 - connect:ListUserHierarchyGroups
+                - connect:DescribeUserHierarchyStructure
                 - connect:ListUsers
                 - connect:ListPrompts
                 - connect:ListHoursOfOperations
                 - connect:ListQueues
-                - connect:ListContactFlowModules
-                - connect:ListInstanceAttributes
+                - connect:DescribeQueue
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
-                - connect:DescribeUserHierarchyStructure
-                - connect:DescribeInstance
-                - connect:DescribeQueue
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -136,7 +138,7 @@ Resources:
               Action:
                 - connect:DescribeHoursOfOperation
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
- #             Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
 
 # If you are using S3 endpoints and need your lambda to use a local IP use the commented items below.  Just replace the
 # Security group and subnet ids with your own.
