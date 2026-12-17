@@ -306,6 +306,20 @@ func wantFiles(t *testing.T, dir string, files ...string) {
 	}
 }
 
+// filesIn lists the names in dir, which must exist
+func filesIn(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
 // captureStdout runs fn with os.Stdout going to a pipe, and returns what it wrote
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
@@ -341,8 +355,8 @@ func TestRunBackupToFile(t *testing.T) {
 	wantFiles(t, filepath.Join(dir, testInstanceID), "common/instance.json", "flows/example-flow.json",
 		"users/example.user.json", "routing-profiles/example-routing-profile.json",
 		"routing-profile-queues/"+testProfileID+".json")
-	if _, err := os.Stat(filepath.Join(dir, testInstanceID, "flows-raw")); err == nil {
-		t.Error("flows-raw written without --flows-raw")
+	if files := filesIn(t, filepath.Join(dir, testInstanceID, "flows-raw")); len(files) != 0 {
+		t.Errorf("flows-raw holds %q without --flows-raw", files)
 	}
 }
 
@@ -421,9 +435,10 @@ func TestRunBackupFlowName(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	wantFiles(t, filepath.Join(dir, testInstanceID), "flows/example-flow.json")
+	// FileWriter makes every type's folder up front: the others must stay empty
 	for _, other := range []string{"users", "routing-profiles", "common"} {
-		if _, err := os.Stat(filepath.Join(dir, testInstanceID, other)); err == nil {
-			t.Errorf("%s written for one flow", other)
+		if files := filesIn(t, filepath.Join(dir, testInstanceID, other)); len(files) != 0 {
+			t.Errorf("%s holds %q for one flow", other, files)
 		}
 	}
 	if slices.Contains(r.connect.calls, "ListInstances") {
@@ -486,8 +501,10 @@ func TestRunRestore(t *testing.T) {
 				if !slices.Equal(r.connect.calls, tt.want) {
 					t.Errorf("calls %q, want %q", r.connect.calls, tt.want)
 				}
-				if in, ok := r.connect.inputs[0].(*connect.CreateContactFlowInput); ok && aws.ToString(in.Name) != tt.create {
-					t.Errorf("created flow %q, want %q", aws.ToString(in.Name), tt.create)
+				for _, in := range r.connect.inputs {
+					if in, ok := in.(*connect.CreateContactFlowInput); ok && aws.ToString(in.Name) != tt.create {
+						t.Errorf("created flow %q, want %q", aws.ToString(in.Name), tt.create)
+					}
 				}
 			})
 		}

@@ -71,9 +71,10 @@ jobs:
             echo "#### The 15 least-covered functions"
             echo
             echo '```'
-            # Each function's figure, lowest first (ties by name), without the module path
+            # Each function's figure, lowest first (ties by name), without the module path. awk, not head, reads all of
+            # sort's output, so sort never fails on a closed pipe under pipefail
             go tool cover -func=coverage.out | grep -v '^total:' | awk '{print $NF, $0}' | sort -n -k1,1 -k2 |
-              head -15 | cut -d' ' -f2- | sed 's|^github.com/sethkor/connect-backup/||'
+              awk 'NR <= 15' | cut -d' ' -f2- | sed 's|^github.com/sethkor/connect-backup/||'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

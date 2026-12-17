@@ -15,7 +15,10 @@ import (
 
 // wantRestore gives, for each type Restore handles, the calls restoring it should make: built from what the source
 // instance holds (its Describe and List answers), not from the backup files, so a field the backup or the restore drops
-// shows up. newName is restore --create's name, "" for an in-place restore.
+// shows up. Only the fields restore sends are compared (a user's DirectoryUserId and every Tags are left out by design),
+// and roundTripSource sets every one of them. newName is restore --create's name, "" for an in-place restore. Each
+// function describes the source's one item of its type: a fixture with two would need the expected item picked by
+// file.
 var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName string) []interface{}{
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
@@ -104,6 +107,45 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 	},
 }
 
+// roundTripSource is the fake instance with every field restore sends set, so a dropped one fails the round trip
+func roundTripSource() *fakeConnect {
+	flow := testFlow()
+	flow.Description = aws.String("example flow description")
+	flow.Status = types.ContactFlowStatusPublished
+
+	user := testUser()
+	user.HierarchyGroupId = aws.String(testGroupID)
+	user.IdentityInfo.Email = aws.String("example.user@example.com")
+	user.PhoneConfig = &types.UserPhoneConfig{
+		PhoneType:                 types.PhoneTypeDeskPhone,
+		AfterContactWorkTimeLimit: 30,
+		AutoAccept:                true,
+		DeskPhoneNumber:           aws.String("+15555550100"),
+	}
+
+	return &fakeConnect{
+		flow: &flow,
+		user: &user,
+		routingProfile: &types.RoutingProfile{
+			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
+			DefaultOutboundQueueId: aws.String(testQueueID),
+			Description:            aws.String("example routing profile description"),
+			MediaConcurrencies: []types.MediaConcurrency{
+				{Channel: types.ChannelVoice, Concurrency: aws.Int32(1)},
+				{Channel: types.ChannelChat, Concurrency: aws.Int32(2)},
+			},
+			Name:             aws.String("example-routing-profile"),
+			RoutingProfileId: aws.String(testProfileID),
+		},
+		profileQueuePages: [][]types.RoutingProfileQueueConfigSummary{{
+			{Channel: types.ChannelVoice, Delay: 5, Priority: aws.Int32(1), QueueId: aws.String(testQueueID),
+				QueueName: aws.String("example-queue")},
+			{Channel: types.ChannelChat, Delay: 0, Priority: aws.Int32(2), QueueId: aws.String(testQueueID),
+				QueueName: aws.String("example-queue")},
+		}},
+	}
+}
+
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"
 
@@ -120,7 +162,7 @@ func mask(calls []interface{}) {
 // Restore handles into a fresh instance, in place and as a new copy, and checks the restore gave Connect what the
 // source instance held
 func TestWholeBackupRoundTrip(t *testing.T) {
-	src := &fakeConnect{}
+	src := roundTripSource()
 	base := t.TempDir()
 	cb := ConnectBackup{
 		Svc:             src,
