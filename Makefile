@@ -9,8 +9,9 @@ linux:
 	env GOOS=linux GOARCH=amd64 go build -o connect-backup.linux cmd/main.go
 	zip -qu9 lexbelt.linux.zip ./lexbelt.linux
 
+# connect-backup-lambda is the binary the old make lambda built, before bootstrap
 clean:
-	rm -f connect-backup.linux connect-backup.linux.gz connect-backup bootstrap connect-backup-lambda.zip
+	rm -f connect-backup.linux connect-backup.linux.gz connect-backup bootstrap connect-backup-lambda.zip connect-backup-lambda
 	rm -rf dist/
 
 # A local release build into dist/, nothing published. Releases are made with Actions → Release → Run workflow on
