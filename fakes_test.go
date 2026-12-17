@@ -67,8 +67,11 @@ type fakeConnect struct {
 	calls []interface{}
 	// listBotsErr, when set, is ListBots's answer (a role without connect:ListBots, say)
 	listBotsErr error
-	// routingProfile, when set, is DescribeRoutingProfile's answer in place of the default profile
+	// routingProfile, flow and user, when set, are DescribeRoutingProfile's, DescribeContactFlow's and DescribeUser's
+	// answers in place of the defaults
 	routingProfile *types.RoutingProfile
+	flow           *types.ContactFlow
+	user           *types.User
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues
@@ -212,6 +215,9 @@ func (f *fakeConnect) DescribeContactFlow(_ context.Context, _ *connect.Describe
 	if err := f.errs["DescribeContactFlow"]; err != nil {
 		return nil, err
 	}
+	if f.flow != nil {
+		return &connect.DescribeContactFlowOutput{ContactFlow: f.flow}, nil
+	}
 	flow := testFlow()
 	return &connect.DescribeContactFlowOutput{ContactFlow: &flow}, nil
 }
@@ -251,6 +257,9 @@ func (f *fakeConnect) ListUsers(_ context.Context, _ *connect.ListUsersInput, _ 
 func (f *fakeConnect) DescribeUser(_ context.Context, _ *connect.DescribeUserInput, _ ...func(*connect.Options)) (*connect.DescribeUserOutput, error) {
 	if err := f.errs["DescribeUser"]; err != nil {
 		return nil, err
+	}
+	if f.user != nil {
+		return &connect.DescribeUserOutput{User: f.user}, nil
 	}
 	user := testUser()
 	return &connect.DescribeUserOutput{User: &user}, nil
@@ -420,6 +429,22 @@ func (f *fakeConnect) UpdateUserRoutingProfile(_ context.Context, in *connect.Up
 	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserRoutingProfileOutput{}, nil
+}
+
+func (f *fakeConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
+	if err := f.errs["CreateUser"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.CreateUserOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
+	if err := f.errs["UpdateUserHierarchy"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserHierarchyOutput{}, nil
 }
 
 func (f *fakeConnect) CreateRoutingProfile(_ context.Context, in *connect.CreateRoutingProfileInput, _ ...func(*connect.Options)) (*connect.CreateRoutingProfileOutput, error) {

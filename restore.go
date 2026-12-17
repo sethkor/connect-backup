@@ -25,23 +25,23 @@ type ConnectRestore struct {
 	Source            string
 	Element           ConnectElement
 	NewName           string
-	// connectSvc and s3Svc replace the clients made from Config when set (tests)
-	connectSvc ConnectAPI
-	s3Svc      S3API
+	// ConnectSvc and S3Svc, when set, replace the clients made from Config (a caller's own clients, or fakes in tests)
+	ConnectSvc ConnectAPI
+	S3Svc      S3API
 }
 
-// connectAPI returns the Connect client to restore with: connectSvc when set, otherwise one made from Config
+// connectAPI returns the Connect client to restore with: ConnectSvc when set, otherwise one made from Config
 func (cr *ConnectRestore) connectAPI() ConnectAPI {
-	if cr.connectSvc != nil {
-		return cr.connectSvc
+	if cr.ConnectSvc != nil {
+		return cr.ConnectSvc
 	}
 	return connect.NewFromConfig(cr.Config)
 }
 
-// s3API returns the S3 client to read sources with: s3Svc when set, otherwise one made from Config
+// s3API returns the S3 client to read sources with: S3Svc when set, otherwise one made from Config
 func (cr *ConnectRestore) s3API() S3API {
-	if cr.s3Svc != nil {
-		return cr.s3Svc
+	if cr.S3Svc != nil {
+		return cr.S3Svc
 	}
 	return s3.NewFromConfig(cr.Config)
 }

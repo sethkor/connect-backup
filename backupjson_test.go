@@ -206,7 +206,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			ConnectInstanceId: aws.String(testInstanceID),
 			Source:            filepath.Join(instance, string(Flows), "example-flow.json"),
 			Element:           Flows,
-			connectSvc:        fake,
+			ConnectSvc:        fake,
 		}
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
@@ -229,7 +229,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			ConnectInstanceId: aws.String(testInstanceID),
 			Source:            filepath.Join(instance, string(Users), "example.user.json"),
 			Element:           Users,
-			connectSvc:        fake,
+			ConnectSvc:        fake,
 		}
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
@@ -260,7 +260,7 @@ func TestRestoreGoldenFiles(t *testing.T) {
 			ConnectInstanceId: aws.String(testInstanceID),
 			Source:            filepath.Join(instance, string(RoutingProfiles), "example-routing-profile.json"),
 			Element:           RoutingProfiles,
-			connectSvc:        fake,
+			ConnectSvc:        fake,
 		}
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)

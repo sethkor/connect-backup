@@ -239,7 +239,7 @@ func TestS3WriterEscapesKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := newFakeS3()
-	s3w := &S3Writer{Destination: *dest, s3Client: fake}
+	s3w := &S3Writer{Destination: *dest, S3Client: fake}
 	if err := s3w.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}

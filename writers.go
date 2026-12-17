@@ -42,8 +42,8 @@ type S3Writer struct {
 	// account that still uses ACLs. Off, objects are put with no ACL.
 	BucketOwnerFullControl bool
 	BaseWriter
-	// s3Client replaces the client made from Config when set (tests)
-	s3Client S3API
+	// S3Client, when set, replaces the client made from Config (a caller's own client, or a fake in tests)
+	S3Client S3API
 }
 
 type StdoutWriter struct {
@@ -250,10 +250,10 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes())
 }
 
-// s3API returns the S3 client to write with: s3Client when set, otherwise one made from Config
+// s3API returns the S3 client to write with: S3Client when set, otherwise one made from Config
 func (s3w *S3Writer) s3API() S3API {
-	if s3w.s3Client != nil {
-		return s3w.s3Client
+	if s3w.S3Client != nil {
+		return s3w.S3Client
 	}
 	return s3.NewFromConfig(s3w.Config)
 }

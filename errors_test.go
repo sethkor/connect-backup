@@ -278,7 +278,7 @@ func TestBackupFlowByNameS3(t *testing.T) {
 	fake := newFakeS3()
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
-		TheWriter:       &S3Writer{Destination: *dest, s3Client: fake},
+		TheWriter:       &S3Writer{Destination: *dest, S3Client: fake},
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
@@ -330,7 +330,7 @@ func TestRenameFlows(t *testing.T) {
 func TestRestoreReturnsErrors(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.json")
 	for _, el := range []ConnectElement{Flows, RoutingProfiles, Users} {
-		cr := ConnectRestore{Element: el, Source: missing, connectSvc: &fakeConnect{}}
+		cr := ConnectRestore{Element: el, Source: missing, ConnectSvc: &fakeConnect{}}
 		if err := cr.Restore(context.Background()); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s from a missing file: Restore() = %v, want it to wrap %v", el, err, os.ErrNotExist)
 		}
@@ -344,7 +344,7 @@ func TestRestoreReturnsErrors(t *testing.T) {
 		Element:           Flows,
 		Source:            src,
 		ConnectInstanceId: aws.String(testInstanceID),
-		connectSvc:        failing("UpdateContactFlowContent", errBoom),
+		ConnectSvc:        failing("UpdateContactFlowContent", errBoom),
 	}
 	if err := cr.Restore(context.Background()); !errors.Is(err, errBoom) {
 		t.Errorf("Restore() = %v, want it to wrap %v", err, errBoom)
@@ -354,7 +354,7 @@ func TestRestoreReturnsErrors(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cr = ConnectRestore{Element: Flows, Source: bad, connectSvc: &fakeConnect{}}
+	cr = ConnectRestore{Element: Flows, Source: bad, ConnectSvc: &fakeConnect{}}
 	if err := cr.Restore(context.Background()); err == nil {
 		t.Error("restoring a file that isn't JSON gave no error")
 	}

@@ -36,7 +36,7 @@ func TestRestoreFlowRoundTrip(t *testing.T) {
 		ConnectInstanceId: aws.String(testInstanceID),
 		Source:            backupFlowToFolder(t),
 		Element:           Flows,
-		connectSvc:        fake,
+		ConnectSvc:        fake,
 	}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestRestoreFlowNewName(t *testing.T) {
 		Source:            backupFlowToFolder(t),
 		Element:           Flows,
 		NewName:           "example-flow-copy",
-		connectSvc:        fake,
+		ConnectSvc:        fake,
 	}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestRestoreFlowFromS3RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	s3Fake := newFakeS3()
-	s3w := &S3Writer{Destination: *dest, s3Client: s3Fake}
+	s3w := &S3Writer{Destination: *dest, S3Client: s3Fake}
 	if err := s3w.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +117,8 @@ func TestRestoreFlowFromS3RoundTrip(t *testing.T) {
 		ConnectInstanceId: aws.String(testInstanceID),
 		Source:            "s3://" + testBucket + "/" + strings.TrimPrefix(keys[0], "/"),
 		Element:           Flows,
-		connectSvc:        fake,
-		s3Svc:             s3Fake,
+		ConnectSvc:        fake,
+		S3Svc:             s3Fake,
 	}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 		ConnectInstanceId: aws.String(testInstanceID),
 		Source:            filepath.Join(base, testInstanceID, string(Users), "example.user.json"),
 		Element:           Users,
-		connectSvc:        fake,
+		ConnectSvc:        fake,
 	}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 func TestRestoreRefusesOtherElements(t *testing.T) {
 	for _, element := range []ConnectElement{Queues, UserHierarchyGroups, UserHierarchyStructure} {
 		fake := &fakeConnect{}
-		cr := ConnectRestore{Element: element, connectSvc: fake}
+		cr := ConnectRestore{Element: element, ConnectSvc: fake}
 		err := cr.Restore(context.Background())
 		if !errors.Is(err, ErrUnsupportedRestoreType) {
 			t.Errorf("restoring %s: Restore() = %v, want ErrUnsupportedRestoreType", element, err)
@@ -218,7 +218,7 @@ func TestRestoreRefusesOtherElements(t *testing.T) {
 func TestRestoreHandlesEveryType(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.json")
 	for _, element := range RestoreTypes {
-		cr := ConnectRestore{Element: element, Source: missing, connectSvc: &fakeConnect{}}
+		cr := ConnectRestore{Element: element, Source: missing, ConnectSvc: &fakeConnect{}}
 		err := cr.Restore(context.Background())
 		if err == nil || errors.Is(err, ErrUnsupportedRestoreType) {
 			t.Errorf("restoring %s from a missing file: Restore() = %v, want a read error", element, err)
@@ -272,7 +272,7 @@ func TestRestoreFlowWithSlashRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	s3Fake := newFakeS3()
-	s3w := &S3Writer{Destination: *dest, s3Client: s3Fake}
+	s3w := &S3Writer{Destination: *dest, S3Client: s3Fake}
 	if err := s3w.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
@@ -290,8 +290,8 @@ func TestRestoreFlowWithSlashRoundTrip(t *testing.T) {
 				ConnectInstanceId: aws.String(testInstanceID),
 				Source:            source,
 				Element:           Flows,
-				connectSvc:        fake,
-				s3Svc:             s3Fake,
+				ConnectSvc:        fake,
+				S3Svc:             s3Fake,
 			}
 			if err := cr.Restore(context.Background()); err != nil {
 				t.Fatal(err)
@@ -359,7 +359,7 @@ func TestReadSourceCleansS3Key(t *testing.T) {
 		t.Run(tt.source, func(t *testing.T) {
 			s3Fake := newFakeS3()
 			s3Fake.objects[testBucket+"\x00"+key] = []byte("{}")
-			cr := ConnectRestore{s3Svc: s3Fake}
+			cr := ConnectRestore{S3Svc: s3Fake}
 			data, err := cr.readSource(context.Background(), tt.source)
 			if !tt.ok {
 				if err == nil {
@@ -422,7 +422,7 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	s3Fake := newFakeS3()
-	backup(&S3Writer{Destination: *dest, s3Client: s3Fake})
+	backup(&S3Writer{Destination: *dest, S3Client: s3Fake})
 
 	sources := map[string]string{
 		"file": filepath.Join(base, testInstanceID, string(RoutingProfiles), "Sales%2FSupport.json"),
@@ -437,8 +437,8 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					Source:            source,
 					Element:           RoutingProfiles,
 					NewName:           newName,
-					connectSvc:        fake,
-					s3Svc:             s3Fake,
+					ConnectSvc:        fake,
+					S3Svc:             s3Fake,
 				}
 				if err := cr.Restore(context.Background()); err != nil {
 					t.Fatal(err)
@@ -546,7 +546,7 @@ func TestRestoreRoutingProfileMissingQueues(t *testing.T) {
 		ConnectInstanceId: aws.String(testInstanceID),
 		Source:            filepath.Join(base, testInstanceID, string(RoutingProfiles), "example-routing-profile.json"),
 		Element:           RoutingProfiles,
-		connectSvc:        fake,
+		ConnectSvc:        fake,
 	}
 	if err := cr.Restore(context.Background()); err == nil {
 		t.Error("restore with no queues file gave no error")
