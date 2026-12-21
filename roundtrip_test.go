@@ -534,7 +534,8 @@ var restoreFiles = map[ConnectElement]string{
 	Attributes:             filepath.Join("common", string(Attributes)+".json"),
 }
 
-// noCreate are the types restore --create doesn't apply to
+// noCreate are the types restore --create doesn't apply to, and prompts, which a local round trip can't create (a
+// new prompt's audio has to be in S3: TestRestorePromptCreate covers it)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
 	Attributes: true, Prompts: true, PhoneNumbers: true}
 

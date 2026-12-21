@@ -328,7 +328,10 @@ published (Connect doesn't check saved content), so queues can name their outbou
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
-can't be matched; after that it stops at its first failure, like any restore.
+can't be matched; after that it stops at its first failure, like any restore. The one exception is prompts: a prompt
+whose audio can't be written (from a local folder, or with no audio file in the backup) is skipped with a warning,
+the rest is restored, and the restore exits non-zero listing the skipped prompts
+([How are prompts restored?](#how-are-prompts-restored)).
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
