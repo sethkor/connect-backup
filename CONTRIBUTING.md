@@ -84,18 +84,21 @@ time: every run changes the same instances.
   remove that policy only for that principal, but Lambda has no condition key for the grant's source, so the role could
   let any account's Connect invoke the function; the function only logs a contact ID, and the test account owner accepts
   that. The test Lex V2 bot is made and associated with the source instance outside this repo: the role has no Lex
-  permissions and can't associate bots, so no test restores it. Not seeded yet: prompts (the tests check the instance's
-  own, with their audio) and instance attributes. Phone numbers are never claimed or released by the tests (claiming one
-  costs money, and the test role isn't allowed to): a test number is claimed to the source instance outside this repo,
-  for a while, when work needs one.
+  permissions and can't associate bots, so the bots are only restored over themselves, with no change to make. Not
+  seeded yet: prompts (the tests check the instance's own, with their audio) and instance attributes, but for
+  `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
+  claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
+  claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,
   the odd-named queue (its settings and a quick connect), the flow module, a user and the seeded hours of operation
-  (their description, an override changed and one added, the child hours unlinked) in place after changing them; rename
-  the third hierarchy level and its group, then restore the structure and the group in place; and restore the plain
-  flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows' logic;
-  and restore the whole backup into the target (https://github.com/sethkor/connect-backup/issues/128). For that the
+  (their description, an override changed and one added, the child hours unlinked), the test function (unlinked) and
+  `AUTO_RESOLVE_BEST_VOICES` (flipped: the role is denied the attributes that take or place calls, which the test leaves
+  alone) in place after changing them, and the Lex bots over themselves; rename the third hierarchy level and its
+  group, then restore the structure and the group in place; restore the plain flow into the target under its own
+  name, back the target up into `RUN/target/` and compare the two flows' logic; and restore the whole backup into the
+  target (https://github.com/sethkor/connect-backup/issues/128). For that the
   seeder converges the target too, with the same names and its own IDs; the test points the target queue's hours, the
   routing profile's default outbound queue and the user's hierarchy group elsewhere, deletes the target's queue flow
   and module, runs `restore --all --create-missing`, backs the target up into `RUN/target-all/` and checks every

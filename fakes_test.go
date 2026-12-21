@@ -86,6 +86,8 @@ type fakeConnect struct {
 	flowModule *types.ContactFlowModule
 	// hoursFake, when set, holds the hours of operation, overrides and child hours to answer with (fakes_hours_test.go)
 	hoursFake *fakeHours
+	// commonFake, when set, holds the Lambda functions, Lex bots and attributes to list (fakes_instance_test.go)
+	commonFake *fakeCommon
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
 	// noQuickConnect, noQueue and noHours make DescribeQuickConnect, DescribeQueue and DescribeHoursOfOperation

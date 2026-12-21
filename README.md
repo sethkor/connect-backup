@@ -195,8 +195,8 @@ non-zero.
   your own IAM policy? Add `connect:ListAgentStatuses` and `connect:DescribeAgentStatus` on `instance/*/agent-state/*`
   (below): without them the backup reports the failures.
 - [X] Instance
-- [X] Instance Attributes
-- [X] Lambda Functions ARN
+- [X] Instance Attributes: `common/attributes.json`
+- [X] Lambda Functions ARN: `common/lambdas.json`
 - [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
@@ -251,6 +251,9 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
 - [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
 - [X] User Hierarchy Groups: `--type user-hierarchy-groups`
+- [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
+  `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
+  (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -290,7 +293,8 @@ and agent statuses can't be restored yet, so what refers to them needs them in t
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: hours of operation, the user hierarchy (structure, then groups top level first),
-queues, routing profiles, users, flow modules and flows. Flows the target doesn't have are first made saved, not
+queues, routing profiles, users, flow modules and flows (not the instance's own Lambda functions, Lex bots and
+attributes in `common/`: restore those with `--type`, into the instance they came from). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
@@ -510,6 +514,10 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
+| `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
+| `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
+| `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
+| `restore --type attributes` | `connect:ListInstanceAttributes`, `connect:UpdateInstanceAttribute` (only for an attribute that differs; `connect:AttributeType` can limit which); some attributes need more, as the Connect console does: `logs:CreateLogGroup` for `CONTACTFLOW_LOGS`, `iam:CreateServiceLinkedRole` and `iam:PutRolePolicy` for `CONTACT_LENS` and the like |
 | `rename-flows` | `connect:DescribeInstance` (with `ds:DescribeDirectories`), `connect:ListContactFlows`, `connect:UpdateContactFlowName` |
 
 ## FAQ
@@ -562,6 +570,26 @@ overrides and parents; the children stay with the hours they were backed up from
 by ID in the instance the backup came from and by name in another, the overrides by ID or else by name (so one made
 again is updated, not made again, by the next restore). A description added since the backup is kept: Connect's update
 leaves out what the backup doesn't hold.
+
+#### How are the instance's Lambda functions, Lex bots and attributes restored?
+In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
+copy; a file named otherwise, such as `lex-bots.json` given for `--type lex-v2-bots`, is refused before any call). The
+files don't name the instance, so the restore reads `common/instance.json` beside the file and refuses one backed up
+from another instance than `--instance`, or one without it: nothing in them is matched by ID, so another instance's
+backup would replace this one's functions, bots and attributes. The Lambda functions and Lex bots end exactly as the
+backup holds them: each one the backup holds that Connect doesn't list is associated, and each one Connect lists that
+the backup doesn't hold is disassociated, as the other types' restores remove what was added since. So restoring an
+older file can disassociate a function or bot a flow added since then uses. One already associated, or already gone,
+counts as done. Missing ones are associated before extras are disassociated, so flows keep working during a swap; an
+instance at Connect's limit on functions or bots refuses the new ones, and a second run associates them once the first
+has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only the attributes
+whose value differs from the backup's are updated. One that fails, such as an attribute your role may not change (the
+calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PARTY_CONFERENCE` and
+`HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an
+association that fails; the rest still go ahead, and the restore then exits non-zero naming each one it couldn't
+restore. The functions and bots belong to the account and Region, so restore puts back the ARNs and names the backup
+holds, and only into the instance the backup came from: another instance's backup is refused, since these files
+replace the instance's own settings wholesale (they aren't matched by name, nor part of `restore --all`).
 
 #### How is the user hierarchy restored?
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in

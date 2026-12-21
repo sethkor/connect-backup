@@ -3,10 +3,14 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"path/filepath"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 func (cb ConnectBackup) backupLambdas(ctx context.Context) error {
@@ -98,4 +102,279 @@ func (cb ConnectBackup) backupInstanceAttributes(ctx context.Context) error {
 	}
 
 	return cb.done(Attributes, wrapf(cb.TheWriter.write(allOutputs), "write instance attributes"))
+}
+
+// associationRestoreRef is the Lambda function ARN, Lex V2 alias ARN or Lex V1 bot name a restore associates for a
+// backed-up one. Functions and bots belong to the account and Region, not the instance, and restore works only in the
+// instance the backup came from (readCommonList checks common/instance.json), so it's the one the backup holds: unlike
+// the other types, which restore by name into another instance (remap.go), these replace the instance's own settings
+// wholesale, so another instance's are refused. Every association restore asks here, so one place changes if they're
+// mapped to another account or Region later.
+func (cr *ConnectRestore) associationRestoreRef(backedUp *string) *string {
+	return backedUp
+}
+
+// errAlreadyDone reports whether err is Connect saying an association is already there (for an associate) or already
+// gone (for a disassociate, wantGone): the state the restore wants, so not a failure
+func errAlreadyDone(err error, wantGone bool) bool {
+	var apiErr smithy.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.ErrorCode() {
+	case (&types.ResourceConflictException{}).ErrorCode(), (&types.DuplicateResourceException{}).ErrorCode():
+		return !wantGone
+	case (&types.ResourceNotFoundException{}).ErrorCode():
+		return wantGone
+	}
+	return false
+}
+
+// restoreAssociations makes the instance's associations of one kind (what, as "Lambda function") exactly the backed-up
+// ones, matched by key: it associates each backed-up one Connect doesn't list, then disassociates each listed one the
+// backup doesn't hold. One that fails is logged and the rest still go ahead; every failure is returned.
+func restoreAssociations[T any](what string, backedUp, current []T, key func(T) string, associate, disassociate func(T) error) error {
+	have := map[string]bool{}
+	for _, c := range current {
+		have[key(c)] = true
+	}
+	want := map[string]bool{}
+	var errs []error
+	for _, b := range backedUp {
+		k := key(b)
+		want[k] = true
+		if have[k] {
+			continue
+		}
+		log.Printf("Associating %s %s", what, k)
+		if err := associate(b); err != nil && !errAlreadyDone(err, false) {
+			log.Printf("Warning: could not associate %s %s: %v", what, k, err)
+			errs = append(errs, fmt.Errorf("could not associate %s %s: %w", what, k, err))
+		}
+	}
+	for _, c := range current {
+		k := key(c)
+		if want[k] {
+			continue
+		}
+		log.Printf("Disassociating %s %s: the backup doesn't hold it", what, k)
+		if err := disassociate(c); err != nil && !errAlreadyDone(err, true) {
+			log.Printf("Warning: could not disassociate %s %s: %v", what, k, err)
+			errs = append(errs, fmt.Errorf("could not disassociate %s %s: %w", what, k, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// refuseCreate refuses restore --create for an instance-wide type (lambdas, Lex bots, attributes): there's nothing to
+// make a copy of
+func (cr *ConnectRestore) refuseCreate() error {
+	if cr.NewName != "" {
+		return fmt.Errorf("--create doesn't apply to %s: they're the instance's own settings, restored in place", cr.Element)
+	}
+	return nil
+}
+
+// readCommonList reads an instance-wide backup file, a list, into list. The source must be named as the backup names
+// the type's file, common/<type>.json: an empty list is a valid backup, and restoring one from another type's file
+// (lex-bots.json for lex-v2-bots, say) would disassociate everything. The backup must be the instance's own
+// (checkBackupInstance), and a file that isn't a list, or is null, is refused too. All of this is checked before any
+// call.
+func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) error {
+	if err := cr.refuseCreate(); err != nil {
+		return err
+	}
+	// The base name, whether the source is a file or an s3:// key (filepath.Base splits at "/" on every OS)
+	if want := string(cr.Element) + jsonExtn; filepath.Base(cr.Source) != want {
+		return fmt.Errorf("%s source %s isn't a %s file: give the backup's common/%s", cr.Element, cr.Source, want, want)
+	}
+	if err := cr.checkBackupInstance(ctx); err != nil {
+		return err
+	}
+	if err := cr.readJSON(ctx, cr.Source, list); err != nil {
+		return err
+	}
+	if *list == nil {
+		return fmt.Errorf("%s source %s holds null, not a list: give the backup's common/%s.json", cr.Element, cr.Source,
+			cr.Element)
+	}
+	return nil
+}
+
+// checkBackupInstance refuses to restore an instance-wide file into an instance other than the one backed up: the
+// files hold no instance ID and nothing in them is matched by ID, so another instance's backup would replace this
+// instance's functions, bots and attributes with that one's. The backed-up instance is the Id in common/instance.json,
+// beside the source; a backup without one is refused too.
+func (cr *ConnectRestore) checkBackupInstance(ctx context.Context) error {
+	source := cr.siblingSource(common, string(Instance)+jsonExtn)
+	var backedUp types.Instance
+	if err := cr.readJSON(ctx, source, &backedUp); err != nil {
+		return fmt.Errorf("%s: can't tell which instance %s was backed up from (%w): restore from a whole backup's "+
+			"common/ folder", cr.Element, cr.Source, err)
+	}
+	if got, want := aws.ToString(backedUp.Id), aws.ToString(cr.ConnectInstanceId); got == "" || got != want {
+		return fmt.Errorf("%s: %s was backed up from instance %q, not %s: restoring it here would replace this "+
+			"instance's with that one's (the instance's own settings are restored only into the instance backed up)",
+			cr.Element, cr.Source, got, want)
+	}
+	return nil
+}
+
+// restoreLambdas makes the instance's Lambda functions exactly common/lambdas.json's
+func (cr *ConnectRestore) restoreLambdas(ctx context.Context) error {
+	var backedUp []string
+	if err := readCommonList(ctx, cr, &backedUp); err != nil {
+		return err
+	}
+	for i, f := range backedUp {
+		if f == "" {
+			return fmt.Errorf("lambdas source %s: function %d has no ARN", cr.Source, i)
+		}
+		backedUp[i] = aws.ToString(cr.associationRestoreRef(aws.String(f)))
+	}
+	svc := cr.connectAPI()
+	var current []string
+	err := eachPage(ctx, connect.NewListLambdaFunctionsPaginator(svc, &connect.ListLambdaFunctionsInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListLambdaFunctionsOutput) {
+		current = append(current, o.LambdaFunctions...)
+	})
+	if err != nil {
+		return fmt.Errorf("could not list Lambda functions: %w", err)
+	}
+	return restoreAssociations("Lambda function", backedUp, current, func(f string) string { return f },
+		func(f string) error {
+			_, err := svc.AssociateLambdaFunction(ctx, &connect.AssociateLambdaFunctionInput{
+				InstanceId: cr.ConnectInstanceId, FunctionArn: aws.String(f),
+			})
+			return err
+		},
+		func(f string) error {
+			_, err := svc.DisassociateLambdaFunction(ctx, &connect.DisassociateLambdaFunctionInput{
+				InstanceId: cr.ConnectInstanceId, FunctionArn: aws.String(f),
+			})
+			return err
+		})
+}
+
+// restoreLexBots makes the instance's Lex V1 bots exactly common/lex-bots.json's, matched by name and Region
+func (cr *ConnectRestore) restoreLexBots(ctx context.Context) error {
+	var backedUp []types.LexBot
+	if err := readCommonList(ctx, cr, &backedUp); err != nil {
+		return err
+	}
+	for i, b := range backedUp {
+		if aws.ToString(b.Name) == "" || aws.ToString(b.LexRegion) == "" {
+			return fmt.Errorf("lex-bots source %s: bot %d has no Name or LexRegion", cr.Source, i)
+		}
+		backedUp[i].Name = cr.associationRestoreRef(b.Name)
+	}
+	svc := cr.connectAPI()
+	var current []types.LexBot
+	err := eachPage(ctx, connect.NewListLexBotsPaginator(svc, &connect.ListLexBotsInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListLexBotsOutput) {
+		current = append(current, o.LexBots...)
+	})
+	if err != nil {
+		return fmt.Errorf("could not list Lex bots: %w", err)
+	}
+	return restoreAssociations("Lex V1 bot", backedUp, current,
+		func(b types.LexBot) string { return aws.ToString(b.Name) + " in " + aws.ToString(b.LexRegion) },
+		func(b types.LexBot) error {
+			_, err := svc.AssociateLexBot(ctx, &connect.AssociateLexBotInput{
+				InstanceId: cr.ConnectInstanceId, LexBot: &types.LexBot{Name: b.Name, LexRegion: b.LexRegion},
+			})
+			return err
+		},
+		func(b types.LexBot) error {
+			_, err := svc.DisassociateLexBot(ctx, &connect.DisassociateLexBotInput{
+				InstanceId: cr.ConnectInstanceId, BotName: b.Name, LexRegion: b.LexRegion,
+			})
+			return err
+		})
+}
+
+// restoreLexV2Bots makes the instance's Lex V2 bots exactly common/lex-v2-bots.json's, matched by alias ARN
+func (cr *ConnectRestore) restoreLexV2Bots(ctx context.Context) error {
+	var backedUp []types.LexV2Bot
+	if err := readCommonList(ctx, cr, &backedUp); err != nil {
+		return err
+	}
+	for i, b := range backedUp {
+		if aws.ToString(b.AliasArn) == "" {
+			return fmt.Errorf("lex-v2-bots source %s: bot %d has no AliasArn", cr.Source, i)
+		}
+		backedUp[i].AliasArn = cr.associationRestoreRef(b.AliasArn)
+	}
+	svc := cr.connectAPI()
+	var current []types.LexV2Bot
+	err := eachPage(ctx, connect.NewListBotsPaginator(svc, &connect.ListBotsInput{
+		InstanceId: cr.ConnectInstanceId, LexVersion: types.LexVersionV2,
+	}), func(o *connect.ListBotsOutput) {
+		for _, v := range o.LexBots {
+			if v.LexV2Bot != nil {
+				current = append(current, *v.LexV2Bot)
+			}
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("could not list Lex V2 bots: %w", err)
+	}
+	return restoreAssociations("Lex V2 bot", backedUp, current,
+		func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) },
+		func(b types.LexV2Bot) error {
+			_, err := svc.AssociateBot(ctx, &connect.AssociateBotInput{
+				InstanceId: cr.ConnectInstanceId, LexV2Bot: &types.LexV2Bot{AliasArn: b.AliasArn},
+			})
+			return err
+		},
+		func(b types.LexV2Bot) error {
+			_, err := svc.DisassociateBot(ctx, &connect.DisassociateBotInput{
+				InstanceId: cr.ConnectInstanceId, LexV2Bot: &types.LexV2Bot{AliasArn: b.AliasArn},
+			})
+			return err
+		})
+}
+
+// restoreAttributes gives the instance common/attributes.json's attribute values. Only an attribute whose value
+// differs is updated, so one the caller may not change (a role denied the calling attributes, say) is only a failure
+// when it would change. One Connect refuses (AccessDenied, or not available in the account or Region) is logged and
+// skipped, the rest still go ahead, and every refusal is returned.
+func (cr *ConnectRestore) restoreAttributes(ctx context.Context) error {
+	var backedUp []types.Attribute
+	if err := readCommonList(ctx, cr, &backedUp); err != nil {
+		return err
+	}
+	for i, a := range backedUp {
+		if a.AttributeType == "" || a.Value == nil {
+			return fmt.Errorf("attributes source %s: attribute %d has no AttributeType or Value", cr.Source, i)
+		}
+	}
+	svc := cr.connectAPI()
+	current := map[types.InstanceAttributeType]string{}
+	err := eachPage(ctx, connect.NewListInstanceAttributesPaginator(svc, &connect.ListInstanceAttributesInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListInstanceAttributesOutput) {
+		for _, a := range o.Attributes {
+			current[a.AttributeType] = aws.ToString(a.Value)
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("could not list instance attributes: %w", err)
+	}
+	var errs []error
+	for _, a := range backedUp {
+		if now, ok := current[a.AttributeType]; ok && now == aws.ToString(a.Value) {
+			continue
+		}
+		log.Printf("Setting instance attribute %s to %s", a.AttributeType, aws.ToString(a.Value))
+		if _, err := svc.UpdateInstanceAttribute(ctx, &connect.UpdateInstanceAttributeInput{
+			InstanceId: cr.ConnectInstanceId, AttributeType: a.AttributeType, Value: a.Value,
+		}); err != nil {
+			log.Printf("Warning: skipped instance attribute %s: %v", a.AttributeType, err)
+			errs = append(errs, fmt.Errorf("could not set instance attribute %s: %w", a.AttributeType, err))
+		}
+	}
+	return errors.Join(errs...)
 }

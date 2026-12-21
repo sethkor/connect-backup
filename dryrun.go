@@ -210,6 +210,34 @@ func (d *dryRunConnect) DisassociateHoursOfOperations(_ context.Context, in *con
 	return dryRun(d, "DisassociateHoursOfOperations", in, &connect.DisassociateHoursOfOperationsOutput{})
 }
 
+func (d *dryRunConnect) AssociateBot(_ context.Context, in *connect.AssociateBotInput, _ ...func(*connect.Options)) (*connect.AssociateBotOutput, error) {
+	return dryRun(d, "AssociateBot", in, &connect.AssociateBotOutput{})
+}
+
+func (d *dryRunConnect) AssociateLambdaFunction(_ context.Context, in *connect.AssociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.AssociateLambdaFunctionOutput, error) {
+	return dryRun(d, "AssociateLambdaFunction", in, &connect.AssociateLambdaFunctionOutput{})
+}
+
+func (d *dryRunConnect) AssociateLexBot(_ context.Context, in *connect.AssociateLexBotInput, _ ...func(*connect.Options)) (*connect.AssociateLexBotOutput, error) {
+	return dryRun(d, "AssociateLexBot", in, &connect.AssociateLexBotOutput{})
+}
+
+func (d *dryRunConnect) DisassociateBot(_ context.Context, in *connect.DisassociateBotInput, _ ...func(*connect.Options)) (*connect.DisassociateBotOutput, error) {
+	return dryRun(d, "DisassociateBot", in, &connect.DisassociateBotOutput{})
+}
+
+func (d *dryRunConnect) DisassociateLambdaFunction(_ context.Context, in *connect.DisassociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.DisassociateLambdaFunctionOutput, error) {
+	return dryRun(d, "DisassociateLambdaFunction", in, &connect.DisassociateLambdaFunctionOutput{})
+}
+
+func (d *dryRunConnect) DisassociateLexBot(_ context.Context, in *connect.DisassociateLexBotInput, _ ...func(*connect.Options)) (*connect.DisassociateLexBotOutput, error) {
+	return dryRun(d, "DisassociateLexBot", in, &connect.DisassociateLexBotOutput{})
+}
+
+func (d *dryRunConnect) UpdateInstanceAttribute(_ context.Context, in *connect.UpdateInstanceAttributeInput, _ ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error) {
+	return dryRun(d, "UpdateInstanceAttribute", in, &connect.UpdateInstanceAttributeOutput{})
+}
+
 // The reads a restore makes of an object it made: one a dry run would have made has nothing yet
 
 func (d *dryRunConnect) ListQueueQuickConnects(ctx context.Context, in *connect.ListQueueQuickConnectsInput, opts ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {
