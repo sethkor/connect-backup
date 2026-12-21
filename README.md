@@ -247,8 +247,8 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
 - [X] User Data (except Passwords): `--type users`
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
-- [ ] User Hierarchy Groups
-- [ ] User Hierarchy Structure
+- [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
+- [X] User Hierarchy Groups: `--type user-hierarchy-groups`
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -482,6 +482,8 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
+| `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
+| `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
 | `rename-flows` | `connect:DescribeInstance` (with `ds:DescribeDirectories`), `connect:ListContactFlows`, `connect:UpdateContactFlowName` |
 
 ## FAQ
@@ -522,6 +524,16 @@ overrides and parents; the children stay with the hours they were backed up from
 backup came from: the parents and children are matched by ID, the overrides by ID or else by name (so one made again
 is updated, not made again, by the next restore). A description added since the backup is kept: Connect's update
 leaves out what the backup doesn't hold.
+
+#### How is the user hierarchy restored?
+In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
+place: a level the backup doesn't hold is removed, which Connect refuses while the level has groups, and a backup with
+no levels is refused rather than remove the hierarchy. `--create` doesn't apply to it. `--type user-hierarchy-groups`
+restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
+another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
+structure first, and a parent group before its children. The parent is named by ID, so it must exist in the instance:
+a group whose parent was deleted, or restoring into another instance, needs
+https://github.com/sethkor/connect-backup/issues/128. Tags aren't restored. A user's group is restored with the user.
 
 #### Why can't I restore a user hierarchy group to be empty?
 The AWS API doesn't accept an empty or nil value for this currently

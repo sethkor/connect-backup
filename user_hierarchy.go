@@ -3,10 +3,12 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
 func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
@@ -52,4 +54,112 @@ func (cb ConnectBackup) backupUserHierarchyStructure(ctx context.Context) error 
 	return cb.done(UserHierarchyStructure,
 		wrapf(cb.TheWriter.write(*result.HierarchyStructure), "write user hierarchy structure"))
 
+}
+
+// hierarchyRestoreID is the ID a restore writes to for a backed-up hierarchy group ID: the group itself, or its parent
+// for --create. Restore works in the instance the backup came from, so it's the ID the backup holds. Every hierarchy
+// restore asks here, so restoring into another instance, matching by name
+// (https://github.com/sethkor/connect-backup/issues/128), has one place to change.
+func (cr *ConnectRestore) hierarchyRestoreID(backedUp *string) *string {
+	return backedUp
+}
+
+// restoreUserHierarchyStructure restores common/user-hierarchy-structures.json: the hierarchy's level names, top
+// first. Levels the backup doesn't hold are removed, which Connect refuses for a level that has groups. A backup with
+// no levels is refused rather than remove the whole hierarchy, and so is --create: an instance has one structure.
+func (cr *ConnectRestore) restoreUserHierarchyStructure(ctx context.Context) error {
+	if cr.NewName != "" {
+		return fmt.Errorf("--create doesn't apply to %s: an instance has one hierarchy structure, restored in place",
+			UserHierarchyStructure)
+	}
+	var s types.HierarchyStructure
+	if err := cr.readJSON(ctx, cr.Source, &s); err != nil {
+		return err
+	}
+	var update types.HierarchyStructureUpdate
+	slots := []**types.HierarchyLevelUpdate{&update.LevelOne, &update.LevelTwo, &update.LevelThree, &update.LevelFour,
+		&update.LevelFive}
+	levels := []*types.HierarchyLevel{s.LevelOne, s.LevelTwo, s.LevelThree, s.LevelFour, s.LevelFive}
+	n := 0
+	for i, l := range levels {
+		if l == nil {
+			continue
+		}
+		if i != n {
+			return fmt.Errorf("user hierarchy structure source %s has level %d but not level %d", cr.Source, i+1, n+1)
+		}
+		if aws.ToString(l.Name) == "" {
+			return fmt.Errorf("level %d has no Name in user hierarchy structure source %s", i+1, cr.Source)
+		}
+		*slots[i] = &types.HierarchyLevelUpdate{Name: l.Name}
+		n++
+	}
+	if n == 0 {
+		return fmt.Errorf("no hierarchy levels in user hierarchy structure source %s (not a %s file?)", cr.Source,
+			UserHierarchyStructure)
+	}
+	if _, err := cr.connectAPI().UpdateUserHierarchyStructure(ctx, &connect.UpdateUserHierarchyStructureInput{
+		InstanceId: cr.ConnectInstanceId, HierarchyStructure: &update,
+	}); err != nil {
+		return fmt.Errorf("could not update user hierarchy structure: %w", err)
+	}
+	return nil
+}
+
+// restoreUserHierarchyGroup restores a user-hierarchy-groups/ file. In place, by the group's ID, it puts back the
+// group's name: Connect can't move a group to another parent. With --create it makes a new group of that name under
+// the backup's parent group (none for a top-level group), which must exist. Tags aren't restored.
+func (cr *ConnectRestore) restoreUserHierarchyGroup(ctx context.Context) error {
+	var g types.HierarchyGroup
+	if err := cr.readJSON(ctx, cr.Source, &g); err != nil {
+		return err
+	}
+	if g.Id == nil || g.Name == nil {
+		return fmt.Errorf("no Id and Name in user hierarchy group source %s (not a %s file?)", cr.Source,
+			UserHierarchyGroups)
+	}
+	svc := cr.connectAPI()
+
+	if cr.NewName != "" {
+		parent, err := hierarchyParent(g)
+		if err != nil {
+			return fmt.Errorf("user hierarchy group source %s: %w", cr.Source, err)
+		}
+		if _, err := svc.CreateUserHierarchyGroup(ctx, &connect.CreateUserHierarchyGroupInput{
+			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), ParentGroupId: cr.hierarchyRestoreID(parent),
+		}); err != nil {
+			return fmt.Errorf("could not create user hierarchy group: %w", err)
+		}
+		return nil
+	}
+
+	if _, err := svc.UpdateUserHierarchyGroupName(ctx, &connect.UpdateUserHierarchyGroupNameInput{
+		InstanceId: cr.ConnectInstanceId, HierarchyGroupId: cr.hierarchyRestoreID(g.Id), Name: g.Name,
+	}); err != nil {
+		return fmt.Errorf("could not update user hierarchy group name (a deleted group is made again with --create): %w",
+			err)
+	}
+	return nil
+}
+
+// hierarchyParent is the ID of g's parent group, read from its hierarchy path: the group at the level above g's own.
+// It's nil for a top-level group, and an error when the path doesn't hold g.
+func hierarchyParent(g types.HierarchyGroup) (*string, error) {
+	var path []*types.HierarchyGroupSummary
+	if p := g.HierarchyPath; p != nil {
+		path = []*types.HierarchyGroupSummary{p.LevelOne, p.LevelTwo, p.LevelThree, p.LevelFour, p.LevelFive}
+	}
+	for i, level := range path {
+		if level == nil || aws.ToString(level.Id) != aws.ToString(g.Id) {
+			continue
+		}
+		if i == 0 {
+			return nil, nil
+		}
+		if path[i-1] == nil || path[i-1].Id == nil {
+			return nil, fmt.Errorf("no parent group at level %d of the hierarchy path", i)
+		}
+		return path[i-1].Id, nil
+	}
+	return nil, errors.New("the hierarchy path doesn't hold the group, so its parent isn't known")
 }

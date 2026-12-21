@@ -553,7 +553,7 @@ func TestRunRestore(t *testing.T) {
 		{"hours-of-operation", "example-hours", "copy-of-hours", []string{"CreateHoursOfOperation"}},
 	}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "queues", "routing-profiles", "users",
-		"hours-of-operation"}) {
+		"hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -697,15 +697,15 @@ func TestRenameFlows(t *testing.T) {
 	}
 }
 
-// TestRestoreTypeEnum checks restore --type takes exactly the types Restore handles, and refuses the user hierarchy
-// types it can't restore yet (https://github.com/sethkor/connect-backup/issues/106)
+// TestRestoreTypeEnum checks restore --type takes exactly the types Restore handles, and refuses types it can't
+// restore yet (https://github.com/sethkor/connect-backup/issues/106)
 func TestRestoreTypeEnum(t *testing.T) {
 	for _, name := range connect_backup.RestoreTypeNames() {
 		if cmd, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err != nil || cmd != "restore" {
 			t.Errorf("restore --type %s: Parse() = %q, %v, want restore", name, cmd, err)
 		}
 	}
-	for _, name := range []string{"flow", string(connect_backup.UserHierarchyGroups), string(connect_backup.UserHierarchyStructure)} {
+	for _, name := range []string{"flow", string(connect_backup.SecurityProfiles), string(connect_backup.AgentStatuses)} {
 		if _, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err == nil {
 			t.Errorf("restore --type %s: Parse() gave no error", name)
 		}

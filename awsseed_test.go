@@ -65,6 +65,10 @@ var (
 	seedGroups = []string{seedPrefix + "group 1", seedPrefix + "group 1.1", seedPrefix + "group 1.1.1"}
 )
 
+// seedChangedSuffix is added to a hierarchy level's and a group's name by the hierarchy restore test, which restores
+// them; the seeder takes it off again if an earlier run stopped before that
+const seedChangedSuffix = " changed"
+
 // seeded holds the IDs and ARNs of what the seeder made or found
 type seeded struct {
 	hoursID          string
@@ -462,7 +466,8 @@ func (s *seeded) seedQuickConnects(ctx context.Context, svc *connect.Client, in 
 	return err
 }
 
-// seedHierarchy sets the hierarchy's first three levels' names and makes a group at each
+// seedHierarchy sets the hierarchy's first three levels' names and makes a group at each, or names back a group an
+// earlier run left renamed (seedChangedSuffix)
 func (s *seeded) seedHierarchy(ctx context.Context, svc *connect.Client, in *string) error {
 	structure, err := svc.DescribeUserHierarchyStructure(ctx, &connect.DescribeUserHierarchyStructureInput{InstanceId: in})
 	if err != nil {
@@ -501,6 +506,14 @@ func (s *seeded) seedHierarchy(ctx context.Context, svc *connect.Client, in *str
 	var parent *string
 	for _, name := range seedGroups {
 		id := existing[name]
+		if changed := existing[name+seedChangedSuffix]; id == "" && changed != "" {
+			if _, err := svc.UpdateUserHierarchyGroupName(ctx, &connect.UpdateUserHierarchyGroupNameInput{
+				InstanceId: in, HierarchyGroupId: aws.String(changed), Name: aws.String(name),
+			}); err != nil {
+				return fmt.Errorf("group %q: %w", name, err)
+			}
+			id = changed
+		}
 		if id == "" {
 			out, err := svc.CreateUserHierarchyGroup(ctx, &connect.CreateUserHierarchyGroupInput{
 				InstanceId: in, Name: aws.String(name), ParentGroupId: parent,

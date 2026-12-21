@@ -92,7 +92,8 @@ time: every run changes the same instances.
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,
   the odd-named queue (its settings and a quick connect), a user and the seeded hours of operation (their description,
-  an override changed and one added, the child hours unlinked) in place after changing them; and restore the plain
+  an override changed and one added, the child hours unlinked) in place after changing them; rename the third
+  hierarchy level and its group, then restore the structure and the group in place; and restore the plain
   flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to others by ID into another
   instance waits for https://github.com/sethkor/connect-backup/issues/128.
 
