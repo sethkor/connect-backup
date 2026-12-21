@@ -92,7 +92,10 @@ time: every run changes the same instances.
   claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
-  function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile, the
+  function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
+  `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
+  `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
+  configurations) reads back; restore a routing profile, the
   odd-named queue (its settings and a quick connect), the queue quick connect (its description and queue), the flow
   module, a user, the custom agent status (its description and state; Available and Offline are left alone), the seeded
   security profile (its description and permissions) and the seeded hours of operation (their description, an override

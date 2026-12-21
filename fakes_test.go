@@ -88,6 +88,8 @@ type fakeConnect struct {
 	hoursFake *fakeHours
 	// commonFake, when set, holds the Lambda functions, Lex bots and attributes to list (fakes_instance_test.go)
 	commonFake *fakeCommon
+	// integrationsFake, when set, holds the integration config to list (fakes_instance_integrations_test.go)
+	integrationsFake *fakeIntegrations
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
 	// securityProfile, when set, is the security profile and lists to answer with in place of the defaults

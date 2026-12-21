@@ -77,6 +77,16 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
 		{"ListInstanceAttributes", []string{"common/attributes.json"}},
+		// Every resource type's list fails: the file is still written, with none
+		{"ListInstanceStorageConfigs", nil},
+		{"ListApprovedOrigins", []string{"common/approved-origins.json"}},
+		{"ListSecurityKeys", []string{"common/security-keys.json"}},
+		{"ListIntegrationAssociations", []string{"common/integration-associations.json"}},
+		// The associations are written without their use cases, the profiles without the one that failed
+		{"ListUseCases", nil},
+		{"ListAuthenticationProfiles", []string{"common/authentication-profiles.json"}},
+		{"DescribeAuthenticationProfile", nil},
+		{"ListAttachedFilesConfigurations", []string{"common/attached-files-configurations.json"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method, func(t *testing.T) {

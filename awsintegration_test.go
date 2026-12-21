@@ -195,6 +195,9 @@ func TestAWSIntegration(t *testing.T) {
 		want := []string{
 			"common/instance.json", "common/attributes.json", "common/user-hierarchy-structures.json",
 			"common/lambdas.json", "common/lex-v2-bots.json",
+			"common/instance-storage-configs.json", "common/approved-origins.json", "common/security-keys.json",
+			"common/integration-associations.json", "common/authentication-profiles.json",
+			"common/attached-files-configurations.json",
 			"quick-connects/" + safeFileName(seedQuickConnect), "quick-connects/" + safeFileName(seedUserQC),
 			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
 			"flows-module/" + safeFileName(seedModule),
@@ -310,6 +313,40 @@ func TestAWSIntegration(t *testing.T) {
 						t.Errorf("queue %q's quick connects %q have no %q", seedOddQueue, names, n)
 					}
 				}
+			}
+		}
+
+		// The integration config files decode as what restore reads, and the approved origins are the ones Connect
+		// lists (the test instances' are made outside this repo, so the backup is compared with Connect's own list)
+		for key, into := range map[string]any{
+			"common/instance-storage-configs.json":      &[]storageConfigsBackup{},
+			"common/security-keys.json":                 &[]types.SecurityKey{},
+			"common/integration-associations.json":      &[]integrationAssociationBackup{},
+			"common/authentication-profiles.json":       &[]types.AuthenticationProfile{},
+			"common/attached-files-configurations.json": &[]types.AttachedFilesConfigurationSummary{},
+		} {
+			if slices.Contains(keys, key) {
+				if err := decodeBackup(e.get(t, src+key), into); err != nil {
+					t.Errorf("%s: %v", key, err)
+				}
+			}
+		}
+		if key := "common/approved-origins.json"; slices.Contains(keys, key) {
+			var origins approvedOrigins
+			if err := decodeBackup(e.get(t, src+key), &origins); err != nil {
+				t.Errorf("approved origins: %v", err)
+			}
+			var listed []string
+			err := eachPage(ctx, connect.NewListApprovedOriginsPaginator(e.connect, &connect.ListApprovedOriginsInput{
+				InstanceId: aws.String(e.source),
+			}), func(o *connect.ListApprovedOriginsOutput) { listed = append(listed, o.Origins...) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(listed)
+			slices.Sort(origins)
+			if !slices.Equal([]string(origins), listed) {
+				t.Errorf("%s holds %d origins, Connect lists %d", key, len(origins), len(listed))
 			}
 		}
 
