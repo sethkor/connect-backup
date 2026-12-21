@@ -55,7 +55,8 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 	return f
 }
 
-// restorable are the types RestoreBackup makes; the rest must be in the target already
+// restorable are the types RestoreBackup makes from the golden backup; the rest must be in the target already (a
+// prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
 		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses}
@@ -90,7 +91,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	for _, want := range []string{"UpdateAgentStatus", "UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
-		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow"} {
+		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
+		"UpdatePrompt"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -126,6 +128,9 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 			aws.ToString(in.AllowedFlowModules[0].FlowModuleId) != targetID(testModuleID)) {
 			t.Errorf("security profile's flow modules %s, want the target's %s", dump(reflect.ValueOf(in.AllowedFlowModules)),
 				targetID(testModuleID))
+		}
+		if in, ok := w.(*connect.UpdatePromptInput); ok && (in.S3Uri != nil || in.Name != nil) {
+			t.Errorf("prompt's audio or name written, though the target's are the backup's: %s", describeCalls([]any{in}))
 		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
@@ -454,7 +459,8 @@ func TestIsNotFound(t *testing.T) {
 }
 
 // TestRestoreBackupSkipsOldListFiles restores a backup written into a folder an older version used, which still holds
-// that version's quick-connects/quick-connects.json list: the list isn't a quick connect, and is passed over
+// that version's quick-connects/quick-connects.json and prompts/prompts.json lists: neither list is an object of its
+// type, and each is passed over
 func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
 	root := filepath.Join(t.TempDir(), testInstanceID)
 	err := filepath.WalkDir(goldenBackup, func(p string, d fs.DirEntry, err error) error {
@@ -481,6 +487,10 @@ func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, string(QuickConnects), "quick-connects.json"), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	oldPrompts := `[{"Id":"` + testPromptID + `","Name":"example-prompt"}]`
+	if err := os.WriteFile(filepath.Join(root, string(Prompts), "prompts.json"), []byte(oldPrompts), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
@@ -488,5 +498,78 @@ func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(target.writeNames(), " "), "UpdateQuickConnectConfig"); n != 3 {
 		t.Errorf("%d quick connects restored, want the backup's 3: %q", n, target.writeNames())
+	}
+	if n := strings.Count(strings.Join(target.writeNames(), " "), "UpdatePrompt"); n != 1 {
+		t.Errorf("%d UpdatePrompt calls, want 1 (the prompt, not the list): %q", n, target.writeNames())
+	}
+}
+
+// TestRestoreBackupSkipsPromptAudioNotInS3 restores a local backup whose prompt's audio differs from the target's, or
+// that --create-missing would make: Connect reads audio only from S3, so the prompt is skipped and everything else
+// restored, and the restore ends with ErrSkipped naming it
+func TestRestoreBackupSkipsPromptAudioNotInS3(t *testing.T) {
+	var withoutPrompts []ConnectElement
+	for _, e := range append(slices.Clone(restorable), notRestorable...) {
+		if e != Prompts {
+			withoutPrompts = append(withoutPrompts, e)
+		}
+	}
+	for _, tt := range []struct {
+		name          string
+		target        *fakeTarget
+		createMissing bool
+	}{
+		{"audio differs", targetFrom(t, append(slices.Clone(restorable), notRestorable...)...), false},
+		{"prompt missing", targetFrom(t, withoutPrompts...), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "audio differs" {
+				tt.target.promptAudioPath = testOtherAudioPath
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup,
+				ConnectSvc: tt.target, CreateMissing: tt.createMissing}
+			err := cr.RestoreBackup(context.Background())
+			if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), `"example-prompt"`) {
+				t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the prompt", err)
+			}
+			names := tt.target.writeNames()
+			if slices.Contains(names, "UpdatePrompt") || slices.Contains(names, "CreatePrompt") {
+				t.Errorf("the prompt was written: %q", names)
+			}
+			if !slices.Contains(names, "UpdateContactFlowContent") {
+				t.Errorf("the rest wasn't restored, the flows included: %q", names)
+			}
+
+			// A dry run says so too, and fails the same way
+			var out bytes.Buffer
+			tt.target.writes = nil
+			cr.DryRun, cr.Out = true, &out
+			if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) {
+				t.Errorf("dry run: RestoreBackup() = %v, want ErrSkipped", err)
+			}
+			if !strings.Contains(out.String(), "skipped: ") || !strings.Contains(out.String(), "example-prompt") {
+				t.Errorf("dry run output doesn't name the prompt skipped:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// TestRestoreBackupSkipsPromptWithoutAudio restores a backup whose prompt has no audio file beside it (its download
+// failed when it was backed up): the prompt is skipped and the rest restored, ending with ErrSkipped
+func TestRestoreBackupSkipsPromptWithoutAudio(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), testInstanceID)
+	if err := os.CopyFS(dir, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "prompts", "example-prompt.wav")); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: dir, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "no audio") {
+		t.Fatalf("RestoreBackup() = %v, want ErrSkipped for the prompt without audio", err)
+	}
+	if names := target.writeNames(); slices.Contains(names, "UpdatePrompt") || !slices.Contains(names, "UpdateContactFlowContent") {
+		t.Errorf("writes %q, want everything but the prompt", names)
 	}
 }

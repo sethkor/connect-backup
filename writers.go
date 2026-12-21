@@ -283,7 +283,7 @@ func (s3w *S3Writer) acl() s3types.ObjectCannedACL {
 // backup that's stopped (a Lambda timeout) ends the process anyway.
 func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error {
 	if s3w.Destination.Scheme != "s3" {
-		return errors.New("URL passes is not for S3")
+		return errors.New("the destination URL isn't an s3:// URL")
 	}
 
 	svc := s3w.s3API()
@@ -330,7 +330,7 @@ func (s3w *S3Writer) writeList(name string, result interface{}) error {
 // it fails (no permission, no object) the audio is put, so a policy without s3:GetObject only loses the saving.
 func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
 	if s3w.Destination.Scheme != "s3" {
-		return errors.New("URL passes is not for S3")
+		return errors.New("the destination URL isn't an s3:// URL")
 	}
 	svc := s3w.s3API()
 	bucket := aws.String(s3w.Destination.Host)
@@ -362,7 +362,7 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 	objectPrefix := string(FlowsRaw) + s3w.separator + safeFileName(fileName)
 
 	if s3w.Destination.Scheme != "s3" {
-		return errors.New("URL passes is not for S3")
+		return errors.New("the destination URL isn't an s3:// URL")
 	}
 
 	prettyString, err := prettyJSON(flow)

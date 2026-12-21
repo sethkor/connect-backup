@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -27,17 +29,38 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// fakeAudioServer answers testAudioHost with testAudioContent as audio/wav. Any other host goes to the network as
-// usual: the integration tests (awsintegration_test.go), built with these files, download real prompts' audio.
+// testOtherAudio is another prompt's audio, which testAudioHost answers for testOtherAudioPath
+const (
+	testOtherAudio     = "RIFF another prompt's audio"
+	testOtherAudioPath = "/other.wav"
+	// testGoldenAudioPath answers with the golden backup's audio file as it is on disk: the newline the golden files
+	// end in, and a Windows checkout's CRLF, included
+	testGoldenAudioPath = "/golden.wav"
+)
+
+// fakeAudioServer answers testAudioHost with testAudioContent as audio/wav (testOtherAudio for testOtherAudioPath,
+// and the golden file's bytes for testGoldenAudioPath). Any other host goes to the network as usual: the integration
+// tests (awsintegration_test.go), built with these files, download real prompts' audio.
 func fakeAudioServer(r *http.Request) (*http.Response, error) {
 	if r.URL.Host != testAudioHost {
 		return http.DefaultTransport.RoundTrip(r)
 	}
+	content := testAudioContent
+	switch r.URL.Path {
+	case testOtherAudioPath:
+		content = testOtherAudio
+	case testGoldenAudioPath:
+		data, err := os.ReadFile(filepath.Join(goldenBackup, "prompts", "example-prompt.wav"))
+		if err != nil {
+			return nil, err
+		}
+		content = string(data)
+	}
 	return &http.Response{
 		StatusCode:    http.StatusOK,
 		Header:        http.Header{"Content-Type": {"audio/wav"}},
-		Body:          io.NopCloser(strings.NewReader(testAudioContent)),
-		ContentLength: int64(len(testAudioContent)),
+		Body:          io.NopCloser(strings.NewReader(content)),
+		ContentLength: int64(len(content)),
 		Request:       r,
 	}, nil
 }
@@ -82,11 +105,16 @@ func (f *fakeConnect) DescribePrompt(_ context.Context, in *connect.DescribeProm
 	for _, page := range f.prompts() {
 		for _, p := range page {
 			if aws.ToString(p.Id) == aws.ToString(in.PromptId) {
+				description := aws.String("example prompt description")
+				if f.promptDescription != nil {
+					description = f.promptDescription
+				}
 				return &connect.DescribePromptOutput{Prompt: &types.Prompt{
-					Description: aws.String("example prompt description"),
+					Description: description,
 					Name:        p.Name,
 					PromptARN:   aws.String(testInstanceArn + "/prompt/" + aws.ToString(p.Id)),
 					PromptId:    p.Id,
+					Tags:        f.promptTags,
 				}}, nil
 			}
 		}
@@ -98,5 +126,33 @@ func (f *fakeConnect) GetPromptFile(_ context.Context, in *connect.GetPromptFile
 	if err := f.errs["GetPromptFile"]; err != nil {
 		return nil, err
 	}
+	if f.promptAudioPath != "" {
+		return &connect.GetPromptFileOutput{PromptPresignedUrl: aws.String("https://" + testAudioHost + f.promptAudioPath +
+			"?X-Amz-Signature=" + testSignature)}, nil
+	}
 	return &connect.GetPromptFileOutput{PromptPresignedUrl: aws.String(testPromptURL(aws.ToString(in.PromptId)))}, nil
+}
+
+// testNewPromptID is the ID CreatePrompt gives the prompt it makes
+const testNewPromptID = "00000000-0000-0000-0000-000000000019"
+
+func (f *fakeConnect) CreatePrompt(_ context.Context, in *connect.CreatePromptInput, _ ...func(*connect.Options)) (*connect.CreatePromptOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreatePrompt"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreatePromptOutput{PromptId: aws.String(testNewPromptID)}, nil
+}
+
+func (f *fakeConnect) UpdatePrompt(_ context.Context, in *connect.UpdatePromptInput, _ ...func(*connect.Options)) (*connect.UpdatePromptOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["UpdatePrompt"]; err != nil {
+		return nil, err
+	}
+	return &connect.UpdatePromptOutput{}, nil
+}
+
+// testAudioS3URI is the S3 URI a restore gives Connect for a backed-up audio object
+func testAudioS3URI(bucket, key string) string {
+	return "s3://" + bucket + "/" + key
 }

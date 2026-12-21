@@ -32,6 +32,9 @@ type fakeTarget struct {
 	lambdas []string
 	writes  []any
 	n       int
+	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
+	// in place of the golden backup's audio
+	promptAudioPath string
 }
 
 func (f *fakeTarget) made() *string {
@@ -171,6 +174,38 @@ func (f *fakeTarget) ListChildHoursOfOperations(context.Context, *connect.ListCh
 
 func (f *fakeTarget) DescribeHoursOfOperation(_ context.Context, in *connect.DescribeHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.DescribeHoursOfOperationOutput, error) {
 	return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{HoursOfOperationId: in.HoursOfOperationId}}, nil
+}
+
+// DescribePrompt describes the target's prompt of the ID asked for, with a description of the target's own
+func (f *fakeTarget) DescribePrompt(_ context.Context, in *connect.DescribePromptInput, _ ...func(*connect.Options)) (*connect.DescribePromptOutput, error) {
+	for _, r := range f.objects[Prompts] {
+		if r.id == aws.ToString(in.PromptId) {
+			return &connect.DescribePromptOutput{Prompt: &types.Prompt{PromptId: in.PromptId, Name: aws.String(r.own),
+				Description: aws.String("the target's prompt description")}}, nil
+		}
+	}
+	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such prompt")}
+}
+
+// GetPromptFile gives every prompt the golden backup's audio, so a restore from it leaves the audio alone, unless
+// promptAudioPath names other audio
+func (f *fakeTarget) GetPromptFile(context.Context, *connect.GetPromptFileInput, ...func(*connect.Options)) (*connect.GetPromptFileOutput, error) {
+	audio := testGoldenAudioPath
+	if f.promptAudioPath != "" {
+		audio = f.promptAudioPath
+	}
+	return &connect.GetPromptFileOutput{PromptPresignedUrl: aws.String("https://" + testAudioHost + audio +
+		"?X-Amz-Signature=" + testSignature)}, nil
+}
+
+func (f *fakeTarget) CreatePrompt(_ context.Context, in *connect.CreatePromptInput, _ ...func(*connect.Options)) (*connect.CreatePromptOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreatePromptOutput{PromptId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdatePrompt(_ context.Context, in *connect.UpdatePromptInput, _ ...func(*connect.Options)) (*connect.UpdatePromptOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdatePromptOutput{}, nil
 }
 
 // writeNames is the name of each recorded change's call, from its input's type

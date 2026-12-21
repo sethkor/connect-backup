@@ -25,10 +25,11 @@ package connect_backup
 // test function, unlinked, and seedAttribute, changed, are put back by their restore, and the bots restored over
 // themselves are left alone; a queue's tags are backed up, and restoring it in place puts back a changed tag and keeps
 // one added since (when the test role may tag: it skips otherwise); a flow restored into the target instance under its
-// own name has the source's content; and the whole backup restored into the target (seeded with the same names, some of
-// its references and its agent status's description and its security profile's permissions changed and its queue flow
-// and module deleted) leaves every reference naming the target's object of the same name, and nothing naming the source
-// instance (https://github.com/sethkor/connect-backup/issues/128).
+// own name has the source's content; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
+// restored over itself has nothing to write; and the whole backup restored into the target (seeded with the same names,
+// some of its references and its agent status's description and its security profile's permissions changed and its
+// queue flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming
+// the source instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
 	"bytes"
@@ -578,6 +579,81 @@ func TestAWSIntegration(t *testing.T) {
 			if data := e.get(t, src+keys[i]); len(data) == 0 {
 				t.Errorf("%s is empty", keys[i])
 			}
+		}
+	})
+
+	// A prompt is restored as a copy, its audio given to Connect from the backup in S3, then deleted (and the seeder
+	// deletes any copy a run that died left); restoring a prompt in place over itself writes nothing
+	t.Run("prompt restored with its audio", func(t *testing.T) {
+		var prompts []types.PromptSummary
+		err := eachPage(ctx, connect.NewListPromptsPaginator(e.connect, &connect.ListPromptsInput{InstanceId: aws.String(e.source)}),
+			func(o *connect.ListPromptsOutput) { prompts = append(prompts, o.PromptSummaryList...) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(prompts, func(p types.PromptSummary) bool {
+			return !strings.HasPrefix(aws.ToString(p.Name), seedPromptCopy)
+		})
+		if i < 0 {
+			t.Skip("the source instance has no prompts")
+		}
+		name := aws.ToString(prompts[i].Name)
+		file := src + "prompts/" + safeFileName(name)
+		keys := e.keys(t, src)
+		audio := slices.IndexFunc(keys, func(k string) bool {
+			stem := strings.TrimSuffix("prompts/"+safeFileName(name), jsonExtn)
+			rest, ok := strings.CutPrefix(k, stem)
+			return ok && rest != jsonExtn && audioExtn.MatchString(rest)
+		})
+		if audio < 0 {
+			t.Fatalf("no audio for prompt %q in the backup", name)
+		}
+		backedUp := e.get(t, src+keys[audio])
+
+		var out bytes.Buffer
+		cr := ConnectRestore{ConnectInstanceId: aws.String(e.source), Config: e.cfg, Source: "s3://" + e.bucket + "/" + file,
+			Element: Prompts, ConnectSvc: e.connect, S3Svc: e.s3, DryRun: true, Out: &out}
+		if err := cr.Restore(ctx); err != nil {
+			t.Fatalf("dry-run restore of %q over itself: %v", name, err)
+		}
+		if strings.Contains(out.String(), "would call UpdatePrompt") {
+			t.Errorf("restoring %q over itself would write it:\n%s", name, out.String())
+		}
+
+		copyName := seedPromptCopy + e.run
+		cr = ConnectRestore{ConnectInstanceId: aws.String(e.source), Config: e.cfg, Source: "s3://" + e.bucket + "/" + file,
+			Element: Prompts, NewName: copyName, ConnectSvc: e.connect, S3Svc: e.s3}
+		if err := cr.Restore(ctx); err != nil {
+			t.Fatalf("restore %q as %q: %v", name, copyName, err)
+		}
+		var copyID *string
+		err = eachPage(ctx, connect.NewListPromptsPaginator(e.connect, &connect.ListPromptsInput{InstanceId: aws.String(e.source)}),
+			func(o *connect.ListPromptsOutput) {
+				for _, p := range o.PromptSummaryList {
+					if aws.ToString(p.Name) == copyName {
+						copyID = p.Id
+					}
+				}
+			})
+		if err != nil || copyID == nil {
+			t.Fatalf("no prompt %q after the restore (%v)", copyName, err)
+		}
+		t.Cleanup(func() {
+			if _, err := e.connect.DeletePrompt(context.Background(), &connect.DeletePromptInput{
+				InstanceId: aws.String(e.source), PromptId: copyID}); err != nil {
+				t.Errorf("delete %q: %v", copyName, err)
+			}
+		})
+		file2, err := e.connect.GetPromptFile(ctx, &connect.GetPromptFileInput{InstanceId: aws.String(e.source), PromptId: copyID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := downloadPromptAudio(ctx, aws.ToString(file2.PromptPresignedUrl))
+		if err != nil {
+			t.Fatalf("download %q's audio: %v", copyName, err)
+		}
+		if !bytes.Equal(got.data, backedUp) {
+			t.Errorf("%q's audio is %d bytes, not the backup's %d", copyName, len(got.data), len(backedUp))
 		}
 	})
 

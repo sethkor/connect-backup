@@ -85,11 +85,11 @@ time: every run changes the same instances.
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke
   the function; the function only logs a contact ID, and the test account owner accepts that. The test Lex V2 bot is
   made and associated with the source instance outside this repo: the role has no Lex permissions and can't associate
-  bots, so the bots are only restored over themselves, with no change to make. Not seeded yet: prompts (the tests check
-  the instance's own, with their audio) and instance attributes, but for `AUTO_RESOLVE_BEST_VOICES`, which the seeder
-  sets back to off, as the instances are made. Phone numbers are never claimed or released by the tests (claiming one
-  costs money, and the test role isn't allowed to): a test number is claimed to the source instance outside this repo,
-  for a while, when work needs one.
+  bots, so the bots are only restored over themselves, with no change to make. Not seeded: prompts (the tests use the
+  instance's own; the seeder only deletes a prompt copy a stopped run left) and instance attributes, but for
+  `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
+  claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
+  claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile, the
@@ -102,7 +102,10 @@ time: every run changes the same instances.
   structure and the group in place; tag the plain queue, back it up, change its tag and add another, then restore it in
   place and check the tag is back and the added one kept (this needs `connect:TagResource` and `connect:UntagResource`
   in the role: without them the test skips, saying so); restore the plain flow into the target under its own name, back
-  the target up into `RUN/target/` and compare the two flows' logic; and restore the whole backup into the target
+  the target up into `RUN/target/` and compare the two flows' logic; restore one of the source's prompts over itself as
+  a dry run (nothing to write) and as a copy (`--create`, its audio given to Connect by the S3 backup's URI, which
+  Connect reads with the test role's own S3 access: the test bucket's policy grants Connect nothing), check the copy's
+  audio is the backup's and delete it; and restore the whole backup into the target
   (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
   names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security

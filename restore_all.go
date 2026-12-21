@@ -33,16 +33,17 @@ type backupStep struct {
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
-// its parents and children when restored. Agent statuses refer to nothing, so they go first. Security profiles are
-// made without their flow modules before anything refers to them, and restored whole once the modules exist. Queues are
-// made without their quick connects, which name users (who name routing profiles, which name queues) and queues, and
-// restored in place once the quick connects exist. The types restore can't make yet go in issue 128's order as they're
-// added: prompts before queues. Phone numbers go last, routed to their flows once those are published; one the
-// instance hasn't claimed is skipped.
+// its parents and children when restored. Agent statuses refer to nothing, so they go first. Prompts refer to nothing
+// either, and go before the queues that can name them. Security profiles are made without their flow modules before
+// anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
+// which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
+// connects exist. Phone numbers go last, routed to their flows once those are published; one the instance hasn't
+// claimed is skipped.
 var backupSteps = []backupStep{
 	{element: AgentStatuses, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
+	{element: Prompts, create: true, restore: true},
 	{element: UserHierarchyStructure, restore: true},
 	{element: UserHierarchyGroups, create: true, restore: true},
 	{element: SecurityProfiles, create: true, stub: true},
@@ -75,7 +76,8 @@ func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
 	if !cr.DryRun {
 		check.Out = io.Discard
 	}
-	if err := check.restoreBackup(ctx); err != nil {
+	// A prompt the check pass would skip is skipped by the real one too, which goes on without it
+	if err := check.restoreBackup(ctx); err != nil && (cr.DryRun || !errors.Is(err, ErrSkipped)) {
 		return err
 	}
 	if cr.DryRun {
@@ -112,7 +114,25 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 			return err
 		}
 	}
+	if len(m.skipped) > 0 {
+		return fmt.Errorf("%w (the rest is restored): %s", ErrSkipped, strings.Join(m.skipped, "; "))
+	}
 	return nil
+}
+
+// ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
+// the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup
+var ErrSkipped = errors.New("not everything was restored")
+
+// skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
+// to the log (the silent check pass says nothing)
+func (m *mapper) skip(err error) {
+	m.skipped = append(m.skipped, err.Error())
+	if m.out != nil {
+		m.logf("skipped: %v", err)
+	} else {
+		log.Printf("skipped: %v", err)
+	}
 }
 
 // checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all
@@ -191,11 +211,19 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
+				if promptAudioSkippable(err) {
+					m.skip(err) // not made, so there's nothing to restore in place either
+					continue
+				}
 				return err
 			}
 		}
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
+				if promptAudioSkippable(err) {
+					m.skip(err)
+					continue
+				}
 				return err
 			}
 		}

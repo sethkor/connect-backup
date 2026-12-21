@@ -14,9 +14,10 @@ package connect_backup
 // made and associated with the source instance outside this repo too: the tests' role has no Lex permissions and can't
 // associate bots.
 //
-// Not seeded yet: prompts (they need audio Connect can read from S3) and the instance's attributes (the test
-// instances' Terraform owns them), but for seedAttribute, which the seeder sets back to the instances' own value in
-// case a run that died left it changed.
+// Not seeded: prompts (the tests use the instance's own, a new instance coming with Connect's defaults, and the seeder
+// only deletes any copy the prompt restore test left) and the instance's attributes (the test instances' Terraform owns
+// them), but for seedAttribute, which the seeder sets back to the instances' own value in case a run that died left it
+// changed.
 
 import (
 	"context"
@@ -135,6 +136,7 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"agent status", func() error { return s.seedAgentStatusIn(ctx, svc, in) }},
 		{"Lambda function", func() error { return s.seedLambdaFunction(ctx, svc, in) }},
 		{"instance attribute", func() error { return seedAttributeIn(ctx, svc, in) }},
+		{"leftover prompt copies", func() error { return deletePromptCopies(ctx, svc, in) }},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
@@ -142,6 +144,31 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		}
 	}
 	return s, nil
+}
+
+// seedPromptCopy starts the name of the prompt the prompt restore test makes, and deletes when it ends
+const seedPromptCopy = seedPrefix + "prompt copy "
+
+// deletePromptCopies deletes the prompts the prompt restore test made in a run that died before deleting them
+func deletePromptCopies(ctx context.Context, svc *connect.Client, in *string) error {
+	var copies []types.PromptSummary
+	err := eachPage(ctx, connect.NewListPromptsPaginator(svc, &connect.ListPromptsInput{InstanceId: in}),
+		func(o *connect.ListPromptsOutput) {
+			for _, p := range o.PromptSummaryList {
+				if strings.HasPrefix(aws.ToString(p.Name), seedPromptCopy) {
+					copies = append(copies, p)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	for _, p := range copies {
+		if _, err := svc.DeletePrompt(ctx, &connect.DeletePromptInput{InstanceId: in, PromptId: p.Id}); err != nil {
+			return fmt.Errorf("%q: %w", aws.ToString(p.Name), err)
+		}
+	}
+	return nil
 }
 
 // seedHours finds or makes seedHours, with seedOverride, and seedChildHours, a child of seedHours

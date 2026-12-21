@@ -98,6 +98,9 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
+	// couldn't write), for its error at the end
+	skipped []string
 	lambdas []string // the Lambda functions associated with the target, once listed
 	listed  bool
 	read    func(ctx context.Context, source string) ([]byte, error)
@@ -309,7 +312,7 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 			return nil, err
 		}
 		// A backup written into a folder an older version used keeps that version's list of the type, such as
-		// quick-connects/quick-connects.json: a JSON array, not an object of the type
+		// prompts/prompts.json or quick-connects/quick-connects.json: a JSON array, not an object of the type
 		if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
 			continue
 		}

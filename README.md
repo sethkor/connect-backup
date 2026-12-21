@@ -164,7 +164,8 @@ non-zero.
   `GetPromptFile` gives, so a Lambda in a VPC needs a route to S3. A backup to stdout writes the prompts' JSON only, not their audio. Older
   versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
   there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` (below): without
-  them no prompt is backed up and the backup reports the failures. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
+  them no prompt is backed up and the backup reports the failures. Restore puts a prompt back with its audio from
+  a backup in S3; from a local folder it can't write new audio ([How are prompts restored?](#how-are-prompts-restored)).
 - [X] Hours of Operation: one file each in `hours-of-operation/`, the hours under `HoursOfOperation` (with the hours
   they inherit from, if any), their overrides (holidays and other changes to the usual hours) under `Overrides` and
   the hours that inherit from them under `ChildHours` (older versions wrote the hours alone, at the top of the file).
@@ -262,6 +263,8 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
 - [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
 - [X] User Hierarchy Groups: `--type user-hierarchy-groups`
+- [X] Prompts, with their audio: `--type prompts` (new audio only from a backup in S3: see
+  [How are prompts restored?](#how-are-prompts-restored))
 - [X] Security Profiles, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
 - [X] Phone Numbers, in place only: their description, the flow they're routed to and their tags (restore never claims
   or releases a number): `--type phone-numbers`
@@ -274,6 +277,7 @@ Flows, flow modules, queues, quick connects, routing profiles, users, hours of o
 agent statuses, phone numbers and security profiles get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
+Prompts get their tags back the same way.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -308,13 +312,12 @@ Region or another (https://github.com/sethkor/connect-backup/issues/128). It tel
   which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
 
 A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
-anything changes, and every one is named. Prompts (with their audio) can't be restored yet, so
-what refers to them needs them in the target already, by the same name. Restore never claims a phone number, and a
-number can be claimed by only one instance, so a phone number, a queue with an outbound caller ID number, or a flow
-naming a number, can't be restored into another instance unless the number has moved there.
+anything changes, and every one is named. Restore never claims a phone number, and a number can be claimed by only
+one instance, so a phone number, a queue with an outbound caller ID number, or a flow naming a number, can't be
+restored into another instance unless the number has moved there.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: agent statuses (the custom ones), hours of operation, the user hierarchy
+it came from) in dependency order: agent statuses (the custom ones), hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
 connects, flow modules, then the security profiles whole, flows, and last phone
@@ -325,7 +328,10 @@ published (Connect doesn't check saved content), so queues can name their outbou
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
-can't be matched; after that it stops at its first failure, like any restore.
+can't be matched; after that it stops at its first failure, like any restore. The one exception is prompts: a prompt
+whose audio can't be written (from a local folder, or with no audio file in the backup) is skipped with a warning,
+the rest is restored, and the restore exits non-zero listing the skipped prompts
+([How are prompts restored?](#how-are-prompts-restored)).
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
@@ -336,10 +342,12 @@ connect-backup --instance <target-id> restore --all --create-missing s3://my-buc
 connect-backup --instance <target-id> restore --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
 ```
 
-Prompts are backed up with their audio, but restore doesn't create them yet
-(https://github.com/sethkor/connect-backup/issues/113). Before restoring a flow that plays a prompt into an instance
-that doesn't have it, **you must** create the prompt there first, with the same name: in the Connect console, or with
-Connect's `CreatePrompt` API from the backed-up audio file uploaded to S3.
+Prompts are restored with their audio from a backup in S3: `--type prompts --create` makes one the target lacks, and
+`restore --all --create-missing` makes every missing prompt before the flows that play them. From a local folder
+Connect can't be given new audio, so `restore --all` skips each prompt whose audio would have to be written (and one
+it would make), with a warning naming it, restores the rest and exits non-zero; a flow that plays a skipped prompt
+then needs it in the target first. Restore from the backup in S3 (`aws s3 sync` the folder up first) to restore them
+too; see [How are prompts restored?](#how-are-prompts-restored).
 
 ## Dynamic IDs
 Any dynamic id usage will require the logic you implement to generate the dynamic id to handle the account the id is in and
@@ -394,6 +402,13 @@ them, and still counted as failed, where before it wasn't written at all.
   `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`,
   `connect:ListSecurityProfileAIAgents` and `connect:UpdateSecurityProfile`, and with `--create-missing`
   `connect:CreateSecurityProfile`.
+- Prompts can be restored (`--type prompts`), with their audio, and `restore --all` restores them too: it needs
+  `connect:DescribePrompt`, `connect:GetPromptFile` and `connect:UpdatePrompt`, and with `--create` or
+  `--create-missing` `connect:CreatePrompt`, with `s3:ListBucket` on the backup's prefix (to find the audio, even for
+  `restore --type prompts`) and `s3:GetObject` on its audio objects: Connect is given the audio's S3 URI and reads it
+  with the restore's own S3 access (and, for an SSE-KMS bucket, presumably `kms:Decrypt` on its key: inferred, not
+  verified).  No bucket policy for Connect is needed in the same account; see
+  [How are prompts restored?](#how-are-prompts-restored).
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -414,8 +429,11 @@ them, and still counted as failed, where before it wasn't written at all.
 - `restore --all` now gives every backed-up security profile the backup's permissions, applications, flow modules
   and access control: a permission granted since the backup is taken away.  Run with `--dry-run` first to see each
   `UpdateSecurityProfile`.
-- Prompts still can't be restored: anything a restore refers to of this type must already
-  exist in the target, under the same name.  Restore never claims a phone number: one a restore refers to, or
+- `restore --all` from a local folder skips a prompt whose audio differs from the target's, and with
+  `--create-missing` one the target lacks (Connect reads prompt audio only from S3), with a warning naming it, and
+  restores the rest; it then exits non-zero, listing every prompt skipped.  Restore from the backup in S3, or copy the
+  folder there first, to restore them too.
+- Restore never claims a phone number: one a restore refers to, or
   restores, must be claimed to the target (matched by its number), and since a number belongs to one instance only, it
   must have been moved there first.  `--all` skips, naming it by ID, a number the target lacks.
 
@@ -607,7 +625,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`agent-statuses`, `hours-of-operation`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
+| `restore --all` | the actions of the types it restores (`agent-statuses`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
@@ -617,6 +635,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
+| `restore --type prompts` | `connect:DescribePrompt`, `connect:GetPromptFile`, `connect:UpdatePrompt` (only when something differs); with `--create`, `connect:CreatePrompt`. From S3, `s3:ListBucket` on the backup's prefix (to find the audio beside the prompt's file) and `s3:GetObject` on the backup's audio objects (to compare it, and for Connect to read new audio by its S3 URI with the restore's own access; for SSE-KMS presumably `kms:Decrypt` on the key, inferred, not verified; [How are prompts restored?](#how-are-prompts-restored)) |
 | `restore --type security-profiles` | `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`, `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`, `connect:ListSecurityProfileAIAgents` (to compare the profile with the backup), `connect:UpdateSecurityProfile` (only when they differ); with `--create`, `connect:CreateSecurityProfile` |
 | `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
@@ -764,6 +783,35 @@ association that fails; the rest still go ahead, and the restore then exits non-
 restore. The functions and bots belong to the account and Region, so restore puts back the ARNs and names the backup
 holds, and only into the instance the backup came from: another instance's backup is refused, since these files
 replace the instance's own settings wholesale (they aren't matched by name, nor part of `restore --all`).
+
+#### How are prompts restored?
+A prompt's file in `prompts/` is restored with its audio, the file beside it of the same name (`<name>.wav`, or the
+extension Connect stored it with). In place, restore reads the prompt and downloads its audio first, and `UpdatePrompt`
+sends only what differs: the name, the description and the audio, compared byte for byte. A prompt that matches the
+backup isn't written at all. With `--create` a new prompt is made, with the backup's audio. Into another instance the
+prompt restored over is the one of its name there.
+
+Connect takes a prompt's audio only from S3. The `CreatePrompt` API reference describes `S3Uri` as "The URI for the
+S3 bucket where the prompt is stored. You can provide S3 pre-signed URLs returned by the GetPromptFile API instead of
+providing S3 URIs." So new audio is given to Connect as the S3 URI of the backup's own audio object
+(`s3://bucket/prefix/<instance-id>/prompts/<name>.wav`). Restoring new audio, or making a prompt with `--create` or
+`--all --create-missing`, therefore needs the backup in S3.
+
+The credentials running the restore need `s3:GetObject` on the backup's prompt audio objects. No bucket policy for
+Connect is needed when the bucket is in the instance's own account: the integration test restores a prompt's audio
+from a test bucket whose policy grants Connect nothing, so Connect reads the object with the caller's own S3 access.
+For an SSE-KMS bucket the credentials presumably also need `kms:Decrypt` on the bucket's key; that's inferred, not
+verified. A bucket in another account or another Region is untested.
+
+From a local folder, `--type prompts` refuses a prompt whose audio differs from the instance's, before
+any change, asking for the backup in S3 (`aws s3 sync` the folder up first); one whose audio matches restores from
+anywhere. `restore --all` from a local folder skips such a prompt instead, and one `--create-missing` would make, with
+a warning naming it, and restores everything else; it then exits non-zero, listing every prompt skipped. It skips a
+prompt with no audio file in the backup the same way, from S3 too (its backup couldn't download the audio). Anything that
+names a prompt it didn't make (a flow, in another instance) can't be matched, and the restore refuses it before any
+change, as for any object missing from the target. A
+backup to stdout, or one made before v0.6.0, holds no audio, so its prompts can't be restored. With `--all`, an old
+`prompts/prompts.json` list left in the folder is skipped.
 
 #### How is the user hierarchy restored?
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in

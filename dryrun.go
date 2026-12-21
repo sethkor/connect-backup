@@ -263,6 +263,15 @@ func (d *dryRunConnect) TagResource(_ context.Context, in *connect.TagResourceIn
 	return dryRun(d, "TagResource", in, &connect.TagResourceOutput{})
 }
 
+func (d *dryRunConnect) CreatePrompt(_ context.Context, in *connect.CreatePromptInput, _ ...func(*connect.Options)) (*connect.CreatePromptOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreatePrompt", in, &connect.CreatePromptOutput{PromptId: id, PromptARN: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdatePrompt(_ context.Context, in *connect.UpdatePromptInput, _ ...func(*connect.Options)) (*connect.UpdatePromptOutput, error) {
+	return dryRun(d, "UpdatePrompt", in, &connect.UpdatePromptOutput{})
+}
+
 func (d *dryRunConnect) CreateSecurityProfile(_ context.Context, in *connect.CreateSecurityProfileInput, _ ...func(*connect.Options)) (*connect.CreateSecurityProfileOutput, error) {
 	id := d.madeID()
 	return dryRun(d, "CreateSecurityProfile", in, &connect.CreateSecurityProfileOutput{SecurityProfileId: id, SecurityProfileArn: aws.String("arn:dry-run:" + *id)})
@@ -316,6 +325,22 @@ func (d *dryRunConnect) DescribeHoursOfOperation(ctx context.Context, in *connec
 		return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{HoursOfOperationId: in.HoursOfOperationId}}, nil
 	}
 	return d.ConnectAPI.DescribeHoursOfOperation(ctx, in, opts...)
+}
+
+// DescribePrompt answers for a prompt the dry run would have made with one that has no name or description yet
+func (d *dryRunConnect) DescribePrompt(ctx context.Context, in *connect.DescribePromptInput, opts ...func(*connect.Options)) (*connect.DescribePromptOutput, error) {
+	if isDryRunID(in.PromptId) {
+		return &connect.DescribePromptOutput{Prompt: &types.Prompt{PromptId: in.PromptId}}, nil
+	}
+	return d.ConnectAPI.DescribePrompt(ctx, in, opts...)
+}
+
+// GetPromptFile answers for a prompt the dry run would have made with no audio to download
+func (d *dryRunConnect) GetPromptFile(ctx context.Context, in *connect.GetPromptFileInput, opts ...func(*connect.Options)) (*connect.GetPromptFileOutput, error) {
+	if isDryRunID(in.PromptId) {
+		return &connect.GetPromptFileOutput{}, nil
+	}
+	return d.ConnectAPI.GetPromptFile(ctx, in, opts...)
 }
 
 // DescribeSecurityProfile answers for a profile the dry run would have made with one that has no settings: its
