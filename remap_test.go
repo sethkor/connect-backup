@@ -370,3 +370,18 @@ func TestDryRunMakesNoChange(t *testing.T) {
 		}()
 	}
 }
+
+// TestIsNotFound tells a backup file that isn't there from one that couldn't be read: only the first is skipped
+func TestIsNotFound(t *testing.T) {
+	cr := ConnectRestore{S3Svc: newFakeS3()}
+	_, fileErr := cr.readSource(context.Background(), filepath.Join(t.TempDir(), "missing.json"))
+	_, s3Err := cr.readSource(context.Background(), "s3://"+testBucket+"/missing.json")
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{{fileErr, true}, {s3Err, true}, {errors.New("access denied"), false}} {
+		if got := isNotFound(tt.err); got != tt.want {
+			t.Errorf("isNotFound(%v) = %v, want %v", tt.err, got, tt.want)
+		}
+	}
+}

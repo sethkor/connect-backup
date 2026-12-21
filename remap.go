@@ -209,8 +209,13 @@ func (m *mapper) refIDs(ctx context.Context, element ConnectElement, srcIDs []st
 func (m *mapper) objectID(ctx context.Context, element ConnectElement, srcID *string, name string) (*string, error) {
 	id, err := m.refID(ctx, element, srcID, name)
 	if errors.Is(err, ErrUnmapped) {
+		// A hierarchy group is matched by its path, but made under its own name
+		own := name
+		if i := strings.LastIndex(name, groupPathSep); i >= 0 {
+			own = name[i+len(groupPathSep):]
+		}
 		return nil, fmt.Errorf("%w: restore it with --create %q, or the whole backup with --all --create-missing",
-			err, name)
+			err, own)
 	}
 	return id, err
 }

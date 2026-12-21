@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // backupStep is one pass of a whole-backup restore over one type: make the objects the instance doesn't have
@@ -115,6 +118,10 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 			return err
 		}
 		for _, r := range x.list {
+			if n := len(x.byName[r.name]); n > 1 {
+				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
+					elementLabel(step.element), r.name)
+			}
 			found, err := m.find(ctx, step.element, r)
 			if err != nil {
 				return err
@@ -136,7 +143,10 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 	if step.element == UserHierarchyStructure {
 		source := joinSource(m.root, filepathOf(hierarchyStructureFile)...)
 		if _, err := cr.readSource(ctx, source); err != nil {
-			return nil // no hierarchy in the backup
+			if isNotFound(err) {
+				return nil // no hierarchy in the backup
+			}
+			return err
 		}
 		return cr.restoreOne(ctx, m, step.element, source, "", false)
 	}
@@ -184,4 +194,13 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 // filepathOf splits a backup-relative name at its "/"s, for joinSource
 func filepathOf(name string) []string {
 	return strings.Split(name, "/")
+}
+
+// isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one
+// that couldn't be read
+func isNotFound(err error) bool {
+	var noKey *s3types.NoSuchKey
+	var apiErr smithy.APIError
+	return errors.Is(err, os.ErrNotExist) || errors.As(err, &noKey) ||
+		(errors.As(err, &apiErr) && apiErr.ErrorCode() == "NotFound")
 }
