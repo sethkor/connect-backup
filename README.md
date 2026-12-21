@@ -306,7 +306,8 @@ number, can't be restored into another instance yet unless the number has moved 
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: agent statuses (the custom ones), hours of operation, the user hierarchy
-(structure, then groups top level first), queues, routing profiles, users, flow modules and flows (not the instance's own Lambda functions, Lex bots and
+(structure, then groups top level first), queues, routing profiles, users, flow modules and flows (not the instance's
+own Lambda functions, Lex bots and
 attributes in `common/`: restore those with `--type`, into the instance they came from). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target

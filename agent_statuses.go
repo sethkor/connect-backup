@@ -61,7 +61,7 @@ func (cr *ConnectRestore) restoreAgentStatus(ctx context.Context) error {
 	}
 	name := aws.ToString(s.Name)
 	if s.Type != types.AgentStatusTypeCustom {
-		log.Printf("agent status %q is the instance's own (%s), which restore can't make or change: left as it is",
+		log.Printf("agent status %q is of type %q, not CUSTOM: restore can't make or change it, so it's left as it is",
 			name, s.Type)
 		return nil
 	}

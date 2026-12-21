@@ -561,7 +561,7 @@ func TestRunRestore(t *testing.T) {
 	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "routing-profiles",
 		"users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups", "lambdas", "lex-bots",
-		"lex-v2-bots", "attributes"}) {
+		"lex-v2-bots", "attributes", "agent-statuses"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -721,7 +721,7 @@ func TestRestoreTypeEnum(t *testing.T) {
 			t.Errorf("restore --type %s: Parse() = %q, %v, want restore", name, cmd, err)
 		}
 	}
-	for _, name := range []string{"flow", string(connect_backup.SecurityProfiles), string(connect_backup.AgentStatuses)} {
+	for _, name := range []string{"flow", string(connect_backup.SecurityProfiles), string(connect_backup.PhoneNumbers)} {
 		if _, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err == nil {
 			t.Errorf("restore --type %s: Parse() gave no error", name)
 		}
