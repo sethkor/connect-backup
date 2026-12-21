@@ -86,9 +86,9 @@ time: every run changes the same instances.
   that. The test Lex V2 bot is made and associated with the source instance outside this repo: the role has no Lex
   permissions and can't associate bots, so the bots are only restored over themselves, with no change to make. Not
   seeded yet: prompts (the tests check the instance's own, with their audio) and instance attributes, but for
-  `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never claimed or released by the tests (claiming one
-  costs money, and the test role isn't allowed to): a test number is claimed to the source instance outside this repo,
-  for a while, when work needs one.
+  `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
+  claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
+  claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,

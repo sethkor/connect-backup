@@ -793,6 +793,14 @@ func TestAWSIntegration(t *testing.T) {
 				})
 			}
 		})
+		// Connect's list may lag the disassociate: wait (up to a minute) until it no longer names the function, or the
+		// restore would find nothing to do
+		for i := 0; slices.Contains(listLambdas(t, e, in), s.functionARN); i++ {
+			if i == 12 {
+				t.Fatalf("%s still listed a minute after it was disassociated", seedFunction)
+			}
+			time.Sleep(5 * time.Second)
+		}
 
 		e.restore(t, e.source, Lambdas, key, "")
 

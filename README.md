@@ -488,8 +488,8 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
-| `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role |
-| `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role |
+| `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
+| `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type attributes` | `connect:ListInstanceAttributes`, `connect:UpdateInstanceAttribute` (only for an attribute that differs; `connect:AttributeType` can limit which); some attributes need more, as the Connect console does: `logs:CreateLogGroup` for `CONTACTFLOW_LOGS`, `iam:CreateServiceLinkedRole` and `iam:PutRolePolicy` for `CONTACT_LENS` and the like |
 | `rename-flows` | `connect:DescribeInstance` (with `ds:DescribeDirectories`), `connect:ListContactFlows`, `connect:UpdateContactFlowName` |
 
@@ -547,7 +547,9 @@ In place only, from their file in `common/` (`--create` is refused: there's noth
 Lex bots end exactly as the backup holds them: each one the backup holds that Connect doesn't list is associated, and
 each one Connect lists that the backup doesn't hold is disassociated, as the other types' restores remove what was
 added since. So restoring an older file can disassociate a function or bot a flow added since then uses. One already
-associated, or already gone, counts as done. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only
+associated, or already gone, counts as done. Missing ones are associated before extras are disassociated, so flows keep
+working during a swap; an instance at Connect's limit on functions or bots refuses the new ones, and a second run
+associates them once the first has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only
 the attributes whose value differs from the backup's are updated. One that fails, such as an attribute your role
 may not change (the calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PARTY_CONFERENCE` and
 `HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an

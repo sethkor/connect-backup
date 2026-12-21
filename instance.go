@@ -182,7 +182,8 @@ func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) e
 		return err
 	}
 	if *list == nil {
-		return fmt.Errorf("%s source %s isn't a list: restore it from common/%s.json", cr.Element, cr.Source, cr.Element)
+		return fmt.Errorf("%s source %s holds null, not a list: give the backup's common/%s.json", cr.Element, cr.Source,
+			cr.Element)
 	}
 	return nil
 }
