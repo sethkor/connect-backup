@@ -28,17 +28,19 @@ const (
 	testUserID      = "00000000-0000-0000-0000-000000000003"
 	testQueueID     = "00000000-0000-0000-0000-000000000006"
 	testProfileID   = "00000000-0000-0000-0000-000000000007"
+	testHoursID     = "00000000-0000-0000-0000-000000000005"
+	testNewHoursID  = "00000000-0000-0000-0000-000000000109"
 	testBucket      = "example-bucket"
 	testInstanceArn = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 )
 
 var errBoom = errors.New("boom: the Connect call failed")
 
-// fakeConnect is an instance holding a demo flow, a flow of its own, one user and one routing profile with one queue;
-// every other list is empty. errs makes a call fail: the error under the method's name is its answer. calls records
-// the methods called, in order, and inputs the restore and rename calls' inputs. A call it doesn't implement panics
-// through the nil embedded interface. (The root package's fakes are in its _test files, which other packages can't
-// import.)
+// fakeConnect is an instance holding a demo flow, a flow of its own, one user, one routing profile with one queue and
+// one hours of operation with no overrides or child hours; every other list is empty. errs makes a call fail: the
+// error under the method's name is its answer. calls records the methods called, in order, and inputs the restore and
+// rename calls' inputs. A call it doesn't implement panics through the nil embedded interface. (The root package's
+// fakes are in its _test files, which other packages can't import.)
 type fakeConnect struct {
 	connect_backup.ConnectAPI
 	errs   map[string]error
@@ -98,7 +100,31 @@ func (f *fakeConnect) ListPrompts(_ context.Context, _ *connect.ListPromptsInput
 }
 
 func (f *fakeConnect) ListHoursOfOperations(_ context.Context, _ *connect.ListHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error) {
-	return &connect.ListHoursOfOperationsOutput{}, f.call("ListHoursOfOperations")
+	return &connect.ListHoursOfOperationsOutput{HoursOfOperationSummaryList: []types.HoursOfOperationSummary{{
+		Id: aws.String(testHoursID), Name: aws.String("example-hours"),
+	}}}, f.call("ListHoursOfOperations")
+}
+
+func (f *fakeConnect) DescribeHoursOfOperation(_ context.Context, _ *connect.DescribeHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.DescribeHoursOfOperationOutput, error) {
+	return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{
+		HoursOfOperationId: aws.String(testHoursID), Name: aws.String("example-hours"), TimeZone: aws.String("UTC"),
+	}}, f.call("DescribeHoursOfOperation")
+}
+
+func (f *fakeConnect) ListHoursOfOperationOverrides(_ context.Context, _ *connect.ListHoursOfOperationOverridesInput, _ ...func(*connect.Options)) (*connect.ListHoursOfOperationOverridesOutput, error) {
+	return &connect.ListHoursOfOperationOverridesOutput{}, f.call("ListHoursOfOperationOverrides")
+}
+
+func (f *fakeConnect) ListChildHoursOfOperations(_ context.Context, _ *connect.ListChildHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.ListChildHoursOfOperationsOutput, error) {
+	return &connect.ListChildHoursOfOperationsOutput{}, f.call("ListChildHoursOfOperations")
+}
+
+func (f *fakeConnect) UpdateHoursOfOperation(_ context.Context, in *connect.UpdateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOutput, error) {
+	return &connect.UpdateHoursOfOperationOutput{}, f.change("UpdateHoursOfOperation", in)
+}
+
+func (f *fakeConnect) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
+	return &connect.CreateHoursOfOperationOutput{HoursOfOperationId: aws.String(testNewHoursID)}, f.change("CreateHoursOfOperation", in)
 }
 
 func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickConnectsInput, _ ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error) {
@@ -393,7 +419,7 @@ func TestRunBackupToFile(t *testing.T) {
 	}
 	wantFiles(t, filepath.Join(dir, testInstanceID), "common/instance.json", "flows/example-flow.json",
 		"users/example.user.json", "routing-profiles/example-routing-profile.json",
-		"routing-profile-queues/"+testProfileID+".json")
+		"routing-profile-queues/"+testProfileID+".json", "hours-of-operation/example-hours.json")
 	if files := filesIn(t, filepath.Join(dir, testInstanceID, "flows-raw")); len(files) != 0 {
 		t.Errorf("flows-raw holds %q without --flows-raw", files)
 	}
@@ -521,8 +547,13 @@ func TestRunRestore(t *testing.T) {
 		{"routing-profiles", "example-routing-profile", "", []string{"UpdateRoutingProfileName",
 			"UpdateRoutingProfileConcurrency", "UpdateRoutingProfileDefaultOutboundQueue",
 			"AssociateRoutingProfileQueues", "UpdateRoutingProfileQueues"}},
+		// The hours have no overrides, parents or children, here or in the backup: only the reads are called
+		{"hours-of-operation", "example-hours", "", []string{"UpdateHoursOfOperation", "ListHoursOfOperationOverrides",
+			"DescribeHoursOfOperation", "ListChildHoursOfOperations"}},
+		{"hours-of-operation", "example-hours", "copy-of-hours", []string{"CreateHoursOfOperation"}},
 	}
-	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "queues", "routing-profiles", "users"}) {
+	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "queues", "routing-profiles", "users",
+		"hours-of-operation"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {

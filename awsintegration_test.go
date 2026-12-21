@@ -18,7 +18,8 @@ package connect_backup
 // object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its
 // Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
-// a queue and a user restored in place get back what the backup holds; and a flow restored into the target instance under
+// a queue and a user restored in place get back what the backup holds; hours of operation restored in place get back
+// the backup's description, overrides and child hours; and a flow restored into the target instance under
 // its own name has the source's content. Restoring objects that refer to others by ID into another instance is
 // https://github.com/sethkor/connect-backup/issues/128.
 
@@ -42,6 +43,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
+
+// seedExtraOverride is an override the hours restore test adds to seedHours, for the restore to delete
+const seedExtraOverride = seedPrefix + "extra override"
 
 // The test instances' aliases (they're made outside this repo)
 const (
@@ -625,6 +629,103 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("hours of operation restored in place", func(t *testing.T) {
+		in, hours := aws.String(e.source), aws.String(s.hoursID)
+		key := src + "hours-of-operation/" + safeFileName(seedHours)
+		var backedUp hoursBackup
+		if err := decodeBackup(e.get(t, key), &backedUp); err != nil {
+			t.Fatal(err)
+		}
+		described, err := e.connect.DescribeHoursOfOperation(ctx, &connect.DescribeHoursOfOperationInput{
+			InstanceId: in, HoursOfOperationId: hours,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := described.HoursOfOperation
+		if _, err := e.connect.UpdateHoursOfOperation(ctx, &connect.UpdateHoursOfOperationInput{
+			InstanceId: in, HoursOfOperationId: hours, Name: h.Name, TimeZone: h.TimeZone, Config: h.Config,
+			Description: aws.String("changed by run " + e.run),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// The seeded override changed, an extra one added, and the child hours unlinked
+		overrides := listOverrides(t, e, in, hours)
+		for _, o := range overrides {
+			if aws.ToString(o.Name) != seedOverride {
+				continue
+			}
+			if _, err := e.connect.UpdateHoursOfOperationOverride(ctx, &connect.UpdateHoursOfOperationOverrideInput{
+				InstanceId: in, HoursOfOperationId: hours, HoursOfOperationOverrideId: o.HoursOfOperationOverrideId,
+				Name: o.Name, Config: o.Config, EffectiveFrom: o.EffectiveFrom, EffectiveTill: o.EffectiveTill,
+				Description: aws.String("changed by run " + e.run),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The seeder deleted any extra override an earlier run left, so the backup must not hold one
+		if slices.ContainsFunc(backedUp.Overrides, func(o types.HoursOfOperationOverride) bool {
+			return aws.ToString(o.Name) == seedExtraOverride
+		}) {
+			t.Fatalf("the backup holds %q, which the seeder deletes", seedExtraOverride)
+		}
+		day := time.Now().UTC().AddDate(2, 0, 0)
+		date := aws.String(day.Format(time.DateOnly))
+		if _, err := e.connect.CreateHoursOfOperationOverride(ctx, &connect.CreateHoursOfOperationOverrideInput{
+			InstanceId: in, HoursOfOperationId: hours, Name: aws.String(seedExtraOverride),
+			EffectiveFrom: date, EffectiveTill: date,
+			Config: []types.HoursOfOperationOverrideConfig{{
+				Day:       types.OverrideDays(strings.ToUpper(day.Weekday().String())),
+				StartTime: &types.OverrideTimeSlice{Hours: aws.Int32(13), Minutes: aws.Int32(0)},
+				EndTime:   &types.OverrideTimeSlice{Hours: aws.Int32(14), Minutes: aws.Int32(0)},
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range backedUp.ChildHours {
+			if _, err := e.connect.DisassociateHoursOfOperations(ctx, &connect.DisassociateHoursOfOperationsInput{
+				InstanceId: in, HoursOfOperationId: c.Id, ParentHoursOfOperationIds: []string{s.hoursID},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		e.restore(t, e.source, HoursOfOperation, key, "")
+
+		described, err = e.connect.DescribeHoursOfOperation(ctx, &connect.DescribeHoursOfOperationInput{
+			InstanceId: in, HoursOfOperationId: hours,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := aws.ToString(described.HoursOfOperation.Description), aws.ToString(backedUp.HoursOfOperation.Description); got != want {
+			t.Errorf("description %q after the restore, want the backup's %q", got, want)
+		}
+		// The overrides are the backup's, by name, with the backup's descriptions and dates
+		summary := func(o types.HoursOfOperationOverride) string {
+			return aws.ToString(o.Name) + "|" + aws.ToString(o.Description) + "|" + aws.ToString(o.EffectiveFrom) + "|" +
+				aws.ToString(o.EffectiveTill)
+		}
+		got := slices.Sorted(slices.Values(mapSlice(listOverrides(t, e, in, hours), summary)))
+		want := slices.Sorted(slices.Values(mapSlice(backedUp.Overrides, summary)))
+		if !slices.Equal(got, want) {
+			t.Errorf("overrides after the restore\n%q\nwant the backup's\n%q", got, want)
+		}
+		name := func(c types.HoursOfOperationsIdentifier) string { return aws.ToString(c.Name) }
+		var children []string
+		err = eachPage(ctx, connect.NewListChildHoursOfOperationsPaginator(e.connect, &connect.ListChildHoursOfOperationsInput{
+			InstanceId: in, HoursOfOperationId: hours,
+		}), func(o *connect.ListChildHoursOfOperationsOutput) {
+			children = append(children, mapSlice(o.ChildHoursOfOperationsSummaryList, name)...)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := slices.Sorted(slices.Values(children)), slices.Sorted(slices.Values(mapSlice(backedUp.ChildHours, name))); !slices.Equal(got, want) {
+			t.Errorf("child hours %q after the restore, want the backup's %q", got, want)
+		}
+	})
+
 	t.Run("flow restored into the target instance", func(t *testing.T) {
 		in := aws.String(e.target)
 		// The last run's copy goes first: restore makes the flow anew
@@ -670,6 +771,21 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 	})
+}
+
+// listOverrides lists the overrides of the hours of operation hours
+func listOverrides(t *testing.T, e *awsEnv, in, hours *string) []types.HoursOfOperationOverride {
+	t.Helper()
+	var out []types.HoursOfOperationOverride
+	err := eachPage(t.Context(), connect.NewListHoursOfOperationOverridesPaginator(e.connect,
+		&connect.ListHoursOfOperationOverridesInput{InstanceId: in, HoursOfOperationId: hours},
+	), func(o *connect.ListHoursOfOperationOverridesOutput) {
+		out = append(out, o.HoursOfOperationOverrideList...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // flowLogic is a backed-up flow's start and actions: what a restore must carry over. Connect adds its own metadata,
