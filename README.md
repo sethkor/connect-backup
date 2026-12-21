@@ -427,8 +427,8 @@ them, and still counted as failed, where before it wasn't written at all.
 - A queue file without `QuickConnects` (above) restores everything else and leaves the queue's quick connects as
   they are.
 - `restore --all` now gives every backed-up security profile the backup's permissions, applications, flow modules
-  and access control: a permission granted since the backup is taken away.  Run with `--dry-run` first to see each
-  `UpdateSecurityProfile`.
+  and access control: a permission granted since the backup is taken away, and one removed since is given back.
+  Run with `--dry-run` first to see each `UpdateSecurityProfile`.
 - `restore --all` from a local folder skips a prompt whose audio differs from the target's, and with
   `--create-missing` one the target lacks (Connect reads prompt audio only from S3), with a warning naming it, and
   restores the rest; it then exits non-zero, listing every prompt skipped.  Restore from the backup in S3, or copy the
