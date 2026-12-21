@@ -55,7 +55,8 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 	return f
 }
 
-// restorable are the types RestoreBackup makes; the rest must be in the target already
+// restorable are the types RestoreBackup makes from the golden backup; the rest must be in the target already (a
+// prompt can be made only from a backup in S3, which has its audio there: TestRestoreBackupFromS3)
 var (
 	restorable    = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users, FlowModules}
 	notRestorable = []ConnectElement{SecurityProfiles, Prompts, QuickConnects, AgentStatuses, PhoneNumbers}
@@ -88,7 +89,7 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	names := target.writeNames()
 	for _, want := range []string{"UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
-		"UpdateUserRoutingProfile", "UpdateContactFlowModuleContent", "UpdateContactFlowContent"} {
+		"UpdateUserRoutingProfile", "UpdateContactFlowModuleContent", "UpdateContactFlowContent", "UpdatePrompt"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -106,6 +107,9 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		}
 		if in, ok := w.(*connect.UpdateUserSecurityProfilesInput); ok && !slices.Equal(in.SecurityProfileIds, []string{targetID(testSecProfileID)}) {
 			t.Errorf("user's security profiles %q, want the target's", in.SecurityProfileIds)
+		}
+		if in, ok := w.(*connect.UpdatePromptInput); ok && (in.S3Uri != nil || in.Name != nil) {
+			t.Errorf("prompt's audio or name written, though the target's are the backup's: %s", describeCalls([]any{in}))
 		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
@@ -383,5 +387,27 @@ func TestIsNotFound(t *testing.T) {
 		if got := isNotFound(tt.err); got != tt.want {
 			t.Errorf("isNotFound(%v) = %v, want %v", tt.err, got, tt.want)
 		}
+	}
+}
+
+// TestRestoreBackupSkipsOldPromptList restores a backup folder still holding the list of prompts versions before
+// v0.6.0 wrote (prompts/prompts.json): it's skipped, not read as a prompt
+func TestRestoreBackupSkipsOldPromptList(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), testInstanceID)
+	if err := os.CopyFS(dir, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	list := `[{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/` + testInstanceID + `/prompt/` + testPromptID +
+		`","Id":"` + testPromptID + `","Name":"example-prompt"}]`
+	if err := os.WriteFile(filepath.Join(dir, "prompts", "prompts.json"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: dir, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(target.writeNames(), " "), "UpdatePrompt"); n != 1 {
+		t.Errorf("%d UpdatePrompt calls, want 1 (the prompt, not the list): %q", n, target.writeNames())
 	}
 }

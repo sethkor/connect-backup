@@ -10,14 +10,18 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 // Prompt audio is downloaded from the presigned URL GetPromptFile gives. That URL is a credential (anyone holding it
@@ -199,4 +203,211 @@ func audioType(urlPath, header string) (extn, contentType string) {
 		contentType = "application/octet-stream"
 	}
 	return extn, contentType
+}
+
+// promptAudioURLExpiry is how long the presigned URL a restore gives Connect for a prompt's audio lasts: Connect reads
+// it during the create or update call
+const promptAudioURLExpiry = 15 * time.Minute
+
+// S3PresignAPI presigns S3 requests: *s3.PresignClient is one, tests use a fake
+type S3PresignAPI interface {
+	PresignGetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
+}
+
+// s3Presigner returns the presigner for a prompt's audio: S3Presign when set, otherwise one over the S3 client
+func (cr *ConnectRestore) s3Presigner() S3PresignAPI {
+	if cr.S3Presign != nil {
+		return cr.S3Presign
+	}
+	if c, ok := cr.s3API().(*s3.Client); ok {
+		return s3.NewPresignClient(c)
+	}
+	return s3.NewPresignClient(s3.NewFromConfig(cr.Config))
+}
+
+// restorePrompt restores a prompt file and its audio, the file beside it with the same name (prompts/<name>.wav). In
+// place, the prompt and its audio are read first, and UpdatePrompt sends only what differs: the name, the description
+// (when the backup holds one) and the audio, so a prompt that matches the backup isn't written at all. With --create,
+// a new prompt is made with the backup's audio. Connect takes the audio from S3 (CreatePrompt and UpdatePrompt read
+// an S3 URI or a presigned URL), so the audio is given as a presigned URL of the backup's own object: audio that has
+// to be written can be restored only from a backup in S3, and from a local one the restore is refused, before any
+// change, saying so. In another instance the prompt restored over is the one of its name there (remap.go).
+func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
+	var p types.Prompt
+	if err := cr.readJSON(ctx, cr.Source, &p); err != nil {
+		return err
+	}
+	if p.PromptId == nil || p.Name == nil {
+		return errors.New("no PromptId and Name in prompt source " + cr.Source)
+	}
+	name := aws.ToString(p.Name)
+	audioSource, err := cr.promptAudioSource(ctx)
+	if err != nil {
+		return fmt.Errorf("prompt %q: %w", name, err)
+	}
+	m := cr.mapper(p.PromptARN)
+	svc := cr.connectAPI()
+
+	if cr.NewName != "" {
+		uri, err := cr.promptAudioURL(ctx, name, audioSource)
+		if err != nil {
+			return err
+		}
+		created, err := svc.CreatePrompt(ctx, &connect.CreatePromptInput{
+			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), Description: p.Description,
+			S3Uri: aws.String(uri), Tags: restoredTags(p.Tags),
+		})
+		if err != nil {
+			return fmt.Errorf("could not create prompt %q: %w", cr.NewName, redact(err, uri))
+		}
+		m.made(Prompts, objectRef{id: *p.PromptId, name: cr.NewName, own: cr.NewName}, created.PromptId)
+		return nil
+	}
+
+	id, err := m.objectID(ctx, Prompts, p.PromptId, name)
+	if err != nil {
+		return err
+	}
+	current, err := svc.DescribePrompt(ctx, &connect.DescribePromptInput{InstanceId: cr.ConnectInstanceId, PromptId: id})
+	if err != nil {
+		return fmt.Errorf("could not describe prompt %q: %w", name, err)
+	}
+	if current.Prompt == nil {
+		return fmt.Errorf("could not describe prompt %q: no prompt in the answer", name)
+	}
+	update := &connect.UpdatePromptInput{InstanceId: cr.ConnectInstanceId, PromptId: id}
+	changed := false
+	if name != aws.ToString(current.Prompt.Name) {
+		update.Name, changed = p.Name, true
+	}
+	if p.Description != nil && aws.ToString(p.Description) != aws.ToString(current.Prompt.Description) {
+		update.Description, changed = p.Description, true
+	}
+	same, err := cr.samePromptAudio(ctx, svc, id, audioSource)
+	if err != nil {
+		return fmt.Errorf("prompt %q: %w", name, err)
+	}
+	var uri string
+	if !same {
+		if uri, err = cr.promptAudioURL(ctx, name, audioSource); err != nil {
+			return err
+		}
+		update.S3Uri, changed = aws.String(uri), true
+	}
+	if changed {
+		if _, err := svc.UpdatePrompt(ctx, update); err != nil {
+			if uri != "" {
+				err = redact(err, uri)
+			}
+			return fmt.Errorf("could not update prompt %q: %w", name, err)
+		}
+	}
+	return cr.restoreTags(ctx, svc, p.PromptARN, id, p.Tags)
+}
+
+// promptAudioSource finds the prompt's audio beside cr.Source: the one file in its folder named as the JSON is, with
+// an audio extension (audioExtn) in place of ".json"
+func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error) {
+	var folder, base string
+	if bucket, key, ok := s3Object(cr.Source); ok {
+		key, _ = cleanS3Key(key)
+		folder, base = "s3://"+bucket+"/"+path.Dir(key), path.Base(key)
+	} else {
+		folder, base = filepath.Dir(cr.Source), filepath.Base(cr.Source)
+	}
+	stem, ok := strings.CutSuffix(base, jsonExtn)
+	if !ok {
+		return "", fmt.Errorf("source %s isn't a prompt's .json file", cr.Source)
+	}
+	files, err := cr.listFiles(ctx, folder)
+	if err != nil {
+		return "", fmt.Errorf("could not list %s for the prompt's audio: %w", folder, err)
+	}
+	var found []string
+	for _, f := range files {
+		rest, ok := strings.CutPrefix(f, stem)
+		if ok && rest != jsonExtn && audioExtn.MatchString(rest) {
+			found = append(found, f)
+		}
+	}
+	switch len(found) {
+	case 1:
+		return joinSource(folder, found[0]), nil
+	case 0:
+		return "", fmt.Errorf("no audio beside %s (%s.wav): a backup to stdout, or by a version before v0.6.0, "+
+			"holds none", cr.Source, stem)
+	default:
+		return "", fmt.Errorf("more than one audio file beside %s: %q", cr.Source, found)
+	}
+}
+
+// listFiles lists the names of the files in a backup folder (or s3:// prefix), without the folder
+func (cr *ConnectRestore) listFiles(ctx context.Context, folder string) ([]string, error) {
+	var names []string
+	if bucket, key, ok := s3Object(folder); ok {
+		prefix, _ := cleanS3Key(key + "/")
+		p := s3.NewListObjectsV2Paginator(cr.s3API(), &s3.ListObjectsV2Input{
+			Bucket: aws.String(bucket), Prefix: aws.String(prefix), Delimiter: aws.String("/"),
+		})
+		for p.HasMorePages() {
+			page, err := p.NextPage(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, o := range page.Contents {
+				names = append(names, strings.TrimPrefix(aws.ToString(o.Key), prefix))
+			}
+		}
+		return names, nil
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
+// samePromptAudio reports whether the prompt id's audio in the instance is the backup's, byte for byte. A prompt with
+// no audio to download (one a dry run would have made) differs.
+func (cr *ConnectRestore) samePromptAudio(ctx context.Context, svc ConnectAPI, id *string, audioSource string) (bool, error) {
+	out, err := svc.GetPromptFile(ctx, &connect.GetPromptFileInput{InstanceId: cr.ConnectInstanceId, PromptId: id})
+	if err != nil {
+		return false, fmt.Errorf("could not get the instance's audio: %w", err)
+	}
+	if aws.ToString(out.PromptPresignedUrl) == "" {
+		return false, nil
+	}
+	current, err := downloadPromptAudio(ctx, aws.ToString(out.PromptPresignedUrl))
+	if err != nil {
+		return false, fmt.Errorf("could not download the instance's audio: %w", err)
+	}
+	backedUp, err := cr.readSource(ctx, audioSource)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(current.data, backedUp), nil
+}
+
+// promptAudioURL is a presigned URL of the backup's audio object, for Connect to read: only an S3 backup has one
+func (cr *ConnectRestore) promptAudioURL(ctx context.Context, name, audioSource string) (string, error) {
+	bucket, key, ok := s3Object(audioSource)
+	if !ok {
+		return "", fmt.Errorf("prompt %q: Connect reads prompt audio only from S3, so its audio can be written only "+
+			"from the backup in S3 (or copy the backup there first)", name)
+	}
+	key, ok = cleanS3Key(key)
+	if !ok {
+		return "", fmt.Errorf("prompt %q: no object key in %s", name, audioSource)
+	}
+	in := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
+	req, err := cr.s3Presigner().PresignGetObject(ctx, in, s3.WithPresignExpires(promptAudioURLExpiry))
+	if err != nil {
+		return "", fmt.Errorf("prompt %q: could not presign its audio %s: %w", name, audioSource, err)
+	}
+	return req.URL, nil
 }

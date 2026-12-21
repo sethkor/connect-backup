@@ -21,6 +21,15 @@ import (
 // function describes the source's one item of its type: a fixture with two would need the expected item picked by
 // file.
 var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName string) []interface{}{
+	// The fresh instance holds the prompt with the same audio and its own description: only the description and the
+	// tags are put back. A copy needs the audio in S3 (noCreate; TestRestorePromptCreate).
+	Prompts: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		return []interface{}{
+			&connect.UpdatePromptInput{InstanceId: aws.String(testInstanceID), PromptId: aws.String(testPromptID),
+				Description: src.promptDescription},
+			tagged(aws.String(testInstanceArn + "/prompt/" + testPromptID)),
+		}
+	},
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
 		if err != nil {
@@ -337,9 +346,11 @@ func roundTripSource() *fakeConnect {
 	queue.Tags = testTags()
 
 	return &fakeConnect{
-		flow:  &flow,
-		user:  &user,
-		queue: queue,
+		flow:              &flow,
+		user:              &user,
+		queue:             queue,
+		promptDescription: aws.String("example prompt description, as backed up"),
+		promptTags:        testTags(),
 		routingProfile: &types.RoutingProfile{
 			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
 			DefaultOutboundQueueId: aws.String(testQueueID),
@@ -395,7 +406,7 @@ var restoreFiles = map[ConnectElement]string{
 
 // noCreate are the types restore --create doesn't apply to
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true}
+	Attributes: true, Prompts: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"
@@ -443,7 +454,10 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 				t.Fatalf("%s: %v", element, err)
 			}
 			for _, f := range files {
-				sources = append(sources, filepath.Join(dir, f.Name()))
+				// A prompt's audio is restored with its .json file
+				if filepath.Ext(f.Name()) == jsonExtn {
+					sources = append(sources, filepath.Join(dir, f.Name()))
+				}
 			}
 		}
 		if len(sources) == 0 {

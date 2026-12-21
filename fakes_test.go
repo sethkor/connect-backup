@@ -115,6 +115,11 @@ type fakeConnect struct {
 	// answer with
 	promptPages       [][]types.PromptSummary
 	profileQueuePages [][]types.RoutingProfileQueueConfigSummary
+	// promptDescription and promptTags, when set, are the description and tags DescribePrompt gives every prompt, and
+	// promptAudioPath the path on testAudioHost GetPromptFile's URL names (fakeAudioServer), in place of the defaults
+	promptDescription *string
+	promptTags        map[string]string
+	promptAudioPath   string
 }
 
 // failing returns a fakeConnect whose method fails with err

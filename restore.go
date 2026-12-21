@@ -24,6 +24,8 @@ type ConnectRestore struct {
 	// ConnectSvc and S3Svc, when set, replace the clients made from Config (a caller's own clients, or fakes in tests)
 	ConnectSvc ConnectAPI
 	S3Svc      S3API
+	// S3Presign, when set, presigns the URL of a prompt's audio in place of a presigner over S3Svc
+	S3Presign S3PresignAPI
 	// DryRun reads the backup and the instance and prints the mapping and each call that would change the instance,
 	// to Out (stdout when nil), instead of making it
 	DryRun bool
@@ -65,7 +67,7 @@ func (cr *ConnectRestore) s3API() S3API {
 // RestoreTypes are the elements Restore handles, in the order restore --type lists them. restore --type's values and
 // help text are built from it, so they can't drift from Restore's switch (TestRestoreHandlesEveryType).
 var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, RoutingProfiles, Users, HoursOfOperation,
-	UserHierarchyStructure, UserHierarchyGroups, Lambdas, LexBots, LexV2Bots, Attributes}
+	UserHierarchyStructure, UserHierarchyGroups, Lambdas, LexBots, LexV2Bots, Attributes, Prompts}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -106,6 +108,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreLexV2Bots(ctx)
 	case Attributes:
 		return cr.restoreAttributes(ctx)
+	case Prompts:
+		return cr.restorePrompt(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

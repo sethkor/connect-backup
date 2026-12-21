@@ -174,6 +174,33 @@ func (f *fakeTarget) DescribeHoursOfOperation(_ context.Context, in *connect.Des
 }
 
 // writeNames is the name of each recorded change's call, from its input's type
+// DescribePrompt describes the target's prompt of the ID asked for, with a description of the target's own
+func (f *fakeTarget) DescribePrompt(_ context.Context, in *connect.DescribePromptInput, _ ...func(*connect.Options)) (*connect.DescribePromptOutput, error) {
+	for _, r := range f.objects[Prompts] {
+		if r.id == aws.ToString(in.PromptId) {
+			return &connect.DescribePromptOutput{Prompt: &types.Prompt{PromptId: in.PromptId, Name: aws.String(r.own),
+				Description: aws.String("the target's prompt description")}}, nil
+		}
+	}
+	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such prompt")}
+}
+
+// GetPromptFile gives every prompt the golden backup's audio, so a restore from it leaves the audio alone
+func (f *fakeTarget) GetPromptFile(context.Context, *connect.GetPromptFileInput, ...func(*connect.Options)) (*connect.GetPromptFileOutput, error) {
+	return &connect.GetPromptFileOutput{PromptPresignedUrl: aws.String("https://" + testAudioHost + testGoldenAudioPath +
+		"?X-Amz-Signature=" + testSignature)}, nil
+}
+
+func (f *fakeTarget) CreatePrompt(_ context.Context, in *connect.CreatePromptInput, _ ...func(*connect.Options)) (*connect.CreatePromptOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreatePromptOutput{PromptId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdatePrompt(_ context.Context, in *connect.UpdatePromptInput, _ ...func(*connect.Options)) (*connect.UpdatePromptOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdatePromptOutput{}, nil
+}
+
 func (f *fakeTarget) writeNames() []string {
 	var out []string
 	for _, w := range f.writes {
