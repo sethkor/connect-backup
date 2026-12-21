@@ -12,6 +12,14 @@ import (
 	"github.com/sethvargo/go-password/password"
 )
 
+// userBackup is one user's backup file: the user as DescribeUser returns it, its members at the top of the file as
+// before, and the user's proficiencies (ListUserProficiencies, every page; "[]" when it has none) under Proficiencies.
+// A file without Proficiencies is from an older version, or one whose proficiencies couldn't be listed.
+type userBackup struct {
+	types.User
+	Proficiencies []types.UserProficiency
+}
+
 func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 	log.Println("Backing up Users")
 	var errs []error
@@ -31,8 +39,22 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 				errs = append(errs, cb.describeFailed(Users, err, "describe user %s", id))
 				continue
 			}
-			errs = append(errs, cb.done(Users, wrapf(withoutPath(cb.TheWriter.write(*result.User)), "write user %s", id)))
-
+			if result.User == nil || result.User.Username == nil {
+				errs = append(errs, cb.done(Users, fmt.Errorf("describe user %s: Connect returned no user", id)))
+				continue
+			}
+			// A user whose proficiencies can't be listed is still written, without them, and counted as failed: the
+			// rest of the user is worth keeping, and its restore then leaves the user's proficiencies as they are. A
+			// user deleted since it was described is skipped, as one deleted before is.
+			b := userBackup{User: *result.User}
+			listErr := cb.userProficiencies(ctx, v.Id, &b)
+			if listErr != nil && expected(listErr) {
+				errs = append(errs, cb.describeFailed(Users, listErr, "list user %s's proficiencies", id))
+				continue
+			}
+			listErr = wrapf(listErr, "list user %s's proficiencies", id)
+			errs = append(errs, cb.done(Users, errors.Join(listErr,
+				wrapf(withoutPath(cb.TheWriter.write(b)), "write user %s", id))))
 		}
 	})
 
@@ -40,6 +62,21 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 		errs = append(errs, cb.done(Users, wrapf(err, "list users")))
 	}
 	return errors.Join(errs...)
+}
+
+// userProficiencies lists the user's proficiencies, every page, into b. On a failure b gets none.
+func (cb ConnectBackup) userProficiencies(ctx context.Context, userID *string, b *userBackup) error {
+	list := []types.UserProficiency{}
+	err := eachPage(ctx, connect.NewListUserProficienciesPaginator(cb.Svc, &connect.ListUserProficienciesInput{
+		InstanceId: cb.ConnectInstance.Id, UserId: userID,
+	}), func(o *connect.ListUserProficienciesOutput) {
+		list = append(list, o.UserProficiencyList...)
+	})
+	if err != nil {
+		return err
+	}
+	b.Proficiencies = list
+	return nil
 }
 
 // restoreUser restores a user in place, by the user's ID (in another instance, the user of the username there), or with

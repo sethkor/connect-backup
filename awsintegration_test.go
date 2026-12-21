@@ -266,6 +266,8 @@ func TestAWSIntegration(t *testing.T) {
 			"users/" + safeFileName(seedUser),
 			"security-profiles/" + safeFileName(seedSecProfile),
 			"agent-statuses/" + safeFileName(seedAgentStatus),
+			"predefined-attributes/" + safeFileName(seedPredefined),
+			"routing-profile-manual-assignment-queues/" + safeFileName(s.routingProfileID),
 		}
 		for _, g := range seedGroups {
 			want = append(want, "user-hierarchy-groups/"+safeFileName(g))
@@ -290,6 +292,49 @@ func TestAWSIntegration(t *testing.T) {
 				if !slices.Contains(profile.Permissions, p) {
 					t.Errorf("security profile's permissions %q have no %s", profile.Permissions, p)
 				}
+			}
+		}
+
+		// Proficiency routing (https://github.com/sethkor/connect-backup/issues/118): the predefined attribute's values,
+		// the user's proficiency, and the routing profile's agent availability timer and manual assignment queue
+		if key := "predefined-attributes/" + safeFileName(seedPredefined); slices.Contains(keys, key) {
+			var a predefinedAttributeBackup
+			if err := decodeBackup(e.get(t, src+key), &a); err != nil {
+				t.Errorf("predefined attribute: %v", err)
+			} else if a.Values == nil || !slices.Equal(slices.Sorted(slices.Values(a.Values.StringList)),
+				slices.Sorted(slices.Values(seedPredefinedValues))) {
+				t.Errorf("predefined attribute's values: %+v, want %q", a.Values, seedPredefinedValues)
+			}
+		}
+		if key := "users/" + safeFileName(seedUser); slices.Contains(keys, key) {
+			var u userBackup
+			if err := decodeBackup(e.get(t, src+key), &u); err != nil {
+				t.Errorf("user: %v", err)
+			} else if !slices.ContainsFunc(u.Proficiencies, func(p types.UserProficiency) bool {
+				return aws.ToString(p.AttributeName) == seedPredefined &&
+					aws.ToString(p.AttributeValue) == seedProficiencyValue && aws.ToFloat32(p.Level) == seedProficiencyLevel
+			}) {
+				t.Errorf("user's proficiencies %+v have no %s %s at level %v", u.Proficiencies, seedPredefined,
+					seedProficiencyValue, seedProficiencyLevel)
+			}
+		}
+		if key := "routing-profiles/" + safeFileName(seedRoutingProfile); slices.Contains(keys, key) {
+			var p types.RoutingProfile
+			if err := decodeBackup(e.get(t, src+key), &p); err != nil {
+				t.Errorf("routing profile: %v", err)
+			} else if p.AgentAvailabilityTimer != seedAvailabilityTimer {
+				t.Errorf("routing profile's agent availability timer is %q, want %q", p.AgentAvailabilityTimer,
+					seedAvailabilityTimer)
+			}
+		}
+		if key := "routing-profile-manual-assignment-queues/" + safeFileName(s.routingProfileID); slices.Contains(keys, key) {
+			var qs []types.RoutingProfileManualAssignmentQueueConfigSummary
+			if err := decodeBackup(e.get(t, src+key), &qs); err != nil {
+				t.Errorf("manual assignment queues: %v", err)
+			} else if !slices.ContainsFunc(qs, func(q types.RoutingProfileManualAssignmentQueueConfigSummary) bool {
+				return aws.ToString(q.QueueName) == seedQueue && q.Channel == seedManualChannel
+			}) {
+				t.Errorf("routing profile's manual assignment queues have no %q for %s", seedQueue, seedManualChannel)
 			}
 		}
 

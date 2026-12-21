@@ -16,7 +16,7 @@ func TestRestoreUserRoundTrip(t *testing.T) {
 	if err := fw.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
-	if err := fw.write(testUser()); err != nil {
+	if err := fw.write(userBackup{User: testUser()}); err != nil {
 		t.Fatal(err)
 	}
 

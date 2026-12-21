@@ -146,6 +146,7 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupUsers(ctx),
 		cb.backupSecurityProfiles(ctx),
 		cb.backupAgentStatuses(ctx),
+		cb.backupPredefinedAttributes(ctx),
 		cb.backupPhoneNumbers(ctx),
 		cb.backupRoutingProfile(ctx),
 		cb.backupUserHierarchyGroups(ctx),

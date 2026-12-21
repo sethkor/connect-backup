@@ -43,7 +43,9 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 	}{
 		{"DescribeRoutingProfile", []string{"routing-profiles/"}},
 		{"ListRoutingProfileQueues", []string{"routing-profile-queues/"}},
-		{"ListRoutingProfiles", []string{"routing-profiles/", "routing-profile-queues/"}},
+		{"ListRoutingProfileManualAssignmentQueues", []string{"routing-profile-manual-assignment-queues/"}},
+		{"ListRoutingProfiles", []string{"routing-profiles/", "routing-profile-queues/",
+			"routing-profile-manual-assignment-queues/"}},
 		{"ListPrompts", []string{"prompts/"}},
 		{"DescribePrompt", []string{"prompts/"}},
 		{"GetPromptFile", []string{"prompts/example-prompt.wav"}},
@@ -52,6 +54,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", []string{"users/"}},
+		// The user is written without its proficiencies (TestBackupUserProficienciesUnknown)
+		{"ListUserProficiencies", nil},
 		{"DescribeUserHierarchyGroup", []string{"user-hierarchy-groups/"}},
 		{"DescribeUserHierarchyStructure", []string{"common/user-hierarchy-structures.json"}},
 		{"DescribeHoursOfOperation", []string{"hours-of-operation/"}},
@@ -73,6 +77,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeQuickConnect", []string{"quick-connects/"}},
 		{"ListAgentStatuses", []string{"agent-statuses/"}},
 		{"DescribeAgentStatus", []string{"agent-statuses/"}},
+		{"ListPredefinedAttributes", []string{"predefined-attributes/"}},
+		{"DescribePredefinedAttribute", []string{"predefined-attributes/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
@@ -129,7 +135,8 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	if !strings.Contains(err.Error(), `write queue "example-queue"`) {
 		t.Errorf("error %q has no failed queue write: the backup stopped early", err)
 	}
-	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues, Queues, SecurityProfiles, PhoneNumbers, Instance} {
+	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues,
+		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users} {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
@@ -139,6 +146,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[AgentStatuses], len(testAgentStatuses()); got != want {
 		t.Errorf("%s failed = %d, want %d", AgentStatuses, got, want)
+	}
+	if got, want := cb.tally.failed[PredefinedAttributes], len(testPredefinedAttributes()); got != want {
+		t.Errorf("%s failed = %d, want %d", PredefinedAttributes, got, want)
 	}
 	// The raw flow and the raw module
 	if got := cb.tally.failed[FlowsRaw]; got != 2 {
@@ -414,8 +424,11 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeContactFlow", notFound, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", notFound, FlowModules, []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", notFound, Users, []string{"users/"}},
+		// Deleted between being described and its proficiencies listed
+		{"ListUserProficiencies", notFound, Users, []string{"users/"}},
 		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
-		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/"}},
+		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
+			"routing-profile-manual-assignment-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		// Deleted between being described and their overrides or child hours listed
 		{"ListHoursOfOperationOverrides", notFound, HoursOfOperation, []string{"hours-of-operation/"}},

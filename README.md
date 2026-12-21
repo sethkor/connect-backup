@@ -155,8 +155,15 @@ non-zero.
 - [X] Published Call Flows (The AWS API restricts this to published flows only)
 - [X] Raw Call flows as json objects without AWS Connect provisioning metadata
 - [X] Flow Modules
-- [X] Routing Profiles including Routing Profile Queues
-- [X] User Data (except Passwords)
+- [X] Routing Profiles including Routing Profile Queues, the profile's agent availability timer (in its file, as
+  `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
+  contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as
+  `ListRoutingProfileManualAssignmentQueues` gives them, `[]` when it has none
+- [X] User Data (except Passwords), with the user's proficiencies (proficiency routing) under `Proficiencies` in its
+  file, as `ListUserProficiencies` gives them (`[]` when it has none; left out when they couldn't be listed, the user
+  then counted as failed)
+- [X] Predefined Attributes (proficiency routing's attributes, which proficiencies name): one file each in
+  `predefined-attributes/`, as `DescribePredefinedAttribute` gives it, its values under `Values.StringList`
 - [X] User Hierarchy Groups
 - [X] User Hierarchy
 - [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
@@ -240,6 +247,7 @@ your-connect-backup-workspace
        ├──flows-raw
        ├──routing-profiles
        ├──routing-profile-queues
+       ├──routing-profile-manual-assignment-queues
        ├──users
        ├──user-hierarchy-groups
        ├──prompts
@@ -249,6 +257,7 @@ your-connect-backup-workspace
        ├──security-profiles
        ├──phone-numbers
        ├──agent-statuses
+       ├──predefined-attributes
        └──common
 ````
 
@@ -426,6 +435,17 @@ non-zero.  To restore the new types, give the role that runs `restore` the actio
   keys, integration associations and their use cases) work the same way.
 - Storage configs are never disassociated, `--remove-extras` or not.
 
+The backup now holds proficiency routing (https://github.com/sethkor/connect-backup/issues/118): predefined attributes
+(`predefined-attributes/`), each user's proficiencies (`Proficiencies` in the user's file) and each routing profile's
+manual assignment queues (`routing-profile-manual-assignment-queues/`); a routing profile's file already held its
+agent availability timer. Older versions read a user's file as before, ignoring `Proficiencies`.
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListPredefinedAttributes`
+and `connect:DescribePredefinedAttribute` on the instance, `connect:ListUserProficiencies` on the instance and
+`instance/*/agent/*`, and `connect:ListRoutingProfileManualAssignmentQueues` on `instance/*/routing-profile/*`.
+Without them the backup reports the failures: no predefined attribute or manual assignment queues are written, and
+each user is written without its proficiencies and counted as failed.
+
 ### To v0.8.0 (from v0.7.0)
 Restore can now restore into another instance, account or Region, matching objects and their references by name, and
 `restore --all <backup folder>` restores a whole backup in dependency order, with `--create-missing` and `--dry-run`
@@ -590,6 +610,9 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
+                - connect:ListPredefinedAttributes
+                - connect:DescribePredefinedAttribute
+                - connect:ListUserProficiencies # needs the instance and the user
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
@@ -622,12 +645,14 @@ Lambda): the template leaves it out, since its own bucket is in the same account
             - Effect: Allow
               Action:
                 - connect:DescribeUser
+                - connect:ListUserProficiencies
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent/*"
             - Effect: Allow
               Action:
                 - connect:DescribeRoutingProfile
                 - connect:ListRoutingProfileQueues
+                - connect:ListRoutingProfileManualAssignmentQueues
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/routing-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/routing-profile/*"
             - Effect: Allow

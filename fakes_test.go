@@ -102,6 +102,12 @@ type fakeConnect struct {
 	noHours        bool
 	// noAgentStatus makes DescribeAgentStatus answer without one, and noAgentStatusName with one that has no name
 	noAgentStatus, noAgentStatusName bool
+	// noPredefinedAttribute makes DescribePredefinedAttribute answer without one, and predefinedAttributeValues, when
+	// set, are the values it gives every attribute (fakes_predefined_attributes_test.go)
+	noPredefinedAttribute     bool
+	predefinedAttributeValues types.PredefinedAttributeValues
+	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
+	userProficiencyPages [][]types.UserProficiency
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number

@@ -26,9 +26,11 @@ func (f *fakeConnect) DescribeRoutingProfile(_ context.Context, _ *connect.Descr
 		return &connect.DescribeRoutingProfileOutput{RoutingProfile: f.routingProfile}, nil
 	}
 	return &connect.DescribeRoutingProfileOutput{RoutingProfile: &types.RoutingProfile{
-		DefaultOutboundQueueId: aws.String(testQueueID),
-		Name:                   aws.String("example-routing-profile"),
-		RoutingProfileId:       aws.String(testProfileID),
+		AgentAvailabilityTimer:             types.AgentAvailabilityTimerTimeSinceLastInbound,
+		AssociatedManualAssignmentQueueIds: []string{testQueueID},
+		DefaultOutboundQueueId:             aws.String(testQueueID),
+		Name:                               aws.String("example-routing-profile"),
+		RoutingProfileId:                   aws.String(testProfileID),
 	}}, nil
 }
 
@@ -51,6 +53,21 @@ func (f *fakeConnect) ListRoutingProfileQueues(_ context.Context, in *connect.Li
 		return nil, err
 	}
 	return &connect.ListRoutingProfileQueuesOutput{RoutingProfileQueueConfigSummaryList: page, NextToken: next}, nil
+}
+
+// ListRoutingProfileManualAssignmentQueues lists the profile's one manual assignment queue, the example queue for chat
+func (f *fakeConnect) ListRoutingProfileManualAssignmentQueues(_ context.Context, _ *connect.ListRoutingProfileManualAssignmentQueuesInput, _ ...func(*connect.Options)) (*connect.ListRoutingProfileManualAssignmentQueuesOutput, error) {
+	if err := f.errs["ListRoutingProfileManualAssignmentQueues"]; err != nil {
+		return nil, err
+	}
+	return &connect.ListRoutingProfileManualAssignmentQueuesOutput{
+		RoutingProfileManualAssignmentQueueConfigSummaryList: []types.RoutingProfileManualAssignmentQueueConfigSummary{{
+			Channel:   types.ChannelChat,
+			QueueArn:  aws.String(testInstanceArn + "/queue/" + testQueueID),
+			QueueId:   aws.String(testQueueID),
+			QueueName: aws.String("example-queue"),
+		}},
+	}, nil
 }
 
 func (f *fakeConnect) CreateRoutingProfile(_ context.Context, in *connect.CreateRoutingProfileInput, _ ...func(*connect.Options)) (*connect.CreateRoutingProfileOutput, error) {

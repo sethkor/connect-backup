@@ -77,7 +77,7 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(RoutingProfiles) + separator + safeFileName(*r.Name)
 	case backupRoutingProfileQueueSummary:
 		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(r.routingProfile)
-	case types.User:
+	case userBackup:
 		objectPrefix = string(Users) + separator + safeFileName(*r.Username)
 	case types.HierarchyGroup:
 		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(*r.Name)
@@ -95,6 +95,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(SecurityProfiles) + separator + safeFileName(*r.SecurityProfile.SecurityProfileName)
 	case types.AgentStatus:
 		objectPrefix = string(AgentStatuses) + separator + safeFileName(*r.Name)
+	case predefinedAttributeBackup:
+		objectPrefix = string(PredefinedAttributes) + separator + safeFileName(*r.Name)
 	case phoneNumberBackup:
 		objectPrefix = string(PhoneNumbers) + separator + safeFileName(*r.PhoneNumber.PhoneNumber)
 	case types.Instance:
@@ -132,6 +134,8 @@ func buildPrefixList(name string, separator string, result interface{}) (string,
 	switch result.(type) {
 	case []types.RoutingProfileQueueConfigSummary:
 		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(name)
+	case []types.RoutingProfileManualAssignmentQueueConfigSummary:
+		objectPrefix = string(RoutingProfileManualQueues) + separator + safeFileName(name)
 	default:
 		return "", errors.New("unexpected type passed to writer")
 	}
@@ -157,7 +161,8 @@ func (fw *FileWriter) init(instance string) error {
 	dirs := []string{
 		"", string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
-		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses), common,
+		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
+		string(PredefinedAttributes), string(RoutingProfileManualQueues), common,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {
