@@ -149,8 +149,8 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			return err
 		}
 		// The user's proficiencies are listed before anything changes, so a failed list leaves the user as it was
-		has, err := cr.userProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies)
-		if err != nil {
+		var has proficiencyKeys
+		if has, err = cr.userProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies); err != nil {
 			return err
 		}
 

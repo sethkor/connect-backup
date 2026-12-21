@@ -222,6 +222,12 @@ func TestRestorePredefinedAttributeUpdateFails(t *testing.T) {
 // as an older version wrote it), into dst
 func restoreUserFile(t *testing.T, dst *fakeConnect, proficiencies []types.UserProficiency, newName string) error {
 	t.Helper()
+	return restoreUserBackup(t, dst, func(b *userBackup) { b.Proficiencies = proficiencies }, newName)
+}
+
+// restoreUserBackup restores the golden user, changed by change, into dst
+func restoreUserBackup(t *testing.T, dst *fakeConnect, change func(*userBackup), newName string) error {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join(goldenBackup, string(Users), "example.user"+jsonExtn))
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +236,7 @@ func restoreUserFile(t *testing.T, dst *fakeConnect, proficiencies []types.UserP
 	if err := decodeBackup(data, &b); err != nil {
 		t.Fatal(err)
 	}
-	b.Proficiencies = proficiencies
+	change(&b)
 	data, err = encodeBackup(b)
 	if err != nil {
 		t.Fatal(err)
@@ -291,6 +297,19 @@ func TestRestoreUserProficiencies(t *testing.T) {
 	}
 	if len(dst.calls) != 0 {
 		t.Errorf("changed the user after a failed proficiency list: %s", describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreUserTagsFail returns the in-place restore's tag failure, naming the user
+func TestRestoreUserTagsFail(t *testing.T) {
+	dst := &fakeConnect{errs: map[string]error{"TagResource": errBoom}}
+	err := restoreUserBackup(t, dst, func(b *userBackup) {
+		b.Arn = aws.String("arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID + "/agent/" +
+			aws.ToString(b.Id))
+		b.Tags = map[string]string{"team": "example"}
+	}, "")
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "user ") {
+		t.Errorf("Restore() = %v, want TagResource's error naming the user", err)
 	}
 }
 

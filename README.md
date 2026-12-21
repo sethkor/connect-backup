@@ -401,8 +401,9 @@ restored too.
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListPredefinedAttributes`
 and `connect:DescribePredefinedAttribute` on the instance, `connect:ListUserProficiencies` on the instance and
 `instance/*/agent/*`, and `connect:ListRoutingProfileManualAssignmentQueues` on `instance/*/routing-profile/*`.
-Without them the backup reports the failures: no predefined attribute or manual assignment queues are written, and
-each user is written without its proficiencies and counted as failed. For the role that runs `restore`, the
+Without them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is
+updated: no predefined attribute or manual assignment queues are written, and each user is written without its
+proficiencies and counted as failed. For the role that runs `restore`, the
 [restore IAM table](#iam-policy) lists the new actions in its `predefined-attributes`, `users` and `routing-profiles`
 rows: restoring a backup taken with this version needs them, and restoring any routing profile whose file has a timer
 (older backups' included) needs `connect:UpdateRoutingProfileAgentAvailabilityTimer`.
