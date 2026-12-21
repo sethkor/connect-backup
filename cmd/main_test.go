@@ -586,7 +586,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{"unknown flag", []string{"backup", "--frobnicate"}, "unknown long flag"},
 		{"restore without --type", []string{"restore", "backup.json"}, "'--type' not provided"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
-		{"restore of a type it can't restore", []string{"restore", "--type", "queues", "backup.json"}, "enum value must be one of"},
+		{"restore of a type it can't restore", []string{"restore", "--type", "security-profiles", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},
 		{"backup to a bad URL", []string{"backup", "--s3", "s3://bad host/"}, "invalid URL"},
 		{"the ACL without --s3", []string{"backup", "--bucket-owner-full-control"}, "applies only to a backup to S3"},
