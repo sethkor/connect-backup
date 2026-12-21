@@ -200,6 +200,26 @@ func TestBackupPromptsToS3(t *testing.T) {
 	if got := string(fake.objects[testBucket+"\x00"+prefix+"example-prompt.wav"]); got != testAudioContent {
 		t.Errorf("audio = %q, want %q", got, testAudioContent)
 	}
+
+	// The same audio again isn't put again (a versioned bucket would keep every copy); the JSON is
+	if err := cb.backupPrompts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{prefix + "example-prompt.json", prefix + "example-prompt.wav", prefix + "example-prompt.json"}; !slices.Equal(fake.keys(), want) {
+		t.Errorf("after an unchanged run, keys = %q, want %q", fake.keys(), want)
+	}
+
+	// Changed audio is put
+	withTransport(t, func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Request: r, Header: http.Header{"Content-Type": {"audio/wav"}},
+			Body: io.NopCloser(strings.NewReader("RIFF changed audio"))}, nil
+	})
+	if err := cb.backupPrompts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(fake.objects[testBucket+"\x00"+prefix+"example-prompt.wav"]); got != "RIFF changed audio" {
+		t.Errorf("after a change, audio = %q, want the new audio", got)
+	}
 }
 
 // TestBackupPromptsToStdout checks a backup to stdout writes the prompts' JSON and asks for no audio

@@ -289,6 +289,10 @@ which also gets CloudWatch Logs access (`AWSLambdaBasicExecutionRole`).  The res
 use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the
 comments below).  Outside the template, replace `${s3Bucket.Arn}` with your bucket's ARN.
 
+`s3:GetObject` lets a backup to S3 leave a prompt's audio alone when the object already holds the same bytes (checked
+with `HeadObject` and the object's SHA-256), so a scheduled backup into a versioned bucket doesn't keep another copy
+of every prompt's audio each run. Without it the audio is put every time, as the JSON files are.
+
 `s3:PutObjectAcl` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
 Lambda): the template leaves it out, since its own bucket is in the same account.
 
@@ -296,6 +300,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
             - Effect: Allow
               Action:
                 - s3:PutObject
+                - s3:GetObject # prompt audio that hasn't changed isn't put again
                 # Add s3:PutObjectAcl if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow

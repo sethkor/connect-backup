@@ -137,10 +137,11 @@ func downloadPromptAudio(ctx context.Context, presigned string) (promptAudio, er
 	if resp.ContentLength > maxPromptAudio {
 		return promptAudio{}, fmt.Errorf("%d bytes, more than the %d a prompt can be", resp.ContentLength, maxPromptAudio)
 	}
-	// A known length sizes the buffer once: growing it by doubling would take up to twice the cap (a Lambda's memory)
+	// A known length sizes the buffer once: growing it by doubling would take up to three times the audio (a Lambda's
+	// memory). ReadFrom wants bytes.MinRead free before each read, so that's added, or the last read would grow it.
 	var buf bytes.Buffer
 	if resp.ContentLength > 0 {
-		buf.Grow(int(resp.ContentLength))
+		buf.Grow(int(resp.ContentLength) + bytes.MinRead)
 	}
 	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, maxPromptAudio+1)); err != nil {
 		return promptAudio{}, redact(err, presigned)

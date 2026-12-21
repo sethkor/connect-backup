@@ -3,6 +3,8 @@ package connect_backup
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -318,17 +320,34 @@ func (s3w *S3Writer) writeList(name string, result interface{}) error {
 	return s3w.writeRawObj(objectPrefix, result)
 }
 
-// writePromptAudio puts a prompt's audio next to its JSON, prompts/<name><extn>, with the content type S3 gave it
+// writePromptAudio puts a prompt's audio next to its JSON, prompts/<name><extn>, with the content type S3 gave it and
+// its SHA-256. Audio that's already there, the same bytes, isn't put again: a scheduled backup into a versioned bucket
+// would otherwise keep another copy of every prompt's audio each run. The check is HeadObject (s3:GetObject); when
+// it fails (no permission, no object) the audio is put, so a policy without s3:GetObject only loses the saving.
 func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
 	if s3w.Destination.Scheme != "s3" {
 		return errors.New("URL passes is not for S3")
 	}
-	_, err := s3w.s3API().PutObject(context.Background(), &s3.PutObjectInput{
-		ACL:         s3w.acl(),
-		Bucket:      aws.String(s3w.Destination.Host),
-		Body:        bytes.NewReader(audio.data),
-		ContentType: aws.String(audio.contentType),
-		Key:         aws.String(path.Join(s3w.path, string(Prompts), safeName(name, audio.extn))),
+	svc := s3w.s3API()
+	bucket := aws.String(s3w.Destination.Host)
+	key := aws.String(path.Join(s3w.path, string(Prompts), safeName(name, audio.extn)))
+	sum := sha256.Sum256(audio.data)
+	checksum := base64.StdEncoding.EncodeToString(sum[:])
+
+	head, err := svc.HeadObject(context.Background(), &s3.HeadObjectInput{
+		Bucket: bucket, Key: key, ChecksumMode: s3types.ChecksumModeEnabled,
+	})
+	if err == nil && aws.ToString(head.ChecksumSHA256) == checksum {
+		return nil
+	}
+
+	_, err = svc.PutObject(context.Background(), &s3.PutObjectInput{
+		ACL:            s3w.acl(),
+		Bucket:         bucket,
+		Body:           bytes.NewReader(audio.data),
+		ChecksumSHA256: aws.String(checksum),
+		ContentType:    aws.String(audio.contentType),
+		Key:            key,
 	})
 	return err
 }

@@ -78,6 +78,7 @@ Resources:
             - Effect: Allow
               Action:
                 - s3:PutObject
+                - s3:GetObject # prompt audio that hasn't changed isn't put again
                 # Add s3:PutObjectAcl if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow
