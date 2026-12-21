@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -24,6 +25,9 @@ type backupStep struct {
 	create, restore bool
 	// stub makes each missing object with only what it needs to exist, for its restore in place to finish later
 	stub bool
+	// skipMissing skips, naming it, an object the instance doesn't have and restore can't make (a phone number, which
+	// is claimed), where a restore in place would refuse it
+	skipMissing bool
 }
 
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
@@ -33,7 +37,8 @@ type backupStep struct {
 // made without their flow modules before anything refers to them, and restored whole once the modules exist. Queues are
 // made without their quick connects, which name users (who name routing profiles, which name queues) and queues, and
 // restored in place once the quick connects exist. The types restore can't make yet go in issue 128's order as they're
-// added: prompts before queues, phone numbers last.
+// added: prompts before queues. Phone numbers go last, routed to their flows once those are published; one the
+// instance hasn't claimed is skipped.
 var backupSteps = []backupStep{
 	{element: AgentStatuses, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
@@ -50,6 +55,7 @@ var backupSteps = []backupStep{
 	{element: FlowModules, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: Flows, restore: true},
+	{element: PhoneNumbers, restore: true, skipMissing: true},
 }
 
 // hierarchyStructureFile is the user hierarchy structure's file in a backup
@@ -174,6 +180,15 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		if err != nil {
 			return err
 		}
+		if !found && step.skipMissing {
+			// By ID: a phone number's name is the number
+			m.logf("%s %s: not in instance %s, skipped: restore can't make it", elementLabel(step.element), r.id, m.target.id)
+			if !cr.DryRun {
+				log.Printf("Skipped %s %s: not in instance %s, and restore can't make it", elementLabel(step.element), r.id,
+					m.target.id)
+			}
+			continue
+		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
 				return err
@@ -194,6 +209,10 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
 	c.svc = cr.connectAPI()
 	if err := c.Restore(ctx); err != nil {
+		if element == PhoneNumbers {
+			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
+			return fmt.Errorf("%s: %w", elementLabel(element), err)
+		}
 		return fmt.Errorf("%s %s: %w", elementLabel(element), source, err)
 	}
 	return nil

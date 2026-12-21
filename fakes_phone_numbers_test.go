@@ -78,3 +78,15 @@ func (f *fakeConnect) ListFlowAssociations(_ context.Context, in *connect.ListFl
 	}
 	return &connect.ListFlowAssociationsOutput{FlowAssociationSummaryList: page, NextToken: next}, nil
 }
+
+// The phone number restore calls record their inputs in calls and fail with errs's error for their name
+
+func (f *fakeConnect) UpdatePhoneNumberMetadata(_ context.Context, in *connect.UpdatePhoneNumberMetadataInput, _ ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdatePhoneNumberMetadataOutput{}, f.errs["UpdatePhoneNumberMetadata"]
+}
+
+func (f *fakeConnect) AssociatePhoneNumberContactFlow(_ context.Context, in *connect.AssociatePhoneNumberContactFlowInput, _ ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociatePhoneNumberContactFlowOutput{}, f.errs["AssociatePhoneNumberContactFlow"]
+}

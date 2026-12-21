@@ -119,6 +119,8 @@ type ConnectAPI interface {
 	UpdateQueueStatus(context.Context, *connect.UpdateQueueStatusInput, ...func(*connect.Options)) (*connect.UpdateQueueStatusOutput, error)
 	AssociateQueueQuickConnects(context.Context, *connect.AssociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.AssociateQueueQuickConnectsOutput, error)
 	DisassociateQueueQuickConnects(context.Context, *connect.DisassociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.DisassociateQueueQuickConnectsOutput, error)
+	UpdatePhoneNumberMetadata(context.Context, *connect.UpdatePhoneNumberMetadataInput, ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error)
+	AssociatePhoneNumberContactFlow(context.Context, *connect.AssociatePhoneNumberContactFlowInput, ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error)
 	CreateQuickConnect(context.Context, *connect.CreateQuickConnectInput, ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error)
 	UpdateQuickConnectName(context.Context, *connect.UpdateQuickConnectNameInput, ...func(*connect.Options)) (*connect.UpdateQuickConnectNameOutput, error)
 	UpdateQuickConnectConfig(context.Context, *connect.UpdateQuickConnectConfigInput, ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error)

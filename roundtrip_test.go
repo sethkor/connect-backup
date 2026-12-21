@@ -21,6 +21,7 @@ import (
 // function describes the source's one item of its type: a fixture with two would need the expected item picked by
 // file.
 var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName string) []interface{}{
+	PhoneNumbers: wantPhoneNumber,
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
 		if err != nil {
@@ -341,6 +342,22 @@ func roundTripSecurityProfile() *fakeSecurityProfile {
 	}
 }
 
+// wantPhoneNumber is the calls restoring the source's phone number makes: its description, its flow and its tags (the
+// fake's number has its own, not testTags). A number can't be made, so it has no --create (noCreate).
+func wantPhoneNumber(t *testing.T, src *fakeConnect, _ string) []interface{} {
+	out, err := src.DescribePhoneNumber(context.Background(), &connect.DescribePhoneNumberInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := out.ClaimedPhoneNumberSummary
+	return []interface{}{
+		&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: n.PhoneNumberId, PhoneNumberDescription: n.PhoneNumberDescription},
+		&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(testInstanceID), PhoneNumberId: n.PhoneNumberId,
+			ContactFlowId: aws.String(testFlowID)},
+		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: n.Tags},
+	}
+}
+
 // wantRestoreByFile is wantRestore for a type whose fixture has several items: each function is given the restored
 // file's name too, to pick the item
 var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName, file string) []interface{}{
@@ -508,7 +525,7 @@ var restoreFiles = map[ConnectElement]string{
 
 // noCreate are the types restore --create doesn't apply to
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true}
+	Attributes: true, PhoneNumbers: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

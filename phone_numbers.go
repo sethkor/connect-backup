@@ -3,9 +3,12 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
@@ -29,8 +32,8 @@ type phoneNumberFlow struct {
 // backupPhoneNumbers writes each phone number claimed to the instance, with the flow it's routed to, to one file named
 // for the number. The flow associations are listed once for the instance and joined to the numbers. If they can't be
 // listed, no number is written: a number without its flow would restore as one routed nowhere. If only the flows'
-// names can't be listed, each number is still written with its flow's ID, and the failure is returned. Errors name a
-// number by its ID, not the number.
+// names can't be listed, each number is still written with its flow's ID, and the failure is returned, counted
+// against no number (each is written). Errors name a number by its ID, not the number.
 func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	log.Println("Backing up Phone Numbers")
 	var numbers []types.ListPhoneNumbersSummary
@@ -52,7 +55,7 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 		return cb.done(PhoneNumbers, err)
 	}
 	if err != nil {
-		errs = append(errs, cb.done(PhoneNumbers, err))
+		errs = append(errs, err)
 	}
 	for _, v := range numbers {
 		id := aws.ToString(v.PhoneNumberId)
@@ -118,4 +121,110 @@ func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phone
 		}
 	}
 	return byNumber, wrapf(err, "list flows for the phone numbers' flow names")
+}
+
+// errPhoneNumberCreate is returned, wrapped, for restore --create of a phone number: a number is claimed, not made
+var errPhoneNumberCreate = errors.New("a phone number can't be created: claim it to the instance in Connect, then restore it in place")
+
+// restorePhoneNumber restores a phone number file ({PhoneNumber, FlowAssociation}) in place, to the number claimed to
+// the instance: the same number's ID in the instance the backup came from, the same number in another. It puts back
+// the number's description (UpdatePhoneNumberMetadata) and the flow it's routed to (AssociatePhoneNumberContactFlow),
+// the flow mapped by name into another instance (remap.go), and adds its tags (tags.go). It never claims or releases
+// a number, so a number the instance doesn't hold is refused, and --create too. A backup routed to no flow, or with no
+// description, leaves the number's flow, or description, as it is.
+func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
+	if cr.NewName != "" {
+		return fmt.Errorf("%w (https://github.com/sethkor/connect-backup/issues/116)", errPhoneNumberCreate)
+	}
+	var b phoneNumberBackup
+	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
+		return err
+	}
+	n := b.PhoneNumber
+	if n == nil || n.PhoneNumberId == nil || n.PhoneNumber == nil {
+		return fmt.Errorf("no PhoneNumber with a PhoneNumberId and PhoneNumber in the phone number file")
+	}
+	// A number's ARN isn't under its instance: TargetArn, the instance it's claimed to, names the backup's instance
+	m := cr.mapper(n.TargetArn)
+	// Every reference is mapped before anything changes, and every one that can't be is reported
+	var errs []error
+	id, err := m.refID(ctx, PhoneNumbers, n.PhoneNumberId, aws.ToString(n.PhoneNumber))
+	if err == nil {
+		// In the same instance too: a number released, or moved to another instance, since the backup is refused
+		// before UpdatePhoneNumberMetadata, which names no instance, could change it there
+		var x *objectIndex
+		if x, err = m.targetIndex(ctx, PhoneNumbers); err == nil {
+			if _, ok := x.byID[aws.ToString(id)]; !ok {
+				err = fmt.Errorf("%w: instance %s hasn't claimed phone number %s", ErrUnmapped,
+					aws.ToString(cr.ConnectInstanceId), aws.ToString(id))
+			}
+		}
+	}
+	if errors.Is(err, ErrUnmapped) {
+		err = fmt.Errorf("%w: restore doesn't claim numbers: claim it to the instance in Connect first", err)
+	}
+	if err != nil {
+		errs = append(errs, err)
+	}
+	var flow *string
+	if f := b.FlowAssociation; f != nil && f.FlowId != nil {
+		if flow, err = m.refID(ctx, Flows, flowID(f.FlowId), aws.ToString(f.FlowName)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		// A number's ID, not the number, names it in errors, as in the backup's (refName)
+		return fmt.Errorf("could not map phone number %s to instance %s: %w", aws.ToString(n.PhoneNumberId),
+			aws.ToString(cr.ConnectInstanceId), err)
+	}
+
+	svc := cr.connectAPI()
+	if n.PhoneNumberDescription != nil {
+		if _, err := svc.UpdatePhoneNumberMetadata(ctx, &connect.UpdatePhoneNumberMetadataInput{
+			PhoneNumberId: id, PhoneNumberDescription: n.PhoneNumberDescription,
+		}); err != nil {
+			return fmt.Errorf("could not update phone number description: %w", err)
+		}
+	}
+	if flow != nil {
+		if _, err := svc.AssociatePhoneNumberContactFlow(ctx, &connect.AssociatePhoneNumberContactFlowInput{
+			InstanceId: cr.ConnectInstanceId, PhoneNumberId: id, ContactFlowId: flow,
+		}); err != nil {
+			return fmt.Errorf("could not route phone number to its flow: %w", err)
+		}
+	}
+	return cr.restorePhoneNumberTags(ctx, svc, m, n, id)
+}
+
+// flowID is a flow association's flow as a flow ID: ListFlowAssociations may give the flow's ARN
+// (phoneNumberFlows), whose last part is the ID
+func flowID(id *string) *string {
+	if s := aws.ToString(id); arn.IsARN(s) {
+		return aws.String(s[strings.LastIndex(s, "/")+1:])
+	}
+	return id
+}
+
+// restorePhoneNumberTags puts the backup's tags on the number id, as the restore's last step. A number's ARN is
+// phone-number/<id> in its account and Region, not under its instance, so tagTarget doesn't apply: in the instance the
+// backup came from it's the backed-up ARN, in another the target's ARN for the number, as the target lists it.
+func (cr *ConnectRestore) restorePhoneNumberTags(ctx context.Context, svc ConnectAPI, m *mapper, n *types.ClaimedPhoneNumberSummary, id *string) error {
+	want := restoredTags(n.Tags)
+	if len(want) == 0 {
+		return nil
+	}
+	// The ARN the instance lists for the number restored: in the same instance too, a number released and claimed
+	// again since the backup has a new ID and ARN
+	x, err := m.targetIndex(ctx, PhoneNumbers)
+	if err != nil {
+		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
+	}
+	target := x.byID[aws.ToString(id)].arn
+	if target == "" {
+		return fmt.Errorf("%s: no ARN for phone number %s", errTagsNotRestored, aws.ToString(id))
+	}
+	if _, err := svc.TagResource(ctx, &connect.TagResourceInput{ResourceArn: aws.String(target), Tags: want}); err != nil {
+		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
+	}
+	return nil
 }

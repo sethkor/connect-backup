@@ -150,6 +150,10 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 	t.Helper()
 	out, err := e.s3.GetObject(t.Context(), &s3.GetObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(key)})
 	if err != nil {
+		if strings.Contains(key, string(PhoneNumbers)+"/") {
+			// Named for the number, which the log never names
+			t.Fatalf("get a phone number file: %v", err)
+		}
 		t.Fatalf("get %s: %v", key, err)
 	}
 	defer func() { _ = out.Body.Close() }()
@@ -167,6 +171,10 @@ func (e *awsEnv) restore(t *testing.T, instance string, element ConnectElement, 
 		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
 	}
 	if err := cr.Restore(t.Context()); err != nil {
+		if element == PhoneNumbers {
+			// The key is named for the number, which the log never names
+			t.Fatalf("restore %s: %v", element, err)
+		}
 		t.Fatalf("restore %s %s: %v", element, key, err)
 	}
 }
@@ -431,6 +439,99 @@ func TestAWSIntegration(t *testing.T) {
 			case routed && (aws.ToString(got.FlowAssociation.FlowId) != flow || got.FlowAssociation.FlowName == nil):
 				t.Errorf("phone number %s: the file's flow is %q named %q, want %s with its name", id,
 					aws.ToString(got.FlowAssociation.FlowId), aws.ToString(got.FlowAssociation.FlowName), flow)
+			}
+		}
+	})
+
+	// Restore never claims a number, so this runs only with the test number claimed (CB_AWS_TEST_PHONE_NUMBER=1): its
+	// description, if it has one, is changed and, when it's routed to a flow, it's routed to another seeded flow, then
+	// it's restored in place
+	t.Run("phone number restored in place", func(t *testing.T) {
+		if os.Getenv("CB_AWS_TEST_PHONE_NUMBER") != "1" {
+			t.Skip("CB_AWS_TEST_PHONE_NUMBER isn't 1: no claimed number to restore")
+		}
+		var key string
+		for _, k := range e.keys(t, src) {
+			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
+				key = src + k
+				break
+			}
+		}
+		if key == "" {
+			t.Fatal("no phone number file in the backup")
+		}
+		var want phoneNumberBackup
+		if err := decodeBackup(e.get(t, key), &want); err != nil {
+			t.Fatal(err)
+		}
+		if want.PhoneNumber == nil {
+			t.Fatal("no phone number in the backed-up file")
+		}
+		in, id := aws.String(e.source), want.PhoneNumber.PhoneNumberId
+		var flow *string
+		if want.FlowAssociation != nil {
+			flow = flowID(want.FlowAssociation.FlowId)
+		}
+		// Put the backed-up description and flow back if the restore fails
+		t.Cleanup(func() {
+			if d := want.PhoneNumber.PhoneNumberDescription; d != nil {
+				if _, err := e.connect.UpdatePhoneNumberMetadata(ctx, &connect.UpdatePhoneNumberMetadataInput{
+					PhoneNumberId: id, PhoneNumberDescription: d}); err != nil {
+					t.Errorf("put phone number %s's description back: %v", aws.ToString(id), err)
+				}
+			}
+			if flow != nil {
+				if _, err := e.connect.AssociatePhoneNumberContactFlow(ctx, &connect.AssociatePhoneNumberContactFlowInput{
+					InstanceId: in, PhoneNumberId: id, ContactFlowId: flow}); err != nil {
+					t.Errorf("route phone number %s back to its flow: %v", aws.ToString(id), err)
+				}
+			}
+		})
+
+		// A backup with no description leaves it alone, so it's changed only when there's one to put back
+		if want.PhoneNumber.PhoneNumberDescription != nil {
+			if _, err := e.connect.UpdatePhoneNumberMetadata(ctx, &connect.UpdatePhoneNumberMetadataInput{
+				PhoneNumberId: id, PhoneNumberDescription: aws.String("changed by run " + e.run)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if flow != nil {
+			other := s.flowIDs[seedPlainFlow]
+			if other == aws.ToString(flow) {
+				other = s.flowIDs[seedQueueFlow]
+			}
+			if _, err := e.connect.AssociatePhoneNumberContactFlow(ctx, &connect.AssociatePhoneNumberContactFlowInput{
+				InstanceId: in, PhoneNumberId: id, ContactFlowId: aws.String(other)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		e.restore(t, e.source, PhoneNumbers, key, "")
+
+		got, err := e.connect.DescribePhoneNumber(ctx, &connect.DescribePhoneNumberInput{PhoneNumberId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := want.PhoneNumber.PhoneNumberDescription; d != nil && (got.ClaimedPhoneNumberSummary == nil ||
+			aws.ToString(got.ClaimedPhoneNumberSummary.PhoneNumberDescription) != *d) {
+			t.Errorf("phone number %s's description isn't the backed-up one after the restore", aws.ToString(id))
+		}
+		if flow != nil {
+			var now string
+			err := eachPage(ctx, connect.NewListFlowAssociationsPaginator(e.connect, &connect.ListFlowAssociationsInput{
+				InstanceId: in, ResourceType: types.ListFlowAssociationResourceTypeVoicePhoneNumber,
+			}), func(o *connect.ListFlowAssociationsOutput) {
+				for _, a := range o.FlowAssociationSummaryList {
+					if r := aws.ToString(a.ResourceId); r == aws.ToString(id) || r == aws.ToString(want.PhoneNumber.PhoneNumberArn) {
+						now = aws.ToString(flowID(a.FlowId))
+					}
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if now != aws.ToString(flow) {
+				t.Errorf("phone number %s routed to %s after the restore, want %s", aws.ToString(id), now, aws.ToString(flow))
 			}
 		}
 	})
