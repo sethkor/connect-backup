@@ -35,6 +35,9 @@ type fakeTarget struct {
 	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
 	// in place of the golden backup's audio
 	promptAudioPath string
+	// noSecurityKeys makes ListSecurityKeys answer with none, and securityKeyErr is AssociateSecurityKey's answer
+	noSecurityKeys bool
+	securityKeyErr error
 }
 
 func (f *fakeTarget) made() *string {
@@ -494,6 +497,9 @@ func (f *fakeTarget) ListApprovedOrigins(context.Context, *connect.ListApprovedO
 }
 
 func (f *fakeTarget) ListSecurityKeys(context.Context, *connect.ListSecurityKeysInput, ...func(*connect.Options)) (*connect.ListSecurityKeysOutput, error) {
+	if f.noSecurityKeys {
+		return &connect.ListSecurityKeysOutput{}, nil
+	}
 	return &connect.ListSecurityKeysOutput{SecurityKeys: []types.SecurityKey{
 		{AssociationId: aws.String(targetID(testSecurityKeyID)), Key: aws.String(testSecurityKeyPEM)},
 	}}, nil
@@ -534,6 +540,9 @@ func (f *fakeTarget) AssociateApprovedOrigin(_ context.Context, in *connect.Asso
 }
 
 func (f *fakeTarget) AssociateSecurityKey(_ context.Context, in *connect.AssociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.AssociateSecurityKeyOutput, error) {
+	if f.securityKeyErr != nil {
+		return nil, f.securityKeyErr
+	}
 	f.writes = append(f.writes, in)
 	return &connect.AssociateSecurityKeyOutput{}, nil
 }

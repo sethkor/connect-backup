@@ -116,7 +116,7 @@ Resources:
                 - connect:ListApprovedOrigins
                 - connect:ListSecurityKeys
                 - connect:ListIntegrationAssociations
-                - connect:ListUseCases
+                - connect:ListUseCases # checked on the instance only (Service Authorization Reference)
                 - connect:ListAuthenticationProfiles
                 - connect:ListAttachedFilesConfigurations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"

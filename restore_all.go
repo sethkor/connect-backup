@@ -128,7 +128,8 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 }
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
-// the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup
+// the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
+// or an integration config file whose restore failed (integrationStep)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
@@ -203,7 +204,12 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 		}
 		return err
 	}
-	return cr.restoreOne(ctx, m, element, source, "", false)
+	// A failure here (a Connect limit, a call the role may not make, a profile the target lacks) is passed over, as a
+	// prompt's audio is: the integration config goes first, and the rest of the backup doesn't depend on it
+	if err := cr.restoreOne(ctx, m, element, source, "", false); err != nil {
+		m.skip(err)
+	}
+	return nil
 }
 
 // backupStep runs one step over every backed-up object of its type

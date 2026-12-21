@@ -1260,6 +1260,16 @@ func TestAWSIntegration(t *testing.T) {
 				t.Logf("%s isn't in the backup: not restored", file)
 				continue
 			}
+			// A dry run first: it must print no change call
+			var out bytes.Buffer
+			cr := ConnectRestore{ConnectInstanceId: aws.String(e.source), Config: e.cfg, Source: "s3://" + e.bucket + "/" +
+				src + file, Element: element, ConnectSvc: e.connect, S3Svc: e.s3, DryRun: true, Out: &out}
+			if err := cr.Restore(ctx); err != nil {
+				t.Fatalf("dry run of %s: %v", file, err)
+			}
+			if strings.Contains(out.String(), "would call") {
+				t.Errorf("restoring %s over itself would change the instance:\n%s", file, out.String())
+			}
 			e.restore(t, e.source, element, src+file, "")
 		}
 	})

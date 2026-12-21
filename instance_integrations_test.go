@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,6 +87,9 @@ func TestBackupStorageConfigsPerResourceType(t *testing.T) {
 		}
 		if n := cb.tally.failed[StorageConfigs]; n != 0 {
 			t.Errorf("storage configs counted failed %d times", n)
+		}
+		if n := cb.tally.skipped[StorageConfigs]; n != 1 {
+			t.Errorf("storage configs counted skipped %d times, want 1 (the refused resource type)", n)
 		}
 	})
 	t.Run("failed", func(t *testing.T) {
@@ -295,8 +299,7 @@ func TestRestoreAuthenticationProfiles(t *testing.T) {
 	update := func(name string) *connect.UpdateAuthenticationProfileInput {
 		return &connect.UpdateAuthenticationProfileInput{InstanceId: in, AuthenticationProfileId: aws.String(testAuthProfileID),
 			Description: aws.String("restored description"), Name: aws.String(name),
-			PeriodicSessionDuration: aws.Int32(60), SessionInactivityDuration: aws.Int32(30),
-			SessionInactivityHandlingEnabled: aws.Bool(true)}
+			SessionInactivityDuration: aws.Int32(30), SessionInactivityHandlingEnabled: aws.Bool(true)}
 	}
 	tests := []struct {
 		name, id, profile string
@@ -506,5 +509,48 @@ var wantRestoreIntegrations = map[ConnectElement][]interface{}{
 func init() {
 	for e, calls := range wantRestoreIntegrations {
 		wantRestoreCommon[e] = func(*testing.T, *fakeConnect, string) []interface{} { return calls }
+	}
+}
+
+// TestRestoreStorageConfigsSkipsVideoStream checks a Kinesis video stream config that differs from the instance's is
+// skipped, not sent: Connect adds the instance's alias to the prefix it's given, so the backed-up prefix can't be
+// sent back as it is
+func TestRestoreStorageConfigsSkipsVideoStream(t *testing.T) {
+	media := testStorageConfigs()[types.InstanceStorageResourceTypeMediaStreams][0]
+	media.KinesisVideoStreamConfig.RetentionPeriodHours = 48
+	data := storageData(t, map[types.InstanceStorageResourceType][]types.InstanceStorageConfig{
+		types.InstanceStorageResourceTypeMediaStreams: {media},
+	})
+	dst := &fakeConnect{}
+	if err := restoreIntegration(t, StorageConfigs, data, dst, testInstanceID, false); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(t, "video stream", dst.calls, nil)
+}
+
+// TestRestoreAuthenticationProfileOnlyWhatsHeld checks a backup holding only some settings sends only those, and is
+// the same as an instance profile that matches it in them, whatever else that profile has
+func TestRestoreAuthenticationProfileOnlyWhatsHeld(t *testing.T) {
+	dst := &fakeConnect{}
+	data := `[{"Id":"` + testAuthProfileID + `","Name":"Default","SessionInactivityDuration":30}]`
+	if err := restoreIntegration(t, AuthenticationProfiles, data, dst, testInstanceID, false); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(t, "only what's held", dst.calls, nil)
+}
+
+// TestRestoreBackupGoesOnPastIntegrationFailure checks a whole-backup restore passes over an integration config file
+// whose restore fails (Connect's limit of two security keys, say), restores the rest and ends with ErrSkipped naming it
+func TestRestoreBackupGoesOnPastIntegrationFailure(t *testing.T) {
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	limit := &types.ServiceQuotaExceededException{Message: aws.String("at most two security keys")}
+	target.noSecurityKeys, target.securityKeyErr = true, limit
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	err := cr.RestoreBackup(context.Background())
+	if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "security key") {
+		t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the security key", err)
+	}
+	if names := target.writeNames(); !slices.Contains(names, "UpdateContactFlowContent") {
+		t.Errorf("writes %q: the rest of the backup wasn't restored", names)
 	}
 }

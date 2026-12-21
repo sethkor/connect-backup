@@ -88,6 +88,7 @@ func (cb ConnectBackup) backupStorageConfigs(ctx context.Context) error {
 		})
 		switch {
 		case err != nil && notAvailable(err):
+			cb.tally.skip(StorageConfigs)
 			log.Printf("Skipped storage configs for %s: %v", rt, err)
 		case err != nil:
 			errs = append(errs, fmt.Errorf("list storage configs for %s: %w", rt, err))
@@ -533,6 +534,8 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 			errs = append(errs, fmt.Errorf("could not describe authentication profile %s: %w", aws.ToString(p.Name), err))
 			continue
 		}
+		// Only what the backup holds is sent (an unset field leaves the instance's as it is), and not the
+		// deprecated PeriodicSessionDuration, which SessionInactivityDuration replaces
 		update := &connect.UpdateAuthenticationProfileInput{
 			InstanceId:                       cr.ConnectInstanceId,
 			AuthenticationProfileId:          targets[i],
@@ -540,7 +543,6 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 			BlockedIps:                       p.BlockedIps,
 			Description:                      p.Description,
 			Name:                             p.Name,
-			PeriodicSessionDuration:          p.PeriodicSessionDuration,
 			SessionInactivityDuration:        p.SessionInactivityDuration,
 			SessionInactivityHandlingEnabled: p.SessionInactivityHandlingEnabled,
 		}
@@ -556,14 +558,26 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 	return errors.Join(errs...)
 }
 
-// sameAuthenticationProfile reports whether a profile already has the settings an update would send
+// sameAuthenticationProfile reports whether a profile already has the settings an update would send: each one the
+// backup holds (one it leaves unset isn't sent, so it can't differ)
 func sameAuthenticationProfile(now, backedUp types.AuthenticationProfile) bool {
-	return aws.ToString(now.Name) == aws.ToString(backedUp.Name) &&
-		aws.ToString(now.Description) == aws.ToString(backedUp.Description) &&
-		slices.Equal(now.AllowedIps, backedUp.AllowedIps) && slices.Equal(now.BlockedIps, backedUp.BlockedIps) &&
-		aws.ToInt32(now.PeriodicSessionDuration) == aws.ToInt32(backedUp.PeriodicSessionDuration) &&
-		aws.ToInt32(now.SessionInactivityDuration) == aws.ToInt32(backedUp.SessionInactivityDuration) &&
-		aws.ToBool(now.SessionInactivityHandlingEnabled) == aws.ToBool(backedUp.SessionInactivityHandlingEnabled)
+	same := aws.ToString(now.Name) == aws.ToString(backedUp.Name)
+	if backedUp.Description != nil {
+		same = same && aws.ToString(now.Description) == aws.ToString(backedUp.Description)
+	}
+	if backedUp.AllowedIps != nil {
+		same = same && slices.Equal(now.AllowedIps, backedUp.AllowedIps)
+	}
+	if backedUp.BlockedIps != nil {
+		same = same && slices.Equal(now.BlockedIps, backedUp.BlockedIps)
+	}
+	if backedUp.SessionInactivityDuration != nil {
+		same = same && aws.ToInt32(now.SessionInactivityDuration) == aws.ToInt32(backedUp.SessionInactivityDuration)
+	}
+	if backedUp.SessionInactivityHandlingEnabled != nil {
+		same = same && aws.ToBool(now.SessionInactivityHandlingEnabled) == aws.ToBool(backedUp.SessionInactivityHandlingEnabled)
+	}
+	return same
 }
 
 // restoreAttachedFilesConfigurations gives each attachment scope in common/attached-files-configurations.json its
@@ -645,7 +659,9 @@ func storageConfigBody(c types.InstanceStorageConfig) string {
 // restoreStorageConfigs gives each resource type in common/instance-storage-configs.json the backed-up storage
 // configs. A backed-up config the instance has already, the same in all but its association ID, is left alone; one
 // it hasn't replaces (UpdateInstanceStorageConfig) a config of the same storage type the backup doesn't hold, or is
-// associated if there's none. A config the backup doesn't hold is never disassociated, --remove-extras or not:
+// associated if there's none (Connect may refuse that where the instance has a config of another storage type: a
+// switch of storage type is left to the console). A Kinesis video stream config that differs is skipped, logged
+// (planStorage). A config the backup doesn't hold is never disassociated, --remove-extras or not:
 // that would stop recordings or records being kept. A resource type the file doesn't hold is left alone. Every
 // bucket, Kinesis stream and Firehose stream a change names is checked first (lookUpStorageTarget): one that doesn't
 // exist refuses the restore before any change, naming every one. A change that fails is logged and the rest still go
@@ -734,6 +750,13 @@ func planStorage(b storageConfigsBackup, current []types.InstanceStorageConfig) 
 	}
 	var changes []storageChange
 	for _, want := range rest {
+		if want.StorageType == types.StorageTypeKinesisVideoStream {
+			// Connect lists a video stream config's prefix with the instance's alias added to it, and adds it again
+			// to a prefix it's given, so sending the backed-up one back would change it
+			log.Printf("Skipped the %s storage config for %s: it differs from the instance's, but restore can't send a "+
+				"video stream prefix back unchanged: set it in the Connect console", want.StorageType, b.ResourceType)
+			continue
+		}
 		change := storageChange{resourceType: b.ResourceType, config: want}
 		for i, c := range current {
 			if !used[i] && c.StorageType == want.StorageType {
@@ -760,7 +783,11 @@ var lookUpStorageTarget = func(ctx context.Context, cfg aws.Config, c types.Inst
 		return what, err
 	case c.KinesisStreamConfig != nil:
 		what := "Kinesis stream " + aws.ToString(c.KinesisStreamConfig.StreamArn)
-		_, err := kinesis.NewFromConfig(cfg, inRegionOf(c.KinesisStreamConfig.StreamArn)).DescribeStreamSummary(ctx,
+		a, err := arn.Parse(aws.ToString(c.KinesisStreamConfig.StreamArn))
+		if err != nil {
+			return what, fmt.Errorf("%w: %w", errNotAnARN, err)
+		}
+		_, err = kinesis.NewFromConfig(cfg, func(o *kinesis.Options) { o.Region = a.Region }).DescribeStreamSummary(ctx,
 			&kinesis.DescribeStreamSummaryInput{StreamARN: c.KinesisStreamConfig.StreamArn})
 		return what, err
 	case c.KinesisFirehoseConfig != nil:
@@ -797,13 +824,4 @@ func storageTargetResult(what string, err error) error {
 	}
 	log.Printf("Warning: could not check that %s exists (Connect will): %v", what, err)
 	return nil
-}
-
-// inRegionOf has a Kinesis client call the Region an ARN names
-func inRegionOf(s *string) func(*kinesis.Options) {
-	return func(o *kinesis.Options) {
-		if a, err := arn.Parse(aws.ToString(s)); err == nil && a.Region != "" {
-			o.Region = a.Region
-		}
-	}
 }

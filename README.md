@@ -599,7 +599,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListApprovedOrigins
                 - connect:ListSecurityKeys
                 - connect:ListIntegrationAssociations
-                - connect:ListUseCases
+                - connect:ListUseCases # checked on the instance only (Service Authorization Reference)
                 - connect:ListAuthenticationProfiles
                 - connect:ListAttachedFilesConfigurations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
@@ -862,7 +862,9 @@ Each type from its own file in `common/`, named as the backup names it (`--creat
 otherwise, or that isn't a list, is refused before any call). Unlike the Lambda functions, Lex bots and attributes,
 these restore into any instance: nothing in them is matched by the backed-up instance's IDs, but for authentication
 profiles. One that fails is logged as a warning and skipped, and the rest still go ahead; the restore then exits
-non-zero naming each one it couldn't restore.
+non-zero naming each one it couldn't restore. In `restore --all` a type whose restore fails or is refused (Connect's
+limit on security keys, a call the role may not make, a profile or bucket the target lacks) is passed over, the rest
+of the backup is restored, and the restore exits non-zero naming it, as for prompts.
 
 - **Approved origins** and **security keys** (matched by the key's PEM, not its association ID) are associated where the
   instance lacks them. Connect holds at most two security keys: an instance at the limit refuses a new one until an
@@ -876,19 +878,22 @@ non-zero naming each one it couldn't restore.
 - **Authentication profiles** can't be made or deleted (Connect has no call for it), so each backed-up one is matched
   to the instance's profile with its ID, or in another instance the one of its name; a profile with neither refuses
   the restore before any change, naming them all. Only a profile whose settings differ is updated (name, description,
-  allowed and blocked IP ranges, session durations, inactivity handling). Whether an update without IP ranges clears
-  the instance's isn't documented by Connect, and isn't tested here.
+  allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
+  duration). Only the settings the backup holds are compared and sent: one it leaves out (an empty IP range list, say)
+  stays as the instance has it, so IP ranges added since the backup aren't removed.
 - **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
   differ.
 - **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A
   backed-up config the instance has already (the same in all but its association ID) is left alone; one it hasn't
-  replaces the instance's config of the same storage type (S3, Kinesis stream, Firehose, Kinesis video stream), or is
-  associated where there's none. A config the backup doesn't hold is never disassociated, `--remove-extras` or not:
+  replaces the instance's config of the same storage type (S3, Kinesis stream, Firehose), or is associated where there's
+  none. Switching a resource type to another storage type (contact trace records from a Kinesis stream to Firehose,
+  say) is left to the console: Connect may refuse the second config. A Kinesis video stream config that differs is
+  skipped, logged: Connect lists its prefix with the instance's alias added and adds it again to a prefix it's given,
+  so it can't be sent back unchanged. A config the backup doesn't hold is never disassociated, `--remove-extras` or not:
   that would stop recordings or records being kept. **The buckets and streams must exist first:** before any change,
   restore checks each bucket, Kinesis stream and Firehose stream a change names (`HeadBucket`, `DescribeStreamSummary`,
   `DescribeDeliveryStream`), and refuses the restore, naming every one that doesn't exist. A check that can't tell
-  (access denied, a bucket in another Region) is logged and left to Connect. Kinesis video streams are made by Connect
-  from the prefix, so they aren't checked. A KMS key a config names isn't checked: Connect refuses one that doesn't exist
+  (access denied, a bucket in another Region) is logged and left to Connect. A KMS key a config names isn't checked: Connect refuses one that doesn't exist
   or that it may not use. `restore --all` restores storage configs only into the instance the backup came from.
 
 #### How are prompts restored?
