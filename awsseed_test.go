@@ -349,8 +349,9 @@ func (s *seeded) seedRoutingProfile(ctx context.Context, svc *connect.Client, in
 	}); err != nil {
 		return err
 	}
-	// Associate takes only queues the profile doesn't have yet (Connect refuses a request naming one it has); the
-	// update then sets every queue's priority and delay
+	// Associate takes only queues the profile doesn't have yet (Connect accepts a request naming one it has too, and
+	// associates the rest: https://github.com/sethkor/connect-backup/issues/137); the update then sets every queue's
+	// priority and delay
 	associated := map[string]bool{}
 	err = eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(svc, &connect.ListRoutingProfileQueuesInput{
 		InstanceId: in, RoutingProfileId: aws.String(s.routingProfileID),

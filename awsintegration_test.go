@@ -1109,7 +1109,7 @@ func TestAWSIntegration(t *testing.T) {
 		}
 
 		// Issue 137: what Connect does with an AssociateRoutingProfileQueues request naming one queue the profile has
-		// and one it hasn't. Logged, to settle the question; the seeder puts the profile's queues back on the next run.
+		// and one it hasn't. The seeder puts the profile's queues back on the next run.
 		rp := dp.RoutingProfileId
 		if _, err := e.connect.DisassociateRoutingProfileQueues(ctx, &connect.DisassociateRoutingProfileQueuesInput{
 			InstanceId: in, RoutingProfileId: rp, QueueReferences: []types.RoutingProfileQueueReference{{
@@ -1132,8 +1132,11 @@ func TestAWSIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("issue 137: AssociateRoutingProfileQueues naming a queue the profile has and one it hasn't: error %v; "+
-			"the one it hadn't is associated after: %v", mixedErr, has)
+		// Seen on 2026-12-21: Connect takes the request and associates the missing queue
+		if mixedErr != nil || !has {
+			t.Errorf("issue 137: AssociateRoutingProfileQueues naming a queue the profile has and one it hasn't: "+
+				"error %v, the one it hadn't associated after: %v; want no error and associated", mixedErr, has)
+		}
 	})
 }
 

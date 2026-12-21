@@ -265,17 +265,18 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		// Name, concurrency, default outbound queue, then the queues from routing-profile-queues/: associate, update
-		if len(fake.calls) != 5 {
-			t.Fatalf("calls = %d, want 5: %#v", len(fake.calls), fake.calls)
+		// Name, concurrency, default outbound queue, then the queue from routing-profile-queues/, which the fake's
+		// profile has, so it's updated
+		if len(fake.calls) != 4 {
+			t.Fatalf("calls = %d, want 4: %#v", len(fake.calls), fake.calls)
 		}
 		name, ok := fake.calls[0].(*connect.UpdateRoutingProfileNameInput)
 		if !ok || aws.ToString(name.Name) != "example-routing-profile" {
 			t.Errorf("call 0 = %#v, want UpdateRoutingProfileName", fake.calls[0])
 		}
-		queues, ok := fake.calls[4].(*connect.UpdateRoutingProfileQueuesInput)
+		queues, ok := fake.calls[3].(*connect.UpdateRoutingProfileQueuesInput)
 		if !ok || len(queues.QueueConfigs) != 1 {
-			t.Fatalf("call 4 = %#v, want UpdateRoutingProfileQueues with one queue", fake.calls[4])
+			t.Fatalf("call 3 = %#v, want UpdateRoutingProfileQueues with one queue", fake.calls[3])
 		}
 		qc := queues.QueueConfigs[0]
 		if aws.ToString(qc.QueueReference.QueueId) != testQueueID || qc.QueueReference.Channel != types.ChannelVoice ||

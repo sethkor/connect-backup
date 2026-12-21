@@ -598,7 +598,7 @@ func (m *mapper) mapContent(ctx context.Context, content *string) (*string, erro
 	}
 	mapped := connectARNPattern.ReplaceAllStringFunc(*content, func(s string) string {
 		g := connectARNPattern.FindStringSubmatch(s)
-		if g[4] != m.source.id && !(m.source.id == "" && g[4] == m.target.id) {
+		if g[4] != m.source.id && (m.source.id != "" || g[4] != m.target.id) {
 			return s
 		}
 		if g[5] == "" {
