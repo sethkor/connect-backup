@@ -627,7 +627,8 @@ func TestRestoreBackupOriginsAndKeysOwnInstanceOnly(t *testing.T) {
 		dst := &fakeConnect{integrationsFake: &fakeIntegrations{origins: []string{"https://example.net"},
 			securityKeys: []types.SecurityKey{{AssociationId: aws.String("00000000-0000-0000-0000-0000000000aa"),
 				Key: aws.String("other key")}}}}
-		cr := ConnectRestore{ConnectInstanceId: aws.String(target), Source: goldenBackup, ConnectSvc: dst}
+		// all: Source is the whole backup's folder, as restore --all gives it
+		cr := ConnectRestore{ConnectInstanceId: aws.String(target), Source: goldenBackup, ConnectSvc: dst, all: true}
 		m := cr.mapper(aws.String(testInstanceArn))
 		var logged strings.Builder
 		log.SetOutput(&logged)
@@ -638,6 +639,9 @@ func TestRestoreBackupOriginsAndKeysOwnInstanceOnly(t *testing.T) {
 			}
 		}
 		log.SetOutput(os.Stderr)
+		if len(m.skipped) > 0 {
+			t.Errorf("--all into %s skipped %q", target, m.skipped)
+		}
 		in := aws.String(target)
 		var want []interface{}
 		if target == testInstanceID {
