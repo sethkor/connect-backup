@@ -311,8 +311,7 @@ or stdout output the flag is refused, since no ACL applies there).  Earlier
 versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
 
 ## Upgrading
-Newest first.  Nothing here changes how you run `connect-backup`; what changes is the IAM a backup needs and the files
-it writes.
+Newest first.  Each entry covers what you must change when you move up from the version before it.
 
 ### To v0.6.0 (from v0.5.0)
 **IAM (required).**  Deploy the new `lambda/template.yaml`, or add these actions to your own policy (the
@@ -326,7 +325,7 @@ it writes.
 - Agent statuses: `connect:ListAgentStatuses`, `DescribeAgentStatus`.
 
 Without them the backup still runs, but it reports the failures and exits non-zero.  Queues fail entirely without
-`ListQueueQuickConnects`, and hours of operation fail entirely without the two hours actions; each new type
+`ListQueueQuickConnects`, and hours of operation fail entirely if either of the two hours actions is missing; each new type
 (security profiles, prompts, quick connects, phone numbers, agent statuses) fails on its own and the rest backs up.
 
 **IAM (optional).**  `s3:GetObject` on the backup bucket's objects (`bucket/*`) lets the S3 writer skip re-putting
@@ -335,7 +334,7 @@ versioned bucket).
 
 **Backup files.**  Anything that reads your backups, your own scripts included, must follow:
 - `prompts/prompts.json` is replaced by one `prompts/<name>.json` per prompt, plus its audio next to it (`.wav` or the
-  audio's own extension).
+  audio's own extension; file and S3 backups only, stdout gets the JSON alone).
 - `quick-connects/quick-connects.json` is replaced by one `quick-connects/<name>.json` per quick connect.
 - A queue's file now holds `{Queue, QuickConnects}`; the queue's fields moved under `Queue`.
 - An hours of operation file now holds `{HoursOfOperation, Overrides, ChildHours}`; the hours moved under
