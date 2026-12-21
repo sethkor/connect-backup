@@ -90,6 +90,9 @@ type fakeConnect struct {
 	commonFake *fakeCommon
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
+	// securityProfile, when set, is the security profile and lists to answer with in place of the defaults
+	// (fakes_security_profiles_test.go)
+	securityProfile *fakeSecurityProfile
 	// noQuickConnect, noQueue and noHours make DescribeQuickConnect, DescribeQueue and DescribeHoursOfOperation
 	// answer without one
 	noQuickConnect bool

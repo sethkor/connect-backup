@@ -138,6 +138,8 @@ type ConnectAPI interface {
 	AssociateBot(context.Context, *connect.AssociateBotInput, ...func(*connect.Options)) (*connect.AssociateBotOutput, error)
 	DisassociateBot(context.Context, *connect.DisassociateBotInput, ...func(*connect.Options)) (*connect.DisassociateBotOutput, error)
 	UpdateInstanceAttribute(context.Context, *connect.UpdateInstanceAttributeInput, ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error)
+	CreateSecurityProfile(context.Context, *connect.CreateSecurityProfileInput, ...func(*connect.Options)) (*connect.CreateSecurityProfileOutput, error)
+	UpdateSecurityProfile(context.Context, *connect.UpdateSecurityProfileInput, ...func(*connect.Options)) (*connect.UpdateSecurityProfileOutput, error)
 	CreateAgentStatus(context.Context, *connect.CreateAgentStatusInput, ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error)
 	UpdateAgentStatus(context.Context, *connect.UpdateAgentStatusInput, ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error)
 }

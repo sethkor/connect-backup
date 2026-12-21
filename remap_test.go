@@ -58,8 +58,8 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 // restorable are the types RestoreBackup makes; the rest must be in the target already
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
-		QuickConnects, FlowModules, AgentStatuses}
-	notRestorable = []ConnectElement{SecurityProfiles, Prompts, PhoneNumbers}
+		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses}
+	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
 // TestRestoreBackupIntoAnotherInstance restores the whole golden backup into an instance holding an object of the same
@@ -90,7 +90,7 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	for _, want := range []string{"UpdateAgentStatus", "UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
-		"UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow"} {
+		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -121,6 +121,11 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		}
 		if in, ok := w.(*connect.UpdateUserSecurityProfilesInput); ok && !slices.Equal(in.SecurityProfileIds, []string{targetID(testSecProfileID)}) {
 			t.Errorf("user's security profiles %q, want the target's", in.SecurityProfileIds)
+		}
+		if in, ok := w.(*connect.UpdateSecurityProfileInput); ok && (len(in.AllowedFlowModules) != 1 ||
+			aws.ToString(in.AllowedFlowModules[0].FlowModuleId) != targetID(testModuleID)) {
+			t.Errorf("security profile's flow modules %s, want the target's %s", dump(reflect.ValueOf(in.AllowedFlowModules)),
+				targetID(testModuleID))
 		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
@@ -161,8 +166,8 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
-	want := []string{"CreateAgentStatus", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateContactFlow",
-		"CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
+	want := []string{"CreateAgentStatus", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+		"CreateContactFlow", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateQuickConnect", "CreateContactFlowModule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
@@ -200,6 +205,21 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 		case *connect.CreateUserInput:
 			if got := aws.ToString(in.RoutingProfileId); got != made["CreateRoutingProfileInput"] {
 				t.Errorf("user made with routing profile %s, want the one made, %s", got, made["CreateRoutingProfileInput"])
+			}
+			if !slices.Equal(in.SecurityProfileIds, []string{made["CreateSecurityProfileInput"]}) {
+				t.Errorf("user made with security profiles %q, want the one made, %s", in.SecurityProfileIds,
+					made["CreateSecurityProfileInput"])
+			}
+		case *connect.CreateSecurityProfileInput:
+			if len(in.AllowedFlowModules) != 0 {
+				t.Error("security profile made with its flow modules, before they're made")
+			}
+		case *connect.UpdateSecurityProfileInput:
+			if aws.ToString(in.SecurityProfileId) != made["CreateSecurityProfileInput"] || len(in.AllowedFlowModules) != 1 ||
+				aws.ToString(in.AllowedFlowModules[0].FlowModuleId) != made["CreateContactFlowModuleInput"] {
+				t.Errorf("security profile %s restored with flow modules %s, want the profile and module made, %s and %s",
+					aws.ToString(in.SecurityProfileId), dump(reflect.ValueOf(in.AllowedFlowModules)),
+					made["CreateSecurityProfileInput"], made["CreateContactFlowModuleInput"])
 			}
 		case *connect.CreateRoutingProfileInput:
 			if got := aws.ToString(in.DefaultOutboundQueueId); got != made["CreateQueueInput"] {
