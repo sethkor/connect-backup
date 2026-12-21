@@ -97,6 +97,9 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
+	// couldn't write), for its error at the end
+	skipped []string
 	lambdas []string // the Lambda functions associated with the target, once listed
 	listed  bool
 	read    func(ctx context.Context, source string) ([]byte, error)

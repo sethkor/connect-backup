@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -66,7 +67,8 @@ func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
 	if !cr.DryRun {
 		check.Out = io.Discard
 	}
-	if err := check.restoreBackup(ctx); err != nil {
+	// A prompt the check pass would skip is skipped by the real one too, which goes on without it (Seth, 2026-12-21)
+	if err := check.restoreBackup(ctx); err != nil && (cr.DryRun || !errors.Is(err, ErrSkipped)) {
 		return err
 	}
 	if cr.DryRun {
@@ -103,7 +105,25 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 			return err
 		}
 	}
+	if len(m.skipped) > 0 {
+		return fmt.Errorf("%w (the rest is restored): %s", ErrSkipped, strings.Join(m.skipped, "; "))
+	}
 	return nil
+}
+
+// ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
+// the rest: a prompt whose audio Connect would have to read from a local backup (Seth, 2026-12-21)
+var ErrSkipped = errors.New("not everything was restored")
+
+// skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
+// to the log (the silent check pass says nothing)
+func (m *mapper) skip(err error) {
+	m.skipped = append(m.skipped, err.Error())
+	if m.out != nil {
+		m.logf("skipped: %v", err)
+	} else {
+		log.Printf("skipped: %v", err)
+	}
 }
 
 // checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all
@@ -173,11 +193,19 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
+				if errors.Is(err, errAudioNotInS3) {
+					m.skip(err) // not made, so there's nothing to restore in place either
+					continue
+				}
 				return err
 			}
 		}
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
+				if errors.Is(err, errAudioNotInS3) {
+					m.skip(err)
+					continue
+				}
 				return err
 			}
 		}
