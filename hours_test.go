@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -93,5 +94,148 @@ func TestBackupHoursNoAnswer(t *testing.T) {
 	}
 	if got, want := listFiles(t, out), goldenWithout(t, string(HoursOfOperation)+"/"); !slices.Equal(got, want) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+// restoreHoursInto restores the hours file data, in place, into dst
+func restoreHoursInto(t *testing.T, data []byte, dst *fakeConnect) error {
+	t.Helper()
+	source := filepath.Join(t.TempDir(), "example-hours"+jsonExtn)
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: HoursOfOperation,
+		ConnectSvc: dst}
+	return cr.Restore(context.Background())
+}
+
+// TestRestoreHoursInPlace restores the fake instance's hours over hours that drifted from the backup: an override
+// changed, one deleted and one added, a parent added, and a child swapped for another. The restore must put back
+// exactly the backup's overrides, parents and children, and leave alone what already matches.
+func TestRestoreHoursInPlace(t *testing.T) {
+	data := readHours(t, &fakeConnect{})
+	backedUp := slices.Concat(testHoursOverridePages()...)
+
+	changed := backedUp[0]
+	changed.Description = aws.String("changed since the backup")
+	extra := types.HoursOfOperationOverride{
+		HoursOfOperationOverrideId: aws.String(testExtraOverrideID), HoursOfOperationId: aws.String(testHoursID),
+		Name: aws.String("example-extra"), EffectiveFrom: aws.String("2099-01-01"), EffectiveTill: aws.String("2099-01-01"),
+		OverrideType: types.OverrideTypeClosed,
+	}
+	dst := &fakeConnect{hoursFake: &fakeHours{
+		hours: &types.HoursOfOperation{
+			HoursOfOperationId: aws.String(testHoursID), Name: aws.String("example-hours"),
+			ParentHoursOfOperations: []types.HoursOfOperationsIdentifier{{Id: aws.String(testParentHoursID)}},
+		},
+		overrides: [][]types.HoursOfOperationOverride{{extra}, {changed}},
+		children:  []types.HoursOfOperationsIdentifier{{Id: aws.String(testOtherChildID)}},
+	}}
+	if err := restoreHoursInto(t, data, dst); err != nil {
+		t.Fatal(err)
+	}
+
+	id, in := aws.String(testHoursID), aws.String(testInstanceID)
+	update := func(o types.HoursOfOperationOverride) *connect.UpdateHoursOfOperationOverrideInput {
+		return &connect.UpdateHoursOfOperationOverrideInput{
+			HoursOfOperationId: id, HoursOfOperationOverrideId: o.HoursOfOperationOverrideId, InstanceId: in,
+			Config: o.Config, Description: o.Description, EffectiveFrom: o.EffectiveFrom, EffectiveTill: o.EffectiveTill,
+			Name: o.Name, OverrideType: o.OverrideType,
+		}
+	}
+	o2 := backedUp[1]
+	want := []interface{}{
+		&connect.UpdateHoursOfOperationInput{HoursOfOperationId: id, InstanceId: in, Name: aws.String("example-hours"),
+			TimeZone: aws.String("UTC")},
+		&connect.DeleteHoursOfOperationOverrideInput{HoursOfOperationId: id,
+			HoursOfOperationOverrideId: aws.String(testExtraOverrideID), InstanceId: in},
+		update(backedUp[0]),
+		&connect.CreateHoursOfOperationOverrideInput{Config: o2.Config, EffectiveFrom: o2.EffectiveFrom,
+			EffectiveTill: o2.EffectiveTill, HoursOfOperationId: id, InstanceId: in, Name: o2.Name,
+			OverrideType: o2.OverrideType},
+		&connect.DisassociateHoursOfOperationsInput{HoursOfOperationId: id, InstanceId: in,
+			ParentHoursOfOperationIds: []string{testParentHoursID}},
+		&connect.DisassociateHoursOfOperationsInput{HoursOfOperationId: aws.String(testOtherChildID), InstanceId: in,
+			ParentHoursOfOperationIds: []string{testHoursID}},
+		&connect.AssociateHoursOfOperationsInput{HoursOfOperationId: aws.String(testChildHoursID), InstanceId: in,
+			ParentHoursOfOperationConfigs: []types.ParentHoursOfOperationConfig{{HoursOfOperationId: id}}},
+	}
+	if !reflect.DeepEqual(dst.calls, want) {
+		t.Errorf("restore calls\ngot:  %s\nwant: %s", describeCalls(dst.calls), describeCalls(want))
+	}
+}
+
+// TestRestoreHoursUnchanged restores hours over themselves: only the hours update is sent, no override, parent or
+// child call
+func TestRestoreHoursUnchanged(t *testing.T) {
+	dst := &fakeConnect{}
+	if err := restoreHoursInto(t, readHours(t, &fakeConnect{}), dst); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst.calls) != 1 {
+		t.Errorf("restore calls %s, want only the hours update", describeCalls(dst.calls))
+	} else if _, ok := dst.calls[0].(*connect.UpdateHoursOfOperationInput); !ok {
+		t.Errorf("restore calls %s, want only the hours update", describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreHoursRefusesOldOrBrokenFiles checks an hours file from before v0.6.0 (the hours alone, at the top), one
+// missing either list, or one with no hours ID is refused before any call
+func TestRestoreHoursRefusesOldOrBrokenFiles(t *testing.T) {
+	for name, data := range map[string]string{
+		"before v0.6.0":    `{"HoursOfOperationId":"` + testHoursID + `","Name":"example-hours","TimeZone":"UTC"}`,
+		"no overrides":     `{"HoursOfOperation":{"HoursOfOperationId":"` + testHoursID + `"},"ChildHours":[]}`,
+		"no child hours":   `{"HoursOfOperation":{"HoursOfOperationId":"` + testHoursID + `"},"Overrides":[]}`,
+		"no hours ID":      `{"HoursOfOperation":{"Name":"example-hours"},"Overrides":[],"ChildHours":[]}`,
+		"not hours at all": `[]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dst := &fakeConnect{}
+			if err := restoreHoursInto(t, []byte(data), dst); err == nil {
+				t.Error("Restore() = nil, want an error")
+			}
+			if len(dst.calls) != 0 {
+				t.Errorf("calls %s, want none", describeCalls(dst.calls))
+			}
+		})
+	}
+}
+
+// TestRestoreHoursStopsAtFailure checks a failed override update stops the restore with an error naming the override,
+// before the parents and children are touched
+func TestRestoreHoursStopsAtFailure(t *testing.T) {
+	changed := slices.Concat(testHoursOverridePages()...)
+	changed[0].Description = aws.String("changed since the backup")
+	dst := &fakeConnect{
+		errs:      map[string]error{"UpdateHoursOfOperationOverride": errors.New("throttled")},
+		hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{changed}},
+	}
+	err := restoreHoursInto(t, readHours(t, &fakeConnect{}), dst)
+	if err == nil || !strings.Contains(err.Error(), "example-closure") {
+		t.Errorf("Restore() = %v, want an error naming override example-closure", err)
+	}
+	if n := len(dst.calls); n != 2 {
+		t.Errorf("calls %s, want the hours update and the failed override update", describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreHoursMatchesOverridesByName checks an override with the backup's name but another ID (as one an earlier
+// restore made again has) is updated in place, not deleted and made again
+func TestRestoreHoursMatchesOverridesByName(t *testing.T) {
+	remade := slices.Concat(testHoursOverridePages()...)
+	remade[0].HoursOfOperationOverrideId = aws.String(testExtraOverrideID)
+	remade[0].Description = aws.String("changed since the backup")
+	dst := &fakeConnect{hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{remade}}}
+	if err := restoreHoursInto(t, readHours(t, &fakeConnect{}), dst); err != nil {
+		t.Fatal(err)
+	}
+	o := testHoursOverridePages()[0][0]
+	want := &connect.UpdateHoursOfOperationOverrideInput{
+		HoursOfOperationId: aws.String(testHoursID), HoursOfOperationOverrideId: aws.String(testExtraOverrideID),
+		InstanceId: aws.String(testInstanceID), Config: o.Config, Description: o.Description,
+		EffectiveFrom: o.EffectiveFrom, EffectiveTill: o.EffectiveTill, Name: o.Name, OverrideType: o.OverrideType,
+	}
+	if len(dst.calls) != 2 || !reflect.DeepEqual(dst.calls[1], want) {
+		t.Errorf("restore calls %s\nwant the hours update, then %s", describeCalls(dst.calls), describeCalls([]interface{}{want}))
 	}
 }

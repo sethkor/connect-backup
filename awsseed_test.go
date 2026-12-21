@@ -138,6 +138,9 @@ func (s *seeded) seedHours(ctx context.Context, svc *connect.Client, in *string)
 	if err := seedOverrideOn(ctx, svc, in, s.hoursID); err != nil {
 		return fmt.Errorf("override: %w", err)
 	}
+	if err := deleteOverrideNamed(ctx, svc, in, s.hoursID, seedExtraOverride); err != nil {
+		return fmt.Errorf("leftover override: %w", err)
+	}
 	child, err := findOrCreateHours(ctx, svc, in, seedChildHours)
 	if err != nil {
 		return fmt.Errorf("child hours: %w", err)
@@ -226,6 +229,30 @@ func seedOverrideOn(ctx context.Context, svc *connect.Client, in *string, hours 
 			EndTime:   &types.OverrideTimeSlice{Hours: aws.Int32(12), Minutes: aws.Int32(0)},
 		}},
 	})
+	return err
+}
+
+// deleteOverrideNamed deletes any override called name on the hours of operation hours: the hours restore test adds
+// seedExtraOverride for its restore to delete, and one a failed run left would otherwise be in every later backup
+func deleteOverrideNamed(ctx context.Context, svc *connect.Client, in *string, hours, name string) error {
+	var ids []*string
+	err := eachPage(ctx, connect.NewListHoursOfOperationOverridesPaginator(svc, &connect.ListHoursOfOperationOverridesInput{
+		InstanceId: in, HoursOfOperationId: aws.String(hours),
+	}), func(o *connect.ListHoursOfOperationOverridesOutput) {
+		for _, v := range o.HoursOfOperationOverrideList {
+			if aws.ToString(v.Name) == name {
+				ids = append(ids, v.HoursOfOperationOverrideId)
+			}
+		}
+	})
+	for _, id := range ids {
+		if err != nil {
+			break
+		}
+		_, err = svc.DeleteHoursOfOperationOverride(ctx, &connect.DeleteHoursOfOperationOverrideInput{
+			InstanceId: in, HoursOfOperationId: aws.String(hours), HoursOfOperationOverrideId: id,
+		})
+	}
 	return err
 }
 

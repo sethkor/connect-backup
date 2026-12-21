@@ -105,6 +105,84 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			&connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
 		)
 	},
+	HoursOfOperation: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		ctx := context.Background()
+		out, err := src.DescribeHoursOfOperation(ctx, &connect.DescribeHoursOfOperationInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, id := out.HoursOfOperation, aws.String(testInstanceID)
+		var overrides []types.HoursOfOperationOverride
+		for _, page := range src.hoursFake.overrides {
+			overrides = append(overrides, page...)
+		}
+		var parents []types.ParentHoursOfOperationConfig
+		for _, p := range h.ParentHoursOfOperations {
+			parents = append(parents, types.ParentHoursOfOperationConfig{HoursOfOperationId: p.Id})
+		}
+		create := func(hoursID *string, o types.HoursOfOperationOverride) *connect.CreateHoursOfOperationOverrideInput {
+			return &connect.CreateHoursOfOperationOverrideInput{
+				Config: o.Config, Description: o.Description, EffectiveFrom: o.EffectiveFrom,
+				EffectiveTill: o.EffectiveTill, HoursOfOperationId: hoursID, InstanceId: id, Name: o.Name,
+				OverrideType: o.OverrideType, RecurrenceConfig: o.RecurrenceConfig,
+			}
+		}
+		if newName != "" {
+			calls := []interface{}{&connect.CreateHoursOfOperationInput{
+				Config: h.Config, Description: h.Description, InstanceId: id, Name: aws.String(newName),
+				TimeZone: h.TimeZone, ParentHoursOfOperationConfigs: parents,
+			}}
+			for _, o := range overrides {
+				calls = append(calls, create(aws.String(testNewHoursID), o))
+			}
+			return calls
+		}
+		// The restore's own instance (a fresh fakeConnect) has the default overrides, none of them recurring, and no
+		// parent hours: the recurring one is updated, and the parents associated
+		calls := []interface{}{&connect.UpdateHoursOfOperationInput{
+			HoursOfOperationId: h.HoursOfOperationId, InstanceId: id, Config: h.Config, Description: h.Description,
+			Name: h.Name, TimeZone: h.TimeZone,
+		}}
+		for _, o := range overrides {
+			if o.RecurrenceConfig != nil {
+				calls = append(calls, &connect.UpdateHoursOfOperationOverrideInput{
+					HoursOfOperationId: h.HoursOfOperationId, HoursOfOperationOverrideId: o.HoursOfOperationOverrideId,
+					InstanceId: id, Config: o.Config, Description: o.Description, EffectiveFrom: o.EffectiveFrom,
+					EffectiveTill: o.EffectiveTill, Name: o.Name, OverrideType: o.OverrideType,
+					RecurrenceConfig: o.RecurrenceConfig,
+				})
+			}
+		}
+		return append(calls, &connect.AssociateHoursOfOperationsInput{
+			HoursOfOperationId: h.HoursOfOperationId, InstanceId: id, ParentHoursOfOperationConfigs: parents,
+		})
+	},
+}
+
+// roundTripHours are the source's hours of operation, every field restore sends set, with a parent, and its overrides,
+// the first made recurring
+func roundTripHours() *fakeHours {
+	overrides := testHoursOverridePages()
+	overrides[0][0].RecurrenceConfig = &types.RecurrenceConfig{RecurrencePattern: &types.RecurrencePattern{
+		Frequency: types.RecurrenceFrequencyYearly, Interval: aws.Int32(1), ByMonth: []int32{12}, ByMonthDay: []int32{25},
+	}}
+	return &fakeHours{
+		hours: &types.HoursOfOperation{
+			HoursOfOperationId: aws.String(testHoursID),
+			Name:               aws.String("example-hours"),
+			Description:        aws.String("example hours description"),
+			TimeZone:           aws.String("Europe/Lisbon"),
+			Config: []types.HoursOfOperationConfig{{
+				Day:       types.HoursOfOperationDaysMonday,
+				StartTime: &types.HoursOfOperationTimeSlice{Hours: aws.Int32(9), Minutes: aws.Int32(0)},
+				EndTime:   &types.HoursOfOperationTimeSlice{Hours: aws.Int32(17), Minutes: aws.Int32(30)},
+			}},
+			ParentHoursOfOperations: []types.HoursOfOperationsIdentifier{
+				{Id: aws.String(testParentHoursID), Name: aws.String("example-parent-hours")},
+			},
+		},
+		overrides: overrides,
+	}
 }
 
 // roundTripSource is the fake instance with every field restore sends set, so a dropped one fails the round trip
@@ -143,6 +221,7 @@ func roundTripSource() *fakeConnect {
 			{Channel: types.ChannelChat, Delay: 0, Priority: aws.Int32(2), QueueId: aws.String(testQueueID),
 				QueueName: aws.String("example-queue")},
 		}},
+		hoursFake: roundTripHours(),
 	}
 }
 

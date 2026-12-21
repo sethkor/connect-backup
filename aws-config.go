@@ -104,6 +104,13 @@ type ConnectAPI interface {
 	UpdateRoutingProfileDefaultOutboundQueue(context.Context, *connect.UpdateRoutingProfileDefaultOutboundQueueInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileDefaultOutboundQueueOutput, error)
 	AssociateRoutingProfileQueues(context.Context, *connect.AssociateRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.AssociateRoutingProfileQueuesOutput, error)
 	UpdateRoutingProfileQueues(context.Context, *connect.UpdateRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileQueuesOutput, error)
+	CreateHoursOfOperation(context.Context, *connect.CreateHoursOfOperationInput, ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error)
+	UpdateHoursOfOperation(context.Context, *connect.UpdateHoursOfOperationInput, ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOutput, error)
+	CreateHoursOfOperationOverride(context.Context, *connect.CreateHoursOfOperationOverrideInput, ...func(*connect.Options)) (*connect.CreateHoursOfOperationOverrideOutput, error)
+	UpdateHoursOfOperationOverride(context.Context, *connect.UpdateHoursOfOperationOverrideInput, ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOverrideOutput, error)
+	DeleteHoursOfOperationOverride(context.Context, *connect.DeleteHoursOfOperationOverrideInput, ...func(*connect.Options)) (*connect.DeleteHoursOfOperationOverrideOutput, error)
+	AssociateHoursOfOperations(context.Context, *connect.AssociateHoursOfOperationsInput, ...func(*connect.Options)) (*connect.AssociateHoursOfOperationsOutput, error)
+	DisassociateHoursOfOperations(context.Context, *connect.DisassociateHoursOfOperationsInput, ...func(*connect.Options)) (*connect.DisassociateHoursOfOperationsOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

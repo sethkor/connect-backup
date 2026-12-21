@@ -169,9 +169,8 @@ non-zero.
   the hours that inherit from them under `ChildHours` (older versions wrote the hours alone, at the top of the file).
   Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:ListHoursOfOperationOverrides` and
   `connect:ListChildHoursOfOperations` to your own policy (below): without them no hours of operation are backed up
-  and the backup reports the failures. Hours of operation can't be restored yet
-  (https://github.com/sethkor/connect-backup/issues/109; their overrides and child hours:
-  https://github.com/sethkor/connect-backup/issues/117).
+  and the backup reports the failures. Restore them, overrides and parent and child hours included, with
+  `restore --type hours-of-operation` (below).
 - [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
   (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
   `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there.
@@ -246,6 +245,7 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
 - [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
 - [X] User Data (except Passwords): `--type users`
+- [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
 - [ ] User Hierarchy Groups
 - [ ] User Hierarchy Structure
 
@@ -479,6 +479,7 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
+| `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `rename-flows` | `connect:DescribeInstance` (with `ds:DescribeDirectories`), `connect:ListContactFlows`, `connect:UpdateContactFlowName` |
 
 ## FAQ
@@ -498,6 +499,18 @@ No.  Only published flows can be operated on.  This is a limitation of the AWS A
 With their routing profile: restoring `routing-profiles/<name>.json` also reads the profile's queues from
 `routing-profile-queues/<routing-profile-id>.json` in the same backup (folder or S3 prefix), so restore from a whole
 backup, not a lone copy of the profile's file. Restore reads both before it changes anything.
+
+#### How are hours of operation restored?
+From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is
+refused: back up again). In place, the hours get the backup's name, description, time zone and weekly hours, and end
+with exactly the backup's overrides: one the backup doesn't hold is deleted, one that differs is updated, one that's
+gone is made again (with a new ID), and one that matches is left alone. The hours they inherit from (their parents)
+and the hours that inherit from them (their children) are linked and unlinked to match the backup, so restoring one
+hours file can change another's parents. With `--create`, new hours are made under the new name with the backup's
+overrides and parents; the children stay with the hours they were backed up from. Restore works in the instance the
+backup came from: the parents and children are matched by ID, the overrides by ID or else by name (so one made again
+is updated, not made again, by the next restore). A description added since the backup is kept: Connect's update
+leaves out what the backup doesn't hold.
 
 #### Why can't I restore a user hierarchy group to be empty?
 The AWS API doesn't accept an empty or nil value for this currently
