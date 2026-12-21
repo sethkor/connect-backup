@@ -118,7 +118,9 @@ func encodeValue(buf *bytes.Buffer, v reflect.Value) error {
 		case math.IsInf(f, -1):
 			writeJSONString(buf, "-Infinity")
 		default:
-			buf.WriteString(strconv.FormatFloat(f, 'f', -1, 64))
+			// At the value's own precision: a float32 (a user proficiency's Level) is written as its shortest form,
+			// 3.3 rather than 3.299999952316284
+			buf.WriteString(strconv.FormatFloat(f, 'f', -1, v.Type().Bits()))
 		}
 	default:
 		return fmt.Errorf("backup format: unsupported type %s", v.Type())

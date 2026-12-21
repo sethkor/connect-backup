@@ -44,9 +44,15 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 				continue
 			}
 			// A user whose proficiencies can't be listed is still written, without them, and counted as failed: the
-			// rest of the user is worth keeping, and its restore then leaves the user's proficiencies as they are
+			// rest of the user is worth keeping, and its restore then leaves the user's proficiencies as they are. A
+			// user deleted since it was described is skipped, as one deleted before is.
 			b := userBackup{User: *result.User}
-			listErr := wrapf(cb.userProficiencies(ctx, v.Id, &b), "list user %s's proficiencies", id)
+			listErr := cb.userProficiencies(ctx, v.Id, &b)
+			if listErr != nil && expected(listErr) {
+				errs = append(errs, cb.describeFailed(Users, listErr, "list user %s's proficiencies", id))
+				continue
+			}
+			listErr = wrapf(listErr, "list user %s's proficiencies", id)
 			errs = append(errs, cb.done(Users, errors.Join(listErr,
 				wrapf(withoutPath(cb.TheWriter.write(b)), "write user %s", id))))
 		}

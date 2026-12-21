@@ -414,6 +414,8 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeContactFlow", notFound, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", notFound, FlowModules, []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", notFound, Users, []string{"users/"}},
+		// Deleted between being described and its proficiencies listed
+		{"ListUserProficiencies", notFound, Users, []string{"users/"}},
 		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
 			"routing-profile-manual-assignment-queues/"}},

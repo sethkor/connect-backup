@@ -82,7 +82,7 @@ func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateU
 func testUserProficiencyPages() [][]types.UserProficiency {
 	return [][]types.UserProficiency{
 		{{AttributeName: aws.String("example-language"), AttributeValue: aws.String("English"), Level: aws.Float32(4)}},
-		{{AttributeName: aws.String("example-skill"), AttributeValue: aws.String("billing"), Level: aws.Float32(2.5)}},
+		{{AttributeName: aws.String("example-skill"), AttributeValue: aws.String("billing"), Level: aws.Float32(3.3)}},
 	}
 }
 
