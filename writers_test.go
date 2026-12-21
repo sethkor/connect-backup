@@ -52,6 +52,12 @@ func TestBuildPrefix(t *testing.T) {
 		{types.LexBot{}, "common/lex-bots.json"},
 		{[]types.LexBot{}, "common/lex-bots.json"},
 		{[]types.LexV2Bot{}, "common/lex-v2-bots.json"},
+		{[]storageConfigsBackup{}, "common/instance-storage-configs.json"},
+		{approvedOrigins{}, "common/approved-origins.json"},
+		{[]types.SecurityKey{}, "common/security-keys.json"},
+		{[]integrationAssociationBackup{}, "common/integration-associations.json"},
+		{[]types.AuthenticationProfile{}, "common/authentication-profiles.json"},
+		{[]types.AttachedFilesConfigurationSummary{}, "common/attached-files-configurations.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefix("/", tt.in)

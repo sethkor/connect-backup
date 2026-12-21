@@ -115,8 +115,20 @@ Resources:
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
                 - connect:ListChildHoursOfOperations # needs the instance and the hours of operation
                 - connect:ListFlowAssociations
+                - connect:ListInstanceStorageConfigs
+                - connect:ListApprovedOrigins
+                - connect:ListSecurityKeys
+                - connect:ListIntegrationAssociations
+                - connect:ListUseCases
+                - connect:ListAuthenticationProfiles
+                - connect:ListAttachedFilesConfigurations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
+            - Effect: Allow
+              Action:
+                - connect:DescribeAuthenticationProfile
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/authentication-profile/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
             - Effect: Allow
               Action:
                 - connect:DescribeContactFlow
