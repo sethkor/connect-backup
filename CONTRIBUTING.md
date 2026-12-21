@@ -101,9 +101,14 @@ environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), e
 
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
-else, any other branch, or a version that isn't above the last tag. It runs the CI checks again on that commit, then
-the workflow tags it and GoReleaser builds the binaries, archives and `checksums.txt`, and writes the release notes
-from the merged pull requests' titles (grouped by `.github/release.yml`). A signed build provenance attestation is
+else, any other branch, or a version that isn't above the last tag. It also refuses a commit whose zizmor, CodeQL and
+Integration (AWS) runs on `master` haven't all finished successfully (for Integration (AWS), the run of that commit
+or of the `master` commit it differs from only in `*.md` files, since a docs-only push skips it); one still running
+fails it too, so release once it passes. `.github/scripts/release-gate.sh sethkor/connect-backup <full SHA>` runs the
+same check by hand (it only reads). It runs the CI checks again on that commit, then the workflow tags it and
+GoReleaser builds the binaries, archives and `checksums.txt`, and writes the release notes from the merged pull
+requests' titles (grouped by `.github/release.yml`). The linux amd64 binary is run with `--version`, which must name
+the version and the commit, and `--help`, while the release is still a draft. A signed build provenance attestation is
 attached as `connect-backup.sigstore.json` (README.md, "Verifying a download", says how to check it), the release is
 published, and only then is the Homebrew cask (`Casks/connect-backup.rb` in sethkor/homebrew-tap) updated. While the
 tap still has the old `Formula/connect-backup.rb`, that step then adds `"connect-backup": "connect-backup"` to the
