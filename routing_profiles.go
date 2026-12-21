@@ -142,10 +142,15 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		routingProfileId = result.RoutingProfileId
 		m.made(RoutingProfiles, objectRef{id: *theProfile.RoutingProfileId, name: cr.NewName, own: cr.NewName},
 			routingProfileId)
-		return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, true)
+		return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, nil)
 	}
 
 	routingProfileId, err = m.objectID(ctx, RoutingProfiles, theProfile.RoutingProfileId, aws.ToString(theProfile.Name))
+	if err != nil {
+		return err
+	}
+	// The profile's queues are listed before anything changes, so a failed list leaves the profile as it was
+	current, err := cr.profileQueues(ctx, connectSvc, routingProfileId, queueConfigs)
 	if err != nil {
 		return err
 	}
@@ -183,7 +188,7 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
 	}
 
-	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, false); err != nil {
+	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, current); err != nil {
 		return err
 	}
 	return cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags)
@@ -222,20 +227,14 @@ func (cr *ConnectRestore) readQueueConfigs(ctx context.Context, source string) (
 // UpdateRoutingProfileQueues take in one call
 const maxRoutingProfileQueueConfigs = 10
 
-// restoreRoutingProfileQueues gives the profile the backed-up queue configs: it associates the queues (each with its
-// channel) the profile doesn't have, then updates the priority and delay of those it has, at most
-// maxRoutingProfileQueueConfigs to a call. A profile just made has none, so it isn't listed. Queues the profile has
-// that the backup doesn't are left (https://github.com/sethkor/connect-backup/issues/137 has why the profile is
-// listed rather than every queue associated and the error ignored).
-func (cr *ConnectRestore) restoreRoutingProfileQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, queueConfigs []types.RoutingProfileQueueConfig, created bool) error {
-	// Connect takes at least one queue config, and a profile backed up with no queues has none to restore
-	if len(queueConfigs) == 0 {
-		return nil
-	}
+// queueChannel is one of a routing profile's queues: the queue and the channel it's routed for
+type queueChannel struct{ queue, channel string }
 
-	type queueChannel struct{ queue, channel string }
+// profileQueues lists the queues a routing profile has, when the backup has any to restore (else there's nothing to
+// list them for)
+func (cr *ConnectRestore) profileQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, queueConfigs []types.RoutingProfileQueueConfig) (map[queueChannel]bool, error) {
 	current := map[queueChannel]bool{}
-	if !created {
+	if len(queueConfigs) > 0 {
 		err := eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(connectSvc, &connect.ListRoutingProfileQueuesInput{
 			InstanceId: cr.ConnectInstanceId, RoutingProfileId: routingProfileId,
 		}), func(o *connect.ListRoutingProfileQueuesOutput) {
@@ -244,8 +243,21 @@ func (cr *ConnectRestore) restoreRoutingProfileQueues(ctx context.Context, conne
 			}
 		})
 		if err != nil {
-			return fmt.Errorf("could not list routing profile queues: %w", err)
+			return nil, fmt.Errorf("could not list routing profile queues: %w", err)
 		}
+	}
+	return current, nil
+}
+
+// restoreRoutingProfileQueues gives the profile the backed-up queue configs: it associates the queues (each with its
+// channel) not in current, the profile's queues (profileQueues; none for a profile just made), then updates the
+// priority and delay of those in it, at most maxRoutingProfileQueueConfigs to a call. Queues the profile has that the
+// backup doesn't are left (https://github.com/sethkor/connect-backup/issues/137 has why the profile is listed rather
+// than every queue associated and the error ignored).
+func (cr *ConnectRestore) restoreRoutingProfileQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, queueConfigs []types.RoutingProfileQueueConfig, current map[queueChannel]bool) error {
+	// Connect takes at least one queue config, and a profile backed up with no queues has none to restore
+	if len(queueConfigs) == 0 {
+		return nil
 	}
 	var associate, update []types.RoutingProfileQueueConfig
 	for _, c := range queueConfigs {

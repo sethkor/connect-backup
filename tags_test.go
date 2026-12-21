@@ -3,6 +3,7 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -76,6 +77,18 @@ func TestTagTargetAnotherInstance(t *testing.T) {
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID)}
 	cr.m = &mapper{target: instanceARN{partition: "aws", region: "eu-west-1", account: "111111111111", id: targetInstanceID},
 		targetKnown: true, source: instanceARN{partition: "aws", region: "us-east-1", account: "000000000000", id: testInstanceID}}
+	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
+		aws.String(targetID(testQueueID)))
+	if want := targetInstanceArn + "/queue/" + targetID(testQueueID); err != nil || got != want {
+		t.Errorf("tagTarget = %q, %v, want %q", got, err, want)
+	}
+}
+
+// TestTagTargetDescribesTarget reads the target's account and Region from Connect when they aren't known yet
+func TestTagTargetDescribesTarget(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+		ConnectSvc: &fakeTarget{}}
+	cr.mapper(aws.String(testInstanceArn))
 	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
 		aws.String(targetID(testQueueID)))
 	if want := targetInstanceArn + "/queue/" + targetID(testQueueID); err != nil || got != want {

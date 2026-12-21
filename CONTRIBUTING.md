@@ -104,7 +104,7 @@ time: every run changes the same instances.
   the seeder converges the target too, with the same names and its own IDs; the test points the target queue's hours,
   the routing profile's default outbound queue and the user's hierarchy group elsewhere, deletes the target's queue flow
   and module, runs `restore --all --create-missing` (which tags what it restores in the target, so it needs
-  `connect:TagResource` once a seeded object is tagged), backs the target up into `RUN/target-all/` and checks every
+  `connect:TagResource`: the tags test leaves its tag on the source queue), backs the target up into `RUN/target-all/` and checks every
   reference names the target's object of the same name as the source's, and nothing restored names the source
   instance. The next run's seeder puts back anything a stopped run left changed or deleted. It also checks Connect
   takes an `AssociateRoutingProfileQueues` request naming a queue the profile has and one it hasn't, associating the

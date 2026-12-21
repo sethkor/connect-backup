@@ -544,9 +544,9 @@ func TestRunRestore(t *testing.T) {
 		{"flows", "example-flow", "copy-of-flow", []string{"CreateContactFlow"}},
 		{"users", "example.user", "", []string{"UpdateUserIdentityInfo", "UpdateUserSecurityProfiles",
 			"UpdateUserPhoneConfig", "UpdateUserRoutingProfile"}},
-		{"routing-profiles", "example-routing-profile", "", []string{"UpdateRoutingProfileName",
+		{"routing-profiles", "example-routing-profile", "", []string{"ListRoutingProfileQueues", "UpdateRoutingProfileName",
 			"UpdateRoutingProfileConcurrency", "UpdateRoutingProfileDefaultOutboundQueue",
-			"ListRoutingProfileQueues", "UpdateRoutingProfileQueues"}},
+			"UpdateRoutingProfileQueues"}},
 		// The hours have no overrides, parents or children, here or in the backup: only the reads are called
 		{"hours-of-operation", "example-hours", "", []string{"UpdateHoursOfOperation", "ListHoursOfOperationOverrides",
 			"DescribeHoursOfOperation", "ListChildHoursOfOperations"}},
