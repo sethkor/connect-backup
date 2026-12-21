@@ -229,6 +229,29 @@ func TestRestoreCommonRefuses(t *testing.T) {
 	}
 }
 
+// TestRestoreCommonRefusesOtherTypesFile checks a source not named as the type's own common/ file is refused before
+// any call, an empty list included: restoring common/lex-bots.json's [] as lex-v2-bots would disassociate every V2 bot
+func TestRestoreCommonRefusesOtherTypesFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"lex-bots.json", "lambdas.json.bak", "example.json"} {
+		source := filepath.Join(dir, name)
+		if err := os.WriteFile(source, []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, element := range []ConnectElement{Lambdas, LexV2Bots, Attributes} {
+			dst := &fakeConnect{}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: element,
+				ConnectSvc: dst}
+			if err := cr.Restore(context.Background()); err == nil {
+				t.Errorf("restoring %s as %s: Restore() = nil, want an error", name, element)
+			}
+			if len(dst.calls) != 0 {
+				t.Errorf("restoring %s as %s: calls %s, want none", name, element, describeCalls(dst.calls))
+			}
+		}
+	}
+}
+
 // roundTripCommon is the round trip's source instance's Lambda functions, Lex bots and attributes: none of them is a
 // fresh fakeConnect's, so restoring them there associates or sets every one and disassociates the fresh instance's own
 func roundTripCommon() *fakeCommon {

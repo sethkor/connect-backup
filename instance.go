@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -172,11 +173,17 @@ func (cr *ConnectRestore) refuseCreate() error {
 	return nil
 }
 
-// readCommonList reads an instance-wide backup file, a list, into list. A file that isn't a list, or is null, is refused:
-// restoring it would disassociate or change everything.
+// readCommonList reads an instance-wide backup file, a list, into list. The source must be named as the backup names
+// the type's file, common/<type>.json: an empty list is a valid backup, and restoring one from another type's file
+// (lex-bots.json for lex-v2-bots, say) would disassociate everything. A file that isn't a list, or is null, is refused
+// too. All of this is checked before any call.
 func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) error {
 	if err := cr.refuseCreate(); err != nil {
 		return err
+	}
+	// The base name, whether the source is a file or an s3:// key (filepath.Base splits at "/" on every OS)
+	if want := string(cr.Element) + jsonExtn; filepath.Base(cr.Source) != want {
+		return fmt.Errorf("%s source %s isn't a %s file: give the backup's common/%s", cr.Element, cr.Source, want, want)
 	}
 	if err := cr.readJSON(ctx, cr.Source, list); err != nil {
 		return err
