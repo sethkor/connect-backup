@@ -19,6 +19,10 @@ Thanks for your interest in connect-backup.
   `handler`), with small fakes of their own in their test files, since Go tests can't import another package's.
   `roundtrip_test.go` backs the whole fake instance up and restores every file of each type `restore` handles: a
   new restore type adds its expected calls there.
+- **A new resource type gets its own files.** Its backup and restore code go in `<resource>.go`, its tests in
+  `<resource>_test.go` and its fake Connect methods in `fakes_<resource>_test.go`. Beyond that, a type adds one line
+  each to `constants.go`, `backupItems` (`backup.go`), `RestoreTypes` and `Restore`'s switch (`restore.go`),
+  `ConnectAPI` (`aws-config.go`) and `roundtrip_test.go`.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
   them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,
