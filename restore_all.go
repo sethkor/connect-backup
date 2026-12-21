@@ -33,18 +33,21 @@ type backupStep struct {
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
-// its parents and children when restored. The types restore can't make yet go in issue 128's order as they're added:
-// prompts and security profiles before queues, quick connects after routing profiles. Phone numbers go last, routed to
-// their flows once those are published; one the instance hasn't claimed is skipped.
+// its parents and children when restored. Queues are made without their quick connects, which name users (who name
+// routing profiles, which name queues) and queues, and restored in place once the quick connects exist. The types
+// restore can't make yet go in issue 128's order as they're added: prompts and security profiles before queues. Phone
+// numbers go last, routed to their flows once those are published; one the instance hasn't claimed is skipped.
 var backupSteps = []backupStep{
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
 	{element: UserHierarchyStructure, restore: true},
 	{element: UserHierarchyGroups, create: true, restore: true},
 	{element: Flows, create: true, stub: true},
-	{element: Queues, create: true, restore: true},
+	{element: Queues, create: true, stub: true},
 	{element: RoutingProfiles, create: true, restore: true},
 	{element: Users, create: true, restore: true},
+	{element: QuickConnects, create: true, restore: true},
+	{element: Queues, restore: true},
 	{element: FlowModules, create: true, restore: true},
 	{element: Flows, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},

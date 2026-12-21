@@ -7,6 +7,7 @@ package connect_backup
 // more than one, refuses the restore before it changes anything.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -306,6 +307,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		data, err := m.read(ctx, f)
 		if err != nil {
 			return nil, err
+		}
+		// A backup written into a folder an older version used keeps that version's list of the type, such as
+		// quick-connects/quick-connects.json: a JSON array, not an object of the type
+		if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
+			continue
 		}
 		r, err := backedUpRef(element, data)
 		if err != nil {

@@ -188,6 +188,19 @@ func (d *dryRunConnect) AssociatePhoneNumberContactFlow(_ context.Context, in *c
 	return dryRun(d, "AssociatePhoneNumberContactFlow", in, &connect.AssociatePhoneNumberContactFlowOutput{})
 }
 
+func (d *dryRunConnect) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateQuickConnect", in, &connect.CreateQuickConnectOutput{QuickConnectId: id, QuickConnectARN: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateQuickConnectName(_ context.Context, in *connect.UpdateQuickConnectNameInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectNameOutput, error) {
+	return dryRun(d, "UpdateQuickConnectName", in, &connect.UpdateQuickConnectNameOutput{})
+}
+
+func (d *dryRunConnect) UpdateQuickConnectConfig(_ context.Context, in *connect.UpdateQuickConnectConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error) {
+	return dryRun(d, "UpdateQuickConnectConfig", in, &connect.UpdateQuickConnectConfigOutput{})
+}
+
 func (d *dryRunConnect) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
 	id := d.madeID()
 	return dryRun(d, "CreateHoursOfOperation", in, &connect.CreateHoursOfOperationOutput{HoursOfOperationId: id, HoursOfOperationArn: aws.String("arn:dry-run:" + *id)})
