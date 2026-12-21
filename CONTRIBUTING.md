@@ -72,7 +72,7 @@ time: every run changes the same instances.
   test number for a while: `CB_AWS_TEST_PHONE_NUMBER`, below). The bucket is `sethkor-connect-test-ACCOUNT_ID`; its
   objects expire after 7 days. They're made outside this repo.
 - **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`: hours of
-  operation with an override and child hours, two queues (one with `/`, `..` and non-ASCII letters in its name), a
+  operation with an override and child hours (and no extra override a failed run left), two queues (one with `/`, `..` and non-ASCII letters in its name), a
   routing profile with both, a queue and a user quick connect (both on the odd-named queue; a phone number one would put
   a number in the repo), a three-level user hierarchy with a group at each level, an agent, two flows (one that sets and
   transfers to a queue, one that refers to nothing), a flow module, a security profile with two permissions and a custom
@@ -91,8 +91,10 @@ time: every run changes the same instances.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,
-  the odd-named queue (its settings and a quick connect), the flow module and a user in place after changing them; and restore the plain flow into the target under its own name, back the target
-  up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to others by ID into another
+  the odd-named queue (its settings and a quick connect), the flow module, a user and the seeded hours of operation
+  (their description, an override changed and one added, the child hours unlinked) in place after changing them; and
+  restore the plain flow into the target under its own name, back the target up into `RUN/target/` and compare the two
+  flows' logic. Restoring objects that refer to others by ID into another
   instance waits for https://github.com/sethkor/connect-backup/issues/128.
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
