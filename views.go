@@ -11,16 +11,19 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
-// viewBackup is one customer-managed view's backup file: the view as DescribeView returns it, its members at the top of
-// the file, and its versions (ListViewVersions, every page; "[]" when it has none) under Versions. A file without
-// Versions is one whose versions couldn't be listed.
+// viewBackup is one customer-managed view's backup file: the view's newest content as DescribeView gives it for
+// <ID>:$SAVED (Connect updates $SAVED on every save and every publish), its members at the top of the file; when that
+// content is only saved, the content last published, as DescribeView gives it for the ID alone ($LATEST), under
+// Published (left out for a view never published); and its versions (ListViewVersions, every page; "[]" when it has
+// none) under Versions, left out when they couldn't be listed.
 type viewBackup struct {
 	types.View
-	Versions []types.ViewVersionSummary
+	Published *types.View
+	Versions  []types.ViewVersionSummary
 }
 
-// viewSaved qualifies a view's ID to name its saved content: a view never published has no other, and DescribeView
-// without a qualifier gives the latest published content ($LATEST), refusing a view that has none
+// viewSaved qualifies a view's ID to name its newest content, saved or published: DescribeView without a qualifier
+// gives the latest published content ($LATEST), and refuses a view that has none
 const viewSaved = ":$SAVED"
 
 // backupViews describes every customer-managed view (step-by-step guides and the like; Connect's own views are the
@@ -42,18 +45,14 @@ func (cb ConnectBackup) backupViews(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// backupView describes one listed view, its saved content when that's its status and its latest published content
-// otherwise, lists its versions and writes it. A view whose versions can't be listed is still written, without them,
-// and counted as failed; one deleted since it was described is skipped.
+// backupView describes one listed view's newest content, and when that's only saved its published content too, lists
+// its versions and writes it. A view whose versions can't be listed is still written, without them, and counted as
+// failed; one deleted since it was listed is skipped.
 func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) error {
 	name := aws.ToString(v.Name)
-	id := aws.ToString(v.Id)
-	if v.Status == types.ViewStatusSaved {
-		id += viewSaved
-	}
 	result, err := cb.Svc.DescribeView(ctx, &connect.DescribeViewInput{
 		InstanceId: cb.ConnectInstance.Id,
-		ViewId:     aws.String(id),
+		ViewId:     aws.String(aws.ToString(v.Id) + viewSaved),
 	})
 	if err != nil {
 		return cb.describeFailed(Views, err, "describe view %q", name)
@@ -62,12 +61,35 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 		return cb.done(Views, fmt.Errorf("describe view %q: Connect returned no view", name))
 	}
 	b := viewBackup{View: *result.View}
+	if b.Status != types.ViewStatusPublished {
+		published, err := cb.publishedView(ctx, v.Id)
+		if err != nil {
+			return cb.describeFailed(Views, err, "describe view %q's published content", name)
+		}
+		b.Published = published
+	}
 	listErr := cb.viewVersions(ctx, v.Id, &b)
 	if listErr != nil && expected(listErr) {
 		return cb.describeFailed(Views, listErr, "list view %q's versions", name)
 	}
 	return cb.done(Views, errors.Join(wrapf(listErr, "list view %q's versions", name),
 		wrapf(cb.TheWriter.write(b), "write view %q", name)))
+}
+
+// publishedView is the view's latest published content ($LATEST), nil for a view never published, which Connect
+// answers with an InvalidRequestException or ResourceNotFoundException. A view deleted meanwhile answers the latter
+// too, and is then written without Published; its versions' list then skips it.
+func (cb ConnectBackup) publishedView(ctx context.Context, id *string) (*types.View, error) {
+	result, err := cb.Svc.DescribeView(ctx, &connect.DescribeViewInput{InstanceId: cb.ConnectInstance.Id, ViewId: id})
+	var invalid *types.InvalidRequestException
+	var notFound *types.ResourceNotFoundException
+	if errors.As(err, &invalid) || errors.As(err, &notFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result.View, nil
 }
 
 // viewVersions lists the view's versions, every page, into b. On a failure b gets none.

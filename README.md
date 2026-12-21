@@ -168,9 +168,11 @@ non-zero.
   fields, their defaults and constraints, the flows it names (`ContactFlowId`, `SelfAssignFlowId`,
   `ContactHooks`) and its tags
 - [X] Views (customer-managed ones, such as step-by-step guides; Connect's own are the same in every instance): one
-  file each in `views/`, as `DescribeView` gives it (a view whose status is `SAVED` with its saved content, one that's
-  `PUBLISHED` with its latest published content), and its versions under `Versions`, as `ListViewVersions` gives
-  them (`[]` when it has none; left out when they couldn't be listed, the view then counted as failed)
+  file each in `views/`, with the view's newest content (saved or published) as `DescribeView` gives it for
+  `<view ID>:$SAVED`; when that's only saved (its `Status` is `SAVED`), the content last published, as `DescribeView`
+  gives it, under `Published` (left out for a view never published); and its versions under `Versions`, as
+  `ListViewVersions` gives them (`[]` when it has none; left out when they couldn't be listed, the view then counted
+  as failed)
 - [X] User Hierarchy Groups
 - [X] User Hierarchy
 - [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
@@ -475,7 +477,8 @@ The backup now holds task templates (`task-templates/`) and customer-managed vie
 `connect:ListViews` on the instance, `connect:GetTaskTemplate` on `instance/*/task-template/*`, and
 `connect:DescribeView` and `connect:ListViewVersions` on `instance/*/view/*`. Without them the backup reports the
 failures and exits non-zero (the Lambda's run errors) until the policy is updated: no task template or view is
-written.
+written, or, without `connect:ListViewVersions` alone, each view is written without its versions and counted as
+failed.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 

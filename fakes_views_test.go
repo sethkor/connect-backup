@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -10,14 +11,22 @@ import (
 
 // The fake instance's views' IDs
 const (
-	testViewID      = "00000000-0000-0000-0000-0000000000c2"
-	testSavedViewID = "00000000-0000-0000-0000-0000000000c3"
+	testViewID       = "00000000-0000-0000-0000-0000000000c2"
+	testSavedViewID  = "00000000-0000-0000-0000-0000000000c3"
+	testEditedViewID = "00000000-0000-0000-0000-0000000000c4"
 )
 
-// testViews are the fake instance's customer-managed views, as DescribeView answers for them: a published one, at its
-// second version, with tags, and one only saved, never published
-func testViews() []types.View {
-	view := func(id, name string, status types.ViewStatus, version int32) types.View {
+// fakeView is one of the fake instance's views: saved is what DescribeView gives for <ID>:$SAVED, its newest content,
+// and published what it gives for the ID alone ($LATEST), nil for a view never published
+type fakeView struct {
+	saved     types.View
+	published *types.View
+}
+
+// testFakeViews are the fake instance's customer-managed views: a published one, at its second version, with tags; one
+// only saved, never published; and one published and then edited and saved, its published content another
+func testFakeViews() []fakeView {
+	view := func(id, name, title string, status types.ViewStatus, version int32) types.View {
 		return types.View{
 			Arn:  aws.String(testInstanceArn + "/view/" + id),
 			Id:   aws.String(id),
@@ -25,19 +34,34 @@ func testViews() []types.View {
 			Content: &types.ViewContent{
 				Actions:     []string{"Submit"},
 				InputSchema: aws.String(`{"type":"object"}`),
-				Template:    aws.String(`{"Head":{"Title":"` + name + `"},"Body":[]}`),
+				Template:    aws.String(`{"Head":{"Title":"` + title + `"},"Body":[]}`),
 			},
 			Status:  status,
 			Type:    types.ViewTypeCustomerManaged,
 			Version: version,
 		}
 	}
-	published := view(testViewID, "example-view", types.ViewStatusPublished, 2)
+	published := view(testViewID, "example-view", "example-view", types.ViewStatusPublished, 2)
 	published.Description = aws.String("example view description")
 	published.VersionDescription = aws.String("example version description")
 	published.Tags = map[string]string{"team": "example"}
 	published.ViewContentSha256 = aws.String("0000000000000000000000000000000000000000000000000000000000000000")
-	return []types.View{published, view(testSavedViewID, "example-saved-view", types.ViewStatusSaved, 0)}
+	editedPublished := view(testEditedViewID, "example-edited-view", "example-edited-view", types.ViewStatusPublished, 0)
+	return []fakeView{
+		{saved: published, published: &published},
+		{saved: view(testSavedViewID, "example-saved-view", "example-saved-view", types.ViewStatusSaved, 0)},
+		{saved: view(testEditedViewID, "example-edited-view", "example-edited-view draft", types.ViewStatusSaved, 0),
+			published: &editedPublished},
+	}
+}
+
+// testViews are the fake instance's views as their newest content gives them
+func testViews() []types.View {
+	var views []types.View
+	for _, v := range testFakeViews() {
+		views = append(views, v.saved)
+	}
+	return views
 }
 
 // testViewPages are the views as ListViews lists them, one to a page, so the backup must follow NextToken to get them
@@ -52,14 +76,14 @@ func testViewPages() [][]types.ViewSummary {
 }
 
 // testViewVersions are a view's versions as ListViewVersions lists them: the published view's first and second, in
-// two pages; the saved view has none
+// two pages; the others have none
 func testViewVersions(id string) [][]types.ViewVersionSummary {
 	if id != testViewID {
 		return [][]types.ViewVersionSummary{{}}
 	}
 	version := func(v int32) types.ViewVersionSummary {
-		return types.ViewVersionSummary{Arn: aws.String(testInstanceArn + "/view/" + testViewID), Id: aws.String(testViewID),
-			Name: aws.String("example-view"), Type: types.ViewTypeCustomerManaged, Version: v}
+		return types.ViewVersionSummary{Arn: aws.String(fmt.Sprintf("%s/view/%s:%d", testInstanceArn, testViewID, v)),
+			Id: aws.String(testViewID), Name: aws.String("example-view"), Type: types.ViewTypeCustomerManaged, Version: v}
 	}
 	second := version(2)
 	second.VersionDescription = aws.String("example version description")
@@ -81,8 +105,9 @@ func (f *fakeConnect) ListViews(_ context.Context, in *connect.ListViewsInput, _
 	return &connect.ListViewsOutput{ViewsSummaryList: page, NextToken: next}, nil
 }
 
-// DescribeView describes the listed view the ID names: a saved view only as $SAVED, as Connect refuses to describe the
-// latest published content of a view that has none
+// DescribeView describes the listed view the ID names: its newest content for <ID>:$SAVED, its published content for the
+// ID alone, which Connect refuses (InvalidRequestException, assumed: unchecked against Connect) for a view never
+// published
 func (f *fakeConnect) DescribeView(_ context.Context, in *connect.DescribeViewInput, _ ...func(*connect.Options)) (*connect.DescribeViewOutput, error) {
 	if err := f.errs["DescribeView"]; err != nil {
 		return nil, err
@@ -90,13 +115,18 @@ func (f *fakeConnect) DescribeView(_ context.Context, in *connect.DescribeViewIn
 	if f.noView {
 		return &connect.DescribeViewOutput{}, nil
 	}
-	for _, v := range testViews() {
-		id := aws.ToString(v.Id)
-		if v.Status == types.ViewStatusSaved {
-			id += viewSaved
-		}
-		if id == aws.ToString(in.ViewId) {
-			return &connect.DescribeViewOutput{View: &v}, nil
+	for _, v := range testFakeViews() {
+		switch aws.ToString(in.ViewId) {
+		case aws.ToString(v.saved.Id) + viewSaved:
+			return &connect.DescribeViewOutput{View: &v.saved}, nil
+		case aws.ToString(v.saved.Id):
+			if v.published == nil {
+				return nil, &types.InvalidRequestException{Message: aws.String("fake: the view has no published content")}
+			}
+			if err := f.errs["DescribeView published"]; err != nil {
+				return nil, err
+			}
+			return &connect.DescribeViewOutput{View: v.published}, nil
 		}
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such view")}
