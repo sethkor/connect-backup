@@ -62,6 +62,42 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		}
 		return calls
 	},
+	Queues: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		out, err := src.DescribeQueue(context.Background(), &connect.DescribeQueueInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, id := out.Queue, aws.String(testInstanceID)
+		if newName != "" {
+			var ids []string
+			err := eachPage(context.Background(), connect.NewListQueueQuickConnectsPaginator(src,
+				&connect.ListQueueQuickConnectsInput{}), func(o *connect.ListQueueQuickConnectsOutput) {
+				ids = append(ids, quickConnectIDs(o.QuickConnectSummaryList)...)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newID := aws.String(testNewQueueID)
+			return []interface{}{
+				&connect.CreateQueueInput{Description: q.Description, HoursOfOperationId: q.HoursOfOperationId,
+					InstanceId: id, MaxContacts: q.MaxContacts, Name: aws.String(newName),
+					OutboundCallerConfig: q.OutboundCallerConfig},
+				// A new queue is enabled, and the source's is disabled
+				&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: newID, Status: q.Status},
+				&connect.AssociateQueueQuickConnectsInput{InstanceId: id, QueueId: newID, QuickConnectIds: ids},
+			}
+		}
+		// The fresh instance's queue has the source's quick connects already, so they aren't changed
+		return []interface{}{
+			&connect.UpdateQueueNameInput{InstanceId: id, QueueId: q.QueueId, Name: q.Name, Description: q.Description},
+			&connect.UpdateQueueHoursOfOperationInput{InstanceId: id, QueueId: q.QueueId,
+				HoursOfOperationId: q.HoursOfOperationId},
+			&connect.UpdateQueueMaxContactsInput{InstanceId: id, QueueId: q.QueueId, MaxContacts: q.MaxContacts},
+			&connect.UpdateQueueOutboundCallerConfigInput{InstanceId: id, QueueId: q.QueueId,
+				OutboundCallerConfig: q.OutboundCallerConfig},
+			&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: q.QueueId, Status: q.Status},
+		}
+	},
 	RoutingProfiles: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeRoutingProfile(context.Background(), &connect.DescribeRoutingProfileInput{})
 		if err != nil {
@@ -124,8 +160,9 @@ func roundTripSource() *fakeConnect {
 	}
 
 	return &fakeConnect{
-		flow: &flow,
-		user: &user,
+		flow:  &flow,
+		user:  &user,
+		queue: testRestoreQueue(),
 		routingProfile: &types.RoutingProfile{
 			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
 			DefaultOutboundQueueId: aws.String(testQueueID),

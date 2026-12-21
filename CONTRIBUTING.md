@@ -90,8 +90,8 @@ time: every run changes the same instances.
   for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
-  function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile and
-  a user in place after changing them; and restore the plain flow into the target under its own name, back the target
+  function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,
+  the odd-named queue (its settings and a quick connect) and a user in place after changing them; and restore the plain flow into the target under its own name, back the target
   up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to others by ID into another
   instance waits for https://github.com/sethkor/connect-backup/issues/128.
 

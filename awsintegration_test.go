@@ -17,8 +17,8 @@ package connect_backup
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
 // object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its
-// Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile
-// and a user restored in place get back what the backup holds; and a flow restored into the target instance under
+// Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
+// a queue and a user restored in place get back what the backup holds; and a flow restored into the target instance under
 // its own name has the source's content. Restoring objects that refer to others by ID into another instance is
 // https://github.com/sethkor/connect-backup/issues/128.
 
@@ -502,6 +502,90 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("queue restored in place", func(t *testing.T) {
+		in, q := aws.String(e.source), aws.String(s.queueIDs[seedOddQueue])
+		key := src + "queues/" + safeFileName(seedOddQueue)
+		var want queueBackup
+		if err := decodeBackup(e.get(t, key), &want); err != nil {
+			t.Fatal(err)
+		}
+		if want.Queue == nil {
+			t.Fatalf("no queue in %s", key)
+		}
+
+		// Change every field restore puts back, and take a quick connect off
+		maxContacts := int32(3)
+		if m := want.Queue.MaxContacts; m != nil && *m == maxContacts {
+			maxContacts++
+		}
+		status := types.QueueStatusDisabled
+		if want.Queue.Status == status {
+			status = types.QueueStatusEnabled
+		}
+		for _, change := range []func() error{
+			func() error {
+				_, err := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
+					Name: aws.String(seedOddQueue), Description: aws.String("changed by run " + e.run)})
+				return err
+			},
+			func() error {
+				_, err := e.connect.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in,
+					QueueId: q, MaxContacts: aws.Int32(maxContacts)})
+				return err
+			},
+			func() error {
+				_, err := e.connect.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
+					Status: status})
+				return err
+			},
+			func() error {
+				_, err := e.connect.DisassociateQueueQuickConnects(ctx, &connect.DisassociateQueueQuickConnectsInput{
+					InstanceId: in, QueueId: q, QuickConnectIds: []string{s.quickConnectIDs[seedUserQC]}})
+				return err
+			},
+		} {
+			if err := change(); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		e.restore(t, e.source, Queues, key, "")
+
+		got, err := e.connect.DescribeQueue(ctx, &connect.DescribeQueueInput{InstanceId: in, QueueId: q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, w := got.Queue, want.Queue
+		for _, f := range []struct {
+			name      string
+			got, want any
+		}{
+			{"name", aws.ToString(g.Name), aws.ToString(w.Name)},
+			{"description", aws.ToString(g.Description), aws.ToString(w.Description)},
+			{"hours", aws.ToString(g.HoursOfOperationId), aws.ToString(w.HoursOfOperationId)},
+			{"max contacts", aws.ToInt32(g.MaxContacts), aws.ToInt32(w.MaxContacts)},
+			{"status", g.Status, w.Status},
+			{"outbound caller config", callerConfig(g.OutboundCallerConfig), callerConfig(w.OutboundCallerConfig)},
+		} {
+			if !reflect.DeepEqual(f.got, f.want) {
+				t.Errorf("%s %v after the restore, want %v", f.name, f.got, f.want)
+			}
+		}
+		var ids []string
+		err = eachPage(ctx, connect.NewListQueueQuickConnectsPaginator(e.connect, &connect.ListQueueQuickConnectsInput{
+			InstanceId: in, QueueId: q,
+		}), func(o *connect.ListQueueQuickConnectsOutput) {
+			ids = append(ids, quickConnectIDs(o.QuickConnectSummaryList)...)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantIDs := quickConnectIDs(want.QuickConnects)
+		if !reflect.DeepEqual(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(wantIDs))) {
+			t.Errorf("quick connects %q after the restore, want %q", ids, wantIDs)
+		}
+	})
+
 	t.Run("user restored in place", func(t *testing.T) {
 		in, user := aws.String(e.source), aws.String(s.userID)
 		if _, err := e.connect.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
@@ -591,4 +675,13 @@ func mapSlice[T, U any](s []T, f func(T) U) []U {
 		out = append(out, f(v))
 	}
 	return out
+}
+
+// callerConfig is c's fields, with no config the same as an empty one
+func callerConfig(c *types.OutboundCallerConfig) [3]string {
+	if c == nil {
+		return [3]string{}
+	}
+	return [3]string{aws.ToString(c.OutboundCallerIdName), aws.ToString(c.OutboundCallerIdNumberId),
+		aws.ToString(c.OutboundFlowId)}
 }
