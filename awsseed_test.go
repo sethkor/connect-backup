@@ -1,0 +1,447 @@
+//go:build awsintegration
+
+package connect_backup
+
+// The seeder for the integration tests (awsintegration_test.go): it fills a Connect instance with at least one of each
+// object type connect-backup backs up, all named with seedPrefix. It converges rather than creates: an object that's
+// already there is found by name and kept, and the fields the tests change are set back, so it runs on every test run
+// against long-lived instances and also puts back anything a run that died left changed.
+//
+// Not seeded yet: prompts (they need audio Connect can read from S3), Lambda functions and Lex bots (their roles are
+// made outside this repo), and the instance's attributes (the test instances' Terraform owns them).
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+// seedPrefix starts the name of everything the seeder makes, so the tests can tell it from Connect's own defaults
+const seedPrefix = "cbit "
+
+// The seeded objects' names. seedOddQueue has a "/", a ".." and non-ASCII letters, for file naming (issues 51 and 85).
+const (
+	seedHours          = seedPrefix + "hours"
+	seedQueue          = seedPrefix + "queue"
+	seedOddQueue       = seedPrefix + "queue/../é ü"
+	seedRoutingProfile = seedPrefix + "routing profile"
+	seedQuickConnect   = seedPrefix + "quick connect"
+	seedPlainFlow      = seedPrefix + "plain flow"
+	seedQueueFlow      = seedPrefix + "queue flow"
+	seedModule         = seedPrefix + "module"
+	seedUser           = "cbit-agent" // usernames take no spaces
+	seedUserFirstName  = "Integration"
+	seedDescription    = "Seeded by connect-backup's integration tests"
+)
+
+// seedLevels are the user hierarchy's level names, top first; seedGroups the group made at each level, each the
+// parent of the next
+var (
+	seedLevels = []string{seedPrefix + "level 1", seedPrefix + "level 2", seedPrefix + "level 3"}
+	seedGroups = []string{seedPrefix + "group 1", seedPrefix + "group 1.1", seedPrefix + "group 1.1.1"}
+)
+
+// seeded holds the IDs and ARNs of what the seeder made or found
+type seeded struct {
+	hoursID          string
+	queueIDs         map[string]string // by name
+	queueARNs        map[string]string
+	routingProfileID string
+	groupIDs         []string // seedGroups' IDs, in order
+	userID           string
+	flowIDs          map[string]string
+}
+
+// plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
+const plainFlowContent = `{"Version":"2019-10-30","StartAction":"disconnect","Actions":[` +
+	`{"Identifier":"disconnect","Type":"DisconnectParticipant","Parameters":{},"Transitions":{}}]}`
+
+// queueFlowContent is a flow that sets a queue, by ARN, and transfers to it
+func queueFlowContent(queueARN string) string {
+	return `{"Version":"2019-10-30","StartAction":"set-queue","Actions":[` +
+		`{"Identifier":"set-queue","Type":"UpdateContactTargetQueue","Parameters":{"QueueId":"` + queueARN + `"},` +
+		`"Transitions":{"NextAction":"transfer","Errors":[{"NextAction":"disconnect","ErrorType":"NoMatchingError"}]}},` +
+		`{"Identifier":"transfer","Type":"TransferContactToQueue","Parameters":{},` +
+		`"Transitions":{"NextAction":"disconnect","Errors":[{"NextAction":"disconnect","ErrorType":"QueueAtCapacity"},` +
+		`{"NextAction":"disconnect","ErrorType":"NoMatchingError"}]}},` +
+		`{"Identifier":"disconnect","Type":"DisconnectParticipant","Parameters":{},"Transitions":{}}]}`
+}
+
+// moduleContent is a flow module that ends at once
+const moduleContent = `{"Version":"2019-10-30","StartAction":"end","Actions":[` +
+	`{"Identifier":"end","Type":"EndFlowModuleExecution","Parameters":{},"Transitions":{}}],` +
+	`"Settings":{"InputParameters":[],"OutputParameters":[],"Transitions":[` +
+	`{"DisplayName":"Success","ReferenceName":"Success","Description":""},` +
+	`{"DisplayName":"Error","ReferenceName":"Error","Description":""}]}}`
+
+// seedInstance converges instance id to the seeded state
+func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded, error) {
+	s := &seeded{queueIDs: map[string]string{}, queueARNs: map[string]string{}, flowIDs: map[string]string{}}
+	in := aws.String(id)
+	steps := []struct {
+		what string
+		fn   func() error
+	}{
+		{"hours of operation", func() error { return s.seedHours(ctx, svc, in) }},
+		{"queues", func() error { return s.seedQueues(ctx, svc, in) }},
+		{"routing profile", func() error { return s.seedRoutingProfile(ctx, svc, in) }},
+		{"quick connect", func() error { return s.seedQuickConnect(ctx, svc, in) }},
+		{"user hierarchy", func() error { return s.seedHierarchy(ctx, svc, in) }},
+		{"user", func() error { return s.seedUser(ctx, svc, in) }},
+		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
+		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
+	}
+	for _, step := range steps {
+		if err := step.fn(); err != nil {
+			return nil, fmt.Errorf("seed %s: %w", step.what, err)
+		}
+	}
+	return s, nil
+}
+
+func (s *seeded) seedHours(ctx context.Context, svc *connect.Client, in *string) error {
+	var found string
+	err := eachPage(ctx, connect.NewListHoursOfOperationsPaginator(svc, &connect.ListHoursOfOperationsInput{InstanceId: in}),
+		func(o *connect.ListHoursOfOperationsOutput) {
+			for _, h := range o.HoursOfOperationSummaryList {
+				if aws.ToString(h.Name) == seedHours {
+					found = aws.ToString(h.Id)
+				}
+			}
+		})
+	if err != nil || found != "" {
+		s.hoursID = found
+		return err
+	}
+	var config []types.HoursOfOperationConfig
+	for _, day := range []types.HoursOfOperationDays{types.HoursOfOperationDaysMonday, types.HoursOfOperationDaysTuesday,
+		types.HoursOfOperationDaysWednesday, types.HoursOfOperationDaysThursday, types.HoursOfOperationDaysFriday} {
+		config = append(config, types.HoursOfOperationConfig{
+			Day:       day,
+			StartTime: &types.HoursOfOperationTimeSlice{Hours: aws.Int32(9), Minutes: aws.Int32(0)},
+			EndTime:   &types.HoursOfOperationTimeSlice{Hours: aws.Int32(17), Minutes: aws.Int32(0)},
+		})
+	}
+	out, err := svc.CreateHoursOfOperation(ctx, &connect.CreateHoursOfOperationInput{
+		InstanceId: in, Name: aws.String(seedHours), Description: aws.String(seedDescription),
+		TimeZone: aws.String("UTC"), Config: config,
+	})
+	if err != nil {
+		return err
+	}
+	s.hoursID = aws.ToString(out.HoursOfOperationId)
+	return nil
+}
+
+func (s *seeded) seedQueues(ctx context.Context, svc *connect.Client, in *string) error {
+	err := eachPage(ctx, connect.NewListQueuesPaginator(svc, &connect.ListQueuesInput{
+		InstanceId: in, QueueTypes: []types.QueueType{types.QueueTypeStandard},
+	}), func(o *connect.ListQueuesOutput) {
+		for _, q := range o.QueueSummaryList {
+			if n := aws.ToString(q.Name); n == seedQueue || n == seedOddQueue {
+				s.queueIDs[n], s.queueARNs[n] = aws.ToString(q.Id), aws.ToString(q.Arn)
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{seedQueue, seedOddQueue} {
+		if s.queueIDs[name] != "" {
+			continue
+		}
+		out, err := svc.CreateQueue(ctx, &connect.CreateQueueInput{
+			InstanceId: in, Name: aws.String(name), Description: aws.String(seedDescription),
+			HoursOfOperationId: aws.String(s.hoursID),
+		})
+		if err != nil {
+			return fmt.Errorf("%q: %w", name, err)
+		}
+		s.queueIDs[name], s.queueARNs[name] = aws.ToString(out.QueueId), aws.ToString(out.QueueArn)
+	}
+	return nil
+}
+
+// seedQueueConfigs are the routing profile's queues: both seeded queues, for voice
+func (s *seeded) seedQueueConfigs() []types.RoutingProfileQueueConfig {
+	var configs []types.RoutingProfileQueueConfig
+	for i, name := range []string{seedQueue, seedOddQueue} {
+		configs = append(configs, types.RoutingProfileQueueConfig{
+			Priority: aws.Int32(int32(i + 1)),
+			Delay:    aws.Int32(0),
+			QueueReference: &types.RoutingProfileQueueReference{
+				QueueId: aws.String(s.queueIDs[name]), Channel: types.ChannelVoice,
+			},
+		})
+	}
+	return configs
+}
+
+// seedRoutingProfile makes the routing profile, or sets back its description and queues, which the tests change
+func (s *seeded) seedRoutingProfile(ctx context.Context, svc *connect.Client, in *string) error {
+	err := eachPage(ctx, connect.NewListRoutingProfilesPaginator(svc, &connect.ListRoutingProfilesInput{InstanceId: in}),
+		func(o *connect.ListRoutingProfilesOutput) {
+			for _, p := range o.RoutingProfileSummaryList {
+				if aws.ToString(p.Name) == seedRoutingProfile {
+					s.routingProfileID = aws.ToString(p.Id)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	if s.routingProfileID == "" {
+		out, err := svc.CreateRoutingProfile(ctx, &connect.CreateRoutingProfileInput{
+			InstanceId: in, Name: aws.String(seedRoutingProfile), Description: aws.String(seedDescription),
+			DefaultOutboundQueueId: aws.String(s.queueIDs[seedQueue]),
+			MediaConcurrencies: []types.MediaConcurrency{
+				{Channel: types.ChannelVoice, Concurrency: aws.Int32(1)},
+				{Channel: types.ChannelChat, Concurrency: aws.Int32(2)},
+			},
+			QueueConfigs: s.seedQueueConfigs(),
+		})
+		if err != nil {
+			return err
+		}
+		s.routingProfileID = aws.ToString(out.RoutingProfileId)
+		return nil
+	}
+	if _, err := svc.UpdateRoutingProfileName(ctx, &connect.UpdateRoutingProfileNameInput{
+		InstanceId: in, RoutingProfileId: aws.String(s.routingProfileID),
+		Name: aws.String(seedRoutingProfile), Description: aws.String(seedDescription),
+	}); err != nil {
+		return err
+	}
+	// Associate takes only queues the profile doesn't have yet (Connect refuses a request naming one it has); the
+	// update then sets every queue's priority and delay
+	associated := map[string]bool{}
+	err = eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(svc, &connect.ListRoutingProfileQueuesInput{
+		InstanceId: in, RoutingProfileId: aws.String(s.routingProfileID),
+	}), func(o *connect.ListRoutingProfileQueuesOutput) {
+		for _, q := range o.RoutingProfileQueueConfigSummaryList {
+			associated[aws.ToString(q.QueueId)+"/"+string(q.Channel)] = true
+		}
+	})
+	if err != nil {
+		return err
+	}
+	var missing []types.RoutingProfileQueueConfig
+	for _, c := range s.seedQueueConfigs() {
+		if !associated[aws.ToString(c.QueueReference.QueueId)+"/"+string(c.QueueReference.Channel)] {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) > 0 {
+		if _, err := svc.AssociateRoutingProfileQueues(ctx, &connect.AssociateRoutingProfileQueuesInput{
+			InstanceId: in, RoutingProfileId: aws.String(s.routingProfileID), QueueConfigs: missing,
+		}); err != nil {
+			return err
+		}
+	}
+	_, err = svc.UpdateRoutingProfileQueues(ctx, &connect.UpdateRoutingProfileQueuesInput{
+		InstanceId: in, RoutingProfileId: aws.String(s.routingProfileID), QueueConfigs: s.seedQueueConfigs(),
+	})
+	return err
+}
+
+// findFlow is the ID of the flow named name, or ""
+func findFlow(ctx context.Context, svc *connect.Client, in *string, name string) (id string, arn string, err error) {
+	err = eachPage(ctx, connect.NewListContactFlowsPaginator(svc, &connect.ListContactFlowsInput{InstanceId: in}),
+		func(o *connect.ListContactFlowsOutput) {
+			for _, f := range o.ContactFlowSummaryList {
+				if aws.ToString(f.Name) == name {
+					id, arn = aws.ToString(f.Id), aws.ToString(f.Arn)
+				}
+			}
+		})
+	return id, arn, err
+}
+
+func (s *seeded) seedQuickConnect(ctx context.Context, svc *connect.Client, in *string) error {
+	var found bool
+	err := eachPage(ctx, connect.NewListQuickConnectsPaginator(svc, &connect.ListQuickConnectsInput{InstanceId: in}),
+		func(o *connect.ListQuickConnectsOutput) {
+			for _, q := range o.QuickConnectSummaryList {
+				found = found || aws.ToString(q.Name) == seedQuickConnect
+			}
+		})
+	if err != nil || found {
+		return err
+	}
+	// A queue quick connect takes a queue transfer flow: every instance has Connect's default one
+	transfer, _, err := findFlow(ctx, svc, in, "Default queue transfer")
+	if err != nil {
+		return err
+	}
+	if transfer == "" {
+		return errors.New(`no "Default queue transfer" flow`)
+	}
+	_, err = svc.CreateQuickConnect(ctx, &connect.CreateQuickConnectInput{
+		InstanceId: in, Name: aws.String(seedQuickConnect), Description: aws.String(seedDescription),
+		QuickConnectConfig: &types.QuickConnectConfig{
+			QuickConnectType: types.QuickConnectTypeQueue,
+			QueueConfig: &types.QueueQuickConnectConfig{
+				QueueId: aws.String(s.queueIDs[seedQueue]), ContactFlowId: aws.String(transfer),
+			},
+		},
+	})
+	return err
+}
+
+// seedHierarchy sets the hierarchy's first three levels' names and makes a group at each
+func (s *seeded) seedHierarchy(ctx context.Context, svc *connect.Client, in *string) error {
+	structure, err := svc.DescribeUserHierarchyStructure(ctx, &connect.DescribeUserHierarchyStructureInput{InstanceId: in})
+	if err != nil {
+		return err
+	}
+	levelName := func(l *types.HierarchyLevel) string {
+		if l == nil {
+			return ""
+		}
+		return aws.ToString(l.Name)
+	}
+	if h := structure.HierarchyStructure; h == nil || levelName(h.LevelOne) != seedLevels[0] ||
+		levelName(h.LevelTwo) != seedLevels[1] || levelName(h.LevelThree) != seedLevels[2] {
+		if _, err := svc.UpdateUserHierarchyStructure(ctx, &connect.UpdateUserHierarchyStructureInput{
+			InstanceId: in,
+			HierarchyStructure: &types.HierarchyStructureUpdate{
+				LevelOne:   &types.HierarchyLevelUpdate{Name: aws.String(seedLevels[0])},
+				LevelTwo:   &types.HierarchyLevelUpdate{Name: aws.String(seedLevels[1])},
+				LevelThree: &types.HierarchyLevelUpdate{Name: aws.String(seedLevels[2])},
+			},
+		}); err != nil {
+			return err
+		}
+	}
+
+	existing := map[string]string{}
+	err = eachPage(ctx, connect.NewListUserHierarchyGroupsPaginator(svc, &connect.ListUserHierarchyGroupsInput{InstanceId: in}),
+		func(o *connect.ListUserHierarchyGroupsOutput) {
+			for _, g := range o.UserHierarchyGroupSummaryList {
+				existing[aws.ToString(g.Name)] = aws.ToString(g.Id)
+			}
+		})
+	if err != nil {
+		return err
+	}
+	var parent *string
+	for _, name := range seedGroups {
+		id := existing[name]
+		if id == "" {
+			out, err := svc.CreateUserHierarchyGroup(ctx, &connect.CreateUserHierarchyGroupInput{
+				InstanceId: in, Name: aws.String(name), ParentGroupId: parent,
+			})
+			if err != nil {
+				return fmt.Errorf("group %q: %w", name, err)
+			}
+			id = aws.ToString(out.HierarchyGroupId)
+		}
+		s.groupIDs = append(s.groupIDs, id)
+		parent = aws.String(id)
+	}
+	return nil
+}
+
+// seedUser makes the agent, or sets back its first name, which the tests change. The instances use SAML with no
+// identity provider, so the user has no password and can't sign in.
+func (s *seeded) seedUser(ctx context.Context, svc *connect.Client, in *string) error {
+	var agentProfile string
+	err := eachPage(ctx, connect.NewListSecurityProfilesPaginator(svc, &connect.ListSecurityProfilesInput{InstanceId: in}),
+		func(o *connect.ListSecurityProfilesOutput) {
+			for _, p := range o.SecurityProfileSummaryList {
+				if aws.ToString(p.Name) == "Agent" {
+					agentProfile = aws.ToString(p.Id)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	if agentProfile == "" {
+		return errors.New(`no "Agent" security profile`)
+	}
+	err = eachPage(ctx, connect.NewListUsersPaginator(svc, &connect.ListUsersInput{InstanceId: in}),
+		func(o *connect.ListUsersOutput) {
+			for _, u := range o.UserSummaryList {
+				if aws.ToString(u.Username) == seedUser {
+					s.userID = aws.ToString(u.Id)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	identity := &types.UserIdentityInfo{FirstName: aws.String(seedUserFirstName), LastName: aws.String("Agent")}
+	if s.userID != "" {
+		_, err = svc.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
+			InstanceId: in, UserId: aws.String(s.userID), IdentityInfo: identity,
+		})
+		return err
+	}
+	out, err := svc.CreateUser(ctx, &connect.CreateUserInput{
+		InstanceId: in, Username: aws.String(seedUser), IdentityInfo: identity,
+		PhoneConfig:        &types.UserPhoneConfig{PhoneType: types.PhoneTypeSoftPhone},
+		RoutingProfileId:   aws.String(s.routingProfileID),
+		SecurityProfileIds: []string{agentProfile},
+		HierarchyGroupId:   aws.String(s.groupIDs[len(s.groupIDs)-1]),
+	})
+	if err != nil {
+		return err
+	}
+	s.userID = aws.ToString(out.UserId)
+	return nil
+}
+
+// seedFlows makes the two flows, or sets their content back to the seeded content
+func (s *seeded) seedFlows(ctx context.Context, svc *connect.Client, in *string) error {
+	for _, f := range []struct{ name, content string }{
+		{seedPlainFlow, plainFlowContent},
+		{seedQueueFlow, queueFlowContent(s.queueARNs[seedQueue])},
+	} {
+		id, _, err := findFlow(ctx, svc, in, f.name)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			if _, err := svc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
+				InstanceId: in, ContactFlowId: aws.String(id), Content: aws.String(f.content),
+			}); err != nil {
+				return fmt.Errorf("%q: %w", f.name, err)
+			}
+			s.flowIDs[f.name] = id
+			continue
+		}
+		out, err := svc.CreateContactFlow(ctx, &connect.CreateContactFlowInput{
+			InstanceId: in, Name: aws.String(f.name), Description: aws.String(seedDescription),
+			Type: types.ContactFlowTypeContactFlow, Content: aws.String(f.content),
+			Status: types.ContactFlowStatusPublished,
+		})
+		if err != nil {
+			return fmt.Errorf("%q: %w", f.name, err)
+		}
+		s.flowIDs[f.name] = aws.ToString(out.ContactFlowId)
+	}
+	return nil
+}
+
+func seedModuleIn(ctx context.Context, svc *connect.Client, in *string) error {
+	var found bool
+	err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+		func(o *connect.ListContactFlowModulesOutput) {
+			for _, m := range o.ContactFlowModulesSummaryList {
+				found = found || aws.ToString(m.Name) == seedModule
+			}
+		})
+	if err != nil || found {
+		return err
+	}
+	_, err = svc.CreateContactFlowModule(ctx, &connect.CreateContactFlowModuleInput{
+		InstanceId: in, Name: aws.String(seedModule), Description: aws.String(seedDescription),
+		Content: aws.String(moduleContent),
+	})
+	return err
+}

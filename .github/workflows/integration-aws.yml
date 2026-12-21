@@ -1,0 +1,76 @@
+# Integration tests against real Amazon Connect (awsintegration_test.go; CONTRIBUTING.md, "Integration tests against
+# Connect"): the seeder fills a long-lived source instance, the tests back it up to a test bucket, restore from that
+# backup in place and into a second, target instance, and compare. Its credentials come from GitHub's OIDC token for
+# the aws-integration environment, as a role that may use only the test instances and the test bucket; there are no
+# stored keys.
+#
+# On a push to any branch (not Dependabot's, which gets no token) and by hand. Never on pull_request,
+# pull_request_target or workflow_run: the role trusts any job that names aws-integration, and a fork's pull request
+# must never get one. No job here or anywhere else that runs for a pull request may name aws-integration or call this
+# workflow.
+name: Integration (AWS)
+
+on:
+  push:
+    branches-ignore: ["dependabot/**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration-aws:
+    runs-on: ubuntu-latest
+    environment: aws-integration
+    # One run at a time, whatever the branch: every run seeds, changes and restores the same two instances. A run
+    # in progress is never cancelled; GitHub keeps one more waiting, and a newer push replaces the one waiting.
+    concurrency:
+      group: integration-aws
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the OIDC token the role trusts
+    timeout-minutes: 20
+    env:
+      CB_AWS_TEST: "1"
+      # The run's prefix in the bucket, unique to the run and its attempt
+      CB_AWS_RUN: r${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The role's ARN is a secret only because it holds the account ID: the logs are public, and only secrets are
+      # masked in them.
+      - name: Check the role is set
+        env:
+          ROLE: ${{ secrets.CONNECT_BACKUP_INTEGRATION_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "::error::the aws-integration environment has no CONNECT_BACKUP_INTEGRATION_ROLE_ARN secret (CONTRIBUTING.md)"
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.CONNECT_BACKUP_INTEGRATION_ROLE_ARN }}
+          role-session-name: connect-backup-integration-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-region: ap-southeast-2
+          # ARNs and the bucket's name hold the account ID, in the tests' output
+          mask-aws-account-id: true
+      # The test bucket is named for the account: sethkor-connect-test-<account ID>. The instances' IDs are masked
+      # too: the backup's log and the tests' messages print them.
+      - name: The test bucket, and masks
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$account"
+          echo "CB_AWS_BUCKET=sethkor-connect-test-$account" >>"$GITHUB_ENV"
+          for id in $(aws connect list-instances --query 'InstanceSummaryList[].Id' --output text); do
+            echo "::add-mask::$id"
+          done
+      - name: Tests
+        timeout-minutes: 15
+        run: go test -tags awsintegration -count=1 -timeout 14m -v -run '^TestAWS' .
