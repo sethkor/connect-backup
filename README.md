@@ -359,6 +359,37 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+### To v0.8.0 (from v0.7.0)
+Restore can now restore into another instance, account or Region, matching objects and their references by name, and
+`restore --all <backup folder>` restores a whole backup in dependency order, with `--create-missing` and `--dry-run`
+([Restoring to another connect instance](#restoring-to-another-connect-instance)).  Restore also puts back each
+object's tags.  The backup is unchanged: backups already held tags.
+
+**IAM.**  Nothing changes for the backup or `lambda/template.yaml`.  For the role that runs `restore` (the
+[restore IAM table](#iam-policy) lists each row):
+- Restoring a tagged object needs `connect:TagResource`, in place or with `--create`.  Before, its tags were
+  silently dropped.  Now a role without it gets AccessDenied: in place, after the rest of the object is restored;
+  with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
+- `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
+- Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
+  actions both), and from S3 `s3:ListBucket` on the backup's prefix.
+
+**Command line.**
+- `--type` is required unless `--all` is given; without either, `restore` says "required flag --type not provided:
+  give --type, or --all for a whole backup".
+- The commented-out `--dest-arn` flag is gone: `--instance` is the instance restored into, whether the backup came from
+  it or not.
+
+**Behaviour to know about.**
+- `--instance` naming another instance than the backup's makes restore write by name into that instance.  Nothing
+  else asks before it does: run with `--dry-run` first to see the mapping and every change.
+- A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
+- Restore adds tags and puts back their values, but never removes a tag added since the backup.
+- A routing profile's queues are listed first: missing ones are associated, the rest updated.
+- Prompts, security profiles, quick connects, phone numbers and agent statuses still can't be restored: anything a
+  restore refers to of these types must already exist in the target, under the same name (a phone number by its
+  number, and since a number belongs to one instance only, it must have been moved there first).
+
 ### To v0.7.0 (from v0.6.0)
 Restore gains queues (with their quick connects), flow modules, hours of operation (with their overrides and parent
 and child hours), the user hierarchy structure and groups, and the instance's Lambda functions, Lex bots and
