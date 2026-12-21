@@ -74,9 +74,15 @@ secrets are masked for in the public logs). One run at a time: every run changes
   a queue and a user quick connect (both on the odd-named queue; a phone number one would put a number in the repo),
   a three-level user hierarchy with a group at each level, an agent, two flows (one that sets
   and transfers to a queue, one that refers to nothing), a flow module and a security profile with two
-  permissions. It finds what's already there by name and puts back anything the tests change. Not seeded yet: prompts
-  (the tests check the instance's own, with their audio), Lambda functions, Lex bots and instance attributes.
-- **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object; restore
+  permissions. It also associates the test function `sethkor-connect-test-function`, made outside this repo in the
+  instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo); Connect adds
+  the function's permission for itself, which the role may do for `connect.amazonaws.com` only. It finds what's
+  already there by name and puts back anything the tests change. The test Lex V2 bot is made and associated with the
+  source instance outside this repo: the role has no Lex permissions and can't associate bots, so no test restores
+  it. Not seeded yet: prompts (the tests check the instance's own, with their audio) and instance attributes.
+- **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, that
+  `common/lambdas.json` names the test function and that `common/lex-v2-bots.json` holds the bots Connect lists, at
+  least one; restore
   a routing profile and a user in place after changing them; and restore the plain flow into the target under its
   own name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to
   others by ID into another instance waits for https://github.com/sethkor/connect-backup/issues/128.

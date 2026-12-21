@@ -7,15 +7,23 @@ package connect_backup
 // already there is found by name and kept, and the fields the tests change are set back, so it runs on every test run
 // against long-lived instances and also puts back anything a run that died left changed.
 //
-// Not seeded yet: prompts (they need audio Connect can read from S3), Lambda functions and Lex bots (their roles are
-// made outside this repo), and the instance's attributes (the test instances' Terraform owns them).
+// The test function, seedFunction, is made outside this repo (its role can't be made by the tests' role), in the
+// instance's account and Region; the seeder associates it with the instance, which also adds the function's resource
+// policy for Connect (the tests' role may add that permission only for connect.amazonaws.com). The test Lex V2 bot is
+// made and associated with the source instance outside this repo too: the tests' role has no Lex permissions and can't
+// associate bots.
+//
+// Not seeded yet: prompts (they need audio Connect can read from S3) and the instance's attributes (the test
+// instances' Terraform owns them).
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
@@ -38,6 +46,7 @@ const (
 	seedUser           = "cbit-agent" // usernames take no spaces
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
+	seedFunction       = "sethkor-connect-test-function" // made outside this repo
 )
 
 // seedSecPermissions are the seeded security profile's permissions
@@ -60,6 +69,7 @@ type seeded struct {
 	userID           string
 	flowIDs          map[string]string
 	quickConnectIDs  map[string]string // by name
+	functionARN      string            // seedFunction's
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -102,6 +112,7 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
+		{"Lambda function", func() error { return s.seedLambdaFunction(ctx, svc, in) }},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
@@ -529,6 +540,44 @@ func seedSecurityProfile(ctx context.Context, svc *connect.Client, in *string) e
 	_, err = svc.CreateSecurityProfile(ctx, &connect.CreateSecurityProfileInput{
 		InstanceId: in, SecurityProfileName: aws.String(seedSecProfile), Description: aws.String(seedDescription),
 		Permissions: seedSecPermissions,
+	})
+	return err
+}
+
+// testFunctionARN is seedFunction's ARN: the function is in the instance's account and Region, so its ARN comes from
+// the instance's, and no account ID is written in the repo
+func testFunctionARN(instanceARN string) (string, error) {
+	a, err := arn.Parse(instanceARN)
+	if err != nil {
+		return "", fmt.Errorf("instance ARN: %w", err)
+	}
+	return arn.ARN{Partition: a.Partition, Service: "lambda", Region: a.Region, AccountID: a.AccountID,
+		Resource: "function:" + seedFunction}.String(), nil
+}
+
+// seedLambdaFunction associates seedFunction with the instance, unless it already is. Connect adds the function's
+// permission for itself as the caller (lambda:AddPermission), so the function must exist first.
+func (s *seeded) seedLambdaFunction(ctx context.Context, svc *connect.Client, in *string) error {
+	inst, err := svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: in})
+	if err != nil {
+		return err
+	}
+	if inst.Instance == nil {
+		return errors.New("DescribeInstance returned no instance")
+	}
+	if s.functionARN, err = testFunctionARN(aws.ToString(inst.Instance.Arn)); err != nil {
+		return err
+	}
+	var found bool
+	err = eachPage(ctx, connect.NewListLambdaFunctionsPaginator(svc, &connect.ListLambdaFunctionsInput{InstanceId: in}),
+		func(o *connect.ListLambdaFunctionsOutput) {
+			found = found || slices.Contains(o.LambdaFunctions, s.functionARN)
+		})
+	if err != nil || found {
+		return err
+	}
+	_, err = svc.AssociateLambdaFunction(ctx, &connect.AssociateLambdaFunctionInput{
+		InstanceId: in, FunctionArn: aws.String(s.functionARN),
 	})
 	return err
 }

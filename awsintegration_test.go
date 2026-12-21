@@ -13,7 +13,9 @@ package connect_backup
 // change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
 //
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
-// object, and each of the source's prompts with its description and audio; a routing profile and a user restored in
+// object, and each of the source's prompts with its description and audio; its Lambda functions name the test
+// function the seeder associates, and its Lex V2 bots are the ones Connect lists, at least one (the test bot, associated
+// outside this repo); a routing profile and a user restored in
 // place get back what the backup holds; and a flow restored into the target instance under its own name has the
 // source's content. Restoring objects that refer to others by ID into another instance is
 // https://github.com/sethkor/connect-backup/issues/128.
@@ -160,6 +162,7 @@ func TestAWSIntegration(t *testing.T) {
 		keys := e.keys(t, src)
 		want := []string{
 			"common/instance.json", "common/attributes.json", "common/user-hierarchy-structures.json",
+			"common/lambdas.json", "common/lex-v2-bots.json",
 			"quick-connects/" + safeFileName(seedQuickConnect), "quick-connects/" + safeFileName(seedUserQC),
 			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
 			"flows-module/" + safeFileName(seedModule),
@@ -230,6 +233,46 @@ func TestAWSIntegration(t *testing.T) {
 				if !slices.Contains(names, n) {
 					t.Errorf("queue %q's quick connects %q have no %q", seedOddQueue, names, n)
 				}
+			}
+		}
+
+		if key := "common/lambdas.json"; slices.Contains(keys, key) {
+			var functions lambdaStrings
+			if err := decodeBackup(e.get(t, src+key), &functions); err != nil {
+				t.Errorf("Lambda functions: %v", err)
+			}
+			// The ARNs hold the account ID, which the workflow masks; the function's name is enough to say which
+			if !slices.Contains(functions, s.functionARN) {
+				t.Errorf("%s has %d functions, none of them %s", key, len(functions), seedFunction)
+			}
+		}
+
+		// The test bot's association is made outside this repo, so the backup is compared with what Connect lists
+		if key := "common/lex-v2-bots.json"; slices.Contains(keys, key) {
+			var bots []types.LexV2Bot
+			if err := decodeBackup(e.get(t, src+key), &bots); err != nil {
+				t.Errorf("Lex V2 bots: %v", err)
+			}
+			var listed []types.LexV2Bot
+			err := eachPage(ctx, connect.NewListBotsPaginator(e.connect, &connect.ListBotsInput{
+				InstanceId: aws.String(e.source), LexVersion: types.LexVersionV2,
+			}), func(o *connect.ListBotsOutput) {
+				for _, b := range o.LexBots {
+					if b.LexV2Bot != nil {
+						listed = append(listed, *b.LexV2Bot)
+					}
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias := func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) }
+			got, want := slices.Sorted(slices.Values(mapSlice(bots, alias))), slices.Sorted(slices.Values(mapSlice(listed, alias)))
+			if len(want) == 0 {
+				t.Errorf("the source instance has no Lex V2 bot: the test bot's association, made outside this repo, is missing")
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s has %d bot aliases, Connect lists %d, or they differ", key, len(got), len(want))
 			}
 		}
 
@@ -414,4 +457,13 @@ func flowLogic(t *testing.T, data []byte) map[string]any {
 		t.Fatalf("flow %s's content: %v", aws.ToString(flow.Name), err)
 	}
 	return map[string]any{"StartAction": content["StartAction"], "Actions": content["Actions"]}
+}
+
+// mapSlice is f of each element of s
+func mapSlice[T, U any](s []T, f func(T) U) []U {
+	out := make([]U, 0, len(s))
+	for _, v := range s {
+		out = append(out, f(v))
+	}
+	return out
 }
