@@ -237,7 +237,8 @@ func TestAWSIntegration(t *testing.T) {
 			var a predefinedAttributeBackup
 			if err := decodeBackup(e.get(t, src+key), &a); err != nil {
 				t.Errorf("predefined attribute: %v", err)
-			} else if a.Values == nil || !slices.Equal(a.Values.StringList, seedPredefinedValues) {
+			} else if a.Values == nil || !slices.Equal(slices.Sorted(slices.Values(a.Values.StringList)),
+				slices.Sorted(slices.Values(seedPredefinedValues))) {
 				t.Errorf("predefined attribute's values: %+v, want %q", a.Values, seedPredefinedValues)
 			}
 		}
