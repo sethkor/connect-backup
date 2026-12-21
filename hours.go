@@ -162,7 +162,7 @@ func (cr *ConnectRestore) createOverride(ctx context.Context, svc ConnectAPI, id
 	_, err := svc.CreateHoursOfOperationOverride(ctx, &connect.CreateHoursOfOperationOverrideInput{
 		Config: o.Config, Description: o.Description, EffectiveFrom: o.EffectiveFrom, EffectiveTill: o.EffectiveTill,
 		HoursOfOperationId: id, InstanceId: cr.ConnectInstanceId, Name: o.Name, OverrideType: o.OverrideType,
-		RecurrenceConfig: o.RecurrenceConfig,
+		RecurrenceConfig: recurrence(o),
 	})
 	return wrapf(err, "could not create hours of operation override %q", aws.ToString(o.Name))
 }
@@ -173,8 +173,17 @@ func (cr *ConnectRestore) overrideUpdate(id *string, o types.HoursOfOperationOve
 		HoursOfOperationId: id, HoursOfOperationOverrideId: o.HoursOfOperationOverrideId,
 		InstanceId: cr.ConnectInstanceId, Config: o.Config, Description: o.Description,
 		EffectiveFrom: o.EffectiveFrom, EffectiveTill: o.EffectiveTill, Name: o.Name, OverrideType: o.OverrideType,
-		RecurrenceConfig: o.RecurrenceConfig,
+		RecurrenceConfig: recurrence(o),
 	}
+}
+
+// recurrence is o's recurrence to send back to Connect: Connect lists an override that doesn't recur with an empty
+// RecurrenceConfig, which it then refuses in a create or update (RecurrencePattern is required), so that's left out
+func recurrence(o types.HoursOfOperationOverride) *types.RecurrenceConfig {
+	if o.RecurrenceConfig == nil || o.RecurrenceConfig.RecurrencePattern == nil {
+		return nil
+	}
+	return o.RecurrenceConfig
 }
 
 // restoreOverrides gives the hours id the backed-up overrides: it deletes the ones the backup doesn't hold first (so a

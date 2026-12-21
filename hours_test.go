@@ -239,3 +239,41 @@ func TestRestoreHoursMatchesOverridesByName(t *testing.T) {
 		t.Errorf("restore calls %s\nwant the hours update, then %s", describeCalls(dst.calls), describeCalls([]interface{}{want}))
 	}
 }
+
+// TestRestoreHoursEmptyRecurrence checks an override Connect listed with an empty RecurrenceConfig, as it lists one
+// that doesn't recur, is sent back without one: Connect refuses a RecurrenceConfig with no RecurrencePattern
+func TestRestoreHoursEmptyRecurrence(t *testing.T) {
+	listed := slices.Concat(testHoursOverridePages()...)
+	for i := range listed {
+		listed[i].RecurrenceConfig = &types.RecurrenceConfig{}
+	}
+	data := readHours(t, &fakeConnect{hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{listed}}})
+
+	// In place over the same overrides, one changed: only that one is updated, with no RecurrenceConfig
+	changed := slices.Clone(listed)
+	changed[0].Description = aws.String("changed since the backup")
+	dst := &fakeConnect{hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{changed}}}
+	if err := restoreHoursInto(t, data, dst); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst.calls) != 2 {
+		t.Fatalf("restore calls %s, want the hours update and one override update", describeCalls(dst.calls))
+	}
+	if in, ok := dst.calls[1].(*connect.UpdateHoursOfOperationOverrideInput); !ok || in.RecurrenceConfig != nil {
+		t.Errorf("override update %s, want one with no RecurrenceConfig", describeCalls(dst.calls[1:]))
+	}
+
+	// Made again where it's gone: no RecurrenceConfig either
+	dst = &fakeConnect{hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{}}}
+	if err := restoreHoursInto(t, data, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range dst.calls[1:] {
+		if in, ok := c.(*connect.CreateHoursOfOperationOverrideInput); !ok || in.RecurrenceConfig != nil {
+			t.Errorf("call %s, want an override create with no RecurrenceConfig", describeCalls([]interface{}{c}))
+		}
+	}
+	if len(dst.calls) != 1+len(listed) {
+		t.Errorf("restore calls %s, want the hours update and %d creates", describeCalls(dst.calls), len(listed))
+	}
+}
