@@ -55,6 +55,7 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeUserHierarchyStructure", []string{"common/user-hierarchy-structures.json"}},
 		{"DescribeHoursOfOperation", []string{"hours-of-operation/"}},
 		{"DescribeQueue", []string{"queues/"}},
+		{"ListQueueQuickConnects", []string{"queues/"}},
 		{"ListSecurityProfiles", []string{"security-profiles/"}},
 		{"DescribeSecurityProfile", []string{"security-profiles/"}},
 		{"ListSecurityProfilePermissions", []string{"security-profiles/"}},
@@ -62,6 +63,7 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListSecurityProfileFlowModules", []string{"security-profiles/"}},
 		{"ListSecurityProfileAIAgents", []string{"security-profiles/"}},
 		{"ListQuickConnects", []string{"quick-connects/"}},
+		{"DescribeQuickConnect", []string{"quick-connects/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
@@ -112,6 +114,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
+	}
+	if got, want := cb.tally.failed[QuickConnects], len(testQuickConnects()); got != want {
+		t.Errorf("%s failed = %d, want %d", QuickConnects, got, want)
 	}
 	// The raw flow and the raw module
 	if got := cb.tally.failed[FlowsRaw]; got != 2 {
@@ -391,6 +396,8 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		{"DescribeQueue", notFound, Queues, []string{"queues/"}},
+		// Deleted between being described and its quick connects listed
+		{"ListQueueQuickConnects", notFound, Queues, []string{"queues/"}},
 		{"DescribeSecurityProfile", notFound, SecurityProfiles, []string{"security-profiles/"}},
 		// Deleted between being described and its permissions listed
 		{"ListSecurityProfilePermissions", notFound, SecurityProfiles, []string{"security-profiles/"}},

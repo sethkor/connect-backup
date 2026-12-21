@@ -165,8 +165,14 @@ non-zero.
   there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` (below): without
   them no prompt is backed up and the backup reports the failures. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
 - [X] Hours of Operation
-- [X] Quick Connects
-- [X] Queues (except the default AGENT queue)
+- [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
+  (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
+  `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there.
+- [X] Queues (except the default AGENT queue): one file each in `queues/`, the queue under `Queue` and the quick
+  connects its agents can transfer to under `QuickConnects` (older versions wrote the queue alone, at the top of the
+  file). Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:DescribeQuickConnect` and
+  `connect:ListQueueQuickConnects` to your own policy (below): without them no quick connect or queue is backed up
+  and the backup reports the failures. Neither can be restored yet (https://github.com/sethkor/connect-backup/issues/112).
 - [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
   modules and AI agents (backup only, no restore yet)
 - [X] Instance
@@ -379,6 +385,16 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListSecurityProfileAIAgents
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/security-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/security-profile/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeQuickConnect
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/transfer-destination/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/transfer-destination/*"
+            - Effect: Allow
+              Action:
+                - connect:ListQueueQuickConnects
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
 ```
 
 Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
