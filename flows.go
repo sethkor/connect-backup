@@ -257,7 +257,7 @@ func checkFlowModule(m types.ContactFlowModule) error {
 // restoreFlowModule puts a backed-up flow module back over the module with its ID, or with NewName makes a new module
 // from it. Its content and settings are put back with UpdateContactFlowModuleContent, its name, description and state
 // with UpdateContactFlowModuleMetadata: the metadata first, so an archived module is made active before its content
-// changes, unless the backup is archived, when the content goes first.
+// changes, unless the backup is archived, when the content goes first, while the module may still be active.
 func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 	var m types.ContactFlowModule
 	if err := cr.readJSON(ctx, cr.Source, &m); err != nil {
@@ -287,7 +287,8 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 				ContactFlowModuleId: out.Id, InstanceId: cr.ConnectInstanceId, State: m.State,
 			})
 			if err != nil {
-				return fmt.Errorf("could not archive new flow module %q: %w", cr.NewName, err)
+				return fmt.Errorf("made flow module %q (ID %s) but could not archive it: archive it, or delete it before "+
+					"restoring again: %w", cr.NewName, aws.ToString(out.Id), err)
 			}
 		}
 		return nil
