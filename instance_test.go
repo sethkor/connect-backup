@@ -58,7 +58,6 @@ const (
 	testFunctionA     = "arn:aws:lambda:us-east-1:000000000000:function:example-a"
 	testFunctionB     = "arn:aws:lambda:us-east-1:000000000000:function:example-b"
 	testFunctionC     = "arn:aws:lambda:us-east-1:000000000000:function:example-c"
-	testDefaultLambda = "arn:aws:lambda:us-east-1:000000000000:function:example-function"
 	testOtherAliasArn = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEOTHER/EXAMPLEALIAS"
 )
 
@@ -85,37 +84,54 @@ func writeCommon(t *testing.T, name, data, instance string) string {
 // restoreCommonInto restores data, a common/ file of element's backed up from the test instance, in place into dst
 func restoreCommonInto(t *testing.T, element ConnectElement, data string, dst *fakeConnect, newName string) error {
 	t.Helper()
+	return restoreCommon(t, element, data, dst, newName, false)
+}
+
+// restoreCommonRemovingExtras is restoreCommonInto with --remove-extras
+func restoreCommonRemovingExtras(t *testing.T, element ConnectElement, data string, dst *fakeConnect) error {
+	t.Helper()
+	return restoreCommon(t, element, data, dst, "", true)
+}
+
+func restoreCommon(t *testing.T, element ConnectElement, data string, dst *fakeConnect, newName string,
+	removeExtras bool) error {
+	t.Helper()
 	source := writeCommon(t, string(element)+jsonExtn, data, testInstanceID)
 	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: element,
-		NewName: newName, ConnectSvc: dst}
+		NewName: newName, ConnectSvc: dst, RemoveExtras: removeExtras}
 	return cr.Restore(context.Background())
 }
 
 // TestRestoreLambdasMatchesBackup restores functions A and B over an instance with B and C: A is associated, B left
-// alone and C disassociated
+// alone, and C kept, or with --remove-extras disassociated
 func TestRestoreLambdasMatchesBackup(t *testing.T) {
-	dst := &fakeConnect{commonFake: &fakeCommon{lambdas: []string{testFunctionB, testFunctionC}}}
-	if err := restoreCommonInto(t, Lambdas, `["`+testFunctionA+`","`+testFunctionB+`"]`, dst, ""); err != nil {
-		t.Fatal(err)
-	}
 	in := aws.String(testInstanceID)
-	want := []interface{}{
-		&connect.AssociateLambdaFunctionInput{InstanceId: in, FunctionArn: aws.String(testFunctionA)},
-		&connect.DisassociateLambdaFunctionInput{InstanceId: in, FunctionArn: aws.String(testFunctionC)},
-	}
-	if !reflect.DeepEqual(dst.calls, want) {
-		t.Errorf("restore calls\ngot:  %s\nwant: %s", describeCalls(dst.calls), describeCalls(want))
+	associateA := &connect.AssociateLambdaFunctionInput{InstanceId: in, FunctionArn: aws.String(testFunctionA)}
+	for _, removeExtras := range []bool{false, true} {
+		dst := &fakeConnect{commonFake: &fakeCommon{lambdas: []string{testFunctionB, testFunctionC}}}
+		data := `["` + testFunctionA + `","` + testFunctionB + `"]`
+		if err := restoreCommon(t, Lambdas, data, dst, "", removeExtras); err != nil {
+			t.Fatal(err)
+		}
+		want := []interface{}{associateA}
+		if removeExtras {
+			want = append(want, &connect.DisassociateLambdaFunctionInput{InstanceId: in, FunctionArn: aws.String(testFunctionC)})
+		}
+		if !reflect.DeepEqual(dst.calls, want) {
+			t.Errorf("restore calls, removeExtras %v\ngot:  %s\nwant: %s", removeExtras, describeCalls(dst.calls),
+				describeCalls(want))
+		}
 	}
 }
 
-// TestRestoreLexBotsMatchBackup restores Lex V1 and V2 bots over an instance holding others: the backup's are
-// associated and the others disassociated, a V1 bot matched by name and Region
+// TestRestoreLexBotsMatchBackup restores Lex V1 and V2 bots over an instance holding others, with --remove-extras:
+// the backup's are associated and the others disassociated, a V1 bot matched by name and Region
 func TestRestoreLexBotsMatchBackup(t *testing.T) {
 	in := aws.String(testInstanceID)
 	dst := &fakeConnect{commonFake: &fakeCommon{lexBots: []types.LexBot{
 		{Name: aws.String("ExampleBot"), LexRegion: aws.String("us-west-2")},
 	}}}
-	if err := restoreCommonInto(t, LexBots, `[{"LexRegion":"us-east-1","Name":"ExampleBot"}]`, dst, ""); err != nil {
+	if err := restoreCommonRemovingExtras(t, LexBots, `[{"LexRegion":"us-east-1","Name":"ExampleBot"}]`, dst); err != nil {
 		t.Fatal(err)
 	}
 	want := []interface{}{
@@ -129,7 +145,7 @@ func TestRestoreLexBotsMatchBackup(t *testing.T) {
 	}
 
 	dst = &fakeConnect{commonFake: &fakeCommon{lexV2Bots: []types.LexV2Bot{{AliasArn: aws.String(testOtherAliasArn)}}}}
-	if err := restoreCommonInto(t, LexV2Bots, `[{"AliasArn":"`+testLexV2AliasArn+`"}]`, dst, ""); err != nil {
+	if err := restoreCommonRemovingExtras(t, LexV2Bots, `[{"AliasArn":"`+testLexV2AliasArn+`"}]`, dst); err != nil {
 		t.Fatal(err)
 	}
 	want = []interface{}{
@@ -151,7 +167,7 @@ func TestRestoreAssociationsAlreadyDone(t *testing.T) {
 			"DisassociateLambdaFunction": &types.ResourceNotFoundException{Message: aws.String("not associated")},
 		},
 	}
-	if err := restoreCommonInto(t, Lambdas, `["`+testFunctionA+`"]`, dst, ""); err != nil {
+	if err := restoreCommonRemovingExtras(t, Lambdas, `["`+testFunctionA+`"]`, dst); err != nil {
 		t.Errorf("Restore() = %v, want nil", err)
 	}
 	if len(dst.calls) != 2 {
@@ -167,7 +183,7 @@ func TestRestoreAssociationsGoOnPastFailure(t *testing.T) {
 		commonFake: &fakeCommon{lambdas: []string{testFunctionC}},
 		errs:       map[string]error{"AssociateLambdaFunction": denied},
 	}
-	err := restoreCommonInto(t, Lambdas, `["`+testFunctionA+`"]`, dst, "")
+	err := restoreCommonRemovingExtras(t, Lambdas, `["`+testFunctionA+`"]`, dst)
 	if !errors.Is(err, denied) || !strings.Contains(err.Error(), testFunctionA) {
 		t.Errorf("Restore() = %v, want it to wrap %v and name %s", err, denied, testFunctionA)
 	}
@@ -247,7 +263,8 @@ func TestRestoreCommonRefuses(t *testing.T) {
 }
 
 // TestRestoreCommonRefusesOtherTypesFile checks a source not named as the type's own common/ file is refused before
-// any call, an empty list included: restoring common/lex-bots.json's [] as lex-v2-bots would disassociate every V2 bot
+// any call, an empty list included: restoring common/lex-bots.json's [] as lex-v2-bots with --remove-extras would
+// disassociate every V2 bot
 func TestRestoreCommonRefusesOtherTypesFile(t *testing.T) {
 	for _, name := range []string{"lex-bots.json", "lambdas.json.bak", "example.json"} {
 		source := writeCommon(t, name, "[]", testInstanceID)
@@ -301,7 +318,8 @@ func TestRestoreCommonRefusesOtherInstance(t *testing.T) {
 }
 
 // roundTripCommon is the round trip's source instance's Lambda functions, Lex bots and attributes: none of them is a
-// fresh fakeConnect's, so restoring them there associates or sets every one and disassociates the fresh instance's own
+// fresh fakeConnect's, so restoring them there associates or sets every one and keeps the fresh instance's own (the
+// round trip restores without --remove-extras)
 func roundTripCommon() *fakeCommon {
 	return &fakeCommon{
 		lambdas:   []string{testFunctionA, testFunctionB},
@@ -326,8 +344,7 @@ var wantRestoreCommon = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		for _, f := range out.LambdaFunctions {
 			calls = append(calls, &connect.AssociateLambdaFunctionInput{InstanceId: in, FunctionArn: aws.String(f)})
 		}
-		return append(calls, &connect.DisassociateLambdaFunctionInput{InstanceId: in,
-			FunctionArn: aws.String(testDefaultLambda)})
+		return calls
 	},
 	LexBots: func(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		ctx, in := context.Background(), aws.String(testInstanceID)
@@ -340,8 +357,7 @@ var wantRestoreCommon = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			calls = append(calls, &connect.AssociateLexBotInput{InstanceId: in,
 				LexBot: &types.LexBot{Name: b.Name, LexRegion: b.LexRegion}})
 		}
-		return append(calls, &connect.DisassociateLexBotInput{InstanceId: in, BotName: aws.String("ExampleBot"),
-			LexRegion: aws.String("us-east-1")})
+		return calls
 	},
 	LexV2Bots: func(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		ctx, in := context.Background(), aws.String(testInstanceID)
@@ -354,8 +370,7 @@ var wantRestoreCommon = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			calls = append(calls, &connect.AssociateBotInput{InstanceId: in,
 				LexV2Bot: &types.LexV2Bot{AliasArn: b.LexV2Bot.AliasArn}})
 		}
-		return append(calls, &connect.DisassociateBotInput{InstanceId: in,
-			LexV2Bot: &types.LexV2Bot{AliasArn: aws.String(testLexV2AliasArn)}})
+		return calls
 	},
 	Attributes: func(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		in := aws.String(testInstanceID)
