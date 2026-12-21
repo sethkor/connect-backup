@@ -756,8 +756,6 @@ func TestAWSIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("DescribeRoutingProfile's AssociatedManualAssignmentQueueIds after the restore: %d",
-			len(got.RoutingProfile.AssociatedManualAssignmentQueueIds))
 		if d := aws.ToString(got.RoutingProfile.Description); d != seedDescription {
 			t.Errorf("description %q after the restore, want %q", d, seedDescription)
 		}

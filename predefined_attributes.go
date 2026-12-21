@@ -82,14 +82,14 @@ func (cb ConnectBackup) backupPredefinedAttribute(ctx context.Context, name stri
 	return cb.done(PredefinedAttributes, wrapf(cb.TheWriter.write(b), "write predefined attribute %q", name))
 }
 
-// restorePredefinedAttribute restores a predefined attribute file: its values, purposes and configuration. A
-// predefined attribute is named, with no ID, so one restores over the attribute of its name, in any instance, and is
-// refused when there's none. With --create, a new attribute is made under the new name. A read-only attribute
-// (Connect's own) is left alone. Values the attribute has that the backup doesn't are replaced: Connect takes the
-// whole list.
 // awsManagedPrefix starts the names of the predefined attributes Connect makes itself
 const awsManagedPrefix = "connect:"
 
+// restorePredefinedAttribute restores a predefined attribute file: its values, purposes and configuration. A
+// predefined attribute is named, with no ID, so one restores over the attribute of its name, in any instance, and is
+// refused when there's none. With --create, a new attribute is made under the new name. A read-only attribute, or one
+// of Connect's own (named connect:…), is left alone. Values the attribute has that the backup doesn't are replaced:
+// Connect takes the whole list.
 func (cr *ConnectRestore) restorePredefinedAttribute(ctx context.Context) error {
 	var b predefinedAttributeBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {

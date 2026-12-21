@@ -171,8 +171,6 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 					MediaConcurrencies: p.MediaConcurrencies},
 				&connect.UpdateRoutingProfileDefaultOutboundQueueInput{RoutingProfileId: profileID, InstanceId: id,
 					DefaultOutboundQueueId: p.DefaultOutboundQueueId},
-				&connect.UpdateRoutingProfileAgentAvailabilityTimerInput{RoutingProfileId: profileID, InstanceId: id,
-					AgentAvailabilityTimer: p.AgentAvailabilityTimer},
 			)
 		}
 		// Queues the restored-into profile has (a new one has none; in place, what the fake restored into lists) are
@@ -218,8 +216,12 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			calls = append(calls, &connect.AssociateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id,
 				ManualAssignmentQueueConfigs: configs})
 		}
+		// In place, the timer comes after the queues
 		if newName == "" {
-			calls = append(calls, tagged(p.RoutingProfileArn))
+			calls = append(calls,
+				&connect.UpdateRoutingProfileAgentAvailabilityTimerInput{RoutingProfileId: profileID, InstanceId: id,
+					AgentAvailabilityTimer: p.AgentAvailabilityTimer},
+				tagged(p.RoutingProfileArn))
 		}
 		return calls
 	},

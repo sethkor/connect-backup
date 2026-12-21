@@ -118,16 +118,14 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	}
 	// Its manual assignment queues are beside it too, in routing-profile-manual-assignment-queues/. A backup from before
 	// they were backed up (v0.8.0 and older), or one whose list failed, has no file: its manual assignment queues are
-	// left as they are, with a warning when the profile's file names some (AssociatedManualAssignmentQueueIds). S3
-	// answers a missing object with 403 when the restore may not list the bucket, so a forbidden file is taken as
-	// missing too.
+	// left as they are, with a warning. (The profile's AssociatedManualAssignmentQueueIds can't tell: Connect's
+	// DescribeRoutingProfile leaves it empty.) S3 answers a missing object with 403 when the restore may not list the
+	// bucket, so a forbidden file is taken as missing too.
 	manualSource := cr.siblingSource(RoutingProfileManualQueues, safeFileName(*theProfile.RoutingProfileId))
 	manualConfigs, manualNames, err := cr.readManualQueueConfigs(ctx, manualSource)
 	if isNotFound(err) || isForbidden(err) {
-		if len(theProfile.AssociatedManualAssignmentQueueIds) > 0 {
-			log.Printf("routing profile %q: no manual assignment queues file %s in the backup, or it can't be read "+
-				"(%v): its manual assignment queues are left as they are", aws.ToString(theProfile.Name), manualSource, err)
-		}
+		log.Printf("routing profile %q: no manual assignment queues file %s in the backup, or it can't be read "+
+			"(%v): its manual assignment queues are left as they are", aws.ToString(theProfile.Name), manualSource, err)
 		manualConfigs, manualNames, err = nil, nil, nil
 	}
 	if err != nil {
@@ -243,7 +241,14 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
 	}
 
-	// The agent availability timer, which a backup from before Connect had it leaves out
+	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, current); err != nil {
+		return err
+	}
+	if err := cr.restoreManualQueues(ctx, connectSvc, routingProfileId, manualConfigs, currentManual); err != nil {
+		return err
+	}
+	// The agent availability timer, which a backup from before Connect had it leaves out. It comes after the queues,
+	// so a restore role without its action (older backups' files have a timer too) still restores them first
 	if theProfile.AgentAvailabilityTimer != "" {
 		if _, err := connectSvc.UpdateRoutingProfileAgentAvailabilityTimer(ctx,
 			&connect.UpdateRoutingProfileAgentAvailabilityTimerInput{
@@ -252,13 +257,6 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 			}); err != nil {
 			return fmt.Errorf("could not update routing profile agent availability timer: %w", err)
 		}
-	}
-
-	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, current); err != nil {
-		return err
-	}
-	if err := cr.restoreManualQueues(ctx, connectSvc, routingProfileId, manualConfigs, currentManual); err != nil {
-		return err
 	}
 	return wrapf(cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags),
 		"routing profile %q", aws.ToString(theProfile.Name))

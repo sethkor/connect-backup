@@ -392,8 +392,8 @@ The backup now holds proficiency routing (https://github.com/sethkor/connect-bac
 (`predefined-attributes/`), each user's proficiencies (`Proficiencies` in the user's file) and each routing profile's
 manual assignment queues (`routing-profile-manual-assignment-queues/`); a routing profile's file already held its
 agent availability timer. Older versions read a user's file as before, ignoring `Proficiencies`. Restore puts them
-back: `restore --type predefined-attributes` (and first in `restore --all`, before the users whose proficiencies name
-them), a user's proficiencies with `--type users`, and a routing profile's timer and manual assignment queues with
+back: `restore --type predefined-attributes` (and second in `restore --all`, after agent statuses and before the users whose
+proficiencies name them), a user's proficiencies with `--type users`, and a routing profile's timer and manual assignment queues with
 `--type routing-profiles`. A backup from an older version has no proficiencies or manual assignment queues files, so
 those are left as they are; its routing profiles' files already held the agent availability timer, which is now
 restored too.
@@ -821,7 +821,7 @@ without `Proficiencies`, leaves them as they are.
 A routing profile's agent availability timer is set from its file, when the file has one. Its manual assignment queues
 (`routing-profile-manual-assignment-queues/`) are matched by name like its other queues; those it lacks are associated,
 and none are removed. A backup without that file (one older than v0.9.0, or one whose list of them failed) leaves them
-as they are, with a warning when the profile's file names some. From S3, a restore that may not list the bucket gets
+as they are, with a warning. From S3, a restore that may not list the bucket gets
 403 for a missing file, so a file it can't read is taken as missing too.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
