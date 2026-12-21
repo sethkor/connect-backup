@@ -280,6 +280,34 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 	},
 }
 
+// wantRestoreByFile is wantRestore for a type whose fixture has several items: each function is given the restored
+// file's name too, to pick the item
+var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName, file string) []interface{}{
+	QuickConnects: func(t *testing.T, src *fakeConnect, newName, file string) []interface{} {
+		var q types.QuickConnect
+		for _, c := range src.quickConnectList() {
+			if safeFileName(aws.ToString(c.Name)) == file {
+				q = c
+			}
+		}
+		if q.QuickConnectId == nil {
+			t.Fatalf("no quick connect in the source for %s", file)
+		}
+		id := aws.String(testInstanceID)
+		if newName != "" {
+			return []interface{}{&connect.CreateQuickConnectInput{Description: q.Description, InstanceId: id,
+				Name: aws.String(newName), QuickConnectConfig: q.QuickConnectConfig, Tags: testRestoredTags()}}
+		}
+		return []interface{}{
+			&connect.UpdateQuickConnectNameInput{InstanceId: id, QuickConnectId: q.QuickConnectId, Name: q.Name,
+				Description: q.Description},
+			&connect.UpdateQuickConnectConfigInput{InstanceId: id, QuickConnectId: q.QuickConnectId,
+				QuickConnectConfig: q.QuickConnectConfig},
+			tagged(q.QuickConnectARN),
+		}
+	},
+}
+
 // tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own
 func tagged(arn *string) *connect.TagResourceInput {
 	return &connect.TagResourceInput{ResourceArn: arn, Tags: testRestoredTags()}
@@ -336,10 +364,16 @@ func roundTripSource() *fakeConnect {
 	queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
 	queue.Tags = testTags()
 
+	quickConnects := testQuickConnects()
+	for i := range quickConnects {
+		quickConnects[i].Tags = testTags()
+	}
+
 	return &fakeConnect{
-		flow:  &flow,
-		user:  &user,
-		queue: queue,
+		flow:          &flow,
+		user:          &user,
+		queue:         queue,
+		quickConnects: quickConnects,
 		routingProfile: &types.RoutingProfile{
 			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
 			DefaultOutboundQueueId: aws.String(testQueueID),
@@ -429,6 +463,8 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 		if common, isCommon := wantRestoreCommon[element]; isCommon {
 			want, ok = common, true
 		}
+		byFile, isByFile := wantRestoreByFile[element]
+		ok = ok || isByFile
 		if !ok {
 			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
 			continue
@@ -467,7 +503,13 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 						t.Fatal(err)
 					}
 					mask(dst.calls)
-					if wantCalls := want(t, src, newName); !reflect.DeepEqual(dst.calls, wantCalls) {
+					var wantCalls []interface{}
+					if isByFile {
+						wantCalls = byFile(t, src, newName, filepath.Base(source))
+					} else {
+						wantCalls = want(t, src, newName)
+					}
+					if !reflect.DeepEqual(dst.calls, wantCalls) {
 						t.Errorf("restore calls differ from the source instance\ngot:  %s\nwant: %s",
 							describeCalls(dst.calls), describeCalls(wantCalls))
 					}

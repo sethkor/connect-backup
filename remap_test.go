@@ -57,8 +57,9 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 
 // restorable are the types RestoreBackup makes; the rest must be in the target already
 var (
-	restorable    = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users, FlowModules}
-	notRestorable = []ConnectElement{SecurityProfiles, Prompts, QuickConnects, AgentStatuses, PhoneNumbers}
+	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
+		QuickConnects, FlowModules}
+	notRestorable = []ConnectElement{SecurityProfiles, Prompts, AgentStatuses, PhoneNumbers}
 )
 
 // TestRestoreBackupIntoAnotherInstance restores the whole golden backup into an instance holding an object of the same
@@ -88,14 +89,20 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	names := target.writeNames()
 	for _, want := range []string{"UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
-		"UpdateUserRoutingProfile", "UpdateContactFlowModuleContent", "UpdateContactFlowContent"} {
+		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
+		"UpdateContactFlowContent"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
 	}
-	// The order is the dependency order: hours before queues before routing profiles before users, flows last
-	if i, j := slices.Index(names, "UpdateQueueName"), slices.Index(names, "UpdateRoutingProfileName"); i > j {
-		t.Errorf("routing profile restored before its queue: %q", names)
+	// The order is the dependency order: hours, then routing profiles, users and quick connects, then the queues that
+	// list the quick connects, flows last
+	for _, pair := range [][2]string{{"UpdateHoursOfOperation", "UpdateRoutingProfileName"},
+		{"UpdateRoutingProfileName", "UpdateUserRoutingProfile"}, {"UpdateUserRoutingProfile", "UpdateQuickConnectConfig"},
+		{"UpdateQuickConnectConfig", "AssociateQueueQuickConnects"}} {
+		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
+			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
+		}
 	}
 	if names[len(names)-1] != "UpdateContactFlowContent" {
 		t.Errorf("last call %s, want the flow's content", names[len(names)-1])
@@ -144,19 +151,28 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			creates = append(creates, name)
 		}
 	}
+	// One of each but the quick connects, of which the backup has three
 	want := []string{"CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateContactFlow", "CreateQueue",
-		"CreateRoutingProfile", "CreateUser", "CreateContactFlowModule"}
+		"CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect",
+		"CreateContactFlowModule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
 	// The fake numbers what it makes in order, the hours' overrides among them
 	n := 0
+	var madeQuickConnects []string
 	for _, w := range target.writes {
 		name := reflect.TypeOf(w).Elem().Name()
 		if strings.HasPrefix(name, "Create") {
 			n++
 			made[name] = fmt.Sprintf("22222222-2222-2222-2222-%012d", n)
+			if name == "CreateQuickConnectInput" {
+				madeQuickConnects = append(madeQuickConnects, made[name])
+			}
 		}
+	}
+	if len(madeQuickConnects) != 3 {
+		t.Fatalf("made %d quick connects, want 3: %q", len(madeQuickConnects), target.writeNames())
 	}
 	for _, w := range target.writes {
 		switch in := w.(type) {
@@ -180,7 +196,23 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			if got := aws.ToString(in.ContactFlowId); got != made["CreateContactFlowInput"] {
 				t.Errorf("flow content written to %s, want the flow made, %s", got, made["CreateContactFlowInput"])
 			}
+		case *connect.CreateQuickConnectInput:
+			c := in.QuickConnectConfig
+			if u := c.UserConfig; u != nil && aws.ToString(u.UserId) != made["CreateUserInput"] {
+				t.Errorf("user quick connect made for user %s, want the one made, %s", aws.ToString(u.UserId), made["CreateUserInput"])
+			}
+			if q := c.QueueConfig; q != nil && aws.ToString(q.QueueId) != made["CreateQueueInput"] {
+				t.Errorf("queue quick connect made for queue %s, want the one made, %s", aws.ToString(q.QueueId), made["CreateQueueInput"])
+			}
+		case *connect.AssociateQueueQuickConnectsInput:
+			// The user and queue quick connects, the second and third made (the backup's files are read in name order)
+			if want := madeQuickConnects[1:]; !slices.Equal(in.QuickConnectIds, []string{want[1], want[0]}) {
+				t.Errorf("queue's quick connects %q, want the ones made, %q", in.QuickConnectIds, want)
+			}
 		}
+	}
+	if !slices.Contains(target.writeNames(), "AssociateQueueQuickConnects") {
+		t.Errorf("the queue made never got its quick connects: %q", target.writeNames())
 	}
 }
 
@@ -198,7 +230,7 @@ func TestRestoreBackupDryRun(t *testing.T) {
 		t.Errorf("a dry run changed the instance: %q", target.writeNames())
 	}
 	for _, want := range []string{"would call CreateQueue ", "would call UpdateContactFlowContent ",
-		`quick connects "example-quick-connect": backup ` + testQuickID + " → target " + targetID(testQuickID)} {
+		"would call CreateQuickConnect ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run output has no %q:\n%s", want, out.String())
 		}
@@ -383,5 +415,43 @@ func TestIsNotFound(t *testing.T) {
 		if got := isNotFound(tt.err); got != tt.want {
 			t.Errorf("isNotFound(%v) = %v, want %v", tt.err, got, tt.want)
 		}
+	}
+}
+
+// TestRestoreBackupSkipsOldListFiles restores a backup written into a folder an older version used, which still holds
+// that version's quick-connects/quick-connects.json list: the list isn't a quick connect, and is passed over
+func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), testInstanceID)
+	err := filepath.WalkDir(goldenBackup, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(goldenBackup, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(root, rel), 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(root, rel), data, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `[{"Id":"` + testQuickID + `","Name":"example-quick-connect","QuickConnectType":"USER"}]`
+	if err := os.WriteFile(filepath.Join(root, string(QuickConnects), "quick-connects.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(target.writeNames(), " "), "UpdateQuickConnectConfig"); n != 3 {
+		t.Errorf("%d quick connects restored, want the backup's 3: %q", n, target.writeNames())
 	}
 }

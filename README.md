@@ -174,13 +174,15 @@ non-zero.
   `restore --type hours-of-operation` (below).
 - [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
   (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
-  `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there.
+  `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there. Restore them with
+  `--type quick-connects` (below).
 - [X] Queues (except the default AGENT queue): one file each in `queues/`, the queue under `Queue` and the quick
   connects its agents can transfer to under `QuickConnects` (older versions wrote the queue alone, at the top of the
   file). Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:DescribeQuickConnect` and
-  `connect:ListQueueQuickConnects` to your own policy (below): without them no quick connect or queue is backed up
-  and the backup reports the failures. A queue restores with its quick connects (`--type queues`); a quick connect
-  itself can't be restored yet (https://github.com/sethkor/connect-backup/issues/112).
+  `connect:ListQueueQuickConnects` to your own policy (below): without the first no quick connect is backed up, and
+  without the second each queue is written without `QuickConnects` and counted as failed, and the backup reports the
+  failures. A queue restores with its quick connects (`--type queues`); one written without them leaves the queue's
+  quick connects as they are.
 - [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
   modules and AI agents (backup only, no restore yet)
 - [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
@@ -212,19 +214,21 @@ is not there it will create it on the fly:
 ```
 your-connect-backup-workspace
    └──your-connect-instance-id
-       ├──agent-statuses
-       ├──common
        ├──flows
+       ├──flows-module
        ├──flows-raw
-       ├──hours-of-operation
-       ├──phone-numbers
-       ├──prompts
-       ├──quick-connects
-       ├──routing-profile-queues
        ├──routing-profiles
-       ├──security-profiles
+       ├──routing-profile-queues
+       ├──users
        ├──user-hierarchy-groups
-       └──users
+       ├──prompts
+       ├──hours-of-operation
+       ├──quick-connects
+       ├──queues
+       ├──security-profiles
+       ├──phone-numbers
+       ├──agent-statuses
+       └──common
 ````
 
 Backups hold user records (names, emails, hierarchy), so in a folder they're readable by their owner only: folders are
@@ -250,6 +254,8 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
 - [X] Flow Modules: `--type flows-module`
 - [X] Queues including their quick connects: `--type queues`
+- [X] Quick Connects, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
+  `--type quick-connects`
 - [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
 - [X] User Data (except Passwords): `--type users`
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
@@ -259,7 +265,7 @@ You can restore AWS Connect elements you have previously backed up:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
 
-Flows, flow modules, queues, routing profiles, users, hours of operation and user hierarchy groups get their tags back,
+Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation and user hierarchy groups get their tags back,
 as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
@@ -297,14 +303,15 @@ Region or another (https://github.com/sethkor/connect-backup/issues/128). It tel
   which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
 
 A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
-anything changes, and every one is named. Prompts (with their audio), security profiles, quick connects, phone numbers
-and agent statuses can't be restored yet, so what refers to them needs them in the target already, by the same name.
+anything changes, and every one is named. Prompts (with their audio), security profiles, phone numbers and agent
+statuses can't be restored yet, so what refers to them needs them in the target already, by the same name.
 A phone number can be claimed by only one instance, so a queue with an outbound caller ID number, or a flow naming a
 number, can't be restored into another instance yet unless the number has moved there.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: hours of operation, the user hierarchy (structure, then groups top level first),
-queues, routing profiles, users, flow modules and flows (not the instance's own Lambda functions, Lex bots and
+the queues the target lacks (made without their quick connects), routing profiles, users, quick connects, then every
+queue with its quick connects, flow modules and flows (not the instance's own Lambda functions, Lex bots and
 attributes in `common/`: restore those with `--type`, into the instance they came from). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
@@ -356,7 +363,9 @@ Newest first.  Each entry covers what you must change when you move up from the 
 Restore can now restore into another instance, account or Region, matching objects and their references by name, and
 `restore --all <backup folder>` restores a whole backup in dependency order, with `--create-missing` and `--dry-run`
 ([Restoring to another connect instance](#restoring-to-another-connect-instance)).  Restore also puts back each
-object's tags.  The backup is unchanged: backups already held tags.
+object's tags, and gains quick connects (`--type quick-connects`, and in `--all`).  The backup is unchanged (backups
+already held tags) but for one case: a queue whose quick connects can't be listed is now written without them, and
+still counted as failed, where before it wasn't written at all.
 
 **IAM.**  Nothing changes for the backup or `lambda/template.yaml`.  For the role that runs `restore` (the
 [restore IAM table](#iam-policy) lists each row):
@@ -364,6 +373,9 @@ object's tags.  The backup is unchanged: backups already held tags.
   silently dropped.  Now a role without it gets AccessDenied: in place, after the rest of the object is restored;
   with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
 - `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
+- `restore --type quick-connects`, and `restore --all` (which now restores quick connects), need
+  `connect:UpdateQuickConnectName` and `connect:UpdateQuickConnectConfig`, and with `--create` (or `--create-missing`)
+  `connect:CreateQuickConnect`.
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -379,7 +391,9 @@ object's tags.  The backup is unchanged: backups already held tags.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
 - Restore adds tags and puts back their values, but never removes a tag added since the backup.
 - A routing profile's queues are listed first: missing ones are associated, the rest updated.
-- Prompts, security profiles, quick connects, phone numbers and agent statuses still can't be restored: anything a
+- A queue file without `QuickConnects` (above) restores everything else and leaves the queue's quick connects as
+  they are.
+- Prompts, security profiles, phone numbers and agent statuses still can't be restored: anything a
   restore refers to of these types must already exist in the target, under the same name (a phone number by its
   number, and since a number belongs to one instance only, it must have been moved there first).
 
@@ -571,10 +585,11 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`hours-of-operation`, `user-hierarchy-structures`, `user-hierarchy-groups`, `queues`, `routing-profiles`, `users`, `flows-module`, `flows`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
+| `restore --all` | the actions of the types it restores (`hours-of-operation`, `user-hierarchy-structures`, `user-hierarchy-groups`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
+| `restore --type quick-connects` | `connect:UpdateQuickConnectName`, `connect:UpdateQuickConnectConfig`; with `--create`, `connect:CreateQuickConnect` |
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:ListRoutingProfileQueues`, `connect:AssociateRoutingProfileQueues` (for queues the profile doesn't have), `connect:UpdateRoutingProfileQueues` (for those it has); with `--create`, `connect:CreateRoutingProfile` and `connect:AssociateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
@@ -617,13 +632,26 @@ What the content refers to by ARN (prompts, queues, Lambda functions) must exist
 instance it's matched by name ([Restoring to another connect instance](#restoring-to-another-connect-instance)).
 
 #### How are queues restored?
-From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. In place, by the queue's ID,
+From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. One without `QuickConnects`
+(the backup couldn't list them) restores everything else and leaves the queue's quick connects as they are. In place, by the queue's ID,
 restore puts back the name, description, hours of operation, maximum contacts, outbound caller ID and outbound flow,
 and status, then makes the queue's quick connects the backed-up ones: those added since are removed and those removed
 since are put back. With `--create` it makes a new queue with the backup's settings and quick connects. The hours, the
 outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
 came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). The
-outbound email config isn't restored.
+outbound email config isn't restored. If `--create` fails after the queue is made (setting a disabled queue's status,
+or adding its quick connects), the error names the new queue's ID: restoring the file again in place would write to
+the backed-up queue, and with `--create` again would fail on the name, so finish the new queue by hand or delete it
+first.
+A routing profile's `--create` says the same when adding its queues fails.
+
+#### How are quick connects restored?
+From a quick connect file (as `DescribeQuickConnect` gives it). In place, by the quick connect's ID, restore puts back
+the name, description and configuration: its type, its destination (a user, a queue, a phone number or a flow) and the
+flow it uses. With `--create` it makes a new quick connect with the backup's description and configuration. The user,
+queue and flow must exist in the instance: by ID in the instance the backup came from, by name in another
+([Restoring to another connect instance](#restoring-to-another-connect-instance)); a phone number is restored as it is.
+Which queues offer the quick connect is restored with the queues (`--type queues`).
 
 #### How are hours of operation restored?
 From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is

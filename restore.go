@@ -64,7 +64,7 @@ func (cr *ConnectRestore) s3API() S3API {
 
 // RestoreTypes are the elements Restore handles, in the order restore --type lists them. restore --type's values and
 // help text are built from it, so they can't drift from Restore's switch (TestRestoreHandlesEveryType).
-var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, RoutingProfiles, Users, HoursOfOperation,
+var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, RoutingProfiles, Users, HoursOfOperation,
 	UserHierarchyStructure, UserHierarchyGroups, Lambdas, LexBots, LexV2Bots, Attributes}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
@@ -88,6 +88,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreFlowModule(ctx)
 	case Queues:
 		return cr.restoreQueue(ctx)
+	case QuickConnects:
+		return cr.restoreQuickConnect(ctx)
 	case RoutingProfiles:
 		return cr.restoreRoutingProfile(ctx)
 	case Users:
