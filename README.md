@@ -164,7 +164,8 @@ non-zero.
   `GetPromptFile` gives, so a Lambda in a VPC needs a route to S3. A backup to stdout writes the prompts' JSON only, not their audio. Older
   versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
   there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` (below): without
-  them no prompt is backed up and the backup reports the failures. Restore puts a prompt back with its audio (below).
+  them no prompt is backed up and the backup reports the failures. Restore puts a prompt back with its audio from
+  a backup in S3; from a local folder it can't write new audio ([How are prompts restored?](#how-are-prompts-restored)).
 - [X] Hours of Operation: one file each in `hours-of-operation/`, the hours under `HoursOfOperation` (with the hours
   they inherit from, if any), their overrides (holidays and other changes to the usual hours) under `Overrides` and
   the hours that inherit from them under `ChildHours` (older versions wrote the hours alone, at the top of the file).
@@ -338,10 +339,12 @@ connect-backup --instance <target-id> restore --all --create-missing s3://my-buc
 connect-backup --instance <target-id> restore --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
 ```
 
-Prompts are backed up with their audio, but restore doesn't create them yet
-(https://github.com/sethkor/connect-backup/issues/113). Before restoring a flow that plays a prompt into an instance
-that doesn't have it, **you must** create the prompt there first, with the same name: in the Connect console, or with
-Connect's `CreatePrompt` API from the backed-up audio file uploaded to S3.
+Prompts are restored with their audio from a backup in S3: `--type prompts --create` makes one the target lacks, and
+`restore --all --create-missing` makes every missing prompt before the flows that play them. From a local folder
+Connect can't be given new audio, so `restore --all` skips each prompt whose audio would have to be written (and one
+it would make), with a warning naming it, restores the rest and exits non-zero; a flow that plays a skipped prompt
+then needs it in the target first. Restore from the backup in S3 (`aws s3 sync` the folder up first) to restore them
+too; see [How are prompts restored?](#how-are-prompts-restored).
 
 ## Dynamic IDs
 Any dynamic id usage will require the logic you implement to generate the dynamic id to handle the account the id is in and
