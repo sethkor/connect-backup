@@ -61,29 +61,39 @@ returns), so `awsintegration_test.go` runs against two real Connect instances in
 `awsintegration` build tag: `go test ./...` never builds it. CI runs it in
 [integration-aws.yml](.github/workflows/integration-aws.yml) on every push to a branch (Markdown-only pushes and
 Dependabot's excepted) and by hand, never on a pull request: it assumes a role, through GitHub's OIDC token for the
-`aws-integration` environment, that may use only Connect in ap-southeast-2 in that account and the test bucket, and
-can't create or delete instances, claim numbers or start contacts. The environment's
-`CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the role (a secret because it holds the account ID, which only
-secrets are masked for in the public logs). One run at a time: every run changes the same instances.
+`aws-integration` environment, that may use only Connect in ap-southeast-2 in that account, the test bucket, and the
+test function's permission for Connect (add or remove it, for `connect.amazonaws.com` only), and can't create or delete
+instances, claim numbers or start contacts. The environment's `CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the
+role (a secret because it holds the account ID, which only secrets are masked for in the public logs). One run at a
+time: every run changes the same instances.
 
 - **The instances** stay up between runs: `sethkor-connect-test-source` and `sethkor-connect-test-target`, with SAML
-  identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed test number for a while: `CB_AWS_TEST_PHONE_NUMBER`, below). The bucket is
-  `sethkor-connect-test-ACCOUNT_ID`; its objects expire after 7 days. They're made outside this repo.
-- **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`:
-  hours of operation with an override and child hours, two queues (one with `/`, `..` and non-ASCII letters in its
-  name), a routing profile with both,
-  a queue and a user quick connect (both on the odd-named queue; a phone number one would put a number in the repo),
-  a three-level user hierarchy with a group at each level, an agent, two flows (one that sets
-  and transfers to a queue, one that refers to nothing), a flow module, a security profile with two
-  permissions and a custom agent status (Connect can't delete one, only disable it, so it's made once and kept). It
-  finds what's already there by name and puts back anything the tests change. Not seeded yet: prompts
-  (the tests check the instance's own, with their audio), Lambda functions, Lex bots and instance attributes. Phone
-  numbers are never claimed or released by the tests (claiming one costs money, and the test role isn't allowed to):
-  a test number is claimed to the source instance outside this repo, for a while, when work needs one.
-- **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, and
-  for the instance's own Available and Offline agent statuses, with their type; restore a routing profile and a user in place after changing them; and restore the plain flow into the target under its
-  own name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to
-  others by ID into another instance waits for https://github.com/sethkor/connect-backup/issues/128.
+  identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed
+  test number for a while: `CB_AWS_TEST_PHONE_NUMBER`, below). The bucket is `sethkor-connect-test-ACCOUNT_ID`; its
+  objects expire after 7 days. They're made outside this repo.
+- **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`: hours of
+  operation with an override and child hours, two queues (one with `/`, `..` and non-ASCII letters in its name), a
+  routing profile with both, a queue and a user quick connect (both on the odd-named queue; a phone number one would put
+  a number in the repo), a three-level user hierarchy with a group at each level, an agent, two flows (one that sets and
+  transfers to a queue, one that refers to nothing), a flow module, a security profile with two permissions and a custom
+  agent status (Connect can't delete one, only disable it, so it's made once and kept). The seeder finds what's already
+  there by name and puts back anything the tests change. It also associates the test function
+  `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes from the
+  instance's, so no account ID is in the repo), and leaves an association already listed alone. Connect adds the
+  function's resource policy for `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or
+  remove that policy only for that principal, but Lambda has no condition key for the grant's source, so the role could
+  let any account's Connect invoke the function; the function only logs a contact ID, and the test account owner accepts
+  that. The test Lex V2 bot is made and associated with the source instance outside this repo: the role has no Lex
+  permissions and can't associate bots, so no test restores it. Not seeded yet: prompts (the tests check the instance's
+  own, with their audio) and instance attributes. Phone numbers are never claimed or released by the tests (claiming one
+  costs money, and the test role isn't allowed to): a test number is claimed to the source instance outside this repo,
+  for a while, when work needs one.
+- **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
+  instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
+  function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile and
+  a user in place after changing them; and restore the plain flow into the target under its own name, back the target
+  up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to others by ID into another
+  instance waits for https://github.com/sethkor/connect-backup/issues/128.
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
 
