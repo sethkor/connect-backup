@@ -134,6 +134,9 @@ func (s *seeded) seedHours(ctx context.Context, svc *connect.Client, in *string)
 	if err != nil {
 		return fmt.Errorf("child hours: %w", err)
 	}
+	if described.HoursOfOperation == nil {
+		return errors.New("child hours: describe: no hours of operation in the answer")
+	}
 	for _, p := range described.HoursOfOperation.ParentHoursOfOperations {
 		if aws.ToString(p.Id) == s.hoursID {
 			return nil

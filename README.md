@@ -169,8 +169,9 @@ non-zero.
   the hours that inherit from them under `ChildHours` (older versions wrote the hours alone, at the top of the file).
   Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:ListHoursOfOperationOverrides` and
   `connect:ListChildHoursOfOperations` to your own policy (below): without them no hours of operation are backed up
-  and the backup reports the failures. Overrides and child hours can't be restored yet
-  (https://github.com/sethkor/connect-backup/issues/117).
+  and the backup reports the failures. Hours of operation can't be restored yet
+  (https://github.com/sethkor/connect-backup/issues/109; their overrides and child hours:
+  https://github.com/sethkor/connect-backup/issues/117).
 - [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
   (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
   `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there.
