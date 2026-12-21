@@ -1,13 +1,17 @@
 # Release: only by the repository owner, only from master: Actions → Release → Run workflow on master, with a
 # version such as v0.3.0 (works from the GitHub mobile app too). Never on a pushed tag: the README's verify pins
 # --source-ref refs/heads/master, which a tag-push release's provenance (refs/tags/…) wouldn't match.
+# First it refuses a commit whose checks that don't run here aren't green: its zizmor and CodeQL runs on master, and
+# its Integration (AWS) run (or that of the master commit it differs from only in *.md files, which skip it), all
+# finished successfully (.github/scripts/release-gate.sh; one still running fails too: release once it passes).
 # The CI checks run again on that commit, then the workflow tags it and GoReleaser builds the binaries, archives and
 # checksums, and makes a draft release with notes generated from the merged pull requests (.github/release.yml). A
 # signed build provenance attestation of every archive goes to GitHub's attestation store and is attached as
-# connect-backup.sigstore.json (OpenSSF Scorecard's Signed-Releases looks for it); then the draft is published, after
-# which immutable releases keep it as it is, and only then is the Homebrew cask GoReleaser wrote pushed to
-# sethkor/homebrew-tap as Casks/connect-backup.rb (and the old Formula/connect-backup.rb deleted, once the tap's
-# tap_migrations.json moves its installs to the cask).
+# connect-backup.sigstore.json (OpenSSF Scorecard's Signed-Releases looks for it). The linux amd64 binary is run
+# with --version (which must name the tag and the commit) and --help while the release is still a draft; then the
+# draft is published, after which immutable releases keep it as it is, and only then is the Homebrew cask GoReleaser
+# wrote pushed to sethkor/homebrew-tap as Casks/connect-backup.rb (and the old Formula/connect-backup.rb deleted,
+# once the tap's tap_migrations.json moves its installs to the cask).
 #
 # Needs HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, as a secret of the
 # `release` environment, which only master may deploy to: no workflow on any other branch can read it.
@@ -32,6 +36,9 @@ jobs:
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read       # check out; compare commits
+      actions: read        # the zizmor, CodeQL and Integration (AWS) runs
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
@@ -59,6 +66,12 @@ jobs:
             fail "$tag isn't above the last tag, $last"
           fi
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
+      - name: The commit's zizmor, CodeQL and integration runs passed
+        # They don't run inside this workflow (the checks job reruns ci.yml only, against fakes), so a release reads
+        # their runs on master instead; the script says which is missing, failed or still running.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
 
   checks:
     needs: version
@@ -100,6 +113,22 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run the built binary
+        # Still a draft: a binary that doesn't start, or doesn't say it's this version, stops the release here.
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          bin=$(jq -r '.[] | select(.type == "Binary" and .goos == "linux" and .goarch == "amd64") | .path' \
+            dist/artifacts.json)
+          [ -x "$bin" ] || fail "no linux amd64 binary in dist/artifacts.json (found '$bin')"
+          out=$("$bin" --version 2>&1) || fail "$bin --version failed: $out"
+          echo "$bin --version: $out"
+          # GoReleaser's .Version is the tag without its v; the commit is the full SHA (.goreleaser.yml's ldflags)
+          [[ $out == "${TAG#v} "*" $GITHUB_SHA" ]] || fail "--version says '$out', not ${TAG#v} … $GITHUB_SHA"
+          help=$("$bin" --help 2>&1) || fail "$bin --help failed: $help"
+          # The Commands list, not the app's description (which says "backup" too)
+          grep -qE '^backup( |$)' <<<"$help" || fail "--help doesn't list the backup command: $help"
       - name: Build provenance
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
