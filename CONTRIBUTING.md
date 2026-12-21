@@ -96,10 +96,12 @@ time: every run changes the same instances.
   (their description, an override changed and one added, the child hours unlinked), the test function (unlinked) and
   `AUTO_RESOLVE_BEST_VOICES` (flipped: the role is denied the attributes that take or place calls, which the test leaves
   alone) in place after changing them, and the Lex bots over themselves; rename the third hierarchy level and its
-  group, then restore the structure and the group in place; and restore the plain flow into the target under its own
-  name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to others
-  by ID into another
-  instance waits for https://github.com/sethkor/connect-backup/issues/128.
+  group, then restore the structure and the group in place; tag the plain queue, back it up, change its tag and add
+  another, then restore it in place and check the tag is back and the added one kept (this needs
+  `connect:TagResource` and `connect:UntagResource` in the role: without them the test skips, saying so); and restore
+  the plain flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows'
+  logic. Restoring objects that refer to others by ID into another instance waits for
+  https://github.com/sethkor/connect-backup/issues/128.
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
 

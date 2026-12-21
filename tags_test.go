@@ -1,0 +1,102 @@
+package connect_backup
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+)
+
+// testTags are a backed-up object's tags: one of the caller's and one AWS set, which restore can't set
+func testTags() map[string]string {
+	return map[string]string{"cost-centre": "example", "aws:cloudformation:stack-name": "example-stack"}
+}
+
+// testRestoredTags are testTags as restore puts them back
+func testRestoredTags() map[string]string {
+	return map[string]string{"cost-centre": "example"}
+}
+
+func TestRestoredTags(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		in   map[string]string
+		want map[string]string
+	}{
+		{"none (an untagged object, or an old backup)", nil, nil},
+		{"empty", map[string]string{}, nil},
+		{"only AWS's own", map[string]string{"aws:cloudformation:logical-id": "x", "AWS:x": "y"}, nil},
+		{"the caller's kept, AWS's dropped", testTags(), testRestoredTags()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := restoredTags(tt.in); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("restoredTags(%v) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTagTarget(t *testing.T) {
+	const other = "00000000-0000-0000-0000-0000000000ff"
+	queueARN := testInstanceArn + "/queue/" + testQueueID
+	for _, tt := range []struct {
+		name, instance, arn, id, want, err string
+	}{
+		{"in place", testInstanceID, queueARN, testQueueID, queueARN, ""},
+		{"another object and instance", other, queueARN, other,
+			"arn:aws:connect:us-east-1:000000000000:instance/" + other + "/queue/" + other, ""},
+		{"the instance given as its ARN", testInstanceArn, queueARN, testQueueID, queueARN, ""},
+		{"no ARN in the backup", testInstanceID, "", testQueueID, "", "the backup's ARN"},
+		{"the instance's own ARN", testInstanceID, testInstanceArn, testQueueID, "", "isn't an instance's object's"},
+		{"no ID", testInstanceID, queueARN, "", "", "no instance or object ID"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cr := ConnectRestore{ConnectInstanceId: aws.String(tt.instance)}
+			got, err := cr.tagTarget(aws.String(tt.arn), aws.String(tt.id))
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("tagTarget: %v, want an error with %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("tagTarget = %q, %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestRestoreTags checks an in-place restore tags the object only when the backup holds tags of the caller's, never
+// removes any, and returns TagResource's error
+func TestRestoreTags(t *testing.T) {
+	queueARN := aws.String(testInstanceArn + "/queue/" + testQueueID)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID)}
+
+	f := &fakeConnect{}
+	for _, tags := range []map[string]string{nil, {}, {"aws:x": "y"}} {
+		if err := cr.restoreTags(context.Background(), f, queueARN, aws.String(testQueueID), tags); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("no tags to put back made calls: %s", describeCalls(f.calls))
+	}
+
+	if err := cr.restoreTags(context.Background(), f, queueARN, aws.String(testQueueID), testTags()); err != nil {
+		t.Fatal(err)
+	}
+	want := []interface{}{&connect.TagResourceInput{ResourceArn: queueARN, Tags: testRestoredTags()}}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Errorf("calls %s, want %s", describeCalls(f.calls), describeCalls(want))
+	}
+
+	f = &fakeConnect{errs: map[string]error{"TagResource": errBoom}}
+	err := cr.restoreTags(context.Background(), f, queueARN, aws.String(testQueueID), testTags())
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), errTagsNotRestored) {
+		t.Errorf("restoreTags: %v, want TagResource's error, wrapped", err)
+	}
+}
