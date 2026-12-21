@@ -185,8 +185,9 @@ non-zero.
   modules and AI agents (backup only, no restore yet)
 - [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
   claimed number as `DescribePhoneNumber` gives it and the flow it's routed to (`FlowAssociation`: the flow's ID, ARN
-  and name, the ARN and name left out for a flow that isn't listed; left out when the number isn't routed to a flow). Restore puts back its description, the
-  flow it's routed to and its tags, never claiming a number (`--type phone-numbers`, below). Upgrading with your own IAM policy? Add
+  and name, the ARN and name left out for a flow that isn't listed; left out when the number isn't routed to a flow).
+  Restore puts back its description, the flow it's routed to and its tags, never claiming a number (`--type
+  phone-numbers`, below). Upgrading with your own IAM policy? Add
   `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
   on the instance (below): without them the backup reports the failures. An instance with no claimed numbers needs only
   `connect:ListPhoneNumbersV2`.
@@ -261,7 +262,8 @@ You can restore AWS Connect elements you have previously backed up:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
 
-Flows, flow modules, queues, routing profiles, users, hours of operation, user hierarchy groups and phone numbers get their tags back,
+Flows, flow modules, queues, routing profiles, users, hours of operation, user hierarchy groups and phone numbers get
+their tags back,
 as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
@@ -308,8 +310,8 @@ moved there.
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: hours of operation, the user hierarchy (structure, then groups top level first),
 queues, routing profiles, users, flow modules, flows, and last phone numbers, each routed to its flow once the flows
-are published (a number the target hasn't claimed is skipped, named by its ID). Not the instance's own Lambda functions, Lex bots and
-attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
+are published (a number the target hasn't claimed is skipped, named by its ID). Not the instance's own Lambda
+functions, Lex bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
@@ -370,7 +372,7 @@ tags, never claiming one).  The backup is unchanged: backups already held tags.
   with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
 - `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
 - `restore --type phone-numbers`, and `restore --all` of a backup holding numbers the instance has claimed, need
-  `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`.
+  `connect:ListPhoneNumbersV2`, `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`.
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -588,7 +590,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
-| `restore --type phone-numbers` | `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
+| `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -629,8 +631,9 @@ instance it's matched by name ([Restoring to another connect instance](#restorin
 In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:
 the same number's ID in the instance the backup came from, the same number in another. Restore puts back its
 description and the flow it's routed to (that flow must exist in the instance: by ID, or by name in another), and adds
-its tags. It never claims or releases a number, so a number the instance hasn't claimed is refused (skipped, by
-`--all`), and so is `--create`. A backup with no description, or routed to no flow, leaves the number's description, or
+its tags. It never claims or releases a number, so a number the instance hasn't claimed (released, or moved to another
+instance, since the backup) is refused before any change (skipped, by `--all`), and so is `--create`. Messages name a
+number by its backed-up ID, not the number. A backup with no description, or routed to no flow, leaves the number's description, or
 flow, as it is.
 
 #### How are queues restored?

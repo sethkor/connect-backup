@@ -119,7 +119,7 @@ CB_AWS_TEST=1 CB_AWS_BUCKET=sethkor-connect-test-ACCOUNT_ID go test -tags awsint
 `CB_AWS_RUN` names the run's prefix in the bucket (default `local-` and the time). `CB_AWS_TEST_PHONE_NUMBER=1`
 says the source instance has a claimed test number: the tests then fail if it has none, check each number's file
 in `phone-numbers/` holds the number and the flow it's routed to, and restore one number in place after changing its
-description and routing it to the plain flow. Unset, the phone number checks are skipped, except
+description and routing it to another seeded flow. Unset, the phone number checks are skipped, except
 that an instance with no numbers must back up with an empty `phone-numbers/`. CI sets it from the `aws-integration`
 environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test

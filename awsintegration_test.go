@@ -433,7 +433,8 @@ func TestAWSIntegration(t *testing.T) {
 	})
 
 	// Restore never claims a number, so this runs only with the test number claimed (CB_AWS_TEST_PHONE_NUMBER=1): its
-	// description is changed and, when it's routed to a flow, it's routed to the plain flow, then it's restored in place
+	// description, if it has one, is changed and, when it's routed to a flow, it's routed to another seeded flow, then
+	// it's restored in place
 	t.Run("phone number restored in place", func(t *testing.T) {
 		if os.Getenv("CB_AWS_TEST_PHONE_NUMBER") != "1" {
 			t.Skip("CB_AWS_TEST_PHONE_NUMBER isn't 1: no claimed number to restore")
@@ -476,13 +477,20 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		})
 
-		if _, err := e.connect.UpdatePhoneNumberMetadata(ctx, &connect.UpdatePhoneNumberMetadataInput{
-			PhoneNumberId: id, PhoneNumberDescription: aws.String("changed by run " + e.run)}); err != nil {
-			t.Fatal(err)
+		// A backup with no description leaves it alone, so it's changed only when there's one to put back
+		if want.PhoneNumber.PhoneNumberDescription != nil {
+			if _, err := e.connect.UpdatePhoneNumberMetadata(ctx, &connect.UpdatePhoneNumberMetadataInput{
+				PhoneNumberId: id, PhoneNumberDescription: aws.String("changed by run " + e.run)}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if flow != nil {
+			other := s.flowIDs[seedPlainFlow]
+			if other == aws.ToString(flow) {
+				other = s.flowIDs[seedQueueFlow]
+			}
 			if _, err := e.connect.AssociatePhoneNumberContactFlow(ctx, &connect.AssociatePhoneNumberContactFlowInput{
-				InstanceId: in, PhoneNumberId: id, ContactFlowId: aws.String(s.flowIDs[seedPlainFlow])}); err != nil {
+				InstanceId: in, PhoneNumberId: id, ContactFlowId: aws.String(other)}); err != nil {
 				t.Fatal(err)
 			}
 		}

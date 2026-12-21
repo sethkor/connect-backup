@@ -149,6 +149,17 @@ func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
 	// Every reference is mapped before anything changes, and every one that can't be is reported
 	var errs []error
 	id, err := m.refID(ctx, PhoneNumbers, n.PhoneNumberId, aws.ToString(n.PhoneNumber))
+	if err == nil {
+		// In the same instance too: a number released, or moved to another instance, since the backup is refused
+		// before UpdatePhoneNumberMetadata, which names no instance, could change it there
+		var x *objectIndex
+		if x, err = m.targetIndex(ctx, PhoneNumbers); err == nil {
+			if _, ok := x.byID[aws.ToString(id)]; !ok {
+				err = fmt.Errorf("%w: instance %s hasn't claimed phone number %s", ErrUnmapped,
+					aws.ToString(cr.ConnectInstanceId), aws.ToString(id))
+			}
+		}
+	}
 	if errors.Is(err, ErrUnmapped) {
 		err = fmt.Errorf("%w: restore doesn't claim numbers: claim it to the instance in Connect first", err)
 	}
@@ -162,7 +173,7 @@ func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
-		// A number's ID, not the number, names it in errors, as in the backup's
+		// A number's ID, not the number, names it in errors, as in the backup's (refName)
 		return fmt.Errorf("could not map phone number %s to instance %s: %w", aws.ToString(n.PhoneNumberId),
 			aws.ToString(cr.ConnectInstanceId), err)
 	}

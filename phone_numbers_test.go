@@ -260,6 +260,22 @@ func TestRestorePhoneNumberLeavesWhatTheBackupHasNot(t *testing.T) {
 	}
 }
 
+// TestRestorePhoneNumberNotClaimed checks a number the instance the backup came from no longer holds (released, or
+// moved to another instance) is refused before any call, and the error names it by ID, not the number
+func TestRestorePhoneNumberNotClaimed(t *testing.T) {
+	dst := &fakeConnect{noPhoneNumbers: true}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+		ConnectSvc: dst}
+	err := cr.Restore(context.Background())
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "claim it") || !strings.Contains(err.Error(), testPhoneID) ||
+		strings.Contains(err.Error(), testPhoneNumber) {
+		t.Errorf("Restore() = %v, want ErrUnmapped naming the number's ID, not the number, and saying to claim it", err)
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("calls %s, want none", describeCalls(dst.calls))
+	}
+}
+
 // TestRestorePhoneNumberStopsAtFirstError checks a failed call stops the restore with its error, for each call
 func TestRestorePhoneNumberStopsAtFirstError(t *testing.T) {
 	for _, tt := range []struct {
@@ -305,8 +321,8 @@ func TestRestorePhoneNumberIntoAnotherInstance(t *testing.T) {
 	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
 		ConnectSvc: target}
 	err := cr.Restore(context.Background())
-	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "claim it") {
-		t.Errorf("Restore() = %v, want ErrUnmapped saying to claim the number", err)
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "claim it") || strings.Contains(err.Error(), testPhoneNumber) {
+		t.Errorf("Restore() = %v, want ErrUnmapped saying to claim the number, by ID", err)
 	}
 	if len(target.writes) != 0 {
 		t.Errorf("changed the instance: %q", target.writeNames())

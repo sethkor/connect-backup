@@ -102,9 +102,11 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdatePhoneNumberMetadata"); i > j {
 		t.Errorf("phone number restored before the flows: %q", names)
 	}
-	for _, n := range names[slices.Index(names, "UpdatePhoneNumberMetadata"):] {
-		if !strings.Contains(n, "PhoneNumber") && n != "TagResource" {
-			t.Errorf("%s after the phone number, want the phone number last: %q", n, names)
+	if i := slices.Index(names, "UpdatePhoneNumberMetadata"); i >= 0 {
+		for _, n := range names[i:] {
+			if !strings.Contains(n, "PhoneNumber") && n != "TagResource" {
+				t.Errorf("%s after the phone number, want the phone number last: %q", n, names)
+			}
 		}
 	}
 	for _, w := range target.writes {
