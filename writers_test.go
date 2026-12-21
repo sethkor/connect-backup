@@ -44,6 +44,8 @@ func TestBuildPrefix(t *testing.T) {
 			"security-profiles/example.json"},
 		{types.AgentStatus{Name: name}, "agent-statuses/example.json"},
 		{predefinedAttributeBackup{Name: name}, "predefined-attributes/example.json"},
+		{taskTemplateBackup{Name: name}, "task-templates/example.json"},
+		{viewBackup{View: types.View{Name: name}}, "views/example.json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
 			"phone-numbers/+10000000000.json"},
 		{types.Instance{}, "common/instance.json"},

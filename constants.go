@@ -63,4 +63,10 @@ const (
 	RoutingProfileManualQueues ConnectElement = "routing-profile-manual-assignment-queues"
 )
 
+// Task templates and views (https://github.com/sethkor/connect-backup/issues/119), one file each
+const (
+	TaskTemplates ConnectElement = "task-templates"
+	Views         ConnectElement = "views"
+)
+
 type lambdaStrings []string

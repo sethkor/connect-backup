@@ -138,6 +138,14 @@ func (f *fakeConnect) ListPredefinedAttributes(_ context.Context, _ *connect.Lis
 	return &connect.ListPredefinedAttributesOutput{}, f.call("ListPredefinedAttributes")
 }
 
+func (f *fakeConnect) ListTaskTemplates(_ context.Context, _ *connect.ListTaskTemplatesInput, _ ...func(*connect.Options)) (*connect.ListTaskTemplatesOutput, error) {
+	return &connect.ListTaskTemplatesOutput{}, f.call("ListTaskTemplates")
+}
+
+func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
+	return &connect.ListViewsOutput{}, f.call("ListViews")
+}
+
 func (f *fakeConnect) ListInstanceStorageConfigs(_ context.Context, _ *connect.ListInstanceStorageConfigsInput, _ ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
 	return &connect.ListInstanceStorageConfigsOutput{}, f.call("ListInstanceStorageConfigs")
 }

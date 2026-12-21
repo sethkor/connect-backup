@@ -79,7 +79,9 @@ time: every run changes the same instances.
   one that refers to nothing), a flow module, a security profile with two permissions, a custom agent status (Connect
   can't delete one, only disable it, so it's made once and kept) and proficiency routing: a predefined attribute
   (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
-  assignment queue (the plain queue, for chat). The seeder finds what's already there by name and puts
+  assignment queue (the plain queue, for chat), a task template naming the plain flow, with a text field, and two views,
+  one published (with a version) and one only saved (the role may be denied the task template or the views: those
+  steps are then left out and their checks skipped, saying so). The seeder finds what's already there by name and puts
   back anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
@@ -94,7 +96,9 @@ time: every run changes the same instances.
   claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
-  agent's proficiency and the routing profile's timer and manual assignment queue, that `common/lambdas.json` names the
+  agent's proficiency and the routing profile's timer and manual assignment queue, for the task template's flow and
+  field and each view's status, content and versions (the role may be denied backing them up: their checks are then
+  skipped), that `common/lambdas.json` names the
   test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files

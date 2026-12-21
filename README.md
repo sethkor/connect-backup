@@ -164,6 +164,13 @@ non-zero.
   then counted as failed)
 - [X] Predefined Attributes (proficiency routing's attributes, which proficiencies name): one file each in
   `predefined-attributes/`, as `DescribePredefinedAttribute` gives it, its values under `Values.StringList`
+- [X] Task Templates, active and inactive: one file each in `task-templates/`, as `GetTaskTemplate` gives it, with its
+  fields, their defaults and constraints, the flows it names (`ContactFlowId`, `SelfAssignFlowId`,
+  `ContactHooks`) and its tags
+- [X] Views (customer-managed ones, such as step-by-step guides; Connect's own are the same in every instance): one
+  file each in `views/`, as `DescribeView` gives it (a view whose status is `SAVED` with its saved content, one that's
+  `PUBLISHED` with its latest published content), and its versions under `Versions`, as `ListViewVersions` gives
+  them (`[]` when it has none; left out when they couldn't be listed, the view then counted as failed)
 - [X] User Hierarchy Groups
 - [X] User Hierarchy
 - [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
@@ -258,6 +265,8 @@ your-connect-backup-workspace
        ├──phone-numbers
        ├──agent-statuses
        ├──predefined-attributes
+       ├──task-templates
+       ├──views
        └──common
 ````
 
@@ -459,6 +468,15 @@ proficiencies and counted as failed. For the role that runs `restore`, the
 rows: restoring a backup taken with this version needs them, and restoring any routing profile whose file has a timer
 (older backups' included) needs `connect:UpdateRoutingProfileAgentAvailabilityTimer`.
 
+The backup now holds task templates (`task-templates/`) and customer-managed views (`views/`)
+(https://github.com/sethkor/connect-backup/issues/119).
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListTaskTemplates` and
+`connect:ListViews` on the instance, `connect:GetTaskTemplate` on `instance/*/task-template/*`, and
+`connect:DescribeView` and `connect:ListViewVersions` on `instance/*/view/*`. Without them the backup reports the
+failures and exits non-zero (the Lambda's run errors) until the policy is updated: no task template or view is
+written.
+
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
 ### To v0.8.0 (from v0.7.0)
@@ -628,6 +646,8 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListPredefinedAttributes
                 - connect:DescribePredefinedAttribute
                 - connect:ListUserProficiencies # needs the instance and the user
+                - connect:ListTaskTemplates
+                - connect:ListViews
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
@@ -713,6 +733,17 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeAgentStatus
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-state/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-state/*"
+            - Effect: Allow
+              Action:
+                - connect:GetTaskTemplate
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/task-template/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/task-template/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeView # a view's saved content too, as <view ID>:$SAVED
+                - connect:ListViewVersions
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/view/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/view/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

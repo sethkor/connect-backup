@@ -77,14 +77,21 @@ type awsEnv struct {
 	s3             *s3.Client
 	bucket, run    string
 	source, target string // instance IDs
-	// denied holds the common/ files a backup couldn't write because the role is denied their list call (deniable)
+	// denied holds the common/ files (and folders) a backup couldn't write because the role is denied their call
+	// (deniable)
 	denied map[string]bool
 }
 
-// deniable are the list calls the tests' role may be denied, and the common/ file each writes. The integration config
-// can name buckets, streams, keys and integrations, which the role may be kept from reading so the public logs can't
-// show them: a backup denied one of these goes on, and the checks of its file are skipped, saying so.
+// deniable are the calls the tests' role may be denied, and the common/ file (or the folder) each writes. The
+// integration config can name buckets, streams, keys and integrations, which the role may be kept from reading so the
+// public logs can't show them: a backup denied one of these goes on, and the checks of its file are skipped, saying so.
 var deniable = map[string]string{
+	// Task templates and views (issue 119): the role may not have been given them yet
+	"connect:ListTaskTemplates":           string(TaskTemplates) + "/",
+	"connect:GetTaskTemplate":             string(TaskTemplates) + "/",
+	"connect:ListViews":                   string(Views) + "/",
+	"connect:DescribeView":                string(Views) + "/",
+	"connect:ListViewVersions":            string(Views) + "/",
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
@@ -107,8 +114,8 @@ func leafErrors(err error) []error {
 	return []error{err}
 }
 
-// deniedFile is the common/ file err, one leaf of a backup's error, left unwritten because the role is denied a
-// deniable list call; "" for any other error
+// deniedFile is the common/ file (or folder) err, one leaf of a backup's error, left unwritten because the role is
+// denied a deniable call; "" for any other error
 func deniedFile(err error) string {
 	var denied *types.AccessDeniedException
 	if !errors.As(err, &denied) {
@@ -510,6 +517,63 @@ func TestAWSIntegration(t *testing.T) {
 
 	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
 	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
+	// Task templates and views (https://github.com/sethkor/connect-backup/issues/119)
+	t.Run("task template and views backed up", func(t *testing.T) {
+		keys := e.keys(t, src)
+		checked := 0
+		if err := s.unseeded[seedStepTaskTemplate]; err != nil {
+			t.Logf("the role is denied seeding the task template, so its checks are skipped: %v", err)
+		} else if e.denied[string(TaskTemplates)+"/"] {
+			t.Log("the role is denied backing up task templates, so their checks are skipped")
+		} else if key := "task-templates/" + safeFileName(seedTaskTemplate); !slices.Contains(keys, key) {
+			t.Errorf("no %s in the backup", key)
+		} else {
+			checked++
+			var tt taskTemplateBackup
+			if err := decodeBackup(e.get(t, src+key), &tt); err != nil {
+				t.Errorf("task template: %v", err)
+			} else if hasField := slices.ContainsFunc(tt.Fields, func(f types.TaskTemplateField) bool {
+				return f.Id != nil && aws.ToString(f.Id.Name) == seedTaskField && f.Type == types.TaskTemplateFieldTypeText
+			}); aws.ToString(tt.ContactFlowId) != s.flowIDs[seedPlainFlow] ||
+				tt.Status != types.TaskTemplateStatusActive || !hasField {
+				t.Errorf("task template: flow %q, status %s, fields %+v; want the plain flow's ID, ACTIVE and a %s text "+
+					"field", aws.ToString(tt.ContactFlowId), tt.Status, tt.Fields, seedTaskField)
+			}
+		}
+		if err := s.unseeded[seedStepViews]; err != nil {
+			t.Logf("the role is denied seeding the views, so their checks are skipped: %v", err)
+		} else if e.denied[string(Views)+"/"] {
+			t.Log("the role is denied backing up views, so their checks are skipped")
+		} else {
+			for name, status := range map[string]types.ViewStatus{seedView: types.ViewStatusPublished,
+				seedSavedView: types.ViewStatusSaved} {
+				key := "views/" + safeFileName(name)
+				if !slices.Contains(keys, key) {
+					t.Errorf("no %s in the backup", key)
+					continue
+				}
+				checked++
+				var v viewBackup
+				if err := decodeBackup(e.get(t, src+key), &v); err != nil {
+					t.Errorf("view %q: %v", name, err)
+					continue
+				}
+				if v.Status != status || v.Content == nil ||
+					aws.ToString(v.Content.Template) != aws.ToString(seedViewContent.Template) ||
+					!slices.Equal(v.Content.Actions, seedViewContent.Actions) || v.Versions == nil {
+					t.Errorf("view %q: status %s, content %+v, versions %+v; want %s, the seeded content and its "+
+						"versions", name, v.Status, v.Content, v.Versions, status)
+				}
+				if name == seedView && len(v.Versions) == 0 {
+					t.Errorf("view %q has no versions, want the seeded one", name)
+				}
+			}
+		}
+		if checked == 0 {
+			t.Skip("neither task templates nor views could be seeded and backed up")
+		}
+	})
+
 	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
