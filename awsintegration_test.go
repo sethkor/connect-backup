@@ -813,8 +813,39 @@ func TestAWSIntegration(t *testing.T) {
 			QueueReferences: []types.RoutingProfileQueueReference{
 				{QueueId: aws.String(s.queueIDs[seedOddQueue]), Channel: types.ChannelVoice},
 			},
+			ManualAssignmentQueueReferences: []types.RoutingProfileQueueReference{
+				{QueueId: aws.String(s.queueIDs[seedQueue]), Channel: seedManualChannel},
+			},
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateRoutingProfileAgentAvailabilityTimer(ctx,
+			&connect.UpdateRoutingProfileAgentAvailabilityTimerInput{InstanceId: in, RoutingProfileId: rp,
+				AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastActivity}); err != nil {
+			t.Fatal(err)
+		}
+
+		hasManual := func() bool {
+			t.Helper()
+			found := false
+			err := eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(e.connect,
+				&connect.ListRoutingProfileManualAssignmentQueuesInput{InstanceId: in, RoutingProfileId: rp},
+			), func(o *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
+				for _, q := range o.RoutingProfileManualAssignmentQueueConfigSummaryList {
+					found = found || (aws.ToString(q.QueueId) == s.queueIDs[seedQueue] && q.Channel == seedManualChannel)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return found
+		}
+		// The list can lag the disassociation; a restore that still saw the queue wouldn't put it back
+		for i := 0; hasManual(); i++ {
+			if i == 6 {
+				t.Fatalf("manual assignment queue %q still listed 30 s after it was disassociated", seedQueue)
+			}
+			time.Sleep(5 * time.Second)
 		}
 
 		e.restore(t, e.source, RoutingProfiles, src+"routing-profiles/"+safeFileName(seedRoutingProfile), "")
@@ -825,6 +856,12 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if d := aws.ToString(got.RoutingProfile.Description); d != seedDescription {
 			t.Errorf("description %q after the restore, want %q", d, seedDescription)
+		}
+		if timer := got.RoutingProfile.AgentAvailabilityTimer; timer != seedAvailabilityTimer {
+			t.Errorf("agent availability timer %q after the restore, want %q", timer, seedAvailabilityTimer)
+		}
+		if !hasManual() {
+			t.Errorf("manual assignment queue %q for %s not back after the restore", seedQueue, seedManualChannel)
 		}
 		var queues []string
 		err = eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(e.connect, &connect.ListRoutingProfileQueuesInput{
@@ -1058,8 +1095,33 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := e.connect.UpdateUserProficiencies(ctx, &connect.UpdateUserProficienciesInput{
+			InstanceId: in, UserId: user, UserProficiencies: []types.UserProficiency{{
+				AttributeName: aws.String(seedPredefined), AttributeValue: aws.String(seedProficiencyValue),
+				Level: aws.Float32(seedProficiencyLevel + 1),
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
 
 		e.restore(t, e.source, Users, src+"users/"+safeFileName(seedUser), "")
+
+		var level float32
+		err := eachPage(ctx, connect.NewListUserProficienciesPaginator(e.connect, &connect.ListUserProficienciesInput{
+			InstanceId: in, UserId: user,
+		}), func(o *connect.ListUserProficienciesOutput) {
+			for _, p := range o.UserProficiencyList {
+				if aws.ToString(p.AttributeName) == seedPredefined && aws.ToString(p.AttributeValue) == seedProficiencyValue {
+					level = aws.ToFloat32(p.Level)
+				}
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if level != seedProficiencyLevel {
+			t.Errorf("proficiency level %v after the restore, want %v", level, seedProficiencyLevel)
+		}
 
 		got, err := e.connect.DescribeUser(ctx, &connect.DescribeUserInput{InstanceId: in, UserId: user})
 		if err != nil {
@@ -1067,6 +1129,32 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if n := aws.ToString(got.User.IdentityInfo.FirstName); n != seedUserFirstName {
 			t.Errorf("first name %q after the restore, want %q", n, seedUserFirstName)
+		}
+	})
+
+	t.Run("predefined attribute restored in place", func(t *testing.T) {
+		in := aws.String(e.source)
+		// A value is added rather than taken away: the seeded user's proficiency names English
+		if _, err := e.connect.UpdatePredefinedAttribute(ctx, &connect.UpdatePredefinedAttributeInput{
+			InstanceId: in, Name: aws.String(seedPredefined),
+			Values: &types.PredefinedAttributeValuesMemberStringList{
+				Value: append(slices.Clone(seedPredefinedValues), "changed by run "+e.run),
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, PredefinedAttributes, src+"predefined-attributes/"+safeFileName(seedPredefined), "")
+
+		got, err := e.connect.DescribePredefinedAttribute(ctx, &connect.DescribePredefinedAttributeInput{
+			InstanceId: in, Name: aws.String(seedPredefined),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values, ok := got.PredefinedAttribute.Values.(*types.PredefinedAttributeValuesMemberStringList)
+		if !ok || !slices.Equal(slices.Sorted(slices.Values(values.Value)), slices.Sorted(slices.Values(seedPredefinedValues))) {
+			t.Errorf("values after the restore: %+v, want %q", got.PredefinedAttribute.Values, seedPredefinedValues)
 		}
 	})
 

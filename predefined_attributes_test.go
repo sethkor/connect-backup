@@ -2,6 +2,8 @@ package connect_backup
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -144,5 +147,207 @@ func TestBackupUserWithoutProficiencies(t *testing.T) {
 	var u types.User
 	if err := decodeBackup(data, &u); err != nil || aws.ToString(u.Id) != testUserID {
 		t.Errorf("read as types.User: %v, %s", err, aws.ToString(u.Id))
+	}
+}
+
+// goldenPredefinedAttribute is the golden backup's file for the predefined attribute named name
+func goldenPredefinedAttribute(name string) string {
+	return filepath.Join(goldenBackup, string(PredefinedAttributes), name+jsonExtn)
+}
+
+// TestRestorePredefinedAttributeIntoAnotherInstance restores an attribute over the one of its name in another
+// instance, and refuses, naming --create, when there's none there
+func TestRestorePredefinedAttributeIntoAnotherInstance(t *testing.T) {
+	target := targetFrom(t, PredefinedAttributes)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPredefinedAttribute("example-language"),
+		Element: PredefinedAttributes, ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := target.writeNames(); !slices.Equal(names, []string{"UpdatePredefinedAttribute"}) {
+		t.Fatalf("calls %q, want the attribute updated", names)
+	}
+	in := target.writes[0].(*connect.UpdatePredefinedAttributeInput)
+	values, ok := in.Values.(*types.PredefinedAttributeValuesMemberStringList)
+	if aws.ToString(in.Name) != "example-language" || !ok || !slices.Equal(values.Value, []string{"English", "French"}) ||
+		in.AttributeConfiguration == nil || !in.AttributeConfiguration.EnableValueValidationOnAssociation {
+		t.Errorf("update %s, want the backed-up values and configuration", describeCalls([]any{in}))
+	}
+
+	empty := targetFrom(t)
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPredefinedAttribute("example-language"),
+		Element: PredefinedAttributes, ConnectSvc: empty}
+	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "--create") {
+		t.Errorf("Restore() = %v, want ErrUnmapped naming --create", err)
+	}
+	if len(empty.writes) != 0 {
+		t.Errorf("changed the instance: %q", empty.writeNames())
+	}
+}
+
+// TestRestorePredefinedAttributeSkipsReadOnly leaves a read-only attribute, and one of Connect's own ("connect:…",
+// whose values Connect refuses from customers), alone, in place and with --create
+func TestRestorePredefinedAttributeSkipsReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	readOnly := filepath.Join(dir, "read-only.json")
+	if err := os.WriteFile(readOnly, []byte(`{"AttributeConfiguration":{"EnableValueValidationOnAssociation":false,`+
+		`"IsReadOnly":true},"Name":"read-only","Values":{"StringList":["a"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	connects := filepath.Join(dir, "connect%3ALanguage.json")
+	if err := os.WriteFile(connects, []byte(`{"Name":"connect:Language","Values":{"StringList":["connect:English"]}}`),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ file, newName string }{{readOnly, ""}, {readOnly, "example-copy"}, {connects, ""},
+		{connects, "example-copy"}} {
+		file, newName := c.file, c.newName
+		dst := &fakeConnect{}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: file,
+			Element: PredefinedAttributes, NewName: newName, ConnectSvc: dst}
+		if err := cr.Restore(context.Background()); err != nil {
+			t.Errorf("%q: %v", newName, err)
+		}
+		if len(dst.calls) != 0 {
+			t.Errorf("%q: calls %s, want none", newName, describeCalls(dst.calls))
+		}
+	}
+}
+
+// TestRestorePredefinedAttributeUpdateFails reports a failed update, naming the attribute
+func TestRestorePredefinedAttributeUpdateFails(t *testing.T) {
+	dst := &fakeConnect{errs: map[string]error{"UpdatePredefinedAttribute": errBoom}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: goldenPredefinedAttribute("example-skill"),
+		Element: PredefinedAttributes, ConnectSvc: dst}
+	err := cr.Restore(context.Background())
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "example-skill") {
+		t.Errorf("Restore() = %v, want the update's failure, naming the attribute", err)
+	}
+}
+
+// restoreUserFile restores the golden user, with its proficiencies replaced by proficiencies (nil: none in the file,
+// as an older version wrote it), into dst
+func restoreUserFile(t *testing.T, dst *fakeConnect, proficiencies []types.UserProficiency, newName string) error {
+	t.Helper()
+	return restoreUserBackup(t, dst, func(b *userBackup) { b.Proficiencies = proficiencies }, newName)
+}
+
+// restoreUserBackup restores the golden user, changed by change, into dst
+func restoreUserBackup(t *testing.T, dst *fakeConnect, change func(*userBackup), newName string) error {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(goldenBackup, string(Users), "example.user"+jsonExtn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b userBackup
+	if err := decodeBackup(data, &b); err != nil {
+		t.Fatal(err)
+	}
+	change(&b)
+	data, err = encodeBackup(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "example.user"+jsonExtn)
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: file, Element: Users,
+		NewName: newName, ConnectSvc: dst}
+	return cr.Restore(context.Background())
+}
+
+// TestRestoreUserProficiencies associates the backed-up proficiencies the user hasn't and updates the level of those it
+// has; a file without Proficiencies leaves them alone, and a failed list stops before any proficiency changes
+func TestRestoreUserProficiencies(t *testing.T) {
+	has := testUserProficiencyPages()[0][0]
+	missing := types.UserProficiency{AttributeName: aws.String("example-skill"), AttributeValue: aws.String("sales"),
+		Level: aws.Float32(1)}
+	backed := []types.UserProficiency{has, missing}
+
+	dst := &fakeConnect{userProficiencyPages: [][]types.UserProficiency{{has}}}
+	if err := restoreUserFile(t, dst, backed, ""); err != nil {
+		t.Fatal(err)
+	}
+	var associated, updated []types.UserProficiency
+	for _, c := range dst.calls {
+		switch in := c.(type) {
+		case *connect.AssociateUserProficienciesInput:
+			associated = append(associated, in.UserProficiencies...)
+		case *connect.UpdateUserProficienciesInput:
+			updated = append(updated, in.UserProficiencies...)
+		}
+	}
+	if !reflect.DeepEqual(associated, []types.UserProficiency{missing}) ||
+		!reflect.DeepEqual(updated, []types.UserProficiency{has}) {
+		t.Errorf("associated %s, updated %s; want the missing one associated and the other updated",
+			dump(reflect.ValueOf(associated)), dump(reflect.ValueOf(updated)))
+	}
+
+	for _, profs := range [][]types.UserProficiency{nil, {}} {
+		dst = &fakeConnect{}
+		if err := restoreUserFile(t, dst, profs, ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range dst.calls {
+			switch c.(type) {
+			case *connect.AssociateUserProficienciesInput, *connect.UpdateUserProficienciesInput:
+				t.Errorf("proficiencies %v: %s, want none changed", profs, describeCalls([]any{c}))
+			}
+		}
+	}
+
+	// Listed before anything changes: a failed list leaves the user as it was
+	dst = &fakeConnect{errs: map[string]error{"ListUserProficiencies": errBoom}}
+	if err := restoreUserFile(t, dst, backed, ""); !errors.Is(err, errBoom) {
+		t.Errorf("Restore() = %v, want the list's failure", err)
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("changed the user after a failed proficiency list: %s", describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreUserTagsFail returns the in-place restore's tag failure, naming the user
+func TestRestoreUserTagsFail(t *testing.T) {
+	dst := &fakeConnect{errs: map[string]error{"TagResource": errBoom}}
+	err := restoreUserBackup(t, dst, func(b *userBackup) {
+		b.Arn = aws.String("arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID + "/agent/" +
+			aws.ToString(b.Id))
+		b.Tags = map[string]string{"team": "example"}
+	}, "")
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "user ") {
+		t.Errorf("Restore() = %v, want TagResource's error naming the user", err)
+	}
+}
+
+// TestRestoreUserProficienciesChunked sends more proficiencies than one call takes in several calls
+func TestRestoreUserProficienciesChunked(t *testing.T) {
+	var many []types.UserProficiency
+	for i := 0; i < maxUserProficiencies+1; i++ {
+		many = append(many, types.UserProficiency{AttributeName: aws.String("example-skill"),
+			AttributeValue: aws.String(fmt.Sprintf("value-%d", i)), Level: aws.Float32(1)})
+	}
+	dst := &fakeConnect{userProficiencyPages: [][]types.UserProficiency{{}}}
+	if err := restoreUserFile(t, dst, many, ""); err != nil {
+		t.Fatal(err)
+	}
+	var sizes []int
+	for _, c := range dst.calls {
+		if in, ok := c.(*connect.AssociateUserProficienciesInput); ok {
+			sizes = append(sizes, len(in.UserProficiencies))
+		}
+	}
+	if !slices.Equal(sizes, []int{maxUserProficiencies, 1}) {
+		t.Errorf("associated in calls of %v, want [%d 1]", sizes, maxUserProficiencies)
+	}
+}
+
+// TestRestoreUserProficienciesCreate gives a new user every backed-up proficiency, with no list (it has none), and a
+// failure says the user was made
+func TestRestoreUserProficienciesCreate(t *testing.T) {
+	dst := &fakeConnect{errs: map[string]error{"AssociateUserProficiencies": errBoom}}
+	err := restoreUserFile(t, dst, joinPages(testUserProficiencyPages()), "example-copy")
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), testNewUserID) {
+		t.Errorf("Restore() = %v, want the failure, naming the user made", err)
 	}
 }

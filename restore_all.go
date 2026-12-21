@@ -33,7 +33,8 @@ type backupStep struct {
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
-// its parents and children when restored. Agent statuses refer to nothing, so they go first. Prompts refer to nothing
+// its parents and children when restored. Agent statuses refer to nothing, so they go first, and so do predefined
+// attributes, which users' proficiencies name. Prompts refer to nothing
 // either, and go before the queues that can name them. Security profiles are made without their flow modules before
 // anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
@@ -48,6 +49,7 @@ var backupSteps = []backupStep{
 	{element: AuthenticationProfiles, restore: true},
 	{element: AttachedFilesConfigurations, restore: true},
 	{element: AgentStatuses, create: true, restore: true},
+	{element: PredefinedAttributes, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
 	{element: Prompts, create: true, restore: true},
@@ -294,6 +296,13 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 // filepathOf splits a backup-relative name at its "/"s, for joinSource
 func filepathOf(name string) []string {
 	return strings.Split(name, "/")
+}
+
+// isForbidden is an S3 read refused for want of permission, which is also how S3 answers a missing object to a caller
+// that may not list the bucket
+func isForbidden(err error) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && (apiErr.ErrorCode() == "AccessDenied" || apiErr.ErrorCode() == "Forbidden")
 }
 
 // isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one

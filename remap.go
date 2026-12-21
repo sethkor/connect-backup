@@ -331,18 +331,20 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 type refFields struct{ wrap, id, arn, name string }
 
 var backupRefFields = map[ConnectElement]refFields{
-	HoursOfOperation:    {"HoursOfOperation", "HoursOfOperationId", "HoursOfOperationArn", "Name"},
-	Queues:              {"Queue", "QueueId", "QueueArn", "Name"},
-	Flows:               {"", "Id", "Arn", "Name"},
-	FlowModules:         {"", "Id", "Arn", "Name"},
-	RoutingProfiles:     {"", "RoutingProfileId", "RoutingProfileArn", "Name"},
-	SecurityProfiles:    {"SecurityProfile", "Id", "Arn", "SecurityProfileName"},
-	Prompts:             {"", "PromptId", "PromptARN", "Name"},
-	QuickConnects:       {"", "QuickConnectId", "QuickConnectARN", "Name"},
-	Users:               {"", "Id", "Arn", "Username"},
-	AgentStatuses:       {"", "AgentStatusId", "AgentStatusARN", "Name"},
-	PhoneNumbers:        {"PhoneNumber", "PhoneNumberId", "PhoneNumberArn", "PhoneNumber"},
-	UserHierarchyGroups: {"", "Id", "Arn", "Name"},
+	HoursOfOperation: {"HoursOfOperation", "HoursOfOperationId", "HoursOfOperationArn", "Name"},
+	Queues:           {"Queue", "QueueId", "QueueArn", "Name"},
+	Flows:            {"", "Id", "Arn", "Name"},
+	FlowModules:      {"", "Id", "Arn", "Name"},
+	RoutingProfiles:  {"", "RoutingProfileId", "RoutingProfileArn", "Name"},
+	SecurityProfiles: {"SecurityProfile", "Id", "Arn", "SecurityProfileName"},
+	Prompts:          {"", "PromptId", "PromptARN", "Name"},
+	QuickConnects:    {"", "QuickConnectId", "QuickConnectARN", "Name"},
+	Users:            {"", "Id", "Arn", "Username"},
+	AgentStatuses:    {"", "AgentStatusId", "AgentStatusARN", "Name"},
+	// A predefined attribute has no ID or ARN: its name is its ID, in every instance
+	PredefinedAttributes: {"", "Name", "", "Name"},
+	PhoneNumbers:         {"PhoneNumber", "PhoneNumberId", "PhoneNumberArn", "PhoneNumber"},
+	UserHierarchyGroups:  {"", "Id", "Arn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -493,6 +495,14 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			func(o *connect.ListAgentStatusesOutput) {
 				for _, v := range o.AgentStatusSummaryList {
 					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case PredefinedAttributes:
+		err = eachPage(ctx, connect.NewListPredefinedAttributesPaginator(m.svc,
+			&connect.ListPredefinedAttributesInput{InstanceId: in}),
+			func(o *connect.ListPredefinedAttributesOutput) {
+				for _, v := range o.PredefinedAttributeSummaryList {
+					add(v.Name, nil, v.Name)
 				}
 			})
 	case PhoneNumbers:

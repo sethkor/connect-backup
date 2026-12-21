@@ -66,3 +66,13 @@ func (f *fakeConnect) DescribePredefinedAttribute(_ context.Context, in *connect
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such predefined attribute")}
 }
+
+func (f *fakeConnect) CreatePredefinedAttribute(_ context.Context, in *connect.CreatePredefinedAttributeInput, _ ...func(*connect.Options)) (*connect.CreatePredefinedAttributeOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.CreatePredefinedAttributeOutput{}, f.errs["CreatePredefinedAttribute"]
+}
+
+func (f *fakeConnect) UpdatePredefinedAttribute(_ context.Context, in *connect.UpdatePredefinedAttributeInput, _ ...func(*connect.Options)) (*connect.UpdatePredefinedAttributeOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdatePredefinedAttributeOutput{}, f.errs["UpdatePredefinedAttribute"]
+}

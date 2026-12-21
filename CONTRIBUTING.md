@@ -101,9 +101,10 @@ time: every run changes the same instances.
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
   and `connect:ListIntegrationAssociations`, so the public logs can't show what they name: the backup then goes on
   without those files and the test skips their checks, saying so; the test account has no authentication profiles
-  feature, so that file isn't required); restore a routing profile, the
-  odd-named queue (its settings and a quick connect), the queue quick connect (its description and queue), the flow
-  module, a user, the custom agent status (its description and state; Available and Offline are left alone), the seeded
+  feature, so that file isn't required); restore a routing profile (a queue, its agent availability timer and its
+  manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
+  description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
+  value added), the custom agent status (its description and state; Available and Offline are left alone), the seeded
   security profile (its description and permissions) and the seeded hours of operation (their description, an override
   changed and one added, the child hours unlinked), the test function (unlinked) and `AUTO_RESOLVE_BEST_VOICES`
   (flipped: the role is denied the attributes that take or place calls, which the test leaves alone) in place after

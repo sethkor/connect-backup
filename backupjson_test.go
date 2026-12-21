@@ -234,8 +234,12 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if len(fake.calls) != 4 {
-			t.Fatalf("calls = %d, want 4: %#v", len(fake.calls), fake.calls)
+		// The four updates, then the proficiencies, which the fake's user has, so their levels are updated
+		if len(fake.calls) != 5 {
+			t.Fatalf("calls = %d, want 5: %#v", len(fake.calls), fake.calls)
+		}
+		if _, ok := fake.calls[4].(*connect.UpdateUserProficienciesInput); !ok {
+			t.Errorf("call 4 = %#v, want UpdateUserProficiencies", fake.calls[4])
 		}
 		identity, ok := fake.calls[0].(*connect.UpdateUserIdentityInfoInput)
 		if !ok || aws.ToString(identity.UserId) != testUserID || aws.ToString(identity.IdentityInfo.LastName) != "User" {
@@ -265,10 +269,14 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		// Name, concurrency, default outbound queue, then the queue from routing-profile-queues/, which the fake's
-		// profile has, so it's updated
-		if len(fake.calls) != 4 {
-			t.Fatalf("calls = %d, want 4: %#v", len(fake.calls), fake.calls)
+		// Name, concurrency, default outbound queue, the queue from routing-profile-queues/, which the fake's profile
+		// has, so it's updated, then the agent availability timer. Its manual assignment queue is one the fake's profile
+		// has too, so it isn't associated.
+		if len(fake.calls) != 5 {
+			t.Fatalf("calls = %d, want 5: %#v", len(fake.calls), fake.calls)
+		}
+		if _, ok := fake.calls[4].(*connect.UpdateRoutingProfileAgentAvailabilityTimerInput); !ok {
+			t.Errorf("call 4 = %#v, want UpdateRoutingProfileAgentAvailabilityTimer", fake.calls[4])
 		}
 		name, ok := fake.calls[0].(*connect.UpdateRoutingProfileNameInput)
 		if !ok || aws.ToString(name.Name) != "example-routing-profile" {

@@ -116,6 +116,21 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Its manual assignment queues are beside it too, in routing-profile-manual-assignment-queues/. A backup from before
+	// they were backed up (v0.8.0 and older), or one whose list failed, has no file: its manual assignment queues are
+	// left as they are, with a warning. (The profile's AssociatedManualAssignmentQueueIds can't tell: Connect's
+	// DescribeRoutingProfile leaves it empty.) S3 answers a missing object with 403 when the restore may not list the
+	// bucket, so a forbidden file is taken as missing too.
+	manualSource := cr.siblingSource(RoutingProfileManualQueues, safeFileName(*theProfile.RoutingProfileId))
+	manualConfigs, manualNames, err := cr.readManualQueueConfigs(ctx, manualSource)
+	if isNotFound(err) || isForbidden(err) {
+		log.Printf("routing profile %q: no manual assignment queues file %s in the backup, or it can't be read "+
+			"(%v): its manual assignment queues are left as they are", aws.ToString(theProfile.Name), manualSource, err)
+		manualConfigs, manualNames, err = nil, nil, nil
+	}
+	if err != nil {
+		return err
+	}
 
 	// Every queue is mapped before anything changes, and every one that can't be is reported
 	m := cr.mapper(theProfile.RoutingProfileArn)
@@ -129,6 +144,16 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		ref := *c.QueueReference
 		ref.QueueId = id
 		queueConfigs[i].QueueReference = &ref
+	}
+	for i, c := range manualConfigs {
+		id, err := m.refID(ctx, Queues, c.QueueReference.QueueId, manualNames[i])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		ref := *c.QueueReference
+		ref.QueueId = id
+		manualConfigs[i].QueueReference = &ref
 	}
 	defaultQueue, err := m.refID(ctx, Queues, theProfile.DefaultOutboundQueueId, "")
 	if err != nil {
@@ -164,8 +189,9 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		routingProfileId = result.RoutingProfileId
 		m.made(RoutingProfiles, objectRef{id: *theProfile.RoutingProfileId, name: cr.NewName, own: cr.NewName},
 			routingProfileId)
-		return madeButFailed("routing profile", cr.NewName, routingProfileId,
-			cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, nil))
+		return madeButFailed("routing profile", cr.NewName, routingProfileId, errors.Join(
+			cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, nil),
+			cr.restoreManualQueues(ctx, connectSvc, routingProfileId, manualConfigs, nil)))
 	}
 
 	routingProfileId, err = m.objectID(ctx, RoutingProfiles, theProfile.RoutingProfileId, aws.ToString(theProfile.Name))
@@ -174,6 +200,10 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	}
 	// The profile's queues are listed before anything changes, so a failed list leaves the profile as it was
 	current, err := cr.profileQueues(ctx, connectSvc, routingProfileId, queueConfigs)
+	if err != nil {
+		return err
+	}
+	currentManual, err := cr.profileManualQueues(ctx, connectSvc, routingProfileId, manualConfigs)
 	if err != nil {
 		return err
 	}
@@ -214,7 +244,22 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, current); err != nil {
 		return err
 	}
-	return cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags)
+	if err := cr.restoreManualQueues(ctx, connectSvc, routingProfileId, manualConfigs, currentManual); err != nil {
+		return err
+	}
+	// The agent availability timer, which a backup from before Connect had it leaves out. It comes after the queues,
+	// so a restore role without its action (older backups' files have a timer too) still restores them first
+	if theProfile.AgentAvailabilityTimer != "" {
+		if _, err := connectSvc.UpdateRoutingProfileAgentAvailabilityTimer(ctx,
+			&connect.UpdateRoutingProfileAgentAvailabilityTimerInput{
+				RoutingProfileId: routingProfileId, InstanceId: cr.ConnectInstanceId,
+				AgentAvailabilityTimer: theProfile.AgentAvailabilityTimer,
+			}); err != nil {
+			return fmt.Errorf("could not update routing profile agent availability timer: %w", err)
+		}
+	}
+	return wrapf(cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags),
+		"routing profile %q", aws.ToString(theProfile.Name))
 }
 
 // readQueueConfigs reads a routing profile's backed-up queues and turns them into the configs Connect takes, with each
@@ -303,6 +348,68 @@ func (cr *ConnectRestore) restoreRoutingProfileQueues(ctx context.Context, conne
 			RoutingProfileId: routingProfileId, InstanceId: cr.ConnectInstanceId, QueueConfigs: chunk,
 		}); err != nil {
 			return fmt.Errorf("could not update routing profile queues: %w", err)
+		}
+	}
+	return nil
+}
+
+// readManualQueueConfigs reads a routing profile's backed-up manual assignment queues, with each queue's name, for
+// matching it in another instance
+func (cr *ConnectRestore) readManualQueueConfigs(ctx context.Context, source string) ([]types.RoutingProfileManualAssignmentQueueConfig, []string, error) {
+	data, err := cr.readSource(ctx, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	var items []types.RoutingProfileManualAssignmentQueueConfigSummary
+	if err := decodeBackup(data, &items); err != nil {
+		return nil, nil, fmt.Errorf("could not unmarshal routing profile manual assignment queues %s: %w", source, err)
+	}
+	var configs []types.RoutingProfileManualAssignmentQueueConfig
+	var names []string
+	for _, v := range items {
+		configs = append(configs, types.RoutingProfileManualAssignmentQueueConfig{
+			QueueReference: &types.RoutingProfileQueueReference{QueueId: v.QueueId, Channel: v.Channel},
+		})
+		names = append(names, aws.ToString(v.QueueName))
+	}
+	return configs, names, nil
+}
+
+// profileManualQueues lists the manual assignment queues a routing profile has, when the backup has any to restore
+func (cr *ConnectRestore) profileManualQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, configs []types.RoutingProfileManualAssignmentQueueConfig) (map[queueChannel]bool, error) {
+	current := map[queueChannel]bool{}
+	if len(configs) == 0 {
+		return current, nil
+	}
+	err := eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(connectSvc,
+		&connect.ListRoutingProfileManualAssignmentQueuesInput{
+			InstanceId: cr.ConnectInstanceId, RoutingProfileId: routingProfileId,
+		}), func(o *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
+		for _, c := range o.RoutingProfileManualAssignmentQueueConfigSummaryList {
+			current[queueChannel{aws.ToString(c.QueueId), string(c.Channel)}] = true
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("could not list routing profile manual assignment queues: %w", err)
+	}
+	return current, nil
+}
+
+// restoreManualQueues associates the backed-up manual assignment queues (each with its channel) the profile hasn't
+// (current; none for a profile just made), at most maxRoutingProfileQueueConfigs to a call. Manual assignment queues
+// have no priority or delay to update, and those the profile has that the backup doesn't are left.
+func (cr *ConnectRestore) restoreManualQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, configs []types.RoutingProfileManualAssignmentQueueConfig, current map[queueChannel]bool) error {
+	var associate []types.RoutingProfileManualAssignmentQueueConfig
+	for _, c := range configs {
+		if !current[queueChannel{aws.ToString(c.QueueReference.QueueId), string(c.QueueReference.Channel)}] {
+			associate = append(associate, c)
+		}
+	}
+	for chunk := range slices.Chunk(associate, maxRoutingProfileQueueConfigs) {
+		if _, err := connectSvc.AssociateRoutingProfileQueues(ctx, &connect.AssociateRoutingProfileQueuesInput{
+			RoutingProfileId: routingProfileId, InstanceId: cr.ConnectInstanceId, ManualAssignmentQueueConfigs: chunk,
+		}); err != nil {
+			return fmt.Errorf("could not add routing profile manual assignment queues: %w", err)
 		}
 	}
 	return nil
