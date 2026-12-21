@@ -19,7 +19,8 @@ package connect_backup
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its
 // Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
 // a queue, a flow module and a user restored in place get back what the backup holds; hours of operation restored in
-// place get back the backup's description, overrides and child hours; the test function, unlinked, and seedAttribute,
+// place get back the backup's description, overrides and child hours; the user hierarchy structure and a group
+// restored in place get back the backup's level and group names; the test function, unlinked, and seedAttribute,
 // changed, are put back by their restore, and the bots restored over themselves are left alone; and a flow restored
 // into the target instance under its own name has the source's content. Restoring objects that refer to others by ID
 // into another instance is https://github.com/sethkor/connect-backup/issues/128.
@@ -865,6 +866,74 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("user hierarchy restored in place", func(t *testing.T) {
+		in, group := aws.String(e.source), aws.String(s.groupIDs[len(s.groupIDs)-1])
+		groupName := seedGroups[len(seedGroups)-1]
+		structureKey := src + "common/" + string(UserHierarchyStructure) + ".json"
+		groupKey := src + string(UserHierarchyGroups) + "/" + safeFileName(groupName)
+		var structure types.HierarchyStructure
+		if err := decodeBackup(e.get(t, structureKey), &structure); err != nil {
+			t.Fatal(err)
+		}
+		var backedUp types.HierarchyGroup
+		if err := decodeBackup(e.get(t, groupKey), &backedUp); err != nil {
+			t.Fatal(err)
+		}
+		if aws.ToString(backedUp.Id) != *group || structure.LevelThree == nil {
+			t.Fatalf("%s isn't the seeded group, or %s has no third level", groupKey, structureKey)
+		}
+		// The seeder puts both back on the next run too; this does it now if the test stops before its restores
+		t.Cleanup(func() {
+			if !t.Failed() {
+				return
+			}
+			bg := context.Background()
+			if _, err := e.connect.UpdateUserHierarchyGroupName(bg, &connect.UpdateUserHierarchyGroupNameInput{
+				InstanceId: in, HierarchyGroupId: group, Name: aws.String(groupName),
+			}); err != nil {
+				t.Logf("putting the group's name back: %v", err)
+			}
+			if _, err := e.connect.UpdateUserHierarchyStructure(bg, &connect.UpdateUserHierarchyStructureInput{
+				InstanceId: in, HierarchyStructure: hierarchyUpdate(structure, ""),
+			}); err != nil {
+				t.Logf("putting the hierarchy's level names back: %v", err)
+			}
+		})
+
+		// Rename the third level and the group in it. Every level is sent: Connect removes one left out, and refuses
+		// to for a level that has groups.
+		if _, err := e.connect.UpdateUserHierarchyStructure(ctx, &connect.UpdateUserHierarchyStructureInput{
+			InstanceId: in, HierarchyStructure: hierarchyUpdate(structure, seedChangedSuffix),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateUserHierarchyGroupName(ctx, &connect.UpdateUserHierarchyGroupNameInput{
+			InstanceId: in, HierarchyGroupId: group, Name: aws.String(groupName + seedChangedSuffix),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, UserHierarchyStructure, structureKey, "")
+		e.restore(t, e.source, UserHierarchyGroups, groupKey, "")
+
+		got, err := e.connect.DescribeUserHierarchyStructure(ctx, &connect.DescribeUserHierarchyStructureInput{InstanceId: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g, w := levelNames(got.HierarchyStructure), levelNames(&structure); !slices.Equal(g, w) {
+			t.Errorf("level names %q after the restore, want the backup's %q", g, w)
+		}
+		described, err := e.connect.DescribeUserHierarchyGroup(ctx, &connect.DescribeUserHierarchyGroupInput{
+			InstanceId: in, HierarchyGroupId: group,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g := aws.ToString(described.HierarchyGroup.Name); g != aws.ToString(backedUp.Name) {
+			t.Errorf("group name %q after the restore, want the backup's %q", g, aws.ToString(backedUp.Name))
+		}
+	})
+
 	t.Run("flow restored into the target instance", func(t *testing.T) {
 		in := aws.String(e.target)
 		// The last run's copy goes first: restore makes the flow anew
@@ -988,6 +1057,40 @@ func callerConfig(c *types.OutboundCallerConfig) [3]string {
 	}
 	return [3]string{aws.ToString(c.OutboundCallerIdName), aws.ToString(c.OutboundCallerIdNumberId),
 		aws.ToString(c.OutboundFlowId)}
+}
+
+// hierarchyLevels is h's five levels, top first, nil where it has none
+func hierarchyLevels(h *types.HierarchyStructure) []*types.HierarchyLevel {
+	if h == nil {
+		return make([]*types.HierarchyLevel, 5)
+	}
+	return []*types.HierarchyLevel{h.LevelOne, h.LevelTwo, h.LevelThree, h.LevelFour, h.LevelFive}
+}
+
+// levelNames is h's level names, top first, "" for a level it hasn't got
+func levelNames(h *types.HierarchyStructure) []string {
+	return mapSlice(hierarchyLevels(h), func(l *types.HierarchyLevel) string {
+		if l == nil {
+			return ""
+		}
+		return aws.ToString(l.Name)
+	})
+}
+
+// hierarchyUpdate is the update giving h's levels their names, with suffix added to the third level's
+func hierarchyUpdate(h types.HierarchyStructure, suffix string) *types.HierarchyStructureUpdate {
+	u := make([]*types.HierarchyLevelUpdate, 5)
+	for i, name := range levelNames(&h) {
+		if name == "" {
+			continue
+		}
+		if i == 2 {
+			name += suffix
+		}
+		u[i] = &types.HierarchyLevelUpdate{Name: aws.String(name)}
+	}
+	return &types.HierarchyStructureUpdate{LevelOne: u[0], LevelTwo: u[1], LevelThree: u[2], LevelFour: u[3],
+		LevelFive: u[4]}
 }
 
 // changedModuleContent is the seeded module (moduleContent) with its one action renamed

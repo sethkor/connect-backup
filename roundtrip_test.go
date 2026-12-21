@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -162,6 +161,40 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			&connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
 		)
 	},
+	// --create doesn't apply to the structure: noCreate skips it
+	UserHierarchyStructure: func(t *testing.T, src *fakeConnect, _ string) []interface{} {
+		out, err := src.DescribeUserHierarchyStructure(context.Background(), &connect.DescribeUserHierarchyStructureInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := out.HierarchyStructure
+		level := func(l *types.HierarchyLevel) *types.HierarchyLevelUpdate {
+			if l == nil {
+				return nil
+			}
+			return &types.HierarchyLevelUpdate{Name: l.Name}
+		}
+		return []interface{}{&connect.UpdateUserHierarchyStructureInput{
+			InstanceId: aws.String(testInstanceID),
+			HierarchyStructure: &types.HierarchyStructureUpdate{LevelOne: level(h.LevelOne),
+				LevelTwo: level(h.LevelTwo), LevelThree: level(h.LevelThree), LevelFour: level(h.LevelFour),
+				LevelFive: level(h.LevelFive)},
+		}}
+	},
+	UserHierarchyGroups: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		out, err := src.DescribeUserHierarchyGroup(context.Background(), &connect.DescribeUserHierarchyGroupInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, id := out.HierarchyGroup, aws.String(testInstanceID)
+		if newName != "" {
+			// The new group goes under the source group's parent, the group at the level above it
+			return []interface{}{&connect.CreateUserHierarchyGroupInput{InstanceId: id, Name: aws.String(newName),
+				ParentGroupId: g.HierarchyPath.LevelOne.Id}}
+		}
+		return []interface{}{&connect.UpdateUserHierarchyGroupNameInput{InstanceId: id, HierarchyGroupId: g.Id,
+			Name: g.Name}}
+	},
 	HoursOfOperation: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		ctx := context.Background()
 		out, err := src.DescribeHoursOfOperation(ctx, &connect.DescribeHoursOfOperationInput{})
@@ -291,8 +324,29 @@ func roundTripSource() *fakeConnect {
 		},
 		hoursFake:  roundTripHours(),
 		commonFake: roundTripCommon(),
+		// A second-level group, so --create has a parent to make it under
+		hierarchyGroup: &types.HierarchyGroup{
+			Id: aws.String(testGroupID), LevelId: aws.String("2"), Name: aws.String("example-group"),
+			HierarchyPath: &types.HierarchyPath{
+				LevelOne: &types.HierarchyGroupSummary{Id: aws.String(testParentGroupID), Name: aws.String("example-parent")},
+				LevelTwo: &types.HierarchyGroupSummary{Id: aws.String(testGroupID), Name: aws.String("example-group")},
+			},
+		},
 	}
 }
+
+// restoreFiles names, for a type whose backup isn't one file per item in its own folder, the file it's restored from
+var restoreFiles = map[ConnectElement]string{
+	UserHierarchyStructure: filepath.Join("common", string(UserHierarchyStructure)+".json"),
+	Lambdas:                filepath.Join("common", string(Lambdas)+".json"),
+	LexBots:                filepath.Join("common", string(LexBots)+".json"),
+	LexV2Bots:              filepath.Join("common", string(LexV2Bots)+".json"),
+	Attributes:             filepath.Join("common", string(Attributes)+".json"),
+}
+
+// noCreate are the types restore --create doesn't apply to
+var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
+	Attributes: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"
@@ -330,30 +384,32 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
 			continue
 		}
-		dir := filepath.Join(base, testInstanceID, string(element))
-		newNames := []string{"", "example-copy"}
-		_, isCommon := wantRestoreCommon[element]
-		if isCommon {
-			// An instance-wide type is one file in common/, restored in place only
-			dir, newNames = filepath.Join(base, testInstanceID, "common"), []string{""}
+		var sources []string
+		if file, ok := restoreFiles[element]; ok {
+			sources = []string{filepath.Join(base, testInstanceID, file)}
+		} else {
+			dir := filepath.Join(base, testInstanceID, string(element))
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatalf("%s: %v", element, err)
+			}
+			for _, f := range files {
+				sources = append(sources, filepath.Join(dir, f.Name()))
+			}
 		}
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatalf("%s: %v", element, err)
-		}
-		if isCommon {
-			files = slices.DeleteFunc(files, func(f os.DirEntry) bool { return f.Name() != string(element)+jsonExtn })
-		}
-		if len(files) == 0 {
+		if len(sources) == 0 {
 			t.Fatalf("%s: no files backed up", element)
 		}
-		for _, f := range files {
-			for _, newName := range newNames {
-				t.Run(string(element)+"/"+f.Name()+"/"+map[bool]string{true: "in-place", false: "new"}[newName == ""], func(t *testing.T) {
+		for _, source := range sources {
+			for _, newName := range []string{"", "example-copy"} {
+				if newName != "" && noCreate[element] {
+					continue
+				}
+				t.Run(string(element)+"/"+filepath.Base(source)+"/"+map[bool]string{true: "in-place", false: "new"}[newName == ""], func(t *testing.T) {
 					dst := &fakeConnect{}
 					cr := ConnectRestore{
 						ConnectInstanceId: aws.String(testInstanceID),
-						Source:            filepath.Join(dir, f.Name()),
+						Source:            source,
 						Element:           element,
 						NewName:           newName,
 						ConnectSvc:        dst,

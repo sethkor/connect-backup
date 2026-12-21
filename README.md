@@ -248,11 +248,11 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
 - [X] User Data (except Passwords): `--type users`
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
+- [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
+- [X] User Hierarchy Groups: `--type user-hierarchy-groups`
 - [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
-- [ ] User Hierarchy Groups
-- [ ] User Hierarchy Structure
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -487,6 +487,8 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
+| `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
+| `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -545,20 +547,30 @@ leaves out what the backup doesn't hold.
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their file in `common/` (`--create` is refused: there's nothing to copy). The Lambda functions and
 Lex bots end exactly as the backup holds them: each one the backup holds that Connect doesn't list is associated, and
-each one Connect lists that the backup doesn't hold is disassociated, as the other types' restores remove what was
-added since. So restoring an older file can disassociate a function or bot a flow added since then uses. One already
+each one Connect lists that the backup doesn't hold is disassociated, as the other types' restores remove what was added
+since. So restoring an older file can disassociate a function or bot a flow added since then uses. One already
 associated, or already gone, counts as done. Missing ones are associated before extras are disassociated, so flows keep
 working during a swap; an instance at Connect's limit on functions or bots refuses the new ones, and a second run
-associates them once the first has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only
-the attributes whose value differs from the backup's are updated. One that fails, such as an attribute your role
-may not change (the calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PARTY_CONFERENCE` and
-`HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an
-association that fails; the rest still go ahead, and the restore then exits
-non-zero naming each one it couldn't restore. The functions and bots belong to the account and Region, so restore
-puts back the ARNs and names the backup holds; restoring into another account or Region is
+associates them once the first has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by
+alias ARN. Only the attributes whose value differs from the backup's are updated. One that fails, such as an attribute
+your role may not change (the calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`,
+`MULTI_PARTY_CONFERENCE` and `HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a
+warning and skipped, as is an association that fails; the rest still go ahead, and the restore then exits non-zero
+naming each one it couldn't restore. The functions and bots belong to the account and Region, so restore puts back the
+ARNs and names the backup holds; restoring into another account or Region is
 https://github.com/sethkor/connect-backup/issues/128.
 
-#### Why can't I restore a user hierarchy group to be empty?
+#### How is the user hierarchy restored?
+In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
+place: a level the backup doesn't hold is removed, which Connect refuses while the level has groups, and a backup with
+no levels is refused rather than remove the hierarchy. `--create` doesn't apply to it. `--type user-hierarchy-groups`
+restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
+another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
+structure first, and a parent group before its children. The parent is named by ID, so it must exist in the instance:
+a group whose parent was deleted, or restoring into another instance, needs
+https://github.com/sethkor/connect-backup/issues/128. Tags aren't restored. A user's group is restored with the user.
+
+#### Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently
 
 ### What is the Raw Flow?
