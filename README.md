@@ -164,7 +164,14 @@ non-zero.
   versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
   there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` (below): without
   them no prompt is backed up and the backup reports the failures. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
-- [X] Hours of Operation
+- [X] Hours of Operation: one file each in `hours-of-operation/`, the hours under `HoursOfOperation` (with the hours
+  they inherit from, if any), their overrides (holidays and other changes to the usual hours) under `Overrides` and
+  the hours that inherit from them under `ChildHours` (older versions wrote the hours alone, at the top of the file).
+  Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:ListHoursOfOperationOverrides` and
+  `connect:ListChildHoursOfOperations` to your own policy (below): without them no hours of operation are backed up
+  and the backup reports the failures. Hours of operation can't be restored yet
+  (https://github.com/sethkor/connect-backup/issues/109; their overrides and child hours:
+  https://github.com/sethkor/connect-backup/issues/117).
 - [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
   (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
   `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there.
@@ -345,6 +352,8 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListBots
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
+                - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
+                - connect:ListChildHoursOfOperations # needs the instance and the hours of operation
                 - connect:ListFlowAssociations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
@@ -377,6 +386,8 @@ Lambda): the template leaves it out, since its own bucket is in the same account
             - Effect: Allow
               Action:
                 - connect:DescribeHoursOfOperation
+                - connect:ListHoursOfOperationOverrides
+                - connect:ListChildHoursOfOperations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
             - Effect: Allow

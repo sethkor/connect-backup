@@ -31,6 +31,9 @@ const (
 	testNewProfileID  = "00000000-0000-0000-0000-00000000000d"
 	testQueueQuickID  = "00000000-0000-0000-0000-00000000000e"
 	testPhoneQuickID  = "00000000-0000-0000-0000-00000000000f"
+	testOverrideID    = "00000000-0000-0000-0000-000000000020"
+	testOverride2ID   = "00000000-0000-0000-0000-000000000021"
+	testChildHoursID  = "00000000-0000-0000-0000-000000000022"
 	testPhoneID       = "00000000-0000-0000-0000-000000000010"
 	testOtherPhoneID  = "00000000-0000-0000-0000-000000000011"
 	testBucket        = "example-bucket"
@@ -77,9 +80,11 @@ type fakeConnect struct {
 	user           *types.User
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
-	// noQuickConnect and noQueue make DescribeQuickConnect and DescribeQueue answer without one
+	// noQuickConnect, noQueue and noHours make DescribeQuickConnect, DescribeQueue and DescribeHoursOfOperation
+	// answer without one
 	noQuickConnect bool
 	noQueue        bool
+	noHours        bool
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number
