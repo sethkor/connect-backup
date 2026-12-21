@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -312,23 +313,16 @@ func TestRestoreQueueCreateThenFail(t *testing.T) {
 }
 
 // TestRestoreQueueStub checks a stub (RestoreBackup's first pass) makes the queue without its quick connects, which
-// it doesn't map: they may not exist yet
+// it doesn't map: in another instance they may not exist yet
 func TestRestoreQueueStub(t *testing.T) {
-	all := testQuickConnects()
-	source := writeQueueSource(t, queueBackup{Queue: testRestoreQueue(),
-		QuickConnects: []types.QuickConnectSummary{quickConnectSummary(all[0])}})
-	dst := &fakeConnect{}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Queues,
-		NewName: "example-copy", ConnectSvc: dst, stub: true}
+	source := filepath.Join(goldenBackup, string(Queues), "example-queue.json")
+	target := targetFrom(t, Flows, HoursOfOperation, PhoneNumbers)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Queues,
+		NewName: "example-queue", ConnectSvc: target, stub: true}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range dst.calls {
-		if _, ok := c.(*connect.AssociateQueueQuickConnectsInput); ok {
-			t.Errorf("a stub got its quick connects: %s", describeCalls(dst.calls))
-		}
-	}
-	if _, ok := dst.calls[0].(*connect.CreateQueueInput); !ok {
-		t.Errorf("calls %s, want CreateQueue first", describeCalls(dst.calls))
+	if names := target.writeNames(); len(names) == 0 || names[0] != "CreateQueue" || slices.Contains(names, "AssociateQueueQuickConnects") {
+		t.Errorf("writes %q, want CreateQueue and no quick connects", names)
 	}
 }

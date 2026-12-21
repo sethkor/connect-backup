@@ -98,9 +98,14 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	}
 	// Taken as none, a nil QuickConnects would remove every quick connect from the queue
 	keepQuickConnects := b.QuickConnects == nil || cr.stub
-	if b.QuickConnects == nil {
-		log.Printf("Warning: queue source %s doesn't hold the queue's quick connects (the backup couldn't list them): "+
-			"they're left as they are", cr.Source)
+	if b.QuickConnects == nil && !cr.stub {
+		const warning = "Warning: queue source %s doesn't hold the queue's quick connects (the backup couldn't list " +
+			"them): they're left as they are"
+		if cr.DryRun {
+			_, _ = fmt.Fprintf(cr.output(), warning+"\n", cr.Source)
+		} else {
+			log.Printf(warning, cr.Source)
+		}
 	}
 	q := *b.Queue
 	m := cr.mapper(q.QueueArn)

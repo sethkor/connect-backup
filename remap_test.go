@@ -417,3 +417,41 @@ func TestIsNotFound(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreBackupSkipsOldListFiles restores a backup written into a folder an older version used, which still holds
+// that version's quick-connects/quick-connects.json list: the list isn't a quick connect, and is passed over
+func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), testInstanceID)
+	err := filepath.WalkDir(goldenBackup, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(goldenBackup, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(root, rel), 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(root, rel), data, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := `[{"Id":"` + testQuickID + `","Name":"example-quick-connect","QuickConnectType":"USER"}]`
+	if err := os.WriteFile(filepath.Join(root, string(QuickConnects), "quick-connects.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(target.writeNames(), " "), "UpdateQuickConnectConfig"); n != 3 {
+		t.Errorf("%d quick connects restored, want the backup's 3: %q", n, target.writeNames())
+	}
+}
