@@ -2,8 +2,10 @@ package connect_backup
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,5 +196,31 @@ func TestRestoreRoutingProfileMissingQueues(t *testing.T) {
 	}
 	if len(fake.calls) != 0 {
 		t.Errorf("calls = %v, want none", fake.calls)
+	}
+}
+
+// TestRestoreRoutingProfileCreateThenFail checks a --create whose queues fail after CreateRoutingProfile names the
+// profile it made and its ID (https://github.com/sethkor/connect-backup/issues/159)
+func TestRestoreRoutingProfileCreateThenFail(t *testing.T) {
+	base := t.TempDir()
+	fw := &FileWriter{BasePath: base}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	cb := ConnectBackup{Svc: &fakeConnect{}, TheWriter: fw, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	if err := cb.backupRoutingProfile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	errBoom := errors.New("boom")
+	cr := ConnectRestore{
+		ConnectInstanceId: aws.String(testInstanceID),
+		Source:            filepath.Join(base, testInstanceID, string(RoutingProfiles), "example-routing-profile.json"),
+		Element:           RoutingProfiles,
+		NewName:           "example-copy",
+		ConnectSvc:        &fakeConnect{errs: map[string]error{"AssociateRoutingProfileQueues": errBoom}},
+	}
+	err := cr.Restore(context.Background())
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), testNewProfileID) {
+		t.Errorf("Restore() = %v, want it to name the profile made, %s", err, testNewProfileID)
 	}
 }

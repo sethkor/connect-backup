@@ -93,24 +93,24 @@ time: every run changes the same instances.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile, the
-  odd-named queue (its settings and a quick connect), the flow module, a user, the seeded security profile (its
-  description and permissions) and the seeded hours of operation (their description, an override changed and one added,
-  the child hours unlinked), the test function (unlinked) and `AUTO_RESOLVE_BEST_VOICES` (flipped: the role is denied
-  the attributes that take or place calls, which the test leaves alone) in place after changing them, and the Lex bots
-  over themselves; rename the third hierarchy level and its group, then restore the structure and the group in place;
-  tag the plain queue, back it up, change its tag and add another, then restore it in place and check the tag is back
-  and the added one kept (this needs `connect:TagResource` and `connect:UntagResource` in the role: without them the
-  test skips, saying so); restore the plain flow into the target under its own name, back the target up into
-  `RUN/target/` and compare the two flows' logic; and restore the whole backup into the target
-  (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
-  names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
-  user's hierarchy group elsewhere, takes a permission off the target's security profile, deletes the target's queue
-  flow and module, runs `restore --all --create-missing` (which tags what it restores in the target, so it needs
-  `connect:TagResource`: the tags test leaves its tag on the source queue), backs the target up into `RUN/target-all/`
-  and checks every reference names the target's object of the same name as the source's, and nothing restored names the
-  source instance. The next run's seeder puts back anything a stopped run left changed or deleted. It also checks
-  Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile has and one it hasn't, associating
-  the missing one (https://github.com/sethkor/connect-backup/issues/137).
+  odd-named queue (its settings and a quick connect), the queue quick connect (its description and queue), the flow
+  module, a user, the seeded security profile (its description and permissions) and the seeded hours of operation (their
+  description, an override changed and one added, the child hours unlinked), the test function (unlinked) and
+  `AUTO_RESOLVE_BEST_VOICES` (flipped: the role is denied the attributes that take or place calls, which the test leaves
+  alone) in place after changing them, and the Lex bots over themselves; rename the third hierarchy level and its
+  group, then restore the structure and the group in place; tag the plain queue, back it up, change its tag and add
+  another, then restore it in place and check the tag is back and the added one kept (this needs `connect:TagResource`
+  and `connect:UntagResource` in the role: without them the test skips, saying so); restore the plain flow into the
+  target under its own name, back the target up into `RUN/target/` and compare the two flows' logic; and restore the
+  whole backup into the target (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the
+  target too, with the same names and its own IDs; the test points the target queue's hours, the routing profile's
+  default outbound queue and the user's hierarchy group elsewhere, takes a permission off the target's security
+  profile, deletes the target's queue flow and module, runs `restore --all --create-missing` (which tags what it
+  restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue), backs
+  the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
+  source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
+  changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
+  has and one it hasn't, associating the missing one (https://github.com/sethkor/connect-backup/issues/137).
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
 

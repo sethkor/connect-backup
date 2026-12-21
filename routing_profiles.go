@@ -142,7 +142,8 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		routingProfileId = result.RoutingProfileId
 		m.made(RoutingProfiles, objectRef{id: *theProfile.RoutingProfileId, name: cr.NewName, own: cr.NewName},
 			routingProfileId)
-		return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, nil)
+		return madeButFailed("routing profile", cr.NewName, routingProfileId,
+			cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, nil))
 	}
 
 	routingProfileId, err = m.objectID(ctx, RoutingProfiles, theProfile.RoutingProfileId, aws.ToString(theProfile.Name))
