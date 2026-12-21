@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -126,7 +128,8 @@ func TestBackupNoPhoneNumbers(t *testing.T) {
 }
 
 // TestBackupPhoneNumberFlowNotNamed checks a number is still written with its flow's ID when the flow can't be named:
-// the flow isn't in the instance's list (deleted since), or the list fails, which the backup reports
+// the flow isn't in the instance's list (deleted since), or the list fails, which the backup reports without counting
+// it against the number, which is written (https://github.com/sethkor/connect-backup/issues/149)
 func TestBackupPhoneNumberFlowNotNamed(t *testing.T) {
 	unknown := aws.String("00000000-0000-0000-0000-0000000000ff")
 	for name, tt := range map[string]struct {
@@ -144,6 +147,7 @@ func TestBackupPhoneNumberFlowNotNamed(t *testing.T) {
 				Svc:             tt.src,
 				TheWriter:       &FileWriter{BasePath: base},
 				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+				tally:           newTally(),
 			}
 			if err := cb.TheWriter.init(testInstanceID); err != nil {
 				t.Fatal(err)
@@ -151,6 +155,10 @@ func TestBackupPhoneNumberFlowNotNamed(t *testing.T) {
 			err := cb.backupPhoneNumbers(context.Background())
 			if failed := tt.src.errs != nil; failed != errors.Is(err, errBoom) {
 				t.Errorf("backupPhoneNumbers() = %v, want the flow list's failure only when it fails", err)
+			}
+			if cb.tally.written[PhoneNumbers] != 1 || cb.tally.failed[PhoneNumbers] != 0 {
+				t.Errorf("phone numbers: %d written, %d failed, want 1 and 0", cb.tally.written[PhoneNumbers],
+					cb.tally.failed[PhoneNumbers])
 			}
 			data, err := os.ReadFile(filepath.Join(base, testInstanceID, string(PhoneNumbers), testPhoneNumber+".json"))
 			if err != nil {
@@ -188,5 +196,161 @@ func TestBackupPhoneNumberNoAnswer(t *testing.T) {
 	}
 	if got, want := listFiles(t, out), goldenWithout(t, "phone-numbers/"); !reflect.DeepEqual(got, want) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+// goldenPhoneNumber is the golden backup's phone number file
+var goldenPhoneNumber = filepath.Join(goldenBackup, string(PhoneNumbers), testPhoneNumber+jsonExtn)
+
+// TestRestorePhoneNumberRefusesCreate checks restore --create of a phone number is refused before any call: a number
+// is claimed, not made (https://github.com/sethkor/connect-backup/issues/116)
+func TestRestorePhoneNumberRefusesCreate(t *testing.T) {
+	dst := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+		NewName: "+10000000001", ConnectSvc: dst}
+	if err := cr.Restore(context.Background()); !errors.Is(err, errPhoneNumberCreate) {
+		t.Errorf("Restore() = %v, want errPhoneNumberCreate", err)
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("calls %s, want none", describeCalls(dst.calls))
+	}
+}
+
+// writePhoneNumberSource writes a phone number file holding b and returns its path
+func writePhoneNumberSource(t *testing.T, b phoneNumberBackup) string {
+	t.Helper()
+	data, err := encodeBackup(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), testInstanceID, string(PhoneNumbers), testPhoneNumber+jsonExtn)
+	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+// TestRestorePhoneNumberLeavesWhatTheBackupHasNot checks a backup routed to no flow, with no description and no tags
+// changes nothing, and one with no number is refused before any call
+func TestRestorePhoneNumberLeavesWhatTheBackupHasNot(t *testing.T) {
+	described, _ := (&fakeConnect{}).DescribePhoneNumber(context.Background(), &connect.DescribePhoneNumberInput{})
+	bare := *described.ClaimedPhoneNumberSummary
+	bare.PhoneNumberDescription, bare.Tags = nil, nil
+	dst := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: writePhoneNumberSource(t,
+		phoneNumberBackup{PhoneNumber: &bare}), Element: PhoneNumbers, ConnectSvc: dst}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("calls %s, want none", describeCalls(dst.calls))
+	}
+
+	cr = ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: writePhoneNumberSource(t,
+		phoneNumberBackup{FlowAssociation: &phoneNumberFlow{FlowId: aws.String(testFlowID)}}), Element: PhoneNumbers,
+		ConnectSvc: dst}
+	if err := cr.Restore(context.Background()); err == nil {
+		t.Error("restoring a file with no number gave no error")
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("calls %s, want none", describeCalls(dst.calls))
+	}
+}
+
+// TestRestorePhoneNumberStopsAtFirstError checks a failed call stops the restore with its error, for each call
+func TestRestorePhoneNumberStopsAtFirstError(t *testing.T) {
+	for _, tt := range []struct {
+		method string
+		calls  int
+	}{{"UpdatePhoneNumberMetadata", 1}, {"AssociatePhoneNumberContactFlow", 2}, {"TagResource", 3}} {
+		dst := &fakeConnect{errs: map[string]error{tt.method: errBoom}}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: goldenPhoneNumber,
+			Element: PhoneNumbers, ConnectSvc: dst}
+		if err := cr.Restore(context.Background()); !errors.Is(err, errBoom) {
+			t.Errorf("%s failing: Restore() = %v, want it to wrap %v", tt.method, err, errBoom)
+		}
+		if len(dst.calls) != tt.calls {
+			t.Errorf("%s failing: calls %s, want %d", tt.method, describeCalls(dst.calls), tt.calls)
+		}
+	}
+}
+
+// TestRestorePhoneNumberIntoAnotherInstance restores the golden number into an instance it's claimed to: the number,
+// its flow and its tags' ARN are the target's. An instance that hasn't claimed it refuses it before any change, saying
+// to claim it.
+func TestRestorePhoneNumberIntoAnotherInstance(t *testing.T) {
+	target := targetFrom(t, PhoneNumbers, Flows)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+		ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	number := aws.String(targetID(testPhoneID))
+	want := []any{
+		&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: number,
+			PhoneNumberDescription: aws.String("example phone number description")},
+		&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(targetInstanceID), PhoneNumberId: number,
+			ContactFlowId: aws.String(targetID(testFlowID))},
+		&connect.TagResourceInput{ResourceArn: aws.String("arn:aws:connect:eu-west-1:111111111111:phone-number/" + *number),
+			Tags: map[string]string{"team": "example"}},
+	}
+	if !reflect.DeepEqual(target.writes, want) {
+		t.Errorf("calls differ\ngot:  %s\nwant: %s", describeCalls(target.writes), describeCalls(want))
+	}
+
+	target = targetFrom(t, Flows)
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+		ConnectSvc: target}
+	err := cr.Restore(context.Background())
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "claim it") {
+		t.Errorf("Restore() = %v, want ErrUnmapped saying to claim the number", err)
+	}
+	if len(target.writes) != 0 {
+		t.Errorf("changed the instance: %q", target.writeNames())
+	}
+}
+
+// TestFlowID reads a flow association's flow as an ID, whether it's an ID or an ARN
+func TestFlowID(t *testing.T) {
+	for _, in := range []string{testFlowID, testInstanceArn + "/contact-flow/" + testFlowID} {
+		if got := aws.ToString(flowID(aws.String(in))); got != testFlowID {
+			t.Errorf("flowID(%q) = %q, want %q", in, got, testFlowID)
+		}
+	}
+	if flowID(nil) != nil {
+		t.Error("flowID(nil) isn't nil")
+	}
+}
+
+// TestRestoreBackupSkipsUnclaimedNumber restores the golden backup into an instance that hasn't claimed its number:
+// the number is skipped and named by ID, and everything else restored
+func TestRestoreBackupSkipsUnclaimedNumber(t *testing.T) {
+	elements := slices.DeleteFunc(append(slices.Clone(restorable), notRestorable...),
+		func(e ConnectElement) bool { return e == PhoneNumbers })
+	target := targetFrom(t, elements...)
+	var out strings.Builder
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target,
+		DryRun: true, Out: &out}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "phone numbers " + testPhoneID + ": not in instance " + targetInstanceID + ", skipped"; !strings.Contains(out.String(), want) {
+		t.Errorf("dry run output has no %q:\n%s", want, out.String())
+	}
+	if strings.Contains(out.String(), "would call UpdatePhoneNumberMetadata") ||
+		strings.Contains(out.String(), "would call AssociatePhoneNumberContactFlow") {
+		t.Errorf("a dry run would change the unclaimed number:\n%s", out.String())
+	}
+
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	names := target.writeNames()
+	if !slices.Contains(names, "UpdateContactFlowContent") || slices.Contains(names, "AssociatePhoneNumberContactFlow") {
+		t.Errorf("writes %q, want everything but the phone number restored", names)
 	}
 }

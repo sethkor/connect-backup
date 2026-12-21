@@ -119,6 +119,8 @@ type ConnectAPI interface {
 	UpdateQueueStatus(context.Context, *connect.UpdateQueueStatusInput, ...func(*connect.Options)) (*connect.UpdateQueueStatusOutput, error)
 	AssociateQueueQuickConnects(context.Context, *connect.AssociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.AssociateQueueQuickConnectsOutput, error)
 	DisassociateQueueQuickConnects(context.Context, *connect.DisassociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.DisassociateQueueQuickConnectsOutput, error)
+	UpdatePhoneNumberMetadata(context.Context, *connect.UpdatePhoneNumberMetadataInput, ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error)
+	AssociatePhoneNumberContactFlow(context.Context, *connect.AssociatePhoneNumberContactFlowInput, ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error)
 	CreateHoursOfOperation(context.Context, *connect.CreateHoursOfOperationInput, ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error)
 	UpdateHoursOfOperation(context.Context, *connect.UpdateHoursOfOperationInput, ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOutput, error)
 	CreateHoursOfOperationOverride(context.Context, *connect.CreateHoursOfOperationOverrideInput, ...func(*connect.Options)) (*connect.CreateHoursOfOperationOverrideOutput, error)

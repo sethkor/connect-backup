@@ -88,7 +88,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	names := target.writeNames()
 	for _, want := range []string{"UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
-		"UpdateUserRoutingProfile", "UpdateContactFlowModuleContent", "UpdateContactFlowContent"} {
+		"UpdateUserRoutingProfile", "UpdateContactFlowModuleContent", "UpdateContactFlowContent",
+		"UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -97,8 +98,14 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	if i, j := slices.Index(names, "UpdateQueueName"), slices.Index(names, "UpdateRoutingProfileName"); i > j {
 		t.Errorf("routing profile restored before its queue: %q", names)
 	}
-	if names[len(names)-1] != "UpdateContactFlowContent" {
-		t.Errorf("last call %s, want the flow's content", names[len(names)-1])
+	// Flows are published last, but for the phone numbers routed to them
+	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdatePhoneNumberMetadata"); i > j {
+		t.Errorf("phone number restored before the flows: %q", names)
+	}
+	for _, n := range names[slices.Index(names, "UpdatePhoneNumberMetadata"):] {
+		if !strings.Contains(n, "PhoneNumber") && n != "TagResource" {
+			t.Errorf("%s after the phone number, want the phone number last: %q", n, names)
+		}
 	}
 	for _, w := range target.writes {
 		if in, ok := w.(*connect.UpdateUserRoutingProfileInput); ok && aws.ToString(in.RoutingProfileId) != targetID(testProfileID) {
@@ -292,6 +299,7 @@ func TestMapContent(t *testing.T) {
 		src("/queue/" + testQueueID),
 		src("/queue/agent/" + testUserID),
 		src("/contact-flow/"+testFlowID) + ":$SAVED",
+		src("/phone-number/" + testPhoneID),
 		src(""),
 		"arn:aws:connect:us-east-1:000000000000:phone-number/" + testPhoneID,
 		"arn:aws:lambda:us-east-1:000000000000:function:example-fn:live",
@@ -302,6 +310,7 @@ func TestMapContent(t *testing.T) {
 		tgt("/queue/" + targetID(testQueueID)),
 		tgt("/queue/agent/" + targetID(testUserID)),
 		tgt("/contact-flow/"+targetID(testFlowID)) + ":$SAVED",
+		tgt("/phone-number/" + targetID(testPhoneID)),
 		targetInstanceArn,
 		"arn:aws:connect:eu-west-1:111111111111:phone-number/" + targetID(testPhoneID),
 		"arn:aws:lambda:eu-west-1:111111111111:function:example-fn:live",

@@ -327,6 +327,16 @@ func (f *fakeTarget) DisassociateQueueQuickConnects(_ context.Context, in *conne
 	return &connect.DisassociateQueueQuickConnectsOutput{}, nil
 }
 
+func (f *fakeTarget) UpdatePhoneNumberMetadata(_ context.Context, in *connect.UpdatePhoneNumberMetadataInput, _ ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdatePhoneNumberMetadataOutput{}, nil
+}
+
+func (f *fakeTarget) AssociatePhoneNumberContactFlow(_ context.Context, in *connect.AssociatePhoneNumberContactFlowInput, _ ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociatePhoneNumberContactFlowOutput{}, nil
+}
+
 func (f *fakeTarget) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.CreateHoursOfOperationOutput{HoursOfOperationId: f.made()}, nil

@@ -180,6 +180,14 @@ func (d *dryRunConnect) DisassociateQueueQuickConnects(_ context.Context, in *co
 	return dryRun(d, "DisassociateQueueQuickConnects", in, &connect.DisassociateQueueQuickConnectsOutput{})
 }
 
+func (d *dryRunConnect) UpdatePhoneNumberMetadata(_ context.Context, in *connect.UpdatePhoneNumberMetadataInput, _ ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error) {
+	return dryRun(d, "UpdatePhoneNumberMetadata", in, &connect.UpdatePhoneNumberMetadataOutput{})
+}
+
+func (d *dryRunConnect) AssociatePhoneNumberContactFlow(_ context.Context, in *connect.AssociatePhoneNumberContactFlowInput, _ ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error) {
+	return dryRun(d, "AssociatePhoneNumberContactFlow", in, &connect.AssociatePhoneNumberContactFlowOutput{})
+}
+
 func (d *dryRunConnect) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
 	id := d.madeID()
 	return dryRun(d, "CreateHoursOfOperation", in, &connect.CreateHoursOfOperationOutput{HoursOfOperationId: id, HoursOfOperationArn: aws.String("arn:dry-run:" + *id)})

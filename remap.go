@@ -565,6 +565,7 @@ var arnTypes = map[string]ConnectElement{
 	"security-profile":     SecurityProfiles,
 	"agent-group":          UserHierarchyGroups,
 	"agent-state":          AgentStatuses,
+	"phone-number":         PhoneNumbers, // an instance-scoped form of a number's ARN, if content holds one
 }
 
 const (

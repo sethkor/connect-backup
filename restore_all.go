@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -24,13 +25,17 @@ type backupStep struct {
 	create, restore bool
 	// stub makes each missing object with only what it needs to exist, for its restore in place to finish later
 	stub bool
+	// skipMissing skips, naming it, an object the instance doesn't have and restore can't make (a phone number, which
+	// is claimed), where a restore in place would refuse it
+	skipMissing bool
 }
 
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
 // its parents and children when restored. The types restore can't make yet go in issue 128's order as they're added:
-// prompts and security profiles before queues, quick connects after routing profiles, phone numbers last.
+// prompts and security profiles before queues, quick connects after routing profiles. Phone numbers go last, routed to
+// their flows once those are published; one the instance hasn't claimed is skipped.
 var backupSteps = []backupStep{
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
@@ -42,6 +47,7 @@ var backupSteps = []backupStep{
 	{element: Users, create: true, restore: true},
 	{element: FlowModules, create: true, restore: true},
 	{element: Flows, restore: true},
+	{element: PhoneNumbers, restore: true, skipMissing: true},
 }
 
 // hierarchyStructureFile is the user hierarchy structure's file in a backup
@@ -165,6 +171,15 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		found, err := m.find(ctx, step.element, r)
 		if err != nil {
 			return err
+		}
+		if !found && step.skipMissing {
+			// By ID: a phone number's name is the number
+			m.logf("%s %s: not in instance %s, skipped: restore can't make it", elementLabel(step.element), r.id, m.target.id)
+			if !cr.DryRun {
+				log.Printf("Skipped %s %s: not in instance %s, and restore can't make it", elementLabel(step.element), r.id,
+					m.target.id)
+			}
+			continue
 		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
