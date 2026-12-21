@@ -93,7 +93,10 @@ time: every run changes the same instances.
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,
   the odd-named queue (its settings and a quick connect), the flow module, a user and the seeded hours of operation
   (their description, an override changed and one added, the child hours unlinked) in place after changing them; rename
-  the third hierarchy level and its group, then restore the structure and the group in place; and restore the plain
+  the third hierarchy level and its group, then restore the structure and the group in place; tag the plain queue, back
+  it up, change its tag and add another, then restore it in place and check the tag is back and the added one kept
+  (this needs `connect:TagResource` and `connect:UntagResource` in the role: without them the test skips, saying so);
+  and restore the plain
   flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows' logic.
   Restoring objects that refer to others by ID into another
   instance waits for https://github.com/sethkor/connect-backup/issues/128.

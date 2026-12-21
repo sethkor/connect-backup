@@ -125,10 +125,10 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 	svc := cr.connectAPI()
 
 	if cr.NewName != "" {
-		// Tags aren't restored, as for the other types
 		created, err := svc.CreateHoursOfOperation(ctx, &connect.CreateHoursOfOperationInput{
 			Config: h.Config, Description: h.Description, InstanceId: cr.ConnectInstanceId,
 			Name: aws.String(cr.NewName), TimeZone: h.TimeZone, ParentHoursOfOperationConfigs: parents,
+			Tags: restoredTags(h.Tags),
 		})
 		if err != nil {
 			return fmt.Errorf("could not create hours of operation: %w", err)
@@ -147,6 +147,9 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 		Config: h.Config, Description: h.Description, Name: h.Name, TimeZone: h.TimeZone,
 	}); err != nil {
 		return fmt.Errorf("could not update hours of operation: %w", err)
+	}
+	if err := cr.restoreTags(ctx, svc, h.HoursOfOperationArn, id, h.Tags); err != nil {
+		return err
 	}
 	if err := cr.restoreOverrides(ctx, svc, id, b.Overrides); err != nil {
 		return err

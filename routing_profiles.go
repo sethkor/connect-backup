@@ -97,7 +97,7 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	//if we have a new name then we are creating a new routing profile with the backup, rather than restoring over the
 	//top of the old one.
 	if cr.NewName != "" {
-		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less Tags
+		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup
 		newProfile := connect.CreateRoutingProfileInput{
 			AgentAvailabilityTimer: theProfile.AgentAvailabilityTimer,
 			DefaultOutboundQueueId: theProfile.DefaultOutboundQueueId,
@@ -105,6 +105,7 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 			InstanceId:             cr.ConnectInstanceId,
 			MediaConcurrencies:     theProfile.MediaConcurrencies,
 			Name:                   aws.String(cr.NewName),
+			Tags:                   restoredTags(theProfile.Tags),
 		}
 
 		result, err := connectSvc.CreateRoutingProfile(ctx, &newProfile)
@@ -146,6 +147,9 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		})
 		if err != nil {
 			return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
+		}
+		if err := cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags); err != nil {
+			return err
 		}
 	}
 
