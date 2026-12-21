@@ -39,6 +39,7 @@ func TestBuildPrefix(t *testing.T) {
 		{[]types.QuickConnectSummary{}, "quick-connects/quick-connects.json"},
 		{types.HierarchyStructure{}, "common/user-hierarchy-structures.json"},
 		{types.Queue{Name: name}, "queues/example.json"},
+		{types.Prompt{Name: name}, "prompts/example.json"},
 		{securityProfileBackup{SecurityProfile: &types.SecurityProfile{SecurityProfileName: name}},
 			"security-profiles/example.json"},
 		{types.Instance{}, "common/instance.json"},
@@ -73,7 +74,6 @@ func TestBuildPrefixList(t *testing.T) {
 		want string
 	}{
 		{[]types.RoutingProfileQueueConfigSummary{}, "routing-profile-queues/example.json"},
-		{[]types.PromptSummary{}, "prompts/example.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefixList("example", "/", tt.in)
@@ -138,7 +138,7 @@ func TestS3WriterKeys(t *testing.T) {
 	keys := func(prefix string) []string {
 		return []string{
 			prefix + testInstanceID + "/flows/example-flow.json",
-			prefix + testInstanceID + "/prompts/prompts.json",
+			prefix + testInstanceID + "/prompts/example-prompt.wav",
 			prefix + testInstanceID + "/flows-raw/example-flow.json",
 		}
 	}
@@ -167,7 +167,7 @@ func TestS3WriterKeys(t *testing.T) {
 			if err := s3w.write(testFlow()); err != nil {
 				t.Fatal(err)
 			}
-			if err := s3w.writeList(string(Prompts), []types.PromptSummary{}); err != nil {
+			if err := s3w.writePromptAudio("example-prompt", testAudio); err != nil {
 				t.Fatal(err)
 			}
 			if err := s3w.writeFlowString("example-flow", testFlowContent); err != nil {
@@ -207,18 +207,21 @@ func TestS3WriterACL(t *testing.T) {
 			if err := s3w.init(testInstanceID); err != nil {
 				t.Fatal(err)
 			}
-			// write and writeList go through writeRawObj; writeFlowString puts its own object
+			// write and writeList go through writeRawObj; writeFlowString and writePromptAudio put their own objects
 			if err := s3w.write(testFlow()); err != nil {
 				t.Fatal(err)
 			}
-			if err := s3w.writeList(string(Prompts), []types.PromptSummary{}); err != nil {
+			if err := s3w.writeList("example", []types.RoutingProfileQueueConfigSummary{}); err != nil {
 				t.Fatal(err)
 			}
 			if err := s3w.writeFlowString("example-flow", testFlowContent); err != nil {
 				t.Fatal(err)
 			}
-			if len(fake.puts) != 3 {
-				t.Fatalf("%d objects put, want 3", len(fake.puts))
+			if err := s3w.writePromptAudio("example-prompt", testAudio); err != nil {
+				t.Fatal(err)
+			}
+			if len(fake.puts) != 4 {
+				t.Fatalf("%d objects put, want 4", len(fake.puts))
 			}
 			for _, p := range fake.puts {
 				if p.ACL != tt.want {
@@ -256,7 +259,7 @@ func TestFileWriterModes(t *testing.T) {
 	if err := fw.write(testFlow()); err != nil {
 		t.Fatal(err)
 	}
-	if err := fw.writeList(string(Prompts), []types.PromptSummary{}); err != nil {
+	if err := fw.writePromptAudio("example-prompt", testAudio); err != nil {
 		t.Fatal(err)
 	}
 	if err := fw.writeFlowString("example-flow", testFlowContent); err != nil {
@@ -304,6 +307,9 @@ func TestS3WriterRefusesOtherSchemes(t *testing.T) {
 	}
 	if err := s3w.writeFlowString("example-flow", testFlowContent); err == nil {
 		t.Error("writeFlowString to an https URL gave no error")
+	}
+	if err := s3w.writePromptAudio("example-prompt", testAudio); err == nil {
+		t.Error("writePromptAudio to an https URL gave no error")
 	}
 	if len(fake.puts) != 0 {
 		t.Errorf("wrote %q", fake.keys())

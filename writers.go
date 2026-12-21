@@ -3,6 +3,8 @@ package connect_backup
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,6 +89,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
 	case types.Queue:
 		objectPrefix = string(Queues) + separator + safeFileName(*r.Name)
+	case types.Prompt:
+		objectPrefix = string(Prompts) + separator + safeFileName(*r.Name)
 	case securityProfileBackup:
 		objectPrefix = string(SecurityProfiles) + separator + safeFileName(*r.SecurityProfile.SecurityProfileName)
 	case types.Instance:
@@ -112,8 +116,6 @@ func buildPrefixList(name string, separator string, result interface{}) (string,
 	switch result.(type) {
 	case []types.RoutingProfileQueueConfigSummary:
 		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(name)
-	case []types.PromptSummary:
-		objectPrefix = string(Prompts) + separator + safeFileName(name)
 	default:
 		return "", errors.New("unexpected type passed to writer")
 	}
@@ -239,6 +241,11 @@ func (fw *FileWriter) write(result interface{}) error {
 	return fw.writeRawFile(fw.path+filePrefix, result)
 }
 
+// writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
+func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
+	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data)
+}
+
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	//for each contact flow, write to a file with the name contact flow.
 
@@ -311,6 +318,38 @@ func (s3w *S3Writer) writeList(name string, result interface{}) error {
 	}
 
 	return s3w.writeRawObj(objectPrefix, result)
+}
+
+// writePromptAudio puts a prompt's audio next to its JSON, prompts/<name><extn>, with the content type S3 gave it and
+// its SHA-256. Audio that's already there, the same bytes, isn't put again: a scheduled backup into a versioned bucket
+// would otherwise keep another copy of every prompt's audio each run. The check is HeadObject (s3:GetObject); when
+// it fails (no permission, no object) the audio is put, so a policy without s3:GetObject only loses the saving.
+func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
+	if s3w.Destination.Scheme != "s3" {
+		return errors.New("URL passes is not for S3")
+	}
+	svc := s3w.s3API()
+	bucket := aws.String(s3w.Destination.Host)
+	key := aws.String(path.Join(s3w.path, string(Prompts), safeName(name, audio.extn)))
+	sum := sha256.Sum256(audio.data)
+	checksum := base64.StdEncoding.EncodeToString(sum[:])
+
+	head, err := svc.HeadObject(context.Background(), &s3.HeadObjectInput{
+		Bucket: bucket, Key: key, ChecksumMode: s3types.ChecksumModeEnabled,
+	})
+	if err == nil && aws.ToString(head.ChecksumSHA256) == checksum {
+		return nil
+	}
+
+	_, err = svc.PutObject(context.Background(), &s3.PutObjectInput{
+		ACL:            s3w.acl(),
+		Bucket:         bucket,
+		Body:           bytes.NewReader(audio.data),
+		ChecksumSHA256: aws.String(checksum),
+		ContentType:    aws.String(audio.contentType),
+		Key:            key,
+	})
+	return err
 }
 
 func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {

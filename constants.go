@@ -35,6 +35,7 @@ const (
 	UserHierarchyGroups    ConnectElement = "user-hierarchy-groups"
 	UserHierarchyStructure ConnectElement = "user-hierarchy-structures"
 	Prompts                ConnectElement = "prompts"
+	PromptAudio            ConnectElement = "prompt-audio" // only counted in the summary: the audio is in prompts/
 	HoursOfOperation       ConnectElement = "hours-of-operation"
 	QuickConnects          ConnectElement = "quick-connects"
 	Queues                 ConnectElement = "queues"

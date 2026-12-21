@@ -109,10 +109,12 @@ type fakeS3 struct {
 	objects map[string][]byte
 	puts    []*s3.PutObjectInput
 	gets    []string // the keys GetObject was asked for, in order
+	// checksums holds the ChecksumSHA256 each object was put with, which HeadObject gives back
+	checksums map[string]string
 }
 
 func newFakeS3() *fakeS3 {
-	return &fakeS3{objects: map[string][]byte{}}
+	return &fakeS3{objects: map[string][]byte{}, checksums: map[string]string{}}
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -122,7 +124,21 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	}
 	f.puts = append(f.puts, in)
 	f.objects[aws.ToString(in.Bucket)+"\x00"+aws.ToString(in.Key)] = body
+	f.checksums[aws.ToString(in.Bucket)+"\x00"+aws.ToString(in.Key)] = aws.ToString(in.ChecksumSHA256)
 	return &s3.PutObjectOutput{}, nil
+}
+
+// HeadObject gives an object's checksum when asked for it, as S3 does for one put with a checksum
+func (f *fakeS3) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+	k := aws.ToString(in.Bucket) + "\x00" + aws.ToString(in.Key)
+	if _, ok := f.objects[k]; !ok {
+		return nil, &s3types.NotFound{Message: aws.String("no such key: " + aws.ToString(in.Key))}
+	}
+	out := &s3.HeadObjectOutput{}
+	if in.ChecksumMode == s3types.ChecksumModeEnabled && f.checksums[k] != "" {
+		out.ChecksumSHA256 = aws.String(f.checksums[k])
+	}
+	return out, nil
 }
 
 func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
