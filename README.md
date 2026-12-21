@@ -339,7 +339,7 @@ connect-backup --instance <target-id> restore --type flows s3://my-bucket/backup
 Prompts are backed up with their audio, but restore doesn't create them yet
 (https://github.com/sethkor/connect-backup/issues/113). Before restoring a flow that plays a prompt into an instance
 that doesn't have it, **you must** create the prompt there first, with the same name: in the Connect console, or with
-Connect's `CreatePrompt` API from the backed-up `.wav` uploaded to S3.
+Connect's `CreatePrompt` API from the backed-up audio file uploaded to S3.
 
 ## Dynamic IDs
 Any dynamic id usage will require the logic you implement to generate the dynamic id to handle the account the id is in and
@@ -642,9 +642,10 @@ resources an account has now and writes a CloudFormation template for them, whic
 It's the right tool if you want an instance managed as a stack from here on. It isn't a backup:
 
 - **It only sees what exists now.** A flow changed or deleted yesterday, or an instance that's gone, can't be scanned.
-  A connect-backup backup is a copy you can restore from after the change. Each run overwrites the last one in the same
-  folder or prefix; the [Lambda](#lambda) template's bucket has versioning on, so earlier runs are kept as object
-  versions: copy the versions you want to another prefix and restore from there.
+  A connect-backup backup is a copy you can restore from after the change. Each run rewrites the files of the objects
+  that still exist in the same folder or prefix, and leaves the files of deleted or renamed objects in place (so a
+  `restore --all` can bring them back); the [Lambda](#lambda) template's bucket has versioning on, so earlier runs are
+  kept as object versions: copy the versions you want to an empty prefix and restore from there.
 - **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
   (read December 2026) leave out, among others, the user hierarchy structure, Contact Lens rules, flow module versions
   and aliases, workspaces and notifications. connect-backup backs up and restores the hierarchy structure, but none of
