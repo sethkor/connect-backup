@@ -93,7 +93,8 @@ time: every run changes the same instances.
   instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile,
   the odd-named queue (its settings and a quick connect), the queue quick connect (its description and
-  queue), the flow module, a user and the seeded hours of operation
+  queue), the flow module, a user, the custom agent status (its description and state; Available and Offline are left
+  alone) and the seeded hours of operation
   (their description, an override changed and one added, the child hours unlinked), the test function (unlinked) and
   `AUTO_RESOLVE_BEST_VOICES` (flipped: the role is denied the attributes that take or place calls, which the test leaves
   alone) in place after changing them, and the Lex bots over themselves; rename the third hierarchy level and its
@@ -103,7 +104,8 @@ time: every run changes the same instances.
   plain flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows'
   logic; and restore the whole backup into the target (https://github.com/sethkor/connect-backup/issues/128). For that
   the seeder converges the target too, with the same names and its own IDs; the test points the target queue's hours,
-  the routing profile's default outbound queue and the user's hierarchy group elsewhere, deletes the target's queue flow
+  the routing profile's default outbound queue and the user's hierarchy group elsewhere, changes the agent status's
+  description, deletes the target's queue flow
   and module, runs `restore --all --create-missing` (which tags what it restores in the target, so it needs
   `connect:TagResource`: the tags test leaves its tag on the source queue), backs the target up into `RUN/target-all/` and checks every
   reference names the target's object of the same name as the source's, and nothing restored names the source

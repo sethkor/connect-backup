@@ -29,11 +29,12 @@ type backupStep struct {
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
-// its parents and children when restored. Queues are made without their quick connects, which name users (who name
-// routing profiles, which name queues) and queues, and restored in place once the quick connects exist. The types
-// restore can't make yet go in issue 128's order as they're added: prompts and security profiles before queues, phone
-// numbers last.
+// its parents and children when restored. Agent statuses refer to nothing, so they go first. Queues are made without
+// their quick connects, which name users (who name routing profiles, which name queues) and queues, and restored in
+// place once the quick connects exist. The types restore can't make yet go in issue 128's order as they're added:
+// prompts and security profiles before queues, phone numbers last.
 var backupSteps = []backupStep{
+	{element: AgentStatuses, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
 	{element: UserHierarchyStructure, restore: true},
