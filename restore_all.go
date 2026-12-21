@@ -189,7 +189,9 @@ var integrationSteps = map[ConnectElement]bool{StorageConfigs: true, ApprovedOri
 // it at the backed-up instance's buckets and streams, so they're restored there only on request (restore --type
 // instance-storage-configs).
 func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, element ConnectElement) error {
-	if element == StorageConfigs && !m.sameInstance() {
+	// m.source.id is empty where the backup doesn't say which instance it came from: storage configs aren't restored
+	// then either, as it could be another
+	if element == StorageConfigs && (m.source.id == "" || !m.sameInstance()) {
 		m.logf("%s: not restored into another instance by --all: restore them with --type %s", element, element)
 		if !cr.DryRun {
 			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s)",

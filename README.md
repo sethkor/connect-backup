@@ -351,7 +351,7 @@ lacks (made without their quick connects), routing profiles, users, quick connec
 connects, flow modules, then the security profiles whole, flows, and last phone
 numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
 its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
-for the storage configs when the target is another instance: those would point it at the backed-up instance's buckets
+for the storage configs when the target is another instance, or the backup doesn't say which it came from: those would point it at the backed-up instance's buckets
 and streams, so restore them there with `--type instance-storage-configs`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
@@ -879,8 +879,9 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
   to the instance's profile with its ID, or in another instance the one of its name; a profile with neither refuses
   the restore before any change, naming them all. Only a profile whose settings differ is updated (name, description,
   allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
-  duration). Only the settings the backup holds are compared and sent: one it leaves out (an empty IP range list, say)
-  stays as the instance has it, so IP ranges added since the backup aren't removed.
+  duration). Only the settings the backup holds are compared and sent: one it leaves out, or an empty IP range list,
+  stays as the instance has it. A backed-up IP range list is added to the instance's, so a range allowed or blocked
+  since the backup is kept; with `--remove-extras` it replaces the instance's list.
 - **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
   differ.
 - **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A

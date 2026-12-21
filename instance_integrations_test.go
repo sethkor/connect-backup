@@ -554,3 +554,48 @@ func TestRestoreBackupGoesOnPastIntegrationFailure(t *testing.T) {
 		t.Errorf("writes %q: the rest of the backup wasn't restored", names)
 	}
 }
+
+// TestRestoreAuthenticationProfileIPRanges checks IP ranges added since the backup are kept (the backed-up ones the
+// instance lacks are added), an empty backed-up list isn't sent, and --remove-extras sends the backed-up list as it is
+func TestRestoreAuthenticationProfileIPRanges(t *testing.T) {
+	cases := []struct {
+		name         string
+		allowed      string
+		removeExtras bool
+		want         []string // AllowedIps sent; nil means no update
+		update       bool
+	}{
+		{name: "range added since kept", allowed: `["192.0.2.0/24"]`, update: true,
+			want: []string{"198.51.100.0/24", "192.0.2.0/24"}},
+		{name: "empty list not sent", allowed: `[]`},
+		{name: "remove extras replaces", allowed: `["192.0.2.0/24"]`, removeExtras: true, update: true,
+			want: []string{"192.0.2.0/24"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// The instance has a range added since the backup
+			profiles := testAuthProfiles()
+			profiles[0].AllowedIps = []string{"198.51.100.0/24"}
+			dst := &fakeConnect{integrationsFake: &fakeIntegrations{authProfiles: profiles}}
+			data := `[{"AllowedIps":` + c.allowed + `,"Id":"` + testAuthProfileID + `","Name":"Default"}]`
+			if err := restoreIntegration(t, AuthenticationProfiles, data, dst, testInstanceID, c.removeExtras); err != nil {
+				t.Fatal(err)
+			}
+			var got *connect.UpdateAuthenticationProfileInput
+			for _, call := range dst.calls {
+				if in, ok := call.(*connect.UpdateAuthenticationProfileInput); ok {
+					got = in
+				}
+			}
+			if !c.update {
+				if got != nil {
+					t.Fatalf("updated with %v, want no update", got.AllowedIps)
+				}
+				return
+			}
+			if got == nil || !slices.Equal(got.AllowedIps, c.want) || got.BlockedIps != nil {
+				t.Fatalf("update %+v, want AllowedIps %v and no BlockedIps", got, c.want)
+			}
+		})
+	}
+}

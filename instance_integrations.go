@@ -535,19 +535,28 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 			continue
 		}
 		// Only what the backup holds is sent (an unset field leaves the instance's as it is), and not the
-		// deprecated PeriodicSessionDuration, which SessionInactivityDuration replaces
+		// deprecated PeriodicSessionDuration, which SessionInactivityDuration replaces. IP ranges are merged with
+		// the instance's, as associations are, unless --remove-extras (ipRanges)
+		want := p
+		if now := out.AuthenticationProfile; now != nil {
+			want.AllowedIps = ipRanges(now.AllowedIps, p.AllowedIps, cr.RemoveExtras)
+			want.BlockedIps = ipRanges(now.BlockedIps, p.BlockedIps, cr.RemoveExtras)
+			if sameAuthenticationProfile(*now, want) {
+				continue
+			}
+		} else {
+			want.AllowedIps = ipRanges(nil, p.AllowedIps, cr.RemoveExtras)
+			want.BlockedIps = ipRanges(nil, p.BlockedIps, cr.RemoveExtras)
+		}
 		update := &connect.UpdateAuthenticationProfileInput{
 			InstanceId:                       cr.ConnectInstanceId,
 			AuthenticationProfileId:          targets[i],
-			AllowedIps:                       p.AllowedIps,
-			BlockedIps:                       p.BlockedIps,
-			Description:                      p.Description,
-			Name:                             p.Name,
-			SessionInactivityDuration:        p.SessionInactivityDuration,
-			SessionInactivityHandlingEnabled: p.SessionInactivityHandlingEnabled,
-		}
-		if now := out.AuthenticationProfile; now != nil && sameAuthenticationProfile(*now, p) {
-			continue
+			AllowedIps:                       want.AllowedIps,
+			BlockedIps:                       want.BlockedIps,
+			Description:                      want.Description,
+			Name:                             want.Name,
+			SessionInactivityDuration:        want.SessionInactivityDuration,
+			SessionInactivityHandlingEnabled: want.SessionInactivityHandlingEnabled,
 		}
 		log.Printf("Updating authentication profile %s", aws.ToString(p.Name))
 		if _, err := svc.UpdateAuthenticationProfile(ctx, update); err != nil {
@@ -558,6 +567,26 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 	return errors.Join(errs...)
 }
 
+// ipRanges is the IP range list to send for a profile: nil (not sent, so the instance's stays) where the backup holds
+// none, an empty list included (it can't tell an empty list from one it never had). Otherwise the instance's ranges
+// with the backed-up ones it lacks added, so a range added since the backup (a block, say) isn't dropped; with
+// --remove-extras, the backed-up list as it is, which UpdateAuthenticationProfile puts in place of the instance's.
+func ipRanges(now, backedUp []string, removeExtras bool) []string {
+	if len(backedUp) == 0 {
+		return nil
+	}
+	if removeExtras {
+		return backedUp
+	}
+	merged := slices.Clone(now)
+	for _, r := range backedUp {
+		if !slices.Contains(merged, r) {
+			merged = append(merged, r)
+		}
+	}
+	return merged
+}
+
 // sameAuthenticationProfile reports whether a profile already has the settings an update would send: each one the
 // backup holds (one it leaves unset isn't sent, so it can't differ)
 func sameAuthenticationProfile(now, backedUp types.AuthenticationProfile) bool {
@@ -566,10 +595,10 @@ func sameAuthenticationProfile(now, backedUp types.AuthenticationProfile) bool {
 		same = same && aws.ToString(now.Description) == aws.ToString(backedUp.Description)
 	}
 	if backedUp.AllowedIps != nil {
-		same = same && slices.Equal(now.AllowedIps, backedUp.AllowedIps)
+		same = same && sameRanges(now.AllowedIps, backedUp.AllowedIps)
 	}
 	if backedUp.BlockedIps != nil {
-		same = same && slices.Equal(now.BlockedIps, backedUp.BlockedIps)
+		same = same && sameRanges(now.BlockedIps, backedUp.BlockedIps)
 	}
 	if backedUp.SessionInactivityDuration != nil {
 		same = same && aws.ToInt32(now.SessionInactivityDuration) == aws.ToInt32(backedUp.SessionInactivityDuration)
@@ -824,4 +853,12 @@ func storageTargetResult(what string, err error) error {
 	}
 	log.Printf("Warning: could not check that %s exists (Connect will): %v", what, err)
 	return nil
+}
+
+// sameRanges reports whether two IP range lists hold the same ranges, in any order
+func sameRanges(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }
