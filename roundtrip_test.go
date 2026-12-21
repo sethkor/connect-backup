@@ -15,8 +15,9 @@ import (
 
 // wantRestore gives, for each type Restore handles, the calls restoring it should make: built from what the source
 // instance holds (its Describe and List answers), not from the backup files, so a field the backup or the restore drops
-// shows up. Only the fields restore sends are compared (a user's DirectoryUserId and every Tags are left out by design),
-// and roundTripSource sets every one of them. newName is restore --create's name, "" for an in-place restore. Each
+// shows up. Only the fields restore sends are compared (a user's DirectoryUserId is left out by design), and
+// roundTripSource sets every one of them, tags included: AWS's own ("aws:") are left out, and an in-place restore puts
+// the others back with TagResource. newName is restore --create's name, "" for an in-place restore. Each
 // function describes the source's one item of its type: a fixture with two would need the expected item picked by
 // file.
 var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName string) []interface{}{
@@ -29,12 +30,12 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		if newName != "" {
 			return []interface{}{&connect.CreateContactFlowInput{
 				Content: flow.Content, Description: flow.Description, InstanceId: aws.String(testInstanceID),
-				Name: aws.String(newName), Status: flow.Status, Type: flow.Type,
+				Name: aws.String(newName), Status: flow.Status, Tags: testRestoredTags(), Type: flow.Type,
 			}}
 		}
 		return []interface{}{&connect.UpdateContactFlowContentInput{
 			ContactFlowId: flow.Id, Content: flow.Content, InstanceId: aws.String(testInstanceID),
-		}}
+		}, tagged(flow.Arn)}
 	},
 	FlowModules: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlowModule(context.Background(), &connect.DescribeContactFlowModuleInput{})
@@ -46,7 +47,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			return []interface{}{&connect.CreateContactFlowModuleInput{
 				Content: m.Content, Description: m.Description,
 				ExternalInvocationConfiguration: m.ExternalInvocationConfiguration, InstanceId: id,
-				Name: aws.String(newName), Settings: m.Settings,
+				Name: aws.String(newName), Settings: m.Settings, Tags: testRestoredTags(),
 			}}
 		}
 		return []interface{}{
@@ -54,6 +55,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 				Description: m.Description, State: m.State},
 			&connect.UpdateContactFlowModuleContentInput{ContactFlowModuleId: m.Id, InstanceId: id, Content: m.Content,
 				Settings: m.Settings},
+			tagged(m.Arn),
 		}
 	},
 	Users: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
@@ -66,7 +68,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			return []interface{}{&connect.CreateUserInput{
 				HierarchyGroupId: u.HierarchyGroupId, IdentityInfo: u.IdentityInfo, InstanceId: id,
 				PhoneConfig: u.PhoneConfig, RoutingProfileId: u.RoutingProfileId, SecurityProfileIds: u.SecurityProfileIds,
-				Username: aws.String(newName),
+				Tags: testRestoredTags(), Username: aws.String(newName),
 				Password: aws.String(maskedPassword),
 			}}
 		}
@@ -80,7 +82,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			calls = append(calls, &connect.UpdateUserHierarchyInput{InstanceId: id, UserId: u.Id,
 				HierarchyGroupId: u.HierarchyGroupId})
 		}
-		return calls
+		return append(calls, tagged(u.Arn))
 	},
 	Queues: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeQueue(context.Background(), &connect.DescribeQueueInput{})
@@ -101,7 +103,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			return []interface{}{
 				&connect.CreateQueueInput{Description: q.Description, HoursOfOperationId: q.HoursOfOperationId,
 					InstanceId: id, MaxContacts: q.MaxContacts, Name: aws.String(newName),
-					OutboundCallerConfig: q.OutboundCallerConfig},
+					OutboundCallerConfig: q.OutboundCallerConfig, Tags: testRestoredTags()},
 				// A new queue is enabled, and the source's is disabled
 				&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: newID, Status: q.Status},
 				&connect.AssociateQueueQuickConnectsInput{InstanceId: id, QueueId: newID, QuickConnectIds: ids},
@@ -116,6 +118,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			&connect.UpdateQueueOutboundCallerConfigInput{InstanceId: id, QueueId: q.QueueId,
 				OutboundCallerConfig: q.OutboundCallerConfig},
 			&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: q.QueueId, Status: q.Status},
+			tagged(q.QueueArn),
 		}
 	},
 	RoutingProfiles: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
@@ -142,7 +145,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			calls = append(calls, &connect.CreateRoutingProfileInput{
 				AgentAvailabilityTimer: p.AgentAvailabilityTimer, DefaultOutboundQueueId: p.DefaultOutboundQueueId,
 				Description: p.Description, InstanceId: id, MediaConcurrencies: p.MediaConcurrencies,
-				Name: aws.String(newName),
+				Name: aws.String(newName), Tags: testRestoredTags(),
 			})
 			// The queues go to the profile Connect just created
 			profileID = aws.String(testNewProfileID)
@@ -184,6 +187,9 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			calls = append(calls, &connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id,
 				QueueConfigs: update})
 		}
+		if newName == "" {
+			calls = append(calls, tagged(p.RoutingProfileArn))
+		}
 		return calls
 	},
 	// --create doesn't apply to the structure: noCreate skips it
@@ -215,10 +221,10 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		if newName != "" {
 			// The new group goes under the source group's parent, the group at the level above it
 			return []interface{}{&connect.CreateUserHierarchyGroupInput{InstanceId: id, Name: aws.String(newName),
-				ParentGroupId: g.HierarchyPath.LevelOne.Id}}
+				ParentGroupId: g.HierarchyPath.LevelOne.Id, Tags: testRestoredTags()}}
 		}
 		return []interface{}{&connect.UpdateUserHierarchyGroupNameInput{InstanceId: id, HierarchyGroupId: g.Id,
-			Name: g.Name}}
+			Name: g.Name}, tagged(g.Arn)}
 	},
 	HoursOfOperation: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		ctx := context.Background()
@@ -245,7 +251,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		if newName != "" {
 			calls := []interface{}{&connect.CreateHoursOfOperationInput{
 				Config: h.Config, Description: h.Description, InstanceId: id, Name: aws.String(newName),
-				TimeZone: h.TimeZone, ParentHoursOfOperationConfigs: parents,
+				TimeZone: h.TimeZone, ParentHoursOfOperationConfigs: parents, Tags: testRestoredTags(),
 			}}
 			for _, o := range overrides {
 				calls = append(calls, create(aws.String(testNewHoursID), o))
@@ -270,8 +276,13 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		}
 		return append(calls, &connect.AssociateHoursOfOperationsInput{
 			HoursOfOperationId: h.HoursOfOperationId, InstanceId: id, ParentHoursOfOperationConfigs: parents,
-		})
+		}, tagged(h.HoursOfOperationArn))
 	},
+}
+
+// tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own
+func tagged(arn *string) *connect.TagResourceInput {
+	return &connect.TagResourceInput{ResourceArn: arn, Tags: testRestoredTags()}
 }
 
 // roundTripHours are the source's hours of operation, every field restore sends set, with a parent, and its overrides,
@@ -283,10 +294,12 @@ func roundTripHours() *fakeHours {
 	}}
 	return &fakeHours{
 		hours: &types.HoursOfOperation{
-			HoursOfOperationId: aws.String(testHoursID),
-			Name:               aws.String("example-hours"),
-			Description:        aws.String("example hours description"),
-			TimeZone:           aws.String("Europe/Lisbon"),
+			HoursOfOperationArn: aws.String(testInstanceArn + "/operating-hours/" + testHoursID),
+			HoursOfOperationId:  aws.String(testHoursID),
+			Name:                aws.String("example-hours"),
+			Tags:                testTags(),
+			Description:         aws.String("example hours description"),
+			TimeZone:            aws.String("Europe/Lisbon"),
 			Config: []types.HoursOfOperationConfig{{
 				Day:       types.HoursOfOperationDaysMonday,
 				StartTime: &types.HoursOfOperationTimeSlice{Hours: aws.Int32(9), Minutes: aws.Int32(0)},
@@ -305,8 +318,11 @@ func roundTripSource() *fakeConnect {
 	flow := testFlow()
 	flow.Description = aws.String("example flow description")
 	flow.Status = types.ContactFlowStatusPublished
+	flow.Tags = testTags()
 
 	user := testUser()
+	user.Arn = aws.String(testInstanceArn + "/agent/" + testUserID)
+	user.Tags = testTags()
 	user.HierarchyGroupId = aws.String(testGroupID)
 	user.IdentityInfo.Email = aws.String("example.user@example.com")
 	user.PhoneConfig = &types.UserPhoneConfig{
@@ -316,10 +332,14 @@ func roundTripSource() *fakeConnect {
 		DeskPhoneNumber:           aws.String("+15555550100"),
 	}
 
+	queue := testRestoreQueue()
+	queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
+	queue.Tags = testTags()
+
 	return &fakeConnect{
 		flow:  &flow,
 		user:  &user,
-		queue: testRestoreQueue(),
+		queue: queue,
 		routingProfile: &types.RoutingProfile{
 			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
 			DefaultOutboundQueueId: aws.String(testQueueID),
@@ -328,8 +348,10 @@ func roundTripSource() *fakeConnect {
 				{Channel: types.ChannelVoice, Concurrency: aws.Int32(1)},
 				{Channel: types.ChannelChat, Concurrency: aws.Int32(2)},
 			},
-			Name:             aws.String("example-routing-profile"),
-			RoutingProfileId: aws.String(testProfileID),
+			Name:              aws.String("example-routing-profile"),
+			RoutingProfileArn: aws.String(testInstanceArn + "/routing-profile/" + testProfileID),
+			RoutingProfileId:  aws.String(testProfileID),
+			Tags:              testTags(),
 		},
 		profileQueuePages: [][]types.RoutingProfileQueueConfigSummary{{
 			{Channel: types.ChannelVoice, Delay: 5, Priority: aws.Int32(1), QueueId: aws.String(testQueueID),
@@ -346,11 +368,13 @@ func roundTripSource() *fakeConnect {
 			Name:                            aws.String("example-module"),
 			Settings:                        aws.String(`{"InputParameters":[]}`),
 			State:                           types.ContactFlowModuleStateActive,
+			Tags:                            testTags(),
 		},
 		hoursFake:  roundTripHours(),
 		commonFake: roundTripCommon(),
 		// A second-level group, so --create has a parent to make it under
 		hierarchyGroup: &types.HierarchyGroup{
+			Arn: aws.String(testInstanceArn + "/agent-group/" + testGroupID), Tags: testTags(),
 			Id: aws.String(testGroupID), LevelId: aws.String("2"), Name: aws.String("example-group"),
 			HierarchyPath: &types.HierarchyPath{
 				LevelOne: &types.HierarchyGroupSummary{Id: aws.String(testParentGroupID), Name: aws.String("example-parent")},

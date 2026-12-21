@@ -238,6 +238,10 @@ func (d *dryRunConnect) UpdateInstanceAttribute(_ context.Context, in *connect.U
 	return dryRun(d, "UpdateInstanceAttribute", in, &connect.UpdateInstanceAttributeOutput{})
 }
 
+func (d *dryRunConnect) TagResource(_ context.Context, in *connect.TagResourceInput, _ ...func(*connect.Options)) (*connect.TagResourceOutput, error) {
+	return dryRun(d, "TagResource", in, &connect.TagResourceOutput{})
+}
+
 // The reads a restore makes of an object it made: one a dry run would have made has nothing yet
 
 func (d *dryRunConnect) ListQueueQuickConnects(ctx context.Context, in *connect.ListQueueQuickConnectsInput, opts ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {

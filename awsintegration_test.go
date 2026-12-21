@@ -21,11 +21,12 @@ package connect_backup
 // a queue, a flow module and a user restored in place get back what the backup holds; hours of operation restored in
 // place get back the backup's description, overrides and child hours; the user hierarchy structure and a group
 // restored in place get back the backup's level and group names; the test function, unlinked, and seedAttribute,
-// changed, are put back by their restore, and the bots restored over themselves are left alone; a flow restored into
-// the target instance under its own name has the source's content; and the whole backup restored into the target
-// (seeded with the same names, some of its references changed and its queue flow and module deleted) leaves every
-// reference naming the target's object of the same name, and nothing naming the source instance
-// (https://github.com/sethkor/connect-backup/issues/128).
+// changed, are put back by their restore, and the bots restored over themselves are left alone; a queue's tags are
+// backed up, and restoring it in place puts back a changed tag and keeps one added since (when the test role may tag:
+// it skips otherwise); a flow restored into the target instance under its own name has the source's content; and the
+// whole backup restored into the target (seeded with the same names, some of its references changed and its queue
+// flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming the
+// source instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
 	"bytes"
@@ -51,6 +52,15 @@ import (
 
 // seedExtraOverride is an override the hours restore test adds to seedHours, for the restore to delete
 const seedExtraOverride = seedPrefix + "extra override"
+
+// The tags restore test tags seedQueue with seedTagKey, backs it up, changes that tag and adds seedExtraTagKey, then
+// restores the queue: the tag gets its backed-up value back, and the extra tag stays. The test takes the extra tag off
+// at its start and end, so a stopped run's is gone by the next.
+const (
+	seedTagKey      = "cbit-tag"
+	seedTagValue    = "backed up"
+	seedExtraTagKey = "cbit-extra-tag"
+)
 
 // The test instances' aliases (they're made outside this repo)
 const (
@@ -933,6 +943,72 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if g := aws.ToString(described.HierarchyGroup.Name); g != aws.ToString(backedUp.Name) {
 			t.Errorf("group name %q after the restore, want the backup's %q", g, aws.ToString(backedUp.Name))
+		}
+	})
+
+	t.Run("tags backed up and restored in place", func(t *testing.T) {
+		in, q := aws.String(e.source), aws.String(s.queueIDs[seedQueue])
+		arn := aws.String(s.queueARNs[seedQueue])
+		tag := func(tags map[string]string) {
+			t.Helper()
+			if _, err := e.connect.TagResource(ctx, &connect.TagResourceInput{ResourceArn: arn, Tags: tags}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Tag the queue, and take off the extra tag a stopped run may have left. The role may not allow tagging yet
+		// (CONTRIBUTING.md): skip rather than fail until it does.
+		_, err := e.connect.TagResource(ctx, &connect.TagResourceInput{
+			ResourceArn: arn, Tags: map[string]string{seedTagKey: seedTagValue},
+		})
+		if err == nil {
+			_, err = e.connect.UntagResource(ctx, &connect.UntagResourceInput{ResourceArn: arn, TagKeys: []string{seedExtraTagKey}})
+		}
+		var denied *types.AccessDeniedException
+		if errors.As(err, &denied) {
+			// Not the error itself: its message holds the role's ARN (the workflow masks the account ID, but keep it out)
+			t.Skip("the test role may not tag or untag in Connect (AccessDeniedException): add connect:TagResource and " +
+				"connect:UntagResource to it")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = e.connect.UntagResource(context.Background(), &connect.UntagResourceInput{
+				ResourceArn: arn, TagKeys: []string{seedExtraTagKey},
+			})
+		})
+
+		// Back the queues up again, now that the queue is tagged: DescribeQueue returns the tags
+		w := &S3Writer{Destination: url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "tags")},
+			Config: e.cfg, S3Client: e.s3}
+		if err := w.init(e.source); err != nil {
+			t.Fatal(err)
+		}
+		if err := (ConnectBackup{Svc: e.connect, TheWriter: w, ConnectInstance: types.Instance{Id: in}}).backupQueues(ctx); err != nil {
+			t.Fatal(err)
+		}
+		key := path.Join(e.run, "tags", e.source, string(Queues), safeFileName(seedQueue))
+		var b queueBackup
+		if err := decodeBackup(e.get(t, key), &b); err != nil {
+			t.Fatal(err)
+		}
+		if v := b.Queue.Tags[seedTagKey]; v != seedTagValue {
+			t.Fatalf("the backup's tag %s is %q, want %q: %v", seedTagKey, v, seedTagValue, b.Queue.Tags)
+		}
+
+		tag(map[string]string{seedTagKey: "changed by run " + e.run, seedExtraTagKey: "added by run " + e.run})
+		e.restore(t, e.source, Queues, key, "")
+
+		got, err := e.connect.DescribeQueue(ctx, &connect.DescribeQueueInput{InstanceId: in, QueueId: q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := got.Queue.Tags[seedTagKey]; v != seedTagValue {
+			t.Errorf("tag %s is %q after the restore, want the backup's %q", seedTagKey, v, seedTagValue)
+		}
+		// Restore adds and updates tags, never removes one
+		if _, ok := got.Queue.Tags[seedExtraTagKey]; !ok {
+			t.Errorf("tag %s, added since the backup, was removed by the restore: %v", seedExtraTagKey, got.Queue.Tags)
 		}
 	})
 

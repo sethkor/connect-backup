@@ -123,7 +123,7 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	//if we have a new name then we are creating a new routing profile with the backup, rather than restoring over the
 	//top of the old one.
 	if cr.NewName != "" {
-		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less Tags
+		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup
 		newProfile := connect.CreateRoutingProfileInput{
 			AgentAvailabilityTimer: theProfile.AgentAvailabilityTimer,
 			DefaultOutboundQueueId: defaultQueue,
@@ -131,6 +131,7 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 			InstanceId:             cr.ConnectInstanceId,
 			MediaConcurrencies:     theProfile.MediaConcurrencies,
 			Name:                   aws.String(cr.NewName),
+			Tags:                   restoredTags(theProfile.Tags),
 		}
 
 		result, err := connectSvc.CreateRoutingProfile(ctx, &newProfile)
@@ -182,7 +183,10 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
 	}
 
-	return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, false)
+	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, false); err != nil {
+		return err
+	}
+	return cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags)
 }
 
 // readQueueConfigs reads a routing profile's backed-up queues and turns them into the configs Connect takes, with each

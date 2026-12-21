@@ -200,6 +200,9 @@ non-zero.
 - [X] Lambda Functions ARN: `common/lambdas.json`
 - [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
 
+Each file written from a Connect describe call (a flow, queue, user, security profile and so on) holds the object's
+tags (`Tags`), so a backup needs no tagging permission. A security profile's access-control tags are in its file too, though security profiles aren't restored yet.
+
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
 the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a seperate json in 
 the `flows-raw` directory of prefix.  This seperate raw flow is for informational purposes only and is not involved in restoration.
@@ -255,6 +258,11 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
+
+Flows, flow modules, queues, routing profiles, users, hours of operation and user hierarchy groups get their tags back,
+as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
+holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -522,7 +530,9 @@ Lambda): the template leaves it out, since its own bucket is in the same account
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:phone-number/*"
 ```
 
-Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
+Restore and rename-flows aren't in the Lambda's policy.  To run them, add the actions below; restoring any type but
+`user-hierarchy-structures` from a backup of a tagged object also needs `connect:TagResource` on that object, in place
+or with `--create` (Connect checks it for tags passed to a create call too). Restore never calls `UntagResource`.
 
 | Command | Actions |
 |---|---|
@@ -569,8 +579,8 @@ place, by the module's ID, restore puts back its name, description and state (ac
 `UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
 backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
 backup's content, description, settings and external invocation setting, archived if the backup is. The external
-invocation setting isn't restored in place (Connect has no call to change it), nor are tags, module versions or
-aliases. What the content refers to by ARN (prompts, queues, Lambda functions) must exist in the instance; in another
+invocation setting isn't restored in place (Connect has no call to change it), nor are module versions or aliases.
+What the content refers to by ARN (prompts, queues, Lambda functions) must exist in the instance; in another
 instance it's matched by name ([Restoring to another connect instance](#restoring-to-another-connect-instance)).
 
 #### How are queues restored?
@@ -580,7 +590,7 @@ and status, then makes the queue's quick connects the backed-up ones: those adde
 since are put back. With `--create` it makes a new queue with the backup's settings and quick connects. The hours, the
 outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
 came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). The
-outbound email config and tags aren't restored.
+outbound email config isn't restored.
 
 #### How are hours of operation restored?
 From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is
@@ -622,7 +632,7 @@ restores one group file: in place, by the group's ID, it puts back the group's n
 another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
 structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
 with `--create-missing` makes a group whose parent was deleted again, then the group under it). The parent is named by
-ID in the instance the backup came from and by its path of names in another. Tags aren't restored. A user's group is restored with the user.
+ID in the instance the backup came from and by its path of names in another. A user's group is restored with the user.
 
 #### Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently

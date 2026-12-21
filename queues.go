@@ -80,7 +80,7 @@ const maxQuickConnectIds = 50
 // restoreQueue restores a queue file ({Queue, QuickConnects}) in place, by the queue's ID (in another instance, the
 // queue of its name there), or with --create as a new queue of that name. The hours of operation, the outbound flow,
 // the outbound caller ID number and the quick connects are mapped to the instance restored into (remap.go), so they
-// must exist there. The queue's outbound email config and tags aren't restored.
+// must exist there. The queue's outbound email config isn't restored; its tags are added (tags.go).
 func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var b queueBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -137,8 +137,8 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var current []string
 
 	if cr.NewName != "" {
-		// Tags and the outbound email config are left out, as the other types' --create leaves tags out. The quick
-		// connects are added below, 50 at a time, as for a queue restored in place.
+		// The outbound email config is left out. The quick connects are added below, 50 at a time, as for a queue
+		// restored in place.
 		out, err := svc.CreateQueue(ctx, &connect.CreateQueueInput{
 			Description:          q.Description,
 			HoursOfOperationId:   q.HoursOfOperationId,
@@ -146,6 +146,7 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 			MaxContacts:          q.MaxContacts,
 			Name:                 aws.String(cr.NewName),
 			OutboundCallerConfig: q.OutboundCallerConfig,
+			Tags:                 restoredTags(q.Tags),
 		})
 		if err != nil {
 			return fmt.Errorf("could not create queue: %w", err)
@@ -210,7 +211,10 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 		}
 	}
 
-	return cr.restoreQueueQuickConnects(ctx, svc, queueID, current, want)
+	if err := cr.restoreQueueQuickConnects(ctx, svc, queueID, current, want); err != nil || cr.NewName != "" {
+		return err
+	}
+	return cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags)
 }
 
 // restoreQueueQuickConnects makes the queue's quick connects want: it removes those in current but not in want, then

@@ -218,13 +218,14 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 		if cr.stub {
 			status = types.ContactFlowStatusSaved
 		}
-		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less Tags
+		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup
 		newFlow := connect.CreateContactFlowInput{
 			Content:     content,
 			Description: theFlow.Description,
 			InstanceId:  cr.ConnectInstanceId,
 			Name:        aws.String(cr.NewName),
 			Status:      status,
+			Tags:        restoredTags(theFlow.Tags),
 			Type:        theFlow.Type,
 		}
 
@@ -248,7 +249,7 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("could not restore contact flow: %w", err)
 	}
-	return nil
+	return wrapf(cr.restoreTags(ctx, connectSvc, theFlow.Arn, id, theFlow.Tags), "flow %q", aws.ToString(theFlow.Name))
 }
 
 // errNotFlowModule is returned, wrapped, for a source that isn't a backed-up flow module
@@ -307,6 +308,7 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 			InstanceId:                      cr.ConnectInstanceId,
 			Name:                            aws.String(cr.NewName),
 			Settings:                        m.Settings,
+			Tags:                            restoredTags(m.Tags),
 		})
 		if err != nil {
 			return fmt.Errorf("could not create flow module %q: %w", cr.NewName, err)
@@ -352,5 +354,5 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return wrapf(cr.restoreTags(ctx, connectSvc, m.Arn, moduleID, m.Tags), "flow module %q", aws.ToString(m.Name))
 }

@@ -75,7 +75,7 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 	//if we have a new user name then we are creating a new flow with the backup, rather than restoring over the top of
 	//the old flow.
 	if cr.NewName != "" {
-		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less DirectoryUserId and Tags
+		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less DirectoryUserId
 		newProfile := connect.CreateUserInput{
 			HierarchyGroupId:   theUser.HierarchyGroupId,
 			IdentityInfo:       theUser.IdentityInfo,
@@ -83,6 +83,7 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			PhoneConfig:        theUser.PhoneConfig,
 			RoutingProfileId:   theUser.RoutingProfileId,
 			SecurityProfileIds: theUser.SecurityProfileIds,
+			Tags:               restoredTags(theUser.Tags),
 			Username:           aws.String(cr.NewName),
 		}
 
@@ -159,6 +160,7 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			}
 
 		}
+		err = cr.restoreTags(ctx, connectSvc, theUser.Arn, theUser.Id, theUser.Tags)
 
 	}
 	return err
