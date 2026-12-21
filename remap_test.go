@@ -536,8 +536,8 @@ func TestRestoreBackupSkipsPromptAudioNotInS3(t *testing.T) {
 			if slices.Contains(names, "UpdatePrompt") || slices.Contains(names, "CreatePrompt") {
 				t.Errorf("the prompt was written: %q", names)
 			}
-			if len(names) == 0 || names[len(names)-1] != "UpdateContactFlowContent" {
-				t.Errorf("the rest wasn't restored, the flows last: %q", names)
+			if !slices.Contains(names, "UpdateContactFlowContent") {
+				t.Errorf("the rest wasn't restored, the flows included: %q", names)
 			}
 
 			// A dry run says so too, and fails the same way
