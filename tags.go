@@ -34,8 +34,12 @@ func restoredTags(tags map[string]string) map[string]string {
 	return out
 }
 
+// errTagsNotRestored starts restoreTags's errors. It's the last step of an in-place restore, so everything else is
+// back by then: the message says so, and that connect:TagResource is what it needs.
+const errTagsNotRestored = "restored, but could not restore its tags (connect:TagResource)"
+
 // restoreTags puts the backup's tags on an object restored in place, with id the object written to and backedUpARN
-// the backup's ARN for it. A backup with no tags makes no call.
+// the backup's ARN for it, as the restore's last step. A backup with no tags makes no call.
 func (cr *ConnectRestore) restoreTags(ctx context.Context, svc ConnectAPI, backedUpARN, id *string, tags map[string]string) error {
 	want := restoredTags(tags)
 	if len(want) == 0 {
@@ -43,10 +47,10 @@ func (cr *ConnectRestore) restoreTags(ctx context.Context, svc ConnectAPI, backe
 	}
 	target, err := cr.tagTarget(backedUpARN, id)
 	if err != nil {
-		return fmt.Errorf("could not restore tags: %w", err)
+		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
 	}
 	if _, err := svc.TagResource(ctx, &connect.TagResourceInput{ResourceArn: aws.String(target), Tags: want}); err != nil {
-		return fmt.Errorf("could not restore tags: %w", err)
+		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
 	}
 	return nil
 }

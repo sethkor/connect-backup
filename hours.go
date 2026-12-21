@@ -148,16 +148,16 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("could not update hours of operation: %w", err)
 	}
-	if err := cr.restoreTags(ctx, svc, h.HoursOfOperationArn, id, h.Tags); err != nil {
-		return err
-	}
 	if err := cr.restoreOverrides(ctx, svc, id, b.Overrides); err != nil {
 		return err
 	}
 	if err := cr.restoreParentHours(ctx, svc, id, parents); err != nil {
 		return err
 	}
-	return cr.restoreChildHours(ctx, svc, id, b.ChildHours)
+	if err := cr.restoreChildHours(ctx, svc, id, b.ChildHours); err != nil {
+		return err
+	}
+	return cr.restoreTags(ctx, svc, h.HoursOfOperationArn, id, h.Tags)
 }
 
 // createOverride makes the backed-up override o on the hours id

@@ -198,8 +198,8 @@ non-zero.
 - [X] Lambda Functions ARN
 - [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
 
-Each object's file holds its tags (`Tags`), as Connect's describe call returns them, so a backup needs no tagging
-permission. A security profile's access-control tags are in its file too, though security profiles aren't restored yet.
+Each file written from a Connect describe call (a flow, queue, user, security profile and so on) holds the object's
+tags (`Tags`), so a backup needs no tagging permission. A security profile's access-control tags are in its file too, though security profiles aren't restored yet.
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
 the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a seperate json in 
@@ -254,9 +254,9 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
 - [X] User Hierarchy Groups: `--type user-hierarchy-groups`
 
-Every type above but the user hierarchy structure (which has none) gets its tags back: passed to the create call with
-`--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
-never removes one: a tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
+Flows, flow modules, queues, routing profiles, users, hours of operation and user hierarchy groups get their tags back,
+as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
@@ -522,7 +522,8 @@ place, by the module's ID, restore puts back its name, description and state (ac
 `UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
 backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
 backup's content, description, settings and external invocation setting, archived if the backup is. The external
-invocation setting isn't restored in place (Connect has no call to change it), nor are module versions or aliases. What the content refers to by ID or ARN (prompts, queues, Lambda functions) must exist in the instance;
+invocation setting isn't restored in place (Connect has no call to change it), nor are module versions or aliases.
+What the content refers to by ID or ARN (prompts, queues, Lambda functions) must exist in the instance;
 restoring into another instance is https://github.com/sethkor/connect-backup/issues/128.
 
 #### How are queues restored?

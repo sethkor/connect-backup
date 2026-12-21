@@ -148,12 +148,12 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
 		}
-		if err := cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags); err != nil {
-			return err
-		}
 	}
 
-	return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs)
+	if err := cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs); err != nil || cr.NewName != "" {
+		return err
+	}
+	return cr.restoreTags(ctx, connectSvc, theProfile.RoutingProfileArn, routingProfileId, theProfile.Tags)
 }
 
 // readQueueConfigs reads a routing profile's backed-up queues and turns them into the configs Connect takes

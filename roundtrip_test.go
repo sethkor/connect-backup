@@ -157,13 +157,16 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 					MediaConcurrencies: p.MediaConcurrencies},
 				&connect.UpdateRoutingProfileDefaultOutboundQueueInput{RoutingProfileId: profileID, InstanceId: id,
 					DefaultOutboundQueueId: p.DefaultOutboundQueueId},
-				tagged(p.RoutingProfileArn),
 			)
 		}
-		return append(calls,
+		calls = append(calls,
 			&connect.AssociateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
 			&connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
 		)
+		if newName == "" {
+			calls = append(calls, tagged(p.RoutingProfileArn))
+		}
+		return calls
 	},
 	// --create doesn't apply to the structure: noCreate skips it
 	UserHierarchyStructure: func(t *testing.T, src *fakeConnect, _ string) []interface{} {
@@ -236,7 +239,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		calls := []interface{}{&connect.UpdateHoursOfOperationInput{
 			HoursOfOperationId: h.HoursOfOperationId, InstanceId: id, Config: h.Config, Description: h.Description,
 			Name: h.Name, TimeZone: h.TimeZone,
-		}, tagged(h.HoursOfOperationArn)}
+		}}
 		for _, o := range overrides {
 			if o.RecurrenceConfig != nil {
 				calls = append(calls, &connect.UpdateHoursOfOperationOverrideInput{
@@ -249,7 +252,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		}
 		return append(calls, &connect.AssociateHoursOfOperationsInput{
 			HoursOfOperationId: h.HoursOfOperationId, InstanceId: id, ParentHoursOfOperationConfigs: parents,
-		})
+		}, tagged(h.HoursOfOperationArn))
 	},
 }
 

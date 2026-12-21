@@ -169,9 +169,6 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 				return fmt.Errorf("could not update queue status: %w", err)
 			}
 		}
-		if err := cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags); err != nil {
-			return err
-		}
 
 		err := eachPage(ctx, connect.NewListQueueQuickConnectsPaginator(svc,
 			&connect.ListQueueQuickConnectsInput{InstanceId: in, QueueId: queueID},
@@ -185,7 +182,10 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 		}
 	}
 
-	return cr.restoreQueueQuickConnects(ctx, svc, queueID, current, want)
+	if err := cr.restoreQueueQuickConnects(ctx, svc, queueID, current, want); err != nil || cr.NewName != "" {
+		return err
+	}
+	return cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags)
 }
 
 // restoreQueueQuickConnects makes the queue's quick connects want: it removes those in current but not in want, then

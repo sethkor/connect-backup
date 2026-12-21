@@ -96,7 +96,7 @@ func TestRestoreTags(t *testing.T) {
 
 	f = &fakeConnect{errs: map[string]error{"TagResource": errBoom}}
 	err := cr.restoreTags(context.Background(), f, queueARN, aws.String(testQueueID), testTags())
-	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "could not restore tags") {
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), errTagsNotRestored) {
 		t.Errorf("restoreTags: %v, want TagResource's error, wrapped", err)
 	}
 }

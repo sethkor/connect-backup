@@ -867,7 +867,7 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		var denied *types.AccessDeniedException
 		if errors.As(err, &denied) {
-			// Not the error itself: its message holds the role's ARN, and with it the account ID, in public logs
+			// Not the error itself: its message holds the role's ARN (the workflow masks the account ID, but keep it out)
 			t.Skip("the test role may not tag or untag in Connect (AccessDeniedException): add connect:TagResource and " +
 				"connect:UntagResource to it")
 		}
