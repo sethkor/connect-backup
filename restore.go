@@ -24,7 +24,8 @@ type ConnectRestore struct {
 	// ConnectSvc and S3Svc, when set, replace the clients made from Config (a caller's own clients, or fakes in tests)
 	ConnectSvc ConnectAPI
 	S3Svc      S3API
-	// S3Presign, when set, presigns the URL of a prompt's audio in place of a presigner over S3Svc
+	// S3Presign, when set, presigns the URL of a prompt's audio; otherwise a presigner over S3Svc does when it's an
+	// *s3.Client, or one over a client made from Config
 	S3Presign S3PresignAPI
 	// DryRun reads the backup and the instance and prints the mapping and each call that would change the instance,
 	// to Out (stdout when nil), instead of making it

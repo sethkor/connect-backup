@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -33,8 +35,8 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 const (
 	testOtherAudio     = "RIFF another prompt's audio"
 	testOtherAudioPath = "/other.wav"
-	// testGoldenAudioPath answers with the golden backup's audio file as it is on disk, with the newline the golden
-	// files end in
+	// testGoldenAudioPath answers with the golden backup's audio file as it is on disk: the newline the golden files
+	// end in, and a Windows checkout's CRLF, included
 	testGoldenAudioPath = "/golden.wav"
 )
 
@@ -50,7 +52,11 @@ func fakeAudioServer(r *http.Request) (*http.Response, error) {
 	case testOtherAudioPath:
 		content = testOtherAudio
 	case testGoldenAudioPath:
-		content = testAudioContent + "\n"
+		data, err := os.ReadFile(filepath.Join(goldenBackup, "prompts", "example-prompt.wav"))
+		if err != nil {
+			return nil, err
+		}
+		content = string(data)
 	}
 	return &http.Response{
 		StatusCode:    http.StatusOK,

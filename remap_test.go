@@ -56,7 +56,7 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 }
 
 // restorable are the types RestoreBackup makes from the golden backup; the rest must be in the target already (a
-// prompt can be made only from a backup in S3, which has its audio there: TestRestoreBackupFromS3)
+// prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable    = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users, FlowModules}
 	notRestorable = []ConnectElement{SecurityProfiles, Prompts, QuickConnects, AgentStatuses, PhoneNumbers}

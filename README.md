@@ -370,7 +370,8 @@ object's tags.  The backup is unchanged: backups already held tags.
 - Prompts can be restored (`--type prompts`), with their audio, and `restore --all` restores them too: it needs
   `connect:DescribePrompt`, `connect:GetPromptFile` and `connect:UpdatePrompt`, and with `--create-missing`
   `connect:CreatePrompt`.  New audio is read by Connect from the backup in S3, through a presigned URL signed by the
-  role running the restore, so that role needs `s3:GetObject` on it.
+  role running the restore, so that role needs `s3:GetObject` on it, and `s3:ListBucket` on the backup's prefix to
+  find it, even for `restore --type prompts`.
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -386,8 +387,8 @@ object's tags.  The backup is unchanged: backups already held tags.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
 - Restore adds tags and puts back their values, but never removes a tag added since the backup.
 - A routing profile's queues are listed first: missing ones are associated, the rest updated.
-- `restore --all` from a local folder refuses a prompt whose audio differs from the target's (Connect reads prompt
-  audio only from S3): restore from the backup in S3 instead, or copy the folder there first.
+- `restore --all` from a local folder refuses a prompt whose audio differs from the target's, and with
+  `--create-missing` one the target lacks (Connect reads prompt audio only from S3): restore from the backup in S3 instead, or copy the folder there first.
 - Security profiles, quick connects, phone numbers and agent statuses still can't be restored: anything a
   restore refers to of these types must already exist in the target, under the same name (a phone number by its
   number, and since a number belongs to one instance only, it must have been moved there first).
@@ -589,7 +590,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
-| `restore --type prompts` | `connect:DescribePrompt`, `connect:GetPromptFile`, `connect:UpdatePrompt` (only when something differs); with `--create`, `connect:CreatePrompt`. For new audio, from S3: `s3:GetObject` on the backup's audio, which Connect reads through a presigned URL signed by the role running the restore (and `kms:Decrypt` on the bucket's key if it uses SSE-KMS) |
+| `restore --type prompts` | `connect:DescribePrompt`, `connect:GetPromptFile`, `connect:UpdatePrompt` (only when something differs); with `--create`, `connect:CreatePrompt`. From S3, `s3:ListBucket` on the backup's prefix (to find the audio beside the prompt's file); for new audio, `s3:GetObject` on the backup's audio, which Connect reads through a presigned URL signed by the role running the restore (and `kms:Decrypt` on the bucket's key if it uses SSE-KMS) |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |

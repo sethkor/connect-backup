@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -330,6 +331,10 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 			found = append(found, f)
 		}
 	}
+	// Audio saved once with another extension (an unknown content type's) stays beside the .wav: the .wav is the one
+	if len(found) > 1 && slices.Contains(found, stem+".wav") {
+		found = []string{stem + ".wav"}
+	}
 	switch len(found) {
 	case 1:
 		return joinSource(folder, found[0]), nil
@@ -337,7 +342,7 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 		return "", fmt.Errorf("no audio beside %s (%s.wav): a backup to stdout, or by a version before v0.6.0, "+
 			"holds none", cr.Source, stem)
 	default:
-		return "", fmt.Errorf("more than one audio file beside %s: %q", cr.Source, found)
+		return "", fmt.Errorf("more than one audio file beside %s: %q; delete the ones that aren't the prompt's", cr.Source, found)
 	}
 }
 

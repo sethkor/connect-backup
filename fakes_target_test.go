@@ -173,7 +173,6 @@ func (f *fakeTarget) DescribeHoursOfOperation(_ context.Context, in *connect.Des
 	return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{HoursOfOperationId: in.HoursOfOperationId}}, nil
 }
 
-// writeNames is the name of each recorded change's call, from its input's type
 // DescribePrompt describes the target's prompt of the ID asked for, with a description of the target's own
 func (f *fakeTarget) DescribePrompt(_ context.Context, in *connect.DescribePromptInput, _ ...func(*connect.Options)) (*connect.DescribePromptOutput, error) {
 	for _, r := range f.objects[Prompts] {
@@ -201,6 +200,7 @@ func (f *fakeTarget) UpdatePrompt(_ context.Context, in *connect.UpdatePromptInp
 	return &connect.UpdatePromptOutput{}, nil
 }
 
+// writeNames is the name of each recorded change's call, from its input's type
 func (f *fakeTarget) writeNames() []string {
 	var out []string
 	for _, w := range f.writes {

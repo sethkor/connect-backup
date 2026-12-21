@@ -264,7 +264,11 @@ func backUpPrompt(t *testing.T, s3Fake *fakeS3) string {
 	cb := ConnectBackup{Svc: &fakeConnect{}, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
 	if s3Fake == nil {
 		dir := t.TempDir()
-		cb.TheWriter = &FileWriter{BasePath: dir}
+		fw := &FileWriter{BasePath: dir}
+		if err := fw.init(testInstanceID); err != nil {
+			t.Fatal(err)
+		}
+		cb.TheWriter = fw
 		if err := cb.backupPrompts(context.Background()); err != nil {
 			t.Fatal(err)
 		}
