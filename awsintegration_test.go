@@ -513,7 +513,15 @@ func TestAWSIntegration(t *testing.T) {
 			t.Fatalf("no queue in %s", key)
 		}
 
-		// Change every field restore puts back, and take a quick connect off
+		// Change every field restore puts back (the hours to the seeded child hours, and an outbound caller ID name,
+		// which restore must clear when the backup has none), and take a quick connect off
+		otherHours, err := findOrCreateHours(ctx, e.connect, in, seedChildHours)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if otherHours == aws.ToString(want.Queue.HoursOfOperationId) {
+			otherHours = s.hoursID
+		}
 		maxContacts := int32(3)
 		if m := want.Queue.MaxContacts; m != nil && *m == maxContacts {
 			maxContacts++
@@ -526,6 +534,17 @@ func TestAWSIntegration(t *testing.T) {
 			func() error {
 				_, err := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
 					Name: aws.String(seedOddQueue), Description: aws.String("changed by run " + e.run)})
+				return err
+			},
+			func() error {
+				_, err := e.connect.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{
+					InstanceId: in, QueueId: q, HoursOfOperationId: aws.String(otherHours)})
+				return err
+			},
+			func() error {
+				_, err := e.connect.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{
+					InstanceId: in, QueueId: q,
+					OutboundCallerConfig: &types.OutboundCallerConfig{OutboundCallerIdName: aws.String("changed by run " + e.run)}})
 				return err
 			},
 			func() error {

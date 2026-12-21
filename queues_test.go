@@ -205,3 +205,30 @@ func TestSetDifference(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreQueueStatusCalls checks UpdateQueueStatus is called only when it's needed: a new queue is enabled, so
+// an enabled one gets no call, and a backup with no status leaves the status alone in place
+func TestRestoreQueueStatusCalls(t *testing.T) {
+	for _, tt := range []struct {
+		status  types.QueueStatus
+		newName string
+	}{
+		{types.QueueStatusEnabled, "example-copy"},
+		{"", ""},
+	} {
+		queue := testRestoreQueue()
+		queue.Status = tt.status
+		source := writeQueueSource(t, queueBackup{Queue: queue, QuickConnects: []types.QuickConnectSummary{}})
+		dst := &fakeConnect{queueQuickConnectPages: [][]types.QuickConnectSummary{{}}}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Queues,
+			NewName: tt.newName, ConnectSvc: dst}
+		if err := cr.Restore(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range dst.calls {
+			if _, ok := c.(*connect.UpdateQueueStatusInput); ok {
+				t.Errorf("status %q, new name %q: UpdateQueueStatus called, want no call", tt.status, tt.newName)
+			}
+		}
+	}
+}
