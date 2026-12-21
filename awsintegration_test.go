@@ -727,30 +727,44 @@ func TestAWSIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		hasManual := func() bool {
+			t.Helper()
+			found := false
+			err := eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(e.connect,
+				&connect.ListRoutingProfileManualAssignmentQueuesInput{InstanceId: in, RoutingProfileId: rp},
+			), func(o *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
+				for _, q := range o.RoutingProfileManualAssignmentQueueConfigSummaryList {
+					found = found || (aws.ToString(q.QueueId) == s.queueIDs[seedQueue] && q.Channel == seedManualChannel)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return found
+		}
+		// The list can lag the disassociation; a restore that still saw the queue wouldn't put it back
+		for i := 0; hasManual(); i++ {
+			if i == 6 {
+				t.Fatalf("manual assignment queue %q still listed 30 s after it was disassociated", seedQueue)
+			}
+			time.Sleep(5 * time.Second)
+		}
+
 		e.restore(t, e.source, RoutingProfiles, src+"routing-profiles/"+safeFileName(seedRoutingProfile), "")
 
 		got, err := e.connect.DescribeRoutingProfile(ctx, &connect.DescribeRoutingProfileInput{InstanceId: in, RoutingProfileId: rp})
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("DescribeRoutingProfile's AssociatedManualAssignmentQueueIds after the restore: %d",
+			len(got.RoutingProfile.AssociatedManualAssignmentQueueIds))
 		if d := aws.ToString(got.RoutingProfile.Description); d != seedDescription {
 			t.Errorf("description %q after the restore, want %q", d, seedDescription)
 		}
 		if timer := got.RoutingProfile.AgentAvailabilityTimer; timer != seedAvailabilityTimer {
 			t.Errorf("agent availability timer %q after the restore, want %q", timer, seedAvailabilityTimer)
 		}
-		manual := false
-		err = eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(e.connect,
-			&connect.ListRoutingProfileManualAssignmentQueuesInput{InstanceId: in, RoutingProfileId: rp},
-		), func(o *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
-			for _, q := range o.RoutingProfileManualAssignmentQueueConfigSummaryList {
-				manual = manual || (aws.ToString(q.QueueId) == s.queueIDs[seedQueue] && q.Channel == seedManualChannel)
-			}
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !manual {
+		if !hasManual() {
 			t.Errorf("manual assignment queue %q for %s not back after the restore", seedQueue, seedManualChannel)
 		}
 		var queues []string

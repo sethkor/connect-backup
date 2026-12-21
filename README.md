@@ -809,7 +809,9 @@ status, so one made by mistake can only be disabled.
 #### How is proficiency routing restored?
 Predefined attributes are named, with no ID, so `--type predefined-attributes` restores over the attribute of the same
 name, in this instance or another, and refuses one the instance hasn't (`--create NAME`, or `--all --create-missing`,
-makes it). Its values are replaced by the backup's whole list. A read-only attribute is left alone.
+makes it). Its values are replaced by the backup's whole list. A read-only attribute is left alone, and so is one of
+Connect's own (named `connect:…`, such as `connect:Language`), which every instance has and Connect won't let a
+customer change.
 
 A user's proficiencies name attributes and values by name, so they need no mapping, but the instance needs the
 attributes (`restore --all` restores them first). The user's proficiencies are listed: those it lacks are associated
@@ -817,9 +819,10 @@ and the rest given the backup's level; one it has that the backup doesn't is lef
 without `Proficiencies`, leaves them as they are.
 
 A routing profile's agent availability timer is set from its file, when the file has one. Its manual assignment queues
-(`routing-profile-manual-assignment-queues/`, read only when the profile's file names some) are matched by name like
-its other queues; those it lacks are associated, and none are removed. A backup without that file (one older than
-v0.9.0, or one whose list of them failed) leaves them as they are, with a warning.
+(`routing-profile-manual-assignment-queues/`) are matched by name like its other queues; those it lacks are associated,
+and none are removed. A backup without that file (one older than v0.9.0, or one whose list of them failed) leaves them
+as they are, with a warning when the profile's file names some. From S3, a restore that may not list the bucket gets
+403 for a missing file, so a file it can't read is taken as missing too.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

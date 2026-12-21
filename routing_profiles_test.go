@@ -299,10 +299,41 @@ func TestRestoreRoutingProfileProficiencySettings(t *testing.T) {
 		t.Errorf("manual assignment queues associated %s, want only the task one", dump(reflect.ValueOf(manualAssociated)))
 	}
 
-	// An older backup: no timer, no manual assignment queue IDs (and the list would fail if it were called)
+	removeManual := func(source string) {
+		t.Helper()
+		if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(source)), string(RoutingProfileManualQueues),
+			testProfileID+jsonExtn)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The manual assignment queues file is read even when the profile's file has no AssociatedManualAssignmentQueueIds
+	noIDs := copyRoutingProfileBackup(t, func(p *types.RoutingProfile) { p.AssociatedManualAssignmentQueueIds = nil })
+	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(noIDs)), string(RoutingProfileManualQueues),
+		testProfileID+jsonExtn), []byte(`[{"Channel":"TASK","QueueId":"`+testQueueID+`","QueueName":"example-queue"}]`),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst = &fakeConnect{}
+	if err := restore(dst, noIDs); err != nil {
+		t.Fatal(err)
+	}
+	manualAssociated = nil
+	for _, c := range dst.calls {
+		if in, ok := c.(*connect.AssociateRoutingProfileQueuesInput); ok {
+			manualAssociated = append(manualAssociated, in.ManualAssignmentQueueConfigs...)
+		}
+	}
+	if len(manualAssociated) != 1 {
+		t.Errorf("manual assignment queues associated %s without their IDs in the profile's file, want the task one",
+			dump(reflect.ValueOf(manualAssociated)))
+	}
+
+	// An older backup: no timer, no manual assignment queue IDs or file (and the list would fail if it were called)
 	old := copyRoutingProfileBackup(t, func(p *types.RoutingProfile) {
 		p.AgentAvailabilityTimer, p.AssociatedManualAssignmentQueueIds = "", nil
 	})
+	removeManual(old)
 	dst = &fakeConnect{errs: map[string]error{"ListRoutingProfileManualAssignmentQueues": errBoom}}
 	if err := restore(dst, old); err != nil {
 		t.Fatal(err)
@@ -321,10 +352,7 @@ func TestRestoreRoutingProfileProficiencySettings(t *testing.T) {
 	// A v0.8.0 backup: the profile's file names its manual assignment queues and holds its timer, but there's no
 	// manual assignment queues file. The timer is restored and the queues left alone.
 	noFile := copyRoutingProfileBackup(t, func(p *types.RoutingProfile) {})
-	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(noFile)), string(RoutingProfileManualQueues),
-		testProfileID+jsonExtn)); err != nil {
-		t.Fatal(err)
-	}
+	removeManual(noFile)
 	dst = &fakeConnect{errs: map[string]error{"ListRoutingProfileManualAssignmentQueues": errBoom}}
 	if err := restore(dst, noFile); err != nil {
 		t.Fatalf("Restore() = %v, want the manual assignment queues left alone", err)

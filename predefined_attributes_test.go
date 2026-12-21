@@ -185,16 +185,23 @@ func TestRestorePredefinedAttributeIntoAnotherInstance(t *testing.T) {
 	}
 }
 
-// TestRestorePredefinedAttributeSkipsReadOnly leaves a read-only attribute (Connect's own) alone, in place and with
-// --create
+// TestRestorePredefinedAttributeSkipsReadOnly leaves a read-only attribute, and one of Connect's own ("connect:…",
+// whose values Connect refuses from customers), alone, in place and with --create
 func TestRestorePredefinedAttributeSkipsReadOnly(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "read-only.json")
-	if err := os.WriteFile(file, []byte(`{"AttributeConfiguration":{"EnableValueValidationOnAssociation":false,`+
+	readOnly := filepath.Join(dir, "read-only.json")
+	if err := os.WriteFile(readOnly, []byte(`{"AttributeConfiguration":{"EnableValueValidationOnAssociation":false,`+
 		`"IsReadOnly":true},"Name":"read-only","Values":{"StringList":["a"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, newName := range []string{"", "example-copy"} {
+	connects := filepath.Join(dir, "connect%3ALanguage.json")
+	if err := os.WriteFile(connects, []byte(`{"Name":"connect:Language","Values":{"StringList":["connect:English"]}}`),
+		0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ file, newName string }{{readOnly, ""}, {readOnly, "example-copy"}, {connects, ""},
+		{connects, "example-copy"}} {
+		file, newName := c.file, c.newName
 		dst := &fakeConnect{}
 		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: file,
 			Element: PredefinedAttributes, NewName: newName, ConnectSvc: dst}

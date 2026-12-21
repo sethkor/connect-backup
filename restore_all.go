@@ -253,6 +253,13 @@ func filepathOf(name string) []string {
 	return strings.Split(name, "/")
 }
 
+// isForbidden is an S3 read refused for want of permission, which is also how S3 answers a missing object to a caller
+// that may not list the bucket
+func isForbidden(err error) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && (apiErr.ErrorCode() == "AccessDenied" || apiErr.ErrorCode() == "Forbidden")
+}
+
 // isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one
 // that couldn't be read
 func isNotFound(err error) bool {

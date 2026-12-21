@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -86,6 +87,9 @@ func (cb ConnectBackup) backupPredefinedAttribute(ctx context.Context, name stri
 // refused when there's none. With --create, a new attribute is made under the new name. A read-only attribute
 // (Connect's own) is left alone. Values the attribute has that the backup doesn't are replaced: Connect takes the
 // whole list.
+// awsManagedPrefix starts the names of the predefined attributes Connect makes itself
+const awsManagedPrefix = "connect:"
+
 func (cr *ConnectRestore) restorePredefinedAttribute(ctx context.Context) error {
 	var b predefinedAttributeBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -95,6 +99,12 @@ func (cr *ConnectRestore) restorePredefinedAttribute(ctx context.Context) error 
 		return errors.New("no Name in predefined attribute source " + cr.Source)
 	}
 	name := *b.Name
+	// Connect's own attributes (connect:Language and the like) are named, and their values start, with "connect:",
+	// which Connect refuses from customers; every instance has them
+	if strings.HasPrefix(name, awsManagedPrefix) {
+		log.Printf("predefined attribute %q is Connect's own: restore can't change it, so it's left as it is", name)
+		return nil
+	}
 	if b.AttributeConfiguration != nil && b.AttributeConfiguration.IsReadOnly {
 		log.Printf("predefined attribute %q is read-only: restore can't change it, so it's left as it is", name)
 		return nil
