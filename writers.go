@@ -81,12 +81,12 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(*r.Name)
 	case types.HoursOfOperation:
 		objectPrefix = string(HoursOfOperation) + separator + safeFileName(*r.Name)
-	case []types.QuickConnectSummary:
-		objectPrefix = string(QuickConnects) + separator + string(QuickConnects) + jsonExtn
+	case types.QuickConnect:
+		objectPrefix = string(QuickConnects) + separator + safeFileName(*r.Name)
 	case types.HierarchyStructure:
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
-	case types.Queue:
-		objectPrefix = string(Queues) + separator + safeFileName(*r.Name)
+	case queueBackup:
+		objectPrefix = string(Queues) + separator + safeFileName(*r.Queue.Name)
 	case securityProfileBackup:
 		objectPrefix = string(SecurityProfiles) + separator + safeFileName(*r.SecurityProfile.SecurityProfileName)
 	case types.Instance:

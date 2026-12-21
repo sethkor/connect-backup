@@ -29,7 +29,8 @@ const (
 	seedQueue          = seedPrefix + "queue"
 	seedOddQueue       = seedPrefix + "queue/../é ü"
 	seedRoutingProfile = seedPrefix + "routing profile"
-	seedQuickConnect   = seedPrefix + "quick connect"
+	seedQuickConnect   = seedPrefix + "quick connect"      // a queue quick connect, to seedQueue
+	seedUserQC         = seedPrefix + "user quick connect" // to seedUser
 	seedPlainFlow      = seedPrefix + "plain flow"
 	seedQueueFlow      = seedPrefix + "queue flow"
 	seedModule         = seedPrefix + "module"
@@ -58,6 +59,7 @@ type seeded struct {
 	groupIDs         []string // seedGroups' IDs, in order
 	userID           string
 	flowIDs          map[string]string
+	quickConnectIDs  map[string]string // by name
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -84,7 +86,8 @@ const moduleContent = `{"Version":"2019-10-30","StartAction":"end","Actions":[` 
 
 // seedInstance converges instance id to the seeded state
 func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded, error) {
-	s := &seeded{queueIDs: map[string]string{}, queueARNs: map[string]string{}, flowIDs: map[string]string{}}
+	s := &seeded{queueIDs: map[string]string{}, queueARNs: map[string]string{}, flowIDs: map[string]string{},
+		quickConnectIDs: map[string]string{}}
 	in := aws.String(id)
 	steps := []struct {
 		what string
@@ -93,9 +96,9 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"hours of operation", func() error { return s.seedHours(ctx, svc, in) }},
 		{"queues", func() error { return s.seedQueues(ctx, svc, in) }},
 		{"routing profile", func() error { return s.seedRoutingProfile(ctx, svc, in) }},
-		{"quick connect", func() error { return s.seedQuickConnect(ctx, svc, in) }},
 		{"user hierarchy", func() error { return s.seedHierarchy(ctx, svc, in) }},
 		{"user", func() error { return s.seedUser(ctx, svc, in) }},
+		{"quick connects", func() error { return s.seedQuickConnects(ctx, svc, in) }},
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
@@ -266,33 +269,84 @@ func findFlow(ctx context.Context, svc *connect.Client, in *string, name string)
 	return id, arn, err
 }
 
-func (s *seeded) seedQuickConnect(ctx context.Context, svc *connect.Client, in *string) error {
-	var found bool
+// seedQuickConnects makes the queue and user quick connects, each with Connect's default transfer flow for its type
+// (every instance has them), and gives seedOddQueue both (not seedQueue, the queue quick connect's destination). A
+// quick connect already there is left as it is: the tests don't change them. A phone number quick connect isn't
+// seeded: it would put a phone number in the public repo.
+func (s *seeded) seedQuickConnects(ctx context.Context, svc *connect.Client, in *string) error {
 	err := eachPage(ctx, connect.NewListQuickConnectsPaginator(svc, &connect.ListQuickConnectsInput{InstanceId: in}),
 		func(o *connect.ListQuickConnectsOutput) {
 			for _, q := range o.QuickConnectSummaryList {
-				found = found || aws.ToString(q.Name) == seedQuickConnect
+				if n := aws.ToString(q.Name); n == seedQuickConnect || n == seedUserQC {
+					s.quickConnectIDs[n] = aws.ToString(q.Id)
+				}
 			}
 		})
-	if err != nil || found {
-		return err
-	}
-	// A queue quick connect takes a queue transfer flow: every instance has Connect's default one
-	transfer, _, err := findFlow(ctx, svc, in, "Default queue transfer")
 	if err != nil {
 		return err
 	}
-	if transfer == "" {
-		return errors.New(`no "Default queue transfer" flow`)
+	for _, qc := range []struct {
+		name, flow string
+		config     func(flow string) *types.QuickConnectConfig
+	}{
+		{seedQuickConnect, "Default queue transfer", func(flow string) *types.QuickConnectConfig {
+			return &types.QuickConnectConfig{
+				QuickConnectType: types.QuickConnectTypeQueue,
+				QueueConfig: &types.QueueQuickConnectConfig{
+					QueueId: aws.String(s.queueIDs[seedQueue]), ContactFlowId: aws.String(flow),
+				},
+			}
+		}},
+		{seedUserQC, "Default agent transfer", func(flow string) *types.QuickConnectConfig {
+			return &types.QuickConnectConfig{
+				QuickConnectType: types.QuickConnectTypeUser,
+				UserConfig:       &types.UserQuickConnectConfig{UserId: aws.String(s.userID), ContactFlowId: aws.String(flow)},
+			}
+		}},
+	} {
+		if s.quickConnectIDs[qc.name] != "" {
+			continue
+		}
+		flow, _, err := findFlow(ctx, svc, in, qc.flow)
+		if err != nil {
+			return err
+		}
+		if flow == "" {
+			return fmt.Errorf("no %q flow", qc.flow)
+		}
+		out, err := svc.CreateQuickConnect(ctx, &connect.CreateQuickConnectInput{
+			InstanceId: in, Name: aws.String(qc.name), Description: aws.String(seedDescription),
+			QuickConnectConfig: qc.config(flow),
+		})
+		if err != nil {
+			return err
+		}
+		s.quickConnectIDs[qc.name] = aws.ToString(out.QuickConnectId)
 	}
-	_, err = svc.CreateQuickConnect(ctx, &connect.CreateQuickConnectInput{
-		InstanceId: in, Name: aws.String(seedQuickConnect), Description: aws.String(seedDescription),
-		QuickConnectConfig: &types.QuickConnectConfig{
-			QuickConnectType: types.QuickConnectTypeQueue,
-			QueueConfig: &types.QueueQuickConnectConfig{
-				QueueId: aws.String(s.queueIDs[seedQueue]), ContactFlowId: aws.String(transfer),
-			},
-		},
+
+	// The queue gets the quick connects it doesn't have yet
+	has := map[string]bool{}
+	err = eachPage(ctx, connect.NewListQueueQuickConnectsPaginator(svc, &connect.ListQueueQuickConnectsInput{
+		InstanceId: in, QueueId: aws.String(s.queueIDs[seedOddQueue]),
+	}), func(o *connect.ListQueueQuickConnectsOutput) {
+		for _, q := range o.QuickConnectSummaryList {
+			has[aws.ToString(q.Id)] = true
+		}
+	})
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, n := range []string{seedQuickConnect, seedUserQC} {
+		if id := s.quickConnectIDs[n]; !has[id] {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	_, err = svc.AssociateQueueQuickConnects(ctx, &connect.AssociateQueueQuickConnectsInput{
+		InstanceId: in, QueueId: aws.String(s.queueIDs[seedOddQueue]), QuickConnectIds: missing,
 	})
 	return err
 }

@@ -159,7 +159,7 @@ func TestAWSIntegration(t *testing.T) {
 		keys := e.keys(t, src)
 		want := []string{
 			"common/instance.json", "common/attributes.json", "common/user-hierarchy-structures.json",
-			"quick-connects/quick-connects.json",
+			"quick-connects/" + safeFileName(seedQuickConnect), "quick-connects/" + safeFileName(seedUserQC),
 			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
 			"flows-module/" + safeFileName(seedModule),
 			"hours-of-operation/" + safeFileName(seedHours),
@@ -192,8 +192,47 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
+		// Each quick connect holds its destination, and the queue holds both
+		for name, check := range map[string]func(*types.QuickConnectConfig) bool{
+			seedQuickConnect: func(c *types.QuickConnectConfig) bool {
+				return c.QuickConnectType == types.QuickConnectTypeQueue && c.QueueConfig != nil &&
+					aws.ToString(c.QueueConfig.QueueId) == s.queueIDs[seedQueue] && aws.ToString(c.QueueConfig.ContactFlowId) != ""
+			},
+			seedUserQC: func(c *types.QuickConnectConfig) bool {
+				return c.QuickConnectType == types.QuickConnectTypeUser && c.UserConfig != nil &&
+					aws.ToString(c.UserConfig.UserId) == s.userID && aws.ToString(c.UserConfig.ContactFlowId) != ""
+			},
+		} {
+			key := "quick-connects/" + safeFileName(name)
+			if !slices.Contains(keys, key) {
+				continue
+			}
+			var qc types.QuickConnect
+			if err := decodeBackup(e.get(t, src+key), &qc); err != nil {
+				t.Errorf("quick connect %q: %v", name, err)
+				continue
+			}
+			if qc.QuickConnectConfig == nil || !check(qc.QuickConnectConfig) {
+				t.Errorf("quick connect %q: the backup doesn't hold its seeded destination and flow", name)
+			}
+		}
+		if key := "queues/" + safeFileName(seedOddQueue); slices.Contains(keys, key) {
+			var queue queueBackup
+			if err := decodeBackup(e.get(t, src+key), &queue); err != nil {
+				t.Errorf("queue: %v", err)
+			}
+			var names []string
+			for _, q := range queue.QuickConnects {
+				names = append(names, aws.ToString(q.Name))
+			}
+			for _, n := range []string{seedQuickConnect, seedUserQC} {
+				if !slices.Contains(names, n) {
+					t.Errorf("queue %q's quick connects %q have no %q", seedOddQueue, names, n)
+				}
+			}
+		}
+
 		for file, names := range map[string][]string{
-			"quick-connects/quick-connects.json":    {seedQuickConnect},
 			"common/user-hierarchy-structures.json": seedLevels,
 		} {
 			data := e.get(t, src+file)
