@@ -1,0 +1,320 @@
+//go:build awsintegration
+
+package connect_backup
+
+// Integration tests against real Amazon Connect (CONTRIBUTING.md, "Integration tests against Connect"), run by
+// .github/workflows/integration-aws.yml. They need two long-lived test instances, found by their aliases, and a test
+// bucket, and they run only with CB_AWS_TEST=1:
+//
+//   - CB_AWS_BUCKET: the bucket the backups are written to (objects there expire on their own)
+//   - CB_AWS_RUN: this run's prefix in the bucket (default: local-<time>)
+//
+// Credentials and the Region come from the usual AWS settings. One run at a time per pair of instances: the tests
+// change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
+//
+// What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
+// object; a routing profile and a user restored in place get back what the backup holds; and a flow restored into
+// the target instance under its own name has the source's content. Restoring objects that refer to others by ID into
+// another instance is https://github.com/sethkor/connect-backup/issues/128.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"path"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+// The test instances' aliases (they're made outside this repo)
+const (
+	sourceAlias = "sethkor-connect-test-source"
+	targetAlias = "sethkor-connect-test-target"
+)
+
+type awsEnv struct {
+	cfg            aws.Config
+	connect        *connect.Client
+	s3             *s3.Client
+	bucket, run    string
+	source, target string // instance IDs
+}
+
+func newAWSEnv(t *testing.T) *awsEnv {
+	t.Helper()
+	if os.Getenv("CB_AWS_TEST") != "1" {
+		t.Skip("CB_AWS_TEST isn't 1: no real-Connect tests")
+	}
+	bucket := os.Getenv("CB_AWS_BUCKET")
+	if bucket == "" {
+		t.Fatal("CB_AWS_BUCKET is empty")
+	}
+	run := os.Getenv("CB_AWS_RUN")
+	if run == "" {
+		run = "local-" + time.Now().UTC().Format("20060102T150405Z")
+	}
+	cfg, err := config.LoadDefaultConfig(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &awsEnv{cfg: cfg, connect: connect.NewFromConfig(cfg), s3: s3.NewFromConfig(cfg), bucket: bucket, run: run}
+
+	ids := map[string]string{}
+	err = eachPage(t.Context(), connect.NewListInstancesPaginator(e.connect, &connect.ListInstancesInput{}),
+		func(o *connect.ListInstancesOutput) {
+			for _, i := range o.InstanceSummaryList {
+				ids[aws.ToString(i.InstanceAlias)] = aws.ToString(i.Id)
+			}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.source, e.target = ids[sourceAlias], ids[targetAlias]
+	if e.source == "" || e.target == "" {
+		t.Fatalf("instances %s and %s: found %q and %q", sourceAlias, targetAlias, e.source, e.target)
+	}
+	return e
+}
+
+// backup backs instance up to <run>/<name>/ in the bucket and returns the prefix its files are under
+func (e *awsEnv) backup(t *testing.T, name, instance string) string {
+	t.Helper()
+	dest := url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, name)}
+	cb := ConnectBackup{
+		Svc:             e.connect,
+		TheWriter:       &S3Writer{Destination: dest, Config: e.cfg, S3Client: e.s3},
+		ConnectInstance: types.Instance{Id: aws.String(instance)},
+	}
+	if err := cb.Backup(t.Context()); err != nil {
+		t.Fatalf("back up %s: %v", name, err)
+	}
+	return path.Join(e.run, name, instance) + "/"
+}
+
+// keys lists the object keys under prefix, without it
+func (e *awsEnv) keys(t *testing.T, prefix string) []string {
+	t.Helper()
+	var keys []string
+	p := s3.NewListObjectsV2Paginator(e.s3, &s3.ListObjectsV2Input{Bucket: aws.String(e.bucket), Prefix: aws.String(prefix)})
+	for p.HasMorePages() {
+		page, err := p.NextPage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range page.Contents {
+			keys = append(keys, strings.TrimPrefix(aws.ToString(o.Key), prefix))
+		}
+	}
+	return keys
+}
+
+func (e *awsEnv) get(t *testing.T, key string) []byte {
+	t.Helper()
+	out, err := e.s3.GetObject(t.Context(), &s3.GetObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(key)})
+	if err != nil {
+		t.Fatalf("get %s: %v", key, err)
+	}
+	defer func() { _ = out.Body.Close() }()
+	data, err := io.ReadAll(out.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func (e *awsEnv) restore(t *testing.T, instance string, element ConnectElement, key, newName string) {
+	t.Helper()
+	cr := ConnectRestore{
+		ConnectInstanceId: aws.String(instance), Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
+		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
+	}
+	if err := cr.Restore(t.Context()); err != nil {
+		t.Fatalf("restore %s %s: %v", element, key, err)
+	}
+}
+
+func TestAWSIntegration(t *testing.T) {
+	e := newAWSEnv(t)
+	ctx := t.Context()
+
+	s, err := seedInstance(ctx, e.connect, e.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := e.backup(t, "source", e.source)
+
+	t.Run("backup holds every seeded object", func(t *testing.T) {
+		keys := e.keys(t, src)
+		want := []string{
+			"common/instance.json", "common/attributes.json", "common/user-hierarchy-structures.json",
+			"quick-connects/quick-connects.json",
+			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
+			"flows-module/" + safeFileName(seedModule),
+			"hours-of-operation/" + safeFileName(seedHours),
+			"queues/" + safeFileName(seedQueue), "queues/" + safeFileName(seedOddQueue),
+			"routing-profiles/" + safeFileName(seedRoutingProfile),
+			"routing-profile-queues/" + safeFileName(s.routingProfileID),
+			"users/" + safeFileName(seedUser),
+		}
+		for _, g := range seedGroups {
+			want = append(want, "user-hierarchy-groups/"+safeFileName(g))
+		}
+		for _, k := range want {
+			if !slices.Contains(keys, k) {
+				t.Errorf("no %s in the backup", k)
+			}
+		}
+		if t.Failed() {
+			t.Logf("the backup holds %q", keys)
+		}
+
+		for file, names := range map[string][]string{
+			"quick-connects/quick-connects.json":    {seedQuickConnect},
+			"common/user-hierarchy-structures.json": seedLevels,
+		} {
+			data := e.get(t, src+file)
+			for _, n := range names {
+				if !bytes.Contains(data, []byte(n)) {
+					t.Errorf("%s doesn't name %q", file, n)
+				}
+			}
+		}
+	})
+
+	t.Run("routing profile restored in place", func(t *testing.T) {
+		in, rp := aws.String(e.source), aws.String(s.routingProfileID)
+		if _, err := e.connect.UpdateRoutingProfileName(ctx, &connect.UpdateRoutingProfileNameInput{
+			InstanceId: in, RoutingProfileId: rp, Name: aws.String(seedRoutingProfile),
+			Description: aws.String("changed by run " + e.run),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.DisassociateRoutingProfileQueues(ctx, &connect.DisassociateRoutingProfileQueuesInput{
+			InstanceId: in, RoutingProfileId: rp,
+			QueueReferences: []types.RoutingProfileQueueReference{
+				{QueueId: aws.String(s.queueIDs[seedOddQueue]), Channel: types.ChannelVoice},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, RoutingProfiles, src+"routing-profiles/"+safeFileName(seedRoutingProfile), "")
+
+		got, err := e.connect.DescribeRoutingProfile(ctx, &connect.DescribeRoutingProfileInput{InstanceId: in, RoutingProfileId: rp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := aws.ToString(got.RoutingProfile.Description); d != seedDescription {
+			t.Errorf("description %q after the restore, want %q", d, seedDescription)
+		}
+		var queues []string
+		err = eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(e.connect, &connect.ListRoutingProfileQueuesInput{
+			InstanceId: in, RoutingProfileId: rp,
+		}), func(o *connect.ListRoutingProfileQueuesOutput) {
+			for _, q := range o.RoutingProfileQueueConfigSummaryList {
+				queues = append(queues, aws.ToString(q.QueueName))
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{seedQueue, seedOddQueue} {
+			if !slices.Contains(queues, q) {
+				t.Errorf("queue %q not in the profile after the restore: %q", q, queues)
+			}
+		}
+	})
+
+	t.Run("user restored in place", func(t *testing.T) {
+		in, user := aws.String(e.source), aws.String(s.userID)
+		if _, err := e.connect.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
+			InstanceId: in, UserId: user,
+			IdentityInfo: &types.UserIdentityInfo{FirstName: aws.String("Changed"), LastName: aws.String("Agent")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, Users, src+"users/"+safeFileName(seedUser), "")
+
+		got, err := e.connect.DescribeUser(ctx, &connect.DescribeUserInput{InstanceId: in, UserId: user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := aws.ToString(got.User.IdentityInfo.FirstName); n != seedUserFirstName {
+			t.Errorf("first name %q after the restore, want %q", n, seedUserFirstName)
+		}
+	})
+
+	t.Run("flow restored into the target instance", func(t *testing.T) {
+		in := aws.String(e.target)
+		// The last run's copy goes first: restore makes the flow anew
+		id, _, err := findFlow(ctx, e.connect, in, seedPlainFlow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != "" {
+			if _, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{
+				InstanceId: in, ContactFlowId: aws.String(id),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		key := "flows/" + safeFileName(seedPlainFlow)
+		// Connect may take a moment to free a deleted flow's name
+		cr := ConnectRestore{
+			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
+			Element: Flows, NewName: seedPlainFlow, ConnectSvc: e.connect, S3Svc: e.s3,
+		}
+		for try := 1; ; try++ {
+			err := cr.Restore(ctx)
+			var dup *types.DuplicateResourceException
+			if err == nil {
+				break
+			}
+			if !errors.As(err, &dup) || try == 6 {
+				t.Fatalf("restore the flow into the target (try %d): %v", try, err)
+			}
+			time.Sleep(10 * time.Second)
+		}
+
+		dst := e.backup(t, "target", e.target)
+		want, got := flowLogic(t, e.get(t, src+key)), flowLogic(t, e.get(t, dst+key))
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the target's flow is\n%v\nwant the source's\n%v", got, want)
+		}
+		for _, k := range e.keys(t, dst+"flows/") {
+			name := strings.TrimSuffix(k, jsonExtn)
+			if strings.HasPrefix(name, "cbit") && k != safeFileName(seedPlainFlow) {
+				t.Errorf("the target has a seeded flow %s it shouldn't", k)
+			}
+		}
+	})
+}
+
+// flowLogic is a backed-up flow's start and actions: what a restore must carry over. Connect adds its own metadata,
+// with IDs and positions, which differ between instances.
+func flowLogic(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+	var flow types.ContactFlow
+	if err := decodeBackup(data, &flow); err != nil {
+		t.Fatal(err)
+	}
+	var content map[string]any
+	if err := json.Unmarshal([]byte(aws.ToString(flow.Content)), &content); err != nil {
+		t.Fatalf("flow %s's content: %v", aws.ToString(flow.Name), err)
+	}
+	return map[string]any{"StartAction": content["StartAction"], "Actions": content["Actions"]}
+}

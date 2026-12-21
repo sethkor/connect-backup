@@ -12,12 +12,12 @@ Thanks for your interest in connect-backup.
 ## Pull requests
 
 - **One change per pull request**, with its tests and docs in the same pull request.
-- **New features come with tests.** Tests must run without AWS credentials or network access: stub the AWS API
-  rather than calling it. `fakes_test.go` has in-memory fakes of the Connect and S3 clients (each resource's fake
-  Connect methods are in its `fakes_<resource>_test.go`), which `ConnectBackup.Svc`, `S3Writer.S3Client` and
-  `ConnectRestore`'s `ConnectSvc` and `S3Svc` accept in place of real ones. The command (`cmd/`) and the Lambda
-  (`lambda/`) take their clients the same way (`run`'s `deps`, the Lambda's `handler`), with small fakes of their own
-  in their test files, since Go tests can't import another package's.
+- **New features come with tests.** Tests must run without AWS credentials or network access (the integration tests
+  below aside, behind their build tag): stub the AWS API rather than calling it. `fakes_test.go` has in-memory fakes
+  of the Connect and S3 clients (each resource's fake Connect methods are in its `fakes_<resource>_test.go`), which
+  `ConnectBackup.Svc`, `S3Writer.S3Client` and `ConnectRestore`'s `ConnectSvc` and `S3Svc` accept in place of real
+  ones. The command (`cmd/`) and the Lambda (`lambda/`) take their clients the same way (`run`'s `deps`, the Lambda's
+  `handler`), with small fakes of their own in their test files, since Go tests can't import another package's.
   `roundtrip_test.go` backs the whole fake instance up and restores every file of each type `restore` handles: a
   new restore type adds its expected calls there.
 - **A new resource type gets its own files.** Its backup and restore code go in `<resource>.go`, its tests in
@@ -45,6 +45,39 @@ CI (`.github/workflows/ci.yml`) also runs the tests on macOS and Windows and
 connect-backup calls, and [zizmor](https://github.com/zizmorcore/zizmor) checks the workflows. CodeQL analyses the
 Go code; its findings go to the Security tab. Test coverage (the total, each package's and the 15 least-covered
 functions) is in the summary of the `test (ubuntu-latest)` job; locally, `go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1` gives the total.
+
+### Integration tests against Connect
+
+The fakes can't show what Connect itself does (request shapes, pagination, permissions, what each Describe really
+returns), so `awsintegration_test.go` runs against two real Connect instances in a test account, behind the
+`awsintegration` build tag: `go test ./...` never builds it. CI runs it in
+[integration-aws.yml](.github/workflows/integration-aws.yml) on every push to a branch (Markdown-only pushes and
+Dependabot's excepted) and by hand, never on a pull request: it assumes a role, through GitHub's OIDC token for the
+`aws-integration` environment, that may use only Connect in ap-southeast-2 in that account and the test bucket, and
+can't create or delete instances, claim numbers or start contacts. The environment's
+`CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the role (a secret because it holds the account ID, which only
+secrets are masked for in the public logs). One run at a time: every run changes the same instances.
+
+- **The instances** stay up between runs: `sethkor-connect-test-source` and `sethkor-connect-test-target`, with SAML
+  identity and no identity provider (no user can sign in), calls off and no phone numbers. The bucket is
+  `sethkor-connect-test-ACCOUNT_ID`; its objects expire after 7 days. They're made outside this repo.
+- **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`:
+  hours of operation, two queues (one with `/`, `..` and non-ASCII letters in its name), a routing profile with both,
+  a queue quick connect, a three-level user hierarchy with a group at each level, an agent, two flows (one that sets
+  and transfers to a queue, one that refers to nothing) and a flow module. It finds what's already there by name and
+  puts back anything the tests change. Not seeded yet: prompts, Lambda functions, Lex bots and instance attributes.
+- **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object; restore
+  a routing profile and a user in place after changing them; and restore the plain flow into the target under its
+  own name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to
+  others by ID into another instance waits for https://github.com/sethkor/connect-backup/issues/128.
+
+To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
+
+```
+CB_AWS_TEST=1 CB_AWS_BUCKET=sethkor-connect-test-ACCOUNT_ID go test -tags awsintegration -count=1 -v -run '^TestAWS' .
+```
+
+`CB_AWS_RUN` names the run's prefix in the bucket (default `local-` and the time).
 
 ## Releases
 
