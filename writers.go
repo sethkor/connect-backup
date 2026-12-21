@@ -87,6 +87,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
 	case types.Queue:
 		objectPrefix = string(Queues) + separator + safeFileName(*r.Name)
+	case types.Prompt:
+		objectPrefix = string(Prompts) + separator + safeFileName(*r.Name)
 	case types.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
 	case []types.Attribute:
@@ -110,8 +112,6 @@ func buildPrefixList(name string, separator string, result interface{}) (string,
 	switch result.(type) {
 	case []types.RoutingProfileQueueConfigSummary:
 		objectPrefix = string(RoutingProfileQueues) + separator + safeFileName(name)
-	case []types.PromptSummary:
-		objectPrefix = string(Prompts) + separator + safeFileName(name)
 	default:
 		return "", errors.New("unexpected type passed to writer")
 	}
@@ -237,6 +237,11 @@ func (fw *FileWriter) write(result interface{}) error {
 	return fw.writeRawFile(fw.path+filePrefix, result)
 }
 
+// writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
+func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
+	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data)
+}
+
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	//for each contact flow, write to a file with the name contact flow.
 
@@ -309,6 +314,21 @@ func (s3w *S3Writer) writeList(name string, result interface{}) error {
 	}
 
 	return s3w.writeRawObj(objectPrefix, result)
+}
+
+// writePromptAudio puts a prompt's audio next to its JSON, prompts/<name><extn>, with the content type S3 gave it
+func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
+	if s3w.Destination.Scheme != "s3" {
+		return errors.New("URL passes is not for S3")
+	}
+	_, err := s3w.s3API().PutObject(context.Background(), &s3.PutObjectInput{
+		ACL:         s3w.acl(),
+		Bucket:      aws.String(s3w.Destination.Host),
+		Body:        bytes.NewReader(audio.data),
+		ContentType: aws.String(audio.contentType),
+		Key:         aws.String(path.Join(s3w.path, string(Prompts), safeName(name, audio.extn))),
+	})
+	return err
 }
 
 func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {

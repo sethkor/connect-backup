@@ -37,17 +37,23 @@ const longNameMark = "%7E"
 // Case isn't changed, so names differing only in case still share a file on a case-insensitive file system (macOS
 // and Windows by default), as they did before.
 func safeFileName(name string) string {
+	return safeName(name, jsonExtn)
+}
+
+// safeName is safeFileName with extn, a "." and a few letters or digits, in place of ".json": a prompt's audio file
+// is named for the prompt and keeps its own extension (".wav"), so it sits next to the prompt's JSON
+func safeName(name, extn string) string {
 	parts := escapeName(name)
 	if len(parts) > 0 && reservedOnWindows(strings.Join(parts, "")) {
 		parts[0] = escapeBytes(parts[0])
 	}
 	escaped := strings.Join(parts, "")
-	if len(escaped)+len(jsonExtn) <= maxFileName {
-		return escaped + jsonExtn
+	if len(escaped)+len(extn) <= maxFileName {
+		return escaped + extn
 	}
 
 	sum := sha256.Sum256([]byte(name))
-	suffix := longNameMark + hex.EncodeToString(sum[:16]) + jsonExtn
+	suffix := longNameMark + hex.EncodeToString(sum[:16]) + extn
 	var b strings.Builder
 	for _, p := range parts {
 		if b.Len()+len(p)+len(suffix) > maxFileName {

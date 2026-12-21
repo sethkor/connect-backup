@@ -51,6 +51,8 @@ type ConnectAPI interface {
 	ListLexBots(context.Context, *connect.ListLexBotsInput, ...func(*connect.Options)) (*connect.ListLexBotsOutput, error)
 	ListBots(context.Context, *connect.ListBotsInput, ...func(*connect.Options)) (*connect.ListBotsOutput, error)
 	ListPrompts(context.Context, *connect.ListPromptsInput, ...func(*connect.Options)) (*connect.ListPromptsOutput, error)
+	DescribePrompt(context.Context, *connect.DescribePromptInput, ...func(*connect.Options)) (*connect.DescribePromptOutput, error)
+	GetPromptFile(context.Context, *connect.GetPromptFileInput, ...func(*connect.Options)) (*connect.GetPromptFileOutput, error)
 	ListHoursOfOperations(context.Context, *connect.ListHoursOfOperationsInput, ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error)
 	DescribeHoursOfOperation(context.Context, *connect.DescribeHoursOfOperationInput, ...func(*connect.Options)) (*connect.DescribeHoursOfOperationOutput, error)
 	ListQuickConnects(context.Context, *connect.ListQuickConnectsInput, ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error)

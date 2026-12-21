@@ -158,7 +158,11 @@ non-zero.
 - [X] User Data (except Passwords)
 - [X] User Hierarchy Groups
 - [X] User Hierarchy
-- [X] Prompt Data (But not any wav files)
+- [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
+  (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's
+  `GetPromptFile` gives, so a Lambda in a VPC needs a route to S3. A backup to stdout writes the prompts' JSON only, not their audio. Older
+  versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
+  there. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
 - [X] Hours of Operation
 - [X] Quick Connects
 - [X] Queues (except the default AGENT queue)
@@ -349,6 +353,12 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeHoursOfOperation
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribePrompt
+                - connect:GetPromptFile
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/prompt/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/prompt/*"
 ```
 
 Restore and rename-flows aren't in the Lambda's policy.  To run them, add:

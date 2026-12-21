@@ -45,6 +45,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListRoutingProfileQueues", []string{"routing-profile-queues/"}},
 		{"ListRoutingProfiles", []string{"routing-profiles/", "routing-profile-queues/"}},
 		{"ListPrompts", []string{"prompts/"}},
+		{"DescribePrompt", []string{"prompts/"}},
+		{"GetPromptFile", []string{"prompts/example-prompt.wav"}},
 		{"DescribeContactFlow", []string{"flows/", "flows-raw/example-flow.json"}},
 		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
@@ -166,7 +168,8 @@ func TestBackupListInstancesFails(t *testing.T) {
 	}
 }
 
-// TestBackupPromptsPaged checks every page of prompts is backed up, not just the first
+// TestBackupPromptsPaged checks every page of prompts is backed up, not just the first, each prompt to its own file
+// with its audio
 func TestBackupPromptsPaged(t *testing.T) {
 	out := t.TempDir()
 	fw := &FileWriter{BasePath: out}
@@ -176,7 +179,7 @@ func TestBackupPromptsPaged(t *testing.T) {
 	cb := ConnectBackup{
 		Svc: &fakeConnect{promptPages: [][]types.PromptSummary{
 			{{Id: aws.String(testPromptID), Name: aws.String("first-page-prompt")}},
-			{{Id: aws.String(testPromptID), Name: aws.String("second-page-prompt")}},
+			{{Id: aws.String(testQuickID), Name: aws.String("second-page-prompt")}},
 		}},
 		TheWriter:       fw,
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
@@ -184,13 +187,16 @@ func TestBackupPromptsPaged(t *testing.T) {
 	if err := cb.backupPrompts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(out, testInstanceID, "prompts", "prompts.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, name := range []string{"first-page-prompt", "second-page-prompt"} {
-		if !strings.Contains(string(b), name) {
-			t.Errorf("prompts.json has no %s: %s", name, b)
+		b, err := os.ReadFile(filepath.Join(out, testInstanceID, "prompts", name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `"Name":"`+name+`"`) {
+			t.Errorf("%s.json doesn't describe %s: %s", name, name, b)
+		}
+		if _, err := os.Stat(filepath.Join(out, testInstanceID, "prompts", name+".wav")); err != nil {
+			t.Errorf("%s's audio: %v", name, err)
 		}
 	}
 }
