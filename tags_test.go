@@ -96,6 +96,24 @@ func TestTagTargetDescribesTarget(t *testing.T) {
 	}
 }
 
+// TestMapperInstanceARN checks an --instance given as the instance's ARN counts as the backup's own instance when the
+// IDs match, and as another one when they don't
+func TestMapperInstanceARN(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceArn)}
+	if m := cr.mapper(aws.String(testInstanceArn)); !m.sameInstance() || m.target.id != testInstanceID {
+		t.Errorf("--instance %s: sameInstance %v, target %q, want the backup's own instance", testInstanceArn,
+			m.sameInstance(), m.target.id)
+	}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceArn), ConnectSvc: &fakeTarget{}}
+	m := cr.mapper(aws.String(testInstanceArn))
+	if m.sameInstance() {
+		t.Errorf("--instance %s counts as the backup's instance %s", targetInstanceArn, testInstanceArn)
+	}
+	if got, err := m.targetInstance(context.Background()); err != nil || got.String() != targetInstanceArn {
+		t.Errorf("targetInstance = %q, %v, want %q", got.String(), err, targetInstanceArn)
+	}
+}
+
 // TestRestoreTags checks an in-place restore tags the object only when the backup holds tags of the caller's, never
 // removes any, and returns TagResource's error
 func TestRestoreTags(t *testing.T) {

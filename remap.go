@@ -119,6 +119,10 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 		if cr.DryRun {
 			cr.m.out = cr.output()
 		}
+		// --instance may be the instance's ARN: compare and map by its ID
+		if i, ok := parseInstanceARN(aws.ToString(cr.ConnectInstanceId)); ok {
+			cr.m.target, cr.m.targetKnown = i, true
+		}
 	}
 	if cr.m.source.id == "" && sourceARN != nil {
 		if i, ok := parseInstanceARN(*sourceARN); ok {
