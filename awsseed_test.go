@@ -14,6 +14,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -26,6 +28,8 @@ const seedPrefix = "cbit "
 // The seeded objects' names. seedOddQueue has a "/", a ".." and non-ASCII letters, for file naming (issues 51 and 85).
 const (
 	seedHours          = seedPrefix + "hours"
+	seedChildHours     = seedPrefix + "child hours" // a child of seedHours
+	seedOverride       = seedPrefix + "override"    // on seedHours
 	seedQueue          = seedPrefix + "queue"
 	seedOddQueue       = seedPrefix + "queue/../é ü"
 	seedRoutingProfile = seedPrefix + "routing profile"
@@ -111,19 +115,54 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 	return s, nil
 }
 
+// seedHours finds or makes seedHours, with seedOverride, and seedChildHours, a child of seedHours
 func (s *seeded) seedHours(ctx context.Context, svc *connect.Client, in *string) error {
+	var err error
+	if s.hoursID, err = findOrCreateHours(ctx, svc, in, seedHours); err != nil {
+		return err
+	}
+	if err := seedOverrideOn(ctx, svc, in, s.hoursID); err != nil {
+		return fmt.Errorf("override: %w", err)
+	}
+	child, err := findOrCreateHours(ctx, svc, in, seedChildHours)
+	if err != nil {
+		return fmt.Errorf("child hours: %w", err)
+	}
+	described, err := svc.DescribeHoursOfOperation(ctx, &connect.DescribeHoursOfOperationInput{
+		InstanceId: in, HoursOfOperationId: aws.String(child),
+	})
+	if err != nil {
+		return fmt.Errorf("child hours: %w", err)
+	}
+	for _, p := range described.HoursOfOperation.ParentHoursOfOperations {
+		if aws.ToString(p.Id) == s.hoursID {
+			return nil
+		}
+	}
+	_, err = svc.AssociateHoursOfOperations(ctx, &connect.AssociateHoursOfOperationsInput{
+		InstanceId: in, HoursOfOperationId: aws.String(child),
+		ParentHoursOfOperationConfigs: []types.ParentHoursOfOperationConfig{{HoursOfOperationId: aws.String(s.hoursID)}},
+	})
+	if err != nil {
+		return fmt.Errorf("child hours: associate: %w", err)
+	}
+	return nil
+}
+
+// findOrCreateHours gives the ID of the hours of operation called name, making them, open 9 to 5 on weekdays, if
+// they aren't there
+func findOrCreateHours(ctx context.Context, svc *connect.Client, in *string, name string) (string, error) {
 	var found string
 	err := eachPage(ctx, connect.NewListHoursOfOperationsPaginator(svc, &connect.ListHoursOfOperationsInput{InstanceId: in}),
 		func(o *connect.ListHoursOfOperationsOutput) {
 			for _, h := range o.HoursOfOperationSummaryList {
-				if aws.ToString(h.Name) == seedHours {
+				if aws.ToString(h.Name) == name {
 					found = aws.ToString(h.Id)
 				}
 			}
 		})
 	if err != nil || found != "" {
-		s.hoursID = found
-		return err
+		return found, err
 	}
 	var config []types.HoursOfOperationConfig
 	for _, day := range []types.HoursOfOperationDays{types.HoursOfOperationDaysMonday, types.HoursOfOperationDaysTuesday,
@@ -135,14 +174,42 @@ func (s *seeded) seedHours(ctx context.Context, svc *connect.Client, in *string)
 		})
 	}
 	out, err := svc.CreateHoursOfOperation(ctx, &connect.CreateHoursOfOperationInput{
-		InstanceId: in, Name: aws.String(seedHours), Description: aws.String(seedDescription),
+		InstanceId: in, Name: aws.String(name), Description: aws.String(seedDescription),
 		TimeZone: aws.String("UTC"), Config: config,
 	})
 	if err != nil {
+		return "", err
+	}
+	return aws.ToString(out.HoursOfOperationId), nil
+}
+
+// seedOverrideOn finds or makes seedOverride on the hours of operation hours: open only 10 to 12 on one day a year
+// from the day it's made, so it never changes when the test instance is open
+func seedOverrideOn(ctx context.Context, svc *connect.Client, in *string, hours string) error {
+	found := false
+	err := eachPage(ctx, connect.NewListHoursOfOperationOverridesPaginator(svc, &connect.ListHoursOfOperationOverridesInput{
+		InstanceId: in, HoursOfOperationId: aws.String(hours),
+	}), func(o *connect.ListHoursOfOperationOverridesOutput) {
+		for _, v := range o.HoursOfOperationOverrideList {
+			found = found || aws.ToString(v.Name) == seedOverride
+		}
+	})
+	if err != nil || found {
 		return err
 	}
-	s.hoursID = aws.ToString(out.HoursOfOperationId)
-	return nil
+	day := time.Now().UTC().AddDate(1, 0, 0)
+	date := aws.String(day.Format(time.DateOnly))
+	_, err = svc.CreateHoursOfOperationOverride(ctx, &connect.CreateHoursOfOperationOverrideInput{
+		InstanceId: in, HoursOfOperationId: aws.String(hours),
+		Name: aws.String(seedOverride), Description: aws.String(seedDescription),
+		EffectiveFrom: date, EffectiveTill: date,
+		Config: []types.HoursOfOperationOverrideConfig{{
+			Day:       types.OverrideDays(strings.ToUpper(day.Weekday().String())),
+			StartTime: &types.OverrideTimeSlice{Hours: aws.Int32(10), Minutes: aws.Int32(0)},
+			EndTime:   &types.OverrideTimeSlice{Hours: aws.Int32(12), Minutes: aws.Int32(0)},
+		}},
+	})
+	return err
 }
 
 func (s *seeded) seedQueues(ctx context.Context, svc *connect.Client, in *string) error {

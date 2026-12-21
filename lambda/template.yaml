@@ -109,6 +109,8 @@ Resources:
                 - connect:ListBots
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
+                - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
+                - connect:ListChildHoursOfOperations # needs the instance and the hours of operation
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -140,6 +142,8 @@ Resources:
             - Effect: Allow
               Action:
                 - connect:DescribeHoursOfOperation
+                - connect:ListHoursOfOperationOverrides
+                - connect:ListChildHoursOfOperations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
             - Effect: Allow
