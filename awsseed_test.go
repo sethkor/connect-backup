@@ -15,7 +15,8 @@ package connect_backup
 // associate bots.
 //
 // Not seeded yet: prompts (they need audio Connect can read from S3) and the instance's attributes (the test
-// instances' Terraform owns them).
+// instances' Terraform owns them), but for seedAttribute, which the seeder sets back to the instances' own value in
+// case a run that died left it changed.
 
 import (
 	"context"
@@ -53,6 +54,14 @@ const (
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
 	seedFunction       = "sethkor-connect-test-function" // made outside this repo
+)
+
+// seedAttribute is the instance attribute the attributes restore test changes, and seedAttributeValue the value the
+// test instances are made with (outside this repo), which the seeder sets back. Using the best available voice is
+// harmless to change, and the tests' role may change it (not the calling attributes).
+const (
+	seedAttribute      = types.InstanceAttributeTypeAutoResolveBestVoices
+	seedAttributeValue = "false"
 )
 
 // seedSecPermissions are the seeded security profile's permissions
@@ -120,6 +129,7 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
 		{"agent status", func() error { return seedAgentStatusIn(ctx, svc, in) }},
 		{"Lambda function", func() error { return s.seedLambdaFunction(ctx, svc, in) }},
+		{"instance attribute", func() error { return seedAttributeIn(ctx, svc, in) }},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
@@ -695,6 +705,23 @@ func (s *seeded) seedLambdaFunction(ctx context.Context, svc *connect.Client, in
 	}
 	_, err = svc.AssociateLambdaFunction(ctx, &connect.AssociateLambdaFunctionInput{
 		InstanceId: in, FunctionArn: aws.String(s.functionARN),
+	})
+	return err
+}
+
+// seedAttributeIn sets seedAttribute back to seedAttributeValue, unless it already is
+func seedAttributeIn(ctx context.Context, svc *connect.Client, in *string) error {
+	out, err := svc.DescribeInstanceAttribute(ctx, &connect.DescribeInstanceAttributeInput{
+		InstanceId: in, AttributeType: seedAttribute,
+	})
+	if err != nil {
+		return err
+	}
+	if out.Attribute != nil && aws.ToString(out.Attribute.Value) == seedAttributeValue {
+		return nil
+	}
+	_, err = svc.UpdateInstanceAttribute(ctx, &connect.UpdateInstanceAttributeInput{
+		InstanceId: in, AttributeType: seedAttribute, Value: aws.String(seedAttributeValue),
 	})
 	return err
 }

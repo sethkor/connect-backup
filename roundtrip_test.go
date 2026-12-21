@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -288,7 +289,8 @@ func roundTripSource() *fakeConnect {
 			Settings:                        aws.String(`{"InputParameters":[]}`),
 			State:                           types.ContactFlowModuleStateActive,
 		},
-		hoursFake: roundTripHours(),
+		hoursFake:  roundTripHours(),
+		commonFake: roundTripCommon(),
 	}
 }
 
@@ -321,20 +323,32 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 
 	for _, element := range RestoreTypes {
 		want, ok := wantRestore[element]
+		if common, isCommon := wantRestoreCommon[element]; isCommon {
+			want, ok = common, true
+		}
 		if !ok {
 			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
 			continue
 		}
 		dir := filepath.Join(base, testInstanceID, string(element))
+		newNames := []string{"", "example-copy"}
+		_, isCommon := wantRestoreCommon[element]
+		if isCommon {
+			// An instance-wide type is one file in common/, restored in place only
+			dir, newNames = filepath.Join(base, testInstanceID, "common"), []string{""}
+		}
 		files, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatalf("%s: %v", element, err)
+		}
+		if isCommon {
+			files = slices.DeleteFunc(files, func(f os.DirEntry) bool { return f.Name() != string(element)+jsonExtn })
 		}
 		if len(files) == 0 {
 			t.Fatalf("%s: no files backed up", element)
 		}
 		for _, f := range files {
-			for _, newName := range []string{"", "example-copy"} {
+			for _, newName := range newNames {
 				t.Run(string(element)+"/"+f.Name()+"/"+map[bool]string{true: "in-place", false: "new"}[newName == ""], func(t *testing.T) {
 					dst := &fakeConnect{}
 					cr := ConnectRestore{
