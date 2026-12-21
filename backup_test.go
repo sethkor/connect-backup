@@ -134,10 +134,7 @@ var errWriteFailed = errors.New("write failed")
 // failingWriter fails every write
 type failingWriter struct{}
 
-func (failingWriter) init(string) error { return nil }
-
-func (failingWriter) write(interface{}) error { return errWriteFailed }
-
-func (failingWriter) writeList(string, interface{}) error { return errWriteFailed }
-
+func (failingWriter) init(string) error                    { return nil }
+func (failingWriter) write(interface{}) error              { return errWriteFailed }
+func (failingWriter) writeList(string, interface{}) error  { return errWriteFailed }
 func (failingWriter) writeFlowString(string, string) error { return errWriteFailed }
