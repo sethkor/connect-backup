@@ -18,10 +18,10 @@ package connect_backup
 // object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its
 // Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
-// a queue and a user restored in place get back what the backup holds; hours of operation restored in place get back
-// the backup's description, overrides and child hours; the user hierarchy structure and a group restored in place get
-// back the backup's level and group names; and a flow restored into the target instance under
-// its own name has the source's content. Restoring objects that refer to others by ID into another instance is
+// a queue, a flow module and a user restored in place get back what the backup holds; hours of operation restored in
+// place get back the backup's description, overrides and child hours; the user hierarchy structure and a group
+// restored in place get back the backup's level and group names; and a flow restored into the target instance
+// under its own name has the source's content. Restoring objects that refer to others by ID into another instance is
 // https://github.com/sethkor/connect-backup/issues/128.
 
 import (
@@ -611,6 +611,48 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("flow module restored in place", func(t *testing.T) {
+		key := src + "flows-module/" + safeFileName(seedModule)
+		var want types.ContactFlowModule
+		if err := decodeBackup(e.get(t, key), &want); err != nil {
+			t.Fatal(err)
+		}
+		in, mod := aws.String(e.source), want.Id
+		if _, err := e.connect.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+			InstanceId: in, ContactFlowModuleId: mod, Description: aws.String("changed by run " + e.run),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateContactFlowModuleContent(ctx, &connect.UpdateContactFlowModuleContentInput{
+			InstanceId: in, ContactFlowModuleId: mod, Content: aws.String(changedModuleContent),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, FlowModules, key, "")
+
+		got, err := e.connect.DescribeContactFlowModule(ctx, &connect.DescribeContactFlowModuleInput{
+			InstanceId: in, ContactFlowModuleId: mod,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := got.ContactFlowModule
+		for _, f := range []struct {
+			name      string
+			got, want any
+		}{
+			{"name", aws.ToString(g.Name), aws.ToString(want.Name)},
+			{"description", aws.ToString(g.Description), aws.ToString(want.Description)},
+			{"state", g.State, want.State},
+			{"content", contentLogic(t, aws.ToString(g.Content)), contentLogic(t, aws.ToString(want.Content))},
+		} {
+			if !reflect.DeepEqual(f.got, f.want) {
+				t.Errorf("%s %v after the restore, want %v", f.name, f.got, f.want)
+			}
+		}
+	})
+
 	t.Run("user restored in place", func(t *testing.T) {
 		in, user := aws.String(e.source), aws.String(s.userID)
 		if _, err := e.connect.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
@@ -923,4 +965,17 @@ func hierarchyUpdate(h types.HierarchyStructure, suffix string) *types.Hierarchy
 	}
 	return &types.HierarchyStructureUpdate{LevelOne: u[0], LevelTwo: u[1], LevelThree: u[2], LevelFour: u[3],
 		LevelFive: u[4]}
+}
+
+// changedModuleContent is the seeded module (moduleContent) with its one action renamed
+var changedModuleContent = strings.ReplaceAll(moduleContent, `"end"`, `"changed"`)
+
+// contentLogic is flow content's start and actions, as flowLogic gives a backed-up flow's
+func contentLogic(t *testing.T, content string) map[string]any {
+	t.Helper()
+	var c map[string]any
+	if err := json.Unmarshal([]byte(content), &c); err != nil {
+		t.Fatalf("content: %v", err)
+	}
+	return map[string]any{"StartAction": c["StartAction"], "Actions": c["Actions"]}
 }

@@ -36,6 +36,26 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			ContactFlowId: flow.Id, Content: flow.Content, InstanceId: aws.String(testInstanceID),
 		}}
 	},
+	FlowModules: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		out, err := src.DescribeContactFlowModule(context.Background(), &connect.DescribeContactFlowModuleInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, id := out.ContactFlowModule, aws.String(testInstanceID)
+		if newName != "" {
+			return []interface{}{&connect.CreateContactFlowModuleInput{
+				Content: m.Content, Description: m.Description,
+				ExternalInvocationConfiguration: m.ExternalInvocationConfiguration, InstanceId: id,
+				Name: aws.String(newName), Settings: m.Settings,
+			}}
+		}
+		return []interface{}{
+			&connect.UpdateContactFlowModuleMetadataInput{ContactFlowModuleId: m.Id, InstanceId: id, Name: m.Name,
+				Description: m.Description, State: m.State},
+			&connect.UpdateContactFlowModuleContentInput{ContactFlowModuleId: m.Id, InstanceId: id, Content: m.Content,
+				Settings: m.Settings},
+		}
+	},
 	Users: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeUser(context.Background(), &connect.DescribeUserInput{})
 		if err != nil {
@@ -292,6 +312,16 @@ func roundTripSource() *fakeConnect {
 			{Channel: types.ChannelChat, Delay: 0, Priority: aws.Int32(2), QueueId: aws.String(testQueueID),
 				QueueName: aws.String("example-queue")},
 		}},
+		flowModule: &types.ContactFlowModule{
+			Arn:                             aws.String(testInstanceArn + "/flow-module/" + testModuleID),
+			Content:                         aws.String(testFlowContent),
+			Description:                     aws.String("example flow module description"),
+			ExternalInvocationConfiguration: &types.ExternalInvocationConfiguration{Enabled: true},
+			Id:                              aws.String(testModuleID),
+			Name:                            aws.String("example-module"),
+			Settings:                        aws.String(`{"InputParameters":[]}`),
+			State:                           types.ContactFlowModuleStateActive,
+		},
 		hoursFake: roundTripHours(),
 		// A second-level group, so --create has a parent to make it under
 		hierarchyGroup: &types.HierarchyGroup{

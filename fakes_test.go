@@ -81,6 +81,8 @@ type fakeConnect struct {
 	routingProfile *types.RoutingProfile
 	flow           *types.ContactFlow
 	user           *types.User
+	// flowModule, when set, is DescribeContactFlowModule's answer in place of the default
+	flowModule *types.ContactFlowModule
 	// hoursFake, when set, holds the hours of operation, overrides and child hours to answer with (fakes_hours_test.go)
 	hoursFake *fakeHours
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile

@@ -3,8 +3,6 @@ package connect_backup
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,16 +10,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
-
-// writeSource writes body to a file in a new folder and returns its path
-func writeSource(t *testing.T, body string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "source.json")
-	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
 
 // TestRestoreUserHierarchyRefuses checks a hierarchy restore refuses a file it can't restore from, and --create for the
 // structure, before any Connect call (https://github.com/sethkor/connect-backup/issues/110)
