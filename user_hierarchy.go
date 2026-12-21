@@ -114,8 +114,9 @@ func (cr *ConnectRestore) restoreUserHierarchyGroup(ctx context.Context) error {
 	if err := cr.readJSON(ctx, cr.Source, &g); err != nil {
 		return err
 	}
-	if g.Id == nil || g.Name == nil {
-		return fmt.Errorf("no Id and Name in user hierarchy group source %s (not a %s file?)", cr.Source,
+	// LevelId tells a group file from another type's, a flow's say, which has an Id and Name too
+	if g.Id == nil || g.Name == nil || g.LevelId == nil {
+		return fmt.Errorf("no Id, Name and LevelId in user hierarchy group source %s (not a %s file?)", cr.Source,
 			UserHierarchyGroups)
 	}
 	svc := cr.connectAPI()

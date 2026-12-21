@@ -40,11 +40,13 @@ func TestRestoreUserHierarchyRefuses(t *testing.T) {
 			"has level 3 but not level 2"},
 		{"a level with no name", `{"LevelOne":{"Id":"x"}}`, UserHierarchyStructure, "", "level 1 has no Name"},
 		{"--create for the structure", structure, UserHierarchyStructure, "example-copy", "--create doesn't apply"},
-		{"the structure file as a group", structure, UserHierarchyGroups, "", "no Id and Name"},
+		{"the structure file as a group", structure, UserHierarchyGroups, "", "no Id, Name and LevelId"},
+		{"a flow file as a group", `{"Id":"` + testFlowID + `","Name":"example-flow","Content":"{}"}`,
+			UserHierarchyGroups, "", "no Id, Name and LevelId"},
 		{"a group with no path, with --create", group, UserHierarchyGroups, "example-copy",
 			"doesn't hold the group"},
 		{"a group whose parent is missing from the path, with --create",
-			`{"Id":"g","Name":"n","HierarchyPath":{"LevelTwo":{"Id":"g"}}}`, UserHierarchyGroups, "example-copy",
+			`{"Id":"g","Name":"n","LevelId":"2","HierarchyPath":{"LevelTwo":{"Id":"g"}}}`, UserHierarchyGroups, "example-copy",
 			"no parent group at level 1"},
 	}
 	for _, tt := range tests {
@@ -68,7 +70,7 @@ func TestRestoreUserHierarchyGroupTopLevel(t *testing.T) {
 	fake := &fakeConnect{}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: UserHierarchyGroups,
 		NewName: "example-copy", ConnectSvc: fake, Source: writeSource(t, `{"Id":"`+testGroupID+
-			`","Name":"example-group","HierarchyPath":{"LevelOne":{"Id":"`+testGroupID+`"}}}`)}
+			`","Name":"example-group","LevelId":"1","HierarchyPath":{"LevelOne":{"Id":"`+testGroupID+`"}}}`)}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestRestoreUserHierarchyGroupTopLevel(t *testing.T) {
 
 // TestRestoreUserHierarchyErrors checks a failed Connect call is returned, wrapped
 func TestRestoreUserHierarchyErrors(t *testing.T) {
-	group := `{"Id":"` + testGroupID + `","Name":"example-group","HierarchyPath":{"LevelOne":{"Id":"` + testGroupID + `"}}}`
+	group := `{"Id":"` + testGroupID + `","Name":"example-group","LevelId":"1","HierarchyPath":{"LevelOne":{"Id":"` + testGroupID + `"}}}`
 	tests := []struct {
 		method, body string
 		element      ConnectElement

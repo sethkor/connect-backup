@@ -535,7 +535,7 @@ structure first, and a parent group before its children. The parent is named by 
 a group whose parent was deleted, or restoring into another instance, needs
 https://github.com/sethkor/connect-backup/issues/128. Tags aren't restored. A user's group is restored with the user.
 
-#### Why can't I restore a user hierarchy group to be empty?
+#### Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently
 
 ### What is the Raw Flow?
