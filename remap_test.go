@@ -59,8 +59,8 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 // prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
-		QuickConnects, FlowModules}
-	notRestorable = []ConnectElement{SecurityProfiles, Prompts, AgentStatuses, PhoneNumbers}
+		QuickConnects, FlowModules, AgentStatuses}
+	notRestorable = []ConnectElement{SecurityProfiles, Prompts, PhoneNumbers}
 )
 
 // TestRestoreBackupIntoAnotherInstance restores the whole golden backup into an instance holding an object of the same
@@ -88,7 +88,7 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		}
 	}
 	names := target.writeNames()
-	for _, want := range []string{"UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
+	for _, want := range []string{"UpdateAgentStatus", "UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateContactFlowContent", "UpdatePrompt"} {
@@ -155,10 +155,11 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			creates = append(creates, name)
 		}
 	}
-	// One of each but the quick connects, of which the backup has three
-	want := []string{"CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateContactFlow", "CreateQueue",
-		"CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect",
-		"CreateContactFlowModule"}
+	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
+	// (the target has none at all; the instance's own two are skipped)
+	want := []string{"CreateAgentStatus", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateContactFlow",
+		"CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
+		"CreateQuickConnect", "CreateContactFlowModule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
@@ -183,6 +184,10 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 		case *connect.CreateContactFlowInput:
 			if in.Status != types.ContactFlowStatusSaved {
 				t.Errorf("flow made with status %q, want SAVED until it's published", in.Status)
+			}
+		case *connect.CreateAgentStatusInput:
+			if aws.ToString(in.Name) != "example-agent-status" {
+				t.Errorf("agent status %q made, want only the custom one", aws.ToString(in.Name))
 			}
 		case *connect.CreateHoursOfOperationInput:
 			if len(in.ParentHoursOfOperationConfigs) != 0 {
@@ -465,5 +470,75 @@ func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(target.writeNames(), " "), "UpdatePrompt"); n != 1 {
 		t.Errorf("%d UpdatePrompt calls, want 1 (the prompt, not the list): %q", n, target.writeNames())
+	}
+}
+
+// TestRestoreBackupSkipsPromptAudioNotInS3 restores a local backup whose prompt's audio differs from the target's, or
+// that --create-missing would make: Connect reads audio only from S3, so the prompt is skipped and everything else
+// restored, and the restore ends with ErrSkipped naming it (Seth, 2026-12-21)
+func TestRestoreBackupSkipsPromptAudioNotInS3(t *testing.T) {
+	var withoutPrompts []ConnectElement
+	for _, e := range append(slices.Clone(restorable), notRestorable...) {
+		if e != Prompts {
+			withoutPrompts = append(withoutPrompts, e)
+		}
+	}
+	for _, tt := range []struct {
+		name          string
+		target        *fakeTarget
+		createMissing bool
+	}{
+		{"audio differs", targetFrom(t, append(slices.Clone(restorable), notRestorable...)...), false},
+		{"prompt missing", targetFrom(t, withoutPrompts...), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.name == "audio differs" {
+				tt.target.promptAudioPath = testOtherAudioPath
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup,
+				ConnectSvc: tt.target, CreateMissing: tt.createMissing}
+			err := cr.RestoreBackup(context.Background())
+			if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), `"example-prompt"`) {
+				t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the prompt", err)
+			}
+			names := tt.target.writeNames()
+			if slices.Contains(names, "UpdatePrompt") || slices.Contains(names, "CreatePrompt") {
+				t.Errorf("the prompt was written: %q", names)
+			}
+			if len(names) == 0 || names[len(names)-1] != "UpdateContactFlowContent" {
+				t.Errorf("the rest wasn't restored, the flows last: %q", names)
+			}
+
+			// A dry run says so too, and fails the same way
+			var out bytes.Buffer
+			tt.target.writes = nil
+			cr.DryRun, cr.Out = true, &out
+			if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) {
+				t.Errorf("dry run: RestoreBackup() = %v, want ErrSkipped", err)
+			}
+			if !strings.Contains(out.String(), "skipped: ") || !strings.Contains(out.String(), "example-prompt") {
+				t.Errorf("dry run output doesn't name the prompt skipped:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// TestRestoreBackupSkipsPromptWithoutAudio restores a backup whose prompt has no audio file beside it (its download
+// failed when it was backed up): the prompt is skipped and the rest restored, ending with ErrSkipped
+func TestRestoreBackupSkipsPromptWithoutAudio(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), testInstanceID)
+	if err := os.CopyFS(dir, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "prompts", "example-prompt.wav")); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: dir, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "no audio") {
+		t.Fatalf("RestoreBackup() = %v, want ErrSkipped for the prompt without audio", err)
+	}
+	if names := target.writeNames(); slices.Contains(names, "UpdatePrompt") || !slices.Contains(names, "UpdateContactFlowContent") {
+		t.Errorf("writes %q, want everything but the prompt", names)
 	}
 }

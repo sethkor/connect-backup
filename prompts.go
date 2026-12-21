@@ -210,6 +210,15 @@ func audioType(urlPath, header string) (extn, contentType string) {
 // Connect reads prompt audio only from S3. restore --all skips the prompt and goes on (restore_all.go).
 var errAudioNotInS3 = errors.New("Connect reads prompt audio only from S3")
 
+// errNoPromptAudio is returned, wrapped, for a prompt file with no audio beside it (its backup couldn't download it,
+// or wrote to stdout): restore --all skips the prompt and goes on, as for errAudioNotInS3
+var errNoPromptAudio = errors.New("no audio beside the prompt's file")
+
+// promptAudioSkippable reports whether err is a prompt's audio restore --all passes over, going on without the prompt
+func promptAudioSkippable(err error) bool {
+	return errors.Is(err, errAudioNotInS3) || errors.Is(err, errNoPromptAudio)
+}
+
 // promptAudioURLExpiry is how long the presigned URL a restore gives Connect for a prompt's audio lasts: Connect reads
 // it during the create or update call
 const promptAudioURLExpiry = 15 * time.Minute
@@ -343,8 +352,8 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 	case 1:
 		return joinSource(folder, found[0]), nil
 	case 0:
-		return "", fmt.Errorf("no audio beside %s (%s.wav): a backup to stdout, or by a version before v0.6.0, "+
-			"holds none", cr.Source, stem)
+		return "", fmt.Errorf("%w: %s (%s.wav): a backup to stdout, or by a version before v0.6.0, holds none, and "+
+			"one whose audio download failed holds the prompt's file alone", errNoPromptAudio, cr.Source, stem)
 	default:
 		return "", fmt.Errorf("more than one audio file beside %s: %q; delete the ones that aren't the prompt's", cr.Source, found)
 	}

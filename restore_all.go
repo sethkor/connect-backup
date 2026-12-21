@@ -30,11 +30,13 @@ type backupStep struct {
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
-// its parents and children when restored. Prompts refer to nothing, and go before the queues that can name them.
-// Queues are made without their quick connects, which name users (who name routing profiles, which name queues) and
-// queues, and restored in place once the quick connects exist. The types restore can't make yet go in issue 128's
-// order as they're added: security profiles before queues, phone numbers last.
+// its parents and children when restored. Agent statuses refer to nothing, so they go first. Prompts refer to nothing
+// either, and go before the queues that can name them. Queues are made without their quick connects, which name users
+// (who name routing profiles, which name queues) and queues, and restored in place once the quick connects exist. The
+// types restore can't make yet go in issue 128's order as they're added: security profiles before queues, phone
+// numbers last.
 var backupSteps = []backupStep{
+	{element: AgentStatuses, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
 	{element: Prompts, create: true, restore: true},
@@ -112,7 +114,8 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 }
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
-// the rest: a prompt whose audio Connect would have to read from a local backup (Seth, 2026-12-21)
+// the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup
+// (Seth, 2026-12-21)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
@@ -193,7 +196,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
-				if errors.Is(err, errAudioNotInS3) {
+				if promptAudioSkippable(err) {
 					m.skip(err) // not made, so there's nothing to restore in place either
 					continue
 				}
@@ -202,7 +205,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
-				if errors.Is(err, errAudioNotInS3) {
+				if promptAudioSkippable(err) {
 					m.skip(err)
 					continue
 				}

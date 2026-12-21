@@ -32,6 +32,9 @@ type fakeTarget struct {
 	lambdas []string
 	writes  []any
 	n       int
+	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
+	// in place of the golden backup's audio
+	promptAudioPath string
 }
 
 func (f *fakeTarget) made() *string {
@@ -184,9 +187,14 @@ func (f *fakeTarget) DescribePrompt(_ context.Context, in *connect.DescribePromp
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such prompt")}
 }
 
-// GetPromptFile gives every prompt the golden backup's audio, so a restore from it leaves the audio alone
+// GetPromptFile gives every prompt the golden backup's audio, so a restore from it leaves the audio alone, unless
+// promptAudioPath names other audio
 func (f *fakeTarget) GetPromptFile(context.Context, *connect.GetPromptFileInput, ...func(*connect.Options)) (*connect.GetPromptFileOutput, error) {
-	return &connect.GetPromptFileOutput{PromptPresignedUrl: aws.String("https://" + testAudioHost + testGoldenAudioPath +
+	audio := testGoldenAudioPath
+	if f.promptAudioPath != "" {
+		audio = f.promptAudioPath
+	}
+	return &connect.GetPromptFileOutput{PromptPresignedUrl: aws.String("https://" + testAudioHost + audio +
 		"?X-Amz-Signature=" + testSignature)}, nil
 }
 
@@ -407,4 +415,14 @@ func (f *fakeTarget) DisassociateHoursOfOperations(_ context.Context, in *connec
 func (f *fakeTarget) TagResource(_ context.Context, in *connect.TagResourceInput, _ ...func(*connect.Options)) (*connect.TagResourceOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.TagResourceOutput{}, nil
+}
+
+func (f *fakeTarget) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateAgentStatusOutput{AgentStatusId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateAgentStatusOutput{}, nil
 }
