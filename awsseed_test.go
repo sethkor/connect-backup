@@ -424,8 +424,8 @@ func findFlow(ctx context.Context, svc *connect.Client, in *string, name string)
 
 // seedQuickConnects makes the queue and user quick connects, each with Connect's default transfer flow for its type
 // (every instance has them), and gives seedOddQueue both (not seedQueue, the queue quick connect's destination). A
-// quick connect already there is left as it is: the tests don't change them. A phone number quick connect isn't
-// seeded: it would put a phone number in the public repo.
+// quick connect already there is left as it is: the test that changes one puts it back. A phone number quick connect
+// isn't seeded: it would put a phone number in the public repo.
 func (s *seeded) seedQuickConnects(ctx context.Context, svc *connect.Client, in *string) error {
 	err := eachPage(ctx, connect.NewListQuickConnectsPaginator(svc, &connect.ListQuickConnectsInput{InstanceId: in}),
 		func(o *connect.ListQuickConnectsOutput) {

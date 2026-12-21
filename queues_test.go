@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -132,13 +134,12 @@ func TestRestoreQueueNoCallerConfig(t *testing.T) {
 	t.Error("no UpdateQueueOutboundCallerConfig call")
 }
 
-// TestRestoreQueueRefusesOldFiles checks a queue file without the v0.6.0 shape (the bare queue, as before v0.6.0, or
-// one without its quick connects) is refused before any call: taken as is, it would remove every quick connect
+// TestRestoreQueueRefusesOldFiles checks a queue file without the v0.6.0 shape (the bare queue, as before v0.6.0) is
+// refused before any call: taken as is, it would remove every quick connect
 func TestRestoreQueueRefusesOldFiles(t *testing.T) {
 	for name, data := range map[string]interface{}{
-		"bare queue":        testRestoreQueue(),
-		"no quick connects": map[string]interface{}{"Queue": testRestoreQueue()},
-		"no queue ID":       queueBackup{Queue: &types.Queue{Name: aws.String("x")}, QuickConnects: []types.QuickConnectSummary{}},
+		"bare queue":  testRestoreQueue(),
+		"no queue ID": queueBackup{Queue: &types.Queue{Name: aws.String("x")}, QuickConnects: []types.QuickConnectSummary{}},
 		"quick connect with no ID": queueBackup{Queue: testRestoreQueue(),
 			QuickConnects: []types.QuickConnectSummary{{Name: aws.String("x")}}},
 	} {
@@ -230,5 +231,98 @@ func TestRestoreQueueStatusCalls(t *testing.T) {
 				t.Errorf("status %q, new name %q: UpdateQueueStatus called, want no call", tt.status, tt.newName)
 			}
 		}
+	}
+}
+
+// TestBackupQueueQuickConnectsUnknown backs up a queue whose quick connects can't be listed: it's written without
+// them and counted as failed, and restoring that file leaves the queue's quick connects as they are, in place and with
+// --create (https://github.com/sethkor/connect-backup/issues/144)
+func TestBackupQueueQuickConnectsUnknown(t *testing.T) {
+	errBoom := errors.New("boom")
+	out := t.TempDir()
+	cb := ConnectBackup{
+		Svc:             failing("ListQueueQuickConnects", errBoom),
+		TheWriter:       &FileWriter{BasePath: out},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+		tally:           newTally(),
+	}
+	if err := cb.Backup(context.Background()); !errors.Is(err, errBoom) {
+		t.Fatalf("Backup() = %v, want it to wrap %v", err, errBoom)
+	}
+	if cb.tally.failed[Queues] != 1 || cb.tally.written[Queues] != 0 {
+		t.Errorf("queues: %d failed, %d written, want 1 and 0", cb.tally.failed[Queues], cb.tally.written[Queues])
+	}
+	source := filepath.Join(out, testInstanceID, string(Queues), "example-queue.json")
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := top["QuickConnects"]; ok || top["Queue"] == nil {
+		t.Errorf("queue file %s, want the queue with no QuickConnects", data)
+	}
+
+	for _, newName := range []string{"", "example-copy"} {
+		// A list of the queue's quick connects fails the restore: it mustn't be made
+		dst := &fakeConnect{errs: map[string]error{"ListQueueQuickConnects": errBoom}}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Queues,
+			NewName: newName, ConnectSvc: dst}
+		if err := cr.Restore(context.Background()); err != nil {
+			t.Fatalf("new name %q: %v", newName, err)
+		}
+		for _, c := range dst.calls {
+			switch c.(type) {
+			case *connect.AssociateQueueQuickConnectsInput, *connect.DisassociateQueueQuickConnectsInput:
+				t.Errorf("new name %q: %s, want the quick connects left alone", newName, describeCalls([]interface{}{c}))
+			}
+		}
+		if len(dst.calls) == 0 {
+			t.Errorf("new name %q: nothing restored", newName)
+		}
+	}
+}
+
+// TestRestoreQueueCreateThenFail checks a --create that fails after CreateQueue names the queue it made and its ID:
+// run again, it would fail on the name, and an in-place restore of the file would write to the backed-up queue
+// (https://github.com/sethkor/connect-backup/issues/159)
+func TestRestoreQueueCreateThenFail(t *testing.T) {
+	errBoom := errors.New("boom")
+	all := testQuickConnects()
+	source := writeQueueSource(t, queueBackup{Queue: testRestoreQueue(),
+		QuickConnects: []types.QuickConnectSummary{quickConnectSummary(all[0])}})
+	for _, method := range []string{"UpdateQueueStatus", "AssociateQueueQuickConnects"} {
+		dst := &fakeConnect{errs: map[string]error{method: errBoom}}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Queues,
+			NewName: "example-copy", ConnectSvc: dst}
+		err := cr.Restore(context.Background())
+		if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), testNewQueueID) ||
+			!strings.Contains(err.Error(), `"example-copy" was created`) {
+			t.Errorf("%s failing: Restore() = %v, want it to name the queue made, %s", method, err, testNewQueueID)
+		}
+	}
+	// A failed CreateQueue made nothing, so names nothing
+	dst := &fakeConnect{errs: map[string]error{"CreateQueue": errBoom}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Queues,
+		NewName: "example-copy", ConnectSvc: dst}
+	if err := cr.Restore(context.Background()); err == nil || strings.Contains(err.Error(), "was created") {
+		t.Errorf("CreateQueue failing: Restore() = %v, want an error saying nothing was created", err)
+	}
+}
+
+// TestRestoreQueueStub checks a stub (RestoreBackup's first pass) makes the queue without its quick connects, which
+// it doesn't map: in another instance they may not exist yet
+func TestRestoreQueueStub(t *testing.T) {
+	source := filepath.Join(goldenBackup, string(Queues), "example-queue.json")
+	target := targetFrom(t, Flows, HoursOfOperation, PhoneNumbers)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Queues,
+		NewName: "example-queue", ConnectSvc: target, stub: true}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := target.writeNames(); len(names) == 0 || names[0] != "CreateQueue" || slices.Contains(names, "AssociateQueueQuickConnects") {
+		t.Errorf("writes %q, want CreateQueue and no quick connects", names)
 	}
 }

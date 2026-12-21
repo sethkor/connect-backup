@@ -58,7 +58,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListHoursOfOperationOverrides", []string{"hours-of-operation/"}},
 		{"ListChildHoursOfOperations", []string{"hours-of-operation/"}},
 		{"DescribeQueue", []string{"queues/"}},
-		{"ListQueueQuickConnects", []string{"queues/"}},
+		// The queue is written without its quick connects (TestBackupQueueQuickConnectsUnknown)
+		{"ListQueueQuickConnects", nil},
 		{"ListSecurityProfiles", []string{"security-profiles/"}},
 		{"DescribeSecurityProfile", []string{"security-profiles/"}},
 		{"ListSecurityProfilePermissions", []string{"security-profiles/"}},

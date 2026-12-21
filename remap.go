@@ -306,8 +306,8 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		if err != nil {
 			return nil, err
 		}
-		// A list, not an object: what versions before v0.6.0 wrote (prompts/prompts.json,
-		// quick-connects/quick-connects.json), which a backup into the same folder leaves there
+		// A backup written into a folder an older version used keeps that version's list of the type, such as
+		// prompts/prompts.json or quick-connects/quick-connects.json: a JSON array, not an object of the type
 		if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
 			continue
 		}

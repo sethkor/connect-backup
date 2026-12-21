@@ -49,12 +49,20 @@ func quickConnectSummary(q types.QuickConnect) types.QuickConnectSummary {
 	}
 }
 
+// quickConnectList is the fake's quick connects: quickConnects, or testQuickConnects
+func (f *fakeConnect) quickConnectList() []types.QuickConnect {
+	if f.quickConnects != nil {
+		return f.quickConnects
+	}
+	return testQuickConnects()
+}
+
 func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickConnectsInput, _ ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error) {
 	if err := f.errs["ListQuickConnects"]; err != nil {
 		return nil, err
 	}
 	var list []types.QuickConnectSummary
-	for _, q := range testQuickConnects() {
+	for _, q := range f.quickConnectList() {
 		list = append(list, quickConnectSummary(q))
 	}
 	return &connect.ListQuickConnectsOutput{QuickConnectSummaryList: list}, nil
@@ -68,10 +76,33 @@ func (f *fakeConnect) DescribeQuickConnect(_ context.Context, in *connect.Descri
 	if f.noQuickConnect {
 		return &connect.DescribeQuickConnectOutput{}, nil
 	}
-	for _, q := range testQuickConnects() {
+	for _, q := range f.quickConnectList() {
 		if aws.ToString(q.QuickConnectId) == aws.ToString(in.QuickConnectId) {
 			return &connect.DescribeQuickConnectOutput{QuickConnect: &q}, nil
 		}
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such quick connect")}
+}
+
+// testNewQuickConnectID is the quick connect CreateQuickConnect makes
+const testNewQuickConnectID = "00000000-0000-0000-0000-000000000050"
+
+// The quick connect restore calls record their inputs in calls and fail with errs's error for their name
+
+func (f *fakeConnect) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateQuickConnect"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateQuickConnectOutput{QuickConnectId: aws.String(testNewQuickConnectID)}, nil
+}
+
+func (f *fakeConnect) UpdateQuickConnectName(_ context.Context, in *connect.UpdateQuickConnectNameInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectNameOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateQuickConnectNameOutput{}, f.errs["UpdateQuickConnectName"]
+}
+
+func (f *fakeConnect) UpdateQuickConnectConfig(_ context.Context, in *connect.UpdateQuickConnectConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateQuickConnectConfigOutput{}, f.errs["UpdateQuickConnectConfig"]
 }
