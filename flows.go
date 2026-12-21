@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -225,4 +226,97 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	}
 
 	return err
+}
+
+// errNotFlowModule is returned, wrapped, for a source that isn't a backed-up flow module
+var errNotFlowModule = errors.New("not a flow module backup")
+
+// checkFlowModule refuses a file that isn't a flow module backup (a flow's, a queue's, an empty one) before any call:
+// a module's file is the module Connect describes, with its ID, name and content, and its ARN, when there is one, is a
+// flow module's
+func checkFlowModule(m types.ContactFlowModule) error {
+	for _, f := range []struct{ name, value string }{
+		{"Id", aws.ToString(m.Id)}, {"Name", aws.ToString(m.Name)}, {"Content", aws.ToString(m.Content)},
+	} {
+		if f.value == "" {
+			return fmt.Errorf("%w: it has no %s", errNotFlowModule, f.name)
+		}
+	}
+	if m.Arn != nil {
+		a, err := arn.Parse(aws.ToString(m.Arn))
+		if err != nil {
+			return fmt.Errorf("%w: its ARN: %v", errNotFlowModule, err)
+		}
+		if !strings.Contains(a.Resource, "/flow-module/") {
+			return fmt.Errorf("%w: its ARN %s isn't a flow module's", errNotFlowModule, aws.ToString(m.Arn))
+		}
+	}
+	return nil
+}
+
+// restoreFlowModule puts a backed-up flow module back over the module with its ID, or with NewName makes a new module
+// from it. Its content and settings are put back with UpdateContactFlowModuleContent, its name, description and state
+// with UpdateContactFlowModuleMetadata: the metadata first, so an archived module is made active before its content
+// changes, unless the backup is archived, when the content goes first.
+func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
+	var m types.ContactFlowModule
+	if err := cr.readJSON(ctx, cr.Source, &m); err != nil {
+		return err
+	}
+	if err := checkFlowModule(m); err != nil {
+		return fmt.Errorf("%s: %w", cr.Source, err)
+	}
+
+	connectSvc := cr.connectAPI()
+
+	if cr.NewName != "" {
+		out, err := connectSvc.CreateContactFlowModule(ctx, &connect.CreateContactFlowModuleInput{
+			Content:                         m.Content,
+			Description:                     m.Description,
+			ExternalInvocationConfiguration: m.ExternalInvocationConfiguration,
+			InstanceId:                      cr.ConnectInstanceId,
+			Name:                            aws.String(cr.NewName),
+			Settings:                        m.Settings,
+		})
+		if err != nil {
+			return fmt.Errorf("could not create flow module %q: %w", cr.NewName, err)
+		}
+		// A new module is active
+		if m.State == types.ContactFlowModuleStateArchived {
+			_, err = connectSvc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+				ContactFlowModuleId: out.Id, InstanceId: cr.ConnectInstanceId, State: m.State,
+			})
+			if err != nil {
+				return fmt.Errorf("could not archive new flow module %q: %w", cr.NewName, err)
+			}
+		}
+		return nil
+	}
+
+	// The module written to: the backed-up one's ID, in the same instance (another instance's is
+	// https://github.com/sethkor/connect-backup/issues/128)
+	moduleID := m.Id
+	updateContent := func() error {
+		_, err := connectSvc.UpdateContactFlowModuleContent(ctx, &connect.UpdateContactFlowModuleContentInput{
+			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Content: m.Content, Settings: m.Settings,
+		})
+		return wrapf(err, "could not restore flow module %q's content", aws.ToString(m.Name))
+	}
+	updateMetadata := func() error {
+		_, err := connectSvc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Name: m.Name,
+			Description: m.Description, State: m.State,
+		})
+		return wrapf(err, "could not restore flow module %q's name, description and state", aws.ToString(m.Name))
+	}
+	steps := []func() error{updateMetadata, updateContent}
+	if m.State == types.ContactFlowModuleStateArchived {
+		steps = []func() error{updateContent, updateMetadata}
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -522,7 +522,7 @@ func TestRunRestore(t *testing.T) {
 			"UpdateRoutingProfileConcurrency", "UpdateRoutingProfileDefaultOutboundQueue",
 			"AssociateRoutingProfileQueues", "UpdateRoutingProfileQueues"}},
 	}
-	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "queues", "routing-profiles", "users"}) {
+	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "routing-profiles", "users"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {

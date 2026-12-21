@@ -81,6 +81,8 @@ type fakeConnect struct {
 	routingProfile *types.RoutingProfile
 	flow           *types.ContactFlow
 	user           *types.User
+	// flowModule, when set, is DescribeContactFlowModule's answer in place of the default
+	flowModule *types.ContactFlowModule
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
 	// noQuickConnect, noQueue and noHours make DescribeQuickConnect, DescribeQueue and DescribeHoursOfOperation

@@ -244,6 +244,7 @@ The default behaviour is to backup every connect instance found unless you speci
 You can restore AWS Connect elements you have previously backed up:
 
 - [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
+- [X] Flow Modules: `--type flows-module`
 - [X] Queues including their quick connects: `--type queues`
 - [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
 - [X] User Data (except Passwords): `--type users`
@@ -478,6 +479,7 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
+| `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
@@ -500,6 +502,16 @@ No.  Only published flows can be operated on.  This is a limitation of the AWS A
 With their routing profile: restoring `routing-profiles/<name>.json` also reads the profile's queues from
 `routing-profile-queues/<routing-profile-id>.json` in the same backup (folder or S3 prefix), so restore from a whole
 backup, not a lone copy of the profile's file. Restore reads both before it changes anything.
+
+#### How are flow modules restored?
+From a module's file in `flows-module/`; a file that isn't a module's (a flow's, say) is refused before any change. In
+place, by the module's ID, restore puts back its name, description and state (active or archived) with
+`UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
+backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
+backup's content, description, settings and external invocation setting, archived if the backup is. The external
+invocation setting isn't restored in place (Connect has no call to change it), nor are tags, module versions or
+aliases. What the content refers to by ID or ARN (prompts, queues, Lambda functions) must exist in the instance;
+restoring into another instance is https://github.com/sethkor/connect-backup/issues/128.
 
 #### How are queues restored?
 From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. In place, by the queue's ID,

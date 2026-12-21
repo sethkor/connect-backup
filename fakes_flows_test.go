@@ -44,6 +44,9 @@ func (f *fakeConnect) DescribeContactFlowModule(_ context.Context, _ *connect.De
 	if err := f.errs["DescribeContactFlowModule"]; err != nil {
 		return nil, err
 	}
+	if f.flowModule != nil {
+		return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: f.flowModule}, nil
+	}
 	return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: &types.ContactFlowModule{
 		Content: aws.String(testFlowContent),
 		Id:      aws.String(testModuleID),
@@ -68,6 +71,33 @@ func (f *fakeConnect) CreateContactFlow(_ context.Context, in *connect.CreateCon
 	}
 	f.calls = append(f.calls, in)
 	return &connect.CreateContactFlowOutput{}, nil
+}
+
+// testNewModuleID is the flow module CreateContactFlowModule makes
+const testNewModuleID = "00000000-0000-0000-0000-000000000031"
+
+func (f *fakeConnect) CreateContactFlowModule(_ context.Context, in *connect.CreateContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error) {
+	if err := f.errs["CreateContactFlowModule"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.CreateContactFlowModuleOutput{Id: aws.String(testNewModuleID)}, nil
+}
+
+func (f *fakeConnect) UpdateContactFlowModuleContent(_ context.Context, in *connect.UpdateContactFlowModuleContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error) {
+	if err := f.errs["UpdateContactFlowModuleContent"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateContactFlowModuleContentOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateContactFlowModuleMetadata(_ context.Context, in *connect.UpdateContactFlowModuleMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error) {
+	if err := f.errs["UpdateContactFlowModuleMetadata"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateContactFlowModuleMetadataOutput{}, nil
 }
 
 // UpdateContactFlowName is RenameFlows's call; it records its input
