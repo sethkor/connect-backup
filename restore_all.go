@@ -69,7 +69,7 @@ func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
 	if !cr.DryRun {
 		check.Out = io.Discard
 	}
-	// A prompt the check pass would skip is skipped by the real one too, which goes on without it (Seth, 2026-12-21)
+	// A prompt the check pass would skip is skipped by the real one too, which goes on without it
 	if err := check.restoreBackup(ctx); err != nil && (cr.DryRun || !errors.Is(err, ErrSkipped)) {
 		return err
 	}
@@ -115,7 +115,6 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup
-// (Seth, 2026-12-21)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise

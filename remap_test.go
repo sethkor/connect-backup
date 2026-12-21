@@ -475,7 +475,7 @@ func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
 
 // TestRestoreBackupSkipsPromptAudioNotInS3 restores a local backup whose prompt's audio differs from the target's, or
 // that --create-missing would make: Connect reads audio only from S3, so the prompt is skipped and everything else
-// restored, and the restore ends with ErrSkipped naming it (Seth, 2026-12-21)
+// restored, and the restore ends with ErrSkipped naming it
 func TestRestoreBackupSkipsPromptAudioNotInS3(t *testing.T) {
 	var withoutPrompts []ConnectElement
 	for _, e := range append(slices.Clone(restorable), notRestorable...) {
