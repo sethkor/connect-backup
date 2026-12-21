@@ -637,6 +637,26 @@ No.  Like the question above, the formats are very different.
 #### Can I restore to a different connect instance as the source?
 Yes, matching objects by name: see [Restoring to another connect instance](#restoring-to-another-connect-instance).
 
+#### Why not use CloudFormation's IaC generator instead?
+The [IaC generator](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC.html) scans the
+resources an account has now and writes a CloudFormation template for them, which you can then import into a stack.
+It's the right tool if you want an instance managed as a stack from here on. It isn't a backup:
+
+- **It only sees what exists now.** A flow changed or deleted yesterday, or an instance that's gone, can't be scanned.
+  connect-backup keeps a copy from each run (on a schedule with the [Lambda](#lambda)), so you can restore from before
+  the change.
+- **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
+  (read December 2026) leave out the user hierarchy structure, Contact Lens rules, flow module versions and aliases,
+  workspaces and notifications. A template models at most 500 resources, so a large instance's users, queues and flows
+  need several templates. Write-only properties, such as a user's password, have to be filled in by hand.
+- **Restoring means deploying a stack.** connect-backup writes the backed-up objects back into an instance as it is,
+  one type or the whole backup, with a `--dry-run` first, into the same instance or another, matching objects by name
+  and rewriting the ARNs in flow content to the target's (see
+  [Restoring to another connect instance](#restoring-to-another-connect-instance)).
+
+The two work together: a connect-backup backup to recover from, and the IaC generator if you later want the instance
+in CloudFormation.
+
 #### Can I back-up and restore saved flows?
 No.  Only published flows can be operated on.  This is a limitation of the AWS API.
 
