@@ -31,9 +31,11 @@ const (
 	testNewProfileID      = "00000000-0000-0000-0000-00000000000d"
 	testQueueQuickID      = "00000000-0000-0000-0000-00000000000e"
 	testPhoneQuickID      = "00000000-0000-0000-0000-00000000000f"
-	testAvailableStatusID = "00000000-0000-0000-0000-000000000010"
-	testOfflineStatusID   = "00000000-0000-0000-0000-000000000011"
-	testCustomStatusID    = "00000000-0000-0000-0000-000000000012"
+	testPhoneID           = "00000000-0000-0000-0000-000000000010"
+	testOtherPhoneID      = "00000000-0000-0000-0000-000000000011"
+	testAvailableStatusID = "00000000-0000-0000-0000-000000000012"
+	testOfflineStatusID   = "00000000-0000-0000-0000-000000000013"
+	testCustomStatusID    = "00000000-0000-0000-0000-000000000014"
 	testBucket            = "example-bucket"
 	testInstanceArn       = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 	testFlowContent       = `{"Version":"2019-10-30","Actions":[]}`
@@ -83,6 +85,12 @@ type fakeConnect struct {
 	noQueue        bool
 	// noAgentStatus makes DescribeAgentStatus answer without one
 	noAgentStatus bool
+	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
+	noPhoneNumbers, noFlowAssociations bool
+	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number
+	noPhoneNumberInAnswer bool
+	// flowAssociationPages, when set, replaces testFlowAssociationPages as ListFlowAssociations's answer
+	flowAssociationPages [][]types.FlowAssociationSummary
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues

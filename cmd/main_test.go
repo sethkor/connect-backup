@@ -130,6 +130,10 @@ func (f *fakeConnect) ListAgentStatuses(_ context.Context, _ *connect.ListAgentS
 	return &connect.ListAgentStatusesOutput{}, f.call("ListAgentStatuses")
 }
 
+func (f *fakeConnect) ListPhoneNumbersV2(_ context.Context, _ *connect.ListPhoneNumbersV2Input, _ ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
+	return &connect.ListPhoneNumbersV2Output{}, f.call("ListPhoneNumbersV2")
+}
+
 func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
 	if err := f.call("ListContactFlows"); err != nil {
 		return nil, err

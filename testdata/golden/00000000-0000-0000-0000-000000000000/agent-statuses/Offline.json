@@ -1,1 +1,1 @@
-{"AgentStatusARN":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/agent-state/00000000-0000-0000-0000-000000000011","AgentStatusId":"00000000-0000-0000-0000-000000000011","DisplayOrder":2,"Name":"Offline","State":"ENABLED","Type":"OFFLINE"}
+{"AgentStatusARN":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/agent-state/00000000-0000-0000-0000-000000000013","AgentStatusId":"00000000-0000-0000-0000-000000000013","DisplayOrder":2,"Name":"Offline","State":"ENABLED","Type":"OFFLINE"}
