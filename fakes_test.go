@@ -104,6 +104,8 @@ type fakeConnect struct {
 	// the defaults
 	queue                  *types.Queue
 	queueQuickConnectPages [][]types.QuickConnectSummary
+	// hierarchyGroup, when set, is DescribeUserHierarchyGroup's answer in place of the default
+	hierarchyGroup *types.HierarchyGroup
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues
