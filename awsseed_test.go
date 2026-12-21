@@ -8,8 +8,9 @@ package connect_backup
 // against long-lived instances and also puts back anything a run that died left changed.
 //
 // The test function, seedFunction, is made outside this repo (its role can't be made by the tests' role), in the
-// instance's account and Region; the seeder associates it with the instance, which also adds the function's resource
-// policy for Connect (the tests' role may add that permission only for connect.amazonaws.com). The test Lex V2 bot is
+// instance's account and Region; the seeder associates it with the instance, and Connect adds the function's resource
+// policy for connect.amazonaws.com with the caller's lambda:AddPermission (the tests' role may add that permission
+// only for that principal). The test Lex V2 bot is
 // made and associated with the source instance outside this repo too: the tests' role has no Lex permissions and can't
 // associate bots.
 //
@@ -555,8 +556,9 @@ func testFunctionARN(instanceARN string) (string, error) {
 		Resource: "function:" + seedFunction}.String(), nil
 }
 
-// seedLambdaFunction associates seedFunction with the instance, unless it already is. Connect adds the function's
-// permission for itself as the caller (lambda:AddPermission), so the function must exist first.
+// seedLambdaFunction associates seedFunction with the instance, unless Connect already lists it: a listed association
+// is left alone, even if its resource-policy statement was removed by hand. Connect adds that statement with the
+// caller's lambda:AddPermission, so the function must exist first.
 func (s *seeded) seedLambdaFunction(ctx context.Context, svc *connect.Client, in *string) error {
 	inst, err := svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: in})
 	if err != nil {

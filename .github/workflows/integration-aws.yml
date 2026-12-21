@@ -1,8 +1,8 @@
 # Integration tests against real Amazon Connect (awsintegration_test.go; CONTRIBUTING.md, "Integration tests against
 # Connect"): the seeder fills a long-lived source instance, the tests back it up to a test bucket, restore from that
 # backup in place and into a second, target instance, and compare. Its credentials come from GitHub's OIDC token for
-# the aws-integration environment, as a role that may use only the test instances and the test bucket; there are no
-# stored keys.
+# the aws-integration environment, as a role that may use only the test instances, the test bucket and the test
+# function's permission for Connect; there are no stored keys.
 #
 # On a push to any branch (not Dependabot's, which gets no token) and by hand. Never on pull_request,
 # pull_request_target or workflow_run: the role trusts any job that names aws-integration, and a fork's pull request
