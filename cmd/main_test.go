@@ -156,6 +156,30 @@ func (f *fakeConnect) ListAgentStatuses(_ context.Context, _ *connect.ListAgentS
 	return &connect.ListAgentStatusesOutput{}, f.call("ListAgentStatuses")
 }
 
+func (f *fakeConnect) ListInstanceStorageConfigs(_ context.Context, _ *connect.ListInstanceStorageConfigsInput, _ ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
+	return &connect.ListInstanceStorageConfigsOutput{}, f.call("ListInstanceStorageConfigs")
+}
+
+func (f *fakeConnect) ListApprovedOrigins(_ context.Context, _ *connect.ListApprovedOriginsInput, _ ...func(*connect.Options)) (*connect.ListApprovedOriginsOutput, error) {
+	return &connect.ListApprovedOriginsOutput{}, f.call("ListApprovedOrigins")
+}
+
+func (f *fakeConnect) ListSecurityKeys(_ context.Context, _ *connect.ListSecurityKeysInput, _ ...func(*connect.Options)) (*connect.ListSecurityKeysOutput, error) {
+	return &connect.ListSecurityKeysOutput{}, f.call("ListSecurityKeys")
+}
+
+func (f *fakeConnect) ListIntegrationAssociations(_ context.Context, _ *connect.ListIntegrationAssociationsInput, _ ...func(*connect.Options)) (*connect.ListIntegrationAssociationsOutput, error) {
+	return &connect.ListIntegrationAssociationsOutput{}, f.call("ListIntegrationAssociations")
+}
+
+func (f *fakeConnect) ListAuthenticationProfiles(_ context.Context, _ *connect.ListAuthenticationProfilesInput, _ ...func(*connect.Options)) (*connect.ListAuthenticationProfilesOutput, error) {
+	return &connect.ListAuthenticationProfilesOutput{}, f.call("ListAuthenticationProfiles")
+}
+
+func (f *fakeConnect) ListAttachedFilesConfigurations(_ context.Context, _ *connect.ListAttachedFilesConfigurationsInput, _ ...func(*connect.Options)) (*connect.ListAttachedFilesConfigurationsOutput, error) {
+	return &connect.ListAttachedFilesConfigurationsOutput{}, f.call("ListAttachedFilesConfigurations")
+}
+
 func (f *fakeConnect) ListPhoneNumbersV2(_ context.Context, _ *connect.ListPhoneNumbersV2Input, _ ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
 	return &connect.ListPhoneNumbersV2Output{}, f.call("ListPhoneNumbersV2")
 }

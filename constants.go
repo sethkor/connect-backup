@@ -47,6 +47,13 @@ const (
 	LexBots                ConnectElement = "lex-bots"
 	LexV2Bots              ConnectElement = "lex-v2-bots"
 	Attributes             ConnectElement = "attributes"
+	// The instance's integration config, each one file in common/ (instance_integrations.go)
+	StorageConfigs              ConnectElement = "instance-storage-configs"
+	ApprovedOrigins             ConnectElement = "approved-origins"
+	SecurityKeys                ConnectElement = "security-keys"
+	IntegrationAssociations     ConnectElement = "integration-associations"
+	AuthenticationProfiles      ConnectElement = "authentication-profiles"
+	AttachedFilesConfigurations ConnectElement = "attached-files-configurations"
 )
 
 type lambdaStrings []string
