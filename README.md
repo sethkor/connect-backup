@@ -363,7 +363,9 @@ Newest first.  Each entry covers what you must change when you move up from the 
 Restore can now restore into another instance, account or Region, matching objects and their references by name, and
 `restore --all <backup folder>` restores a whole backup in dependency order, with `--create-missing` and `--dry-run`
 ([Restoring to another connect instance](#restoring-to-another-connect-instance)).  Restore also puts back each
-object's tags.  The backup is unchanged: backups already held tags.
+object's tags, and gains quick connects (`--type quick-connects`, and in `--all`).  The backup is unchanged (backups
+already held tags) but for one case: a queue whose quick connects can't be listed is now written without them, and
+still counted as failed, where before it wasn't written at all.
 
 **IAM.**  Nothing changes for the backup or `lambda/template.yaml`.  For the role that runs `restore` (the
 [restore IAM table](#iam-policy) lists each row):
@@ -371,6 +373,9 @@ object's tags.  The backup is unchanged: backups already held tags.
   silently dropped.  Now a role without it gets AccessDenied: in place, after the rest of the object is restored;
   with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
 - `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
+- `restore --type quick-connects`, and `restore --all` (which now restores quick connects), need
+  `connect:UpdateQuickConnectName` and `connect:UpdateQuickConnectConfig`, and with `--create` (or `--create-missing`)
+  `connect:CreateQuickConnect`.
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -386,7 +391,9 @@ object's tags.  The backup is unchanged: backups already held tags.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
 - Restore adds tags and puts back their values, but never removes a tag added since the backup.
 - A routing profile's queues are listed first: missing ones are associated, the rest updated.
-- Prompts, security profiles, quick connects, phone numbers and agent statuses still can't be restored: anything a
+- A queue file without `QuickConnects` (above) restores everything else and leaves the queue's quick connects as
+  they are.
+- Prompts, security profiles, phone numbers and agent statuses still can't be restored: anything a
   restore refers to of these types must already exist in the target, under the same name (a phone number by its
   number, and since a number belongs to one instance only, it must have been moved there first).
 
