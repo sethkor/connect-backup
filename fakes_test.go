@@ -98,6 +98,10 @@ type fakeConnect struct {
 	noPhoneNumberInAnswer bool
 	// flowAssociationPages, when set, replaces testFlowAssociationPages as ListFlowAssociations's answer
 	flowAssociationPages [][]types.FlowAssociationSummary
+	// queue and queueQuickConnectPages, when set, are DescribeQueue's and ListQueueQuickConnects's answers in place of
+	// the defaults
+	queue                  *types.Queue
+	queueQuickConnectPages [][]types.QuickConnectSummary
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues

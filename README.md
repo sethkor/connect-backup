@@ -243,6 +243,7 @@ The default behaviour is to backup every connect instance found unless you speci
 You can restore AWS Connect elements you have previously backed up:
 
 - [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
+- [X] Queues including their quick connects: `--type queues`
 - [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
 - [X] User Data (except Passwords): `--type users`
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
@@ -477,6 +478,7 @@ Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
+| `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
@@ -499,6 +501,15 @@ No.  Only published flows can be operated on.  This is a limitation of the AWS A
 With their routing profile: restoring `routing-profiles/<name>.json` also reads the profile's queues from
 `routing-profile-queues/<routing-profile-id>.json` in the same backup (folder or S3 prefix), so restore from a whole
 backup, not a lone copy of the profile's file. Restore reads both before it changes anything.
+
+#### How are queues restored?
+From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. In place, by the queue's ID,
+restore puts back the name, description, hours of operation, maximum contacts, outbound caller ID and outbound flow,
+and status, then makes the queue's quick connects the backed-up ones: those added since are removed and those removed
+since are put back. With `--create` it makes a new queue with the backup's settings and quick connects. The hours, the
+outbound flow, the caller ID number and the quick connects are named by ID, so they must exist in the instance;
+restoring into another instance is https://github.com/sethkor/connect-backup/issues/128. The outbound email config
+and tags aren't restored.
 
 #### How are hours of operation restored?
 From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is
