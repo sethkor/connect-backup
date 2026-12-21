@@ -127,11 +127,12 @@ func TestAudioType(t *testing.T) {
 		{"/connect/prompts/a.WAV", "audio/x-wav", ".wav", "audio/x-wav"},
 		{"/connect/prompts/a", "audio/x-wav", ".wav", "audio/x-wav"},
 		{"/connect/prompts/a", "audio/mpeg", ".mp3", "audio/mpeg"},
-		{"/connect/prompts/a", "binary/octet-stream", ".audio", "binary/octet-stream"},
-		{"/connect/prompts/a", "", ".audio", "application/octet-stream"},
+		{"/connect/prompts/a", "binary/octet-stream", ".bin", "binary/octet-stream"},
+		{"/connect/prompts/a", "", ".bin", "application/octet-stream"},
+		{"/connect/prompts/a.flac2", "audio/wav", ".wav", "audio/wav"}, // longer than ".json"
 		{"/connect/prompts/a.json", "audio/wav", ".wav", "audio/wav"},
 		{"/connect/prompts/a.w/v", "audio/wav", ".wav", "audio/wav"},
-		{"/connect/prompts/a.has space", "", ".audio", "application/octet-stream"},
+		{"/connect/prompts/a.has space", "", ".bin", "application/octet-stream"},
 		{"/connect/prompts/a.wav", "not a type", ".wav", ""}, // the extension's type, whatever the OS calls it
 	}
 	for _, tt := range tests {
@@ -215,10 +216,15 @@ func TestBackupPromptsToStdout(t *testing.T) {
 
 // TestSafeNameKeepsExtension checks a prompt's audio is named as its JSON is, with its own extension, long names too
 func TestSafeNameKeepsExtension(t *testing.T) {
-	for _, name := range []string{"example-prompt", "Sales/Support", strings.Repeat("x", 300)} {
+	// 250 and 251 bytes are either side of the cut for ".json", 300 well over it
+	for _, name := range []string{"example-prompt", "Sales/Support", strings.Repeat("x", 250), strings.Repeat("x", 251),
+		strings.Repeat("x", 300), strings.Repeat("é", 200)} {
 		jsonName, audioName := safeFileName(name), safeName(name, ".wav")
 		if strings.TrimSuffix(jsonName, jsonExtn) != strings.TrimSuffix(audioName, ".wav") {
 			t.Errorf("%q: %q and %q differ before the extension", name, jsonName, audioName)
+		}
+		if safeName(name, jsonExtn) != jsonName {
+			t.Errorf("%q: safeName with .json = %q, safeFileName = %q", name, safeName(name, jsonExtn), jsonName)
 		}
 		if len(audioName) > maxFileName {
 			t.Errorf("%q: %q is longer than %d bytes", name, audioName, maxFileName)

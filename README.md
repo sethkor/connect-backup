@@ -162,7 +162,8 @@ non-zero.
   (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's
   `GetPromptFile` gives, so a Lambda in a VPC needs a route to S3. A backup to stdout writes the prompts' JSON only, not their audio. Older
   versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
-  there. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
+  there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` (below): without
+  them no prompt is backed up and the backup reports the failures. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
 - [X] Hours of Operation
 - [X] Quick Connects
 - [X] Queues (except the default AGENT queue)
@@ -194,7 +195,7 @@ your-connect-backup-workspace
 
 Backups hold user records (names, emails, hierarchy), so in a folder they're readable by their owner only: folders are
 created `0700` and files written `0600`. A backup into a folder an older version made tightens its folders and the
-files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix).
+files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix), and a prompt's audio is `<prefix>/<instance-id>/prompts/<name>.wav` beside its JSON.
 
 `<name>` is the element's name with any character that's unsafe in a file name or S3 key (`/`, `\`, `<>:"|?*`,
 control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`. A Windows device name
