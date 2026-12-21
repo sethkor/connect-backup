@@ -104,6 +104,14 @@ type ConnectAPI interface {
 	UpdateRoutingProfileDefaultOutboundQueue(context.Context, *connect.UpdateRoutingProfileDefaultOutboundQueueInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileDefaultOutboundQueueOutput, error)
 	AssociateRoutingProfileQueues(context.Context, *connect.AssociateRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.AssociateRoutingProfileQueuesOutput, error)
 	UpdateRoutingProfileQueues(context.Context, *connect.UpdateRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileQueuesOutput, error)
+	CreateQueue(context.Context, *connect.CreateQueueInput, ...func(*connect.Options)) (*connect.CreateQueueOutput, error)
+	UpdateQueueName(context.Context, *connect.UpdateQueueNameInput, ...func(*connect.Options)) (*connect.UpdateQueueNameOutput, error)
+	UpdateQueueHoursOfOperation(context.Context, *connect.UpdateQueueHoursOfOperationInput, ...func(*connect.Options)) (*connect.UpdateQueueHoursOfOperationOutput, error)
+	UpdateQueueMaxContacts(context.Context, *connect.UpdateQueueMaxContactsInput, ...func(*connect.Options)) (*connect.UpdateQueueMaxContactsOutput, error)
+	UpdateQueueOutboundCallerConfig(context.Context, *connect.UpdateQueueOutboundCallerConfigInput, ...func(*connect.Options)) (*connect.UpdateQueueOutboundCallerConfigOutput, error)
+	UpdateQueueStatus(context.Context, *connect.UpdateQueueStatusInput, ...func(*connect.Options)) (*connect.UpdateQueueStatusOutput, error)
+	AssociateQueueQuickConnects(context.Context, *connect.AssociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.AssociateQueueQuickConnectsOutput, error)
+	DisassociateQueueQuickConnects(context.Context, *connect.DisassociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.DisassociateQueueQuickConnectsOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.
