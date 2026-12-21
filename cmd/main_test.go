@@ -156,6 +156,14 @@ func (f *fakeConnect) ListAgentStatuses(_ context.Context, _ *connect.ListAgentS
 	return &connect.ListAgentStatusesOutput{}, f.call("ListAgentStatuses")
 }
 
+func (f *fakeConnect) ListRules(_ context.Context, _ *connect.ListRulesInput, _ ...func(*connect.Options)) (*connect.ListRulesOutput, error) {
+	return &connect.ListRulesOutput{}, f.call("ListRules")
+}
+
+func (f *fakeConnect) ListEvaluationForms(_ context.Context, _ *connect.ListEvaluationFormsInput, _ ...func(*connect.Options)) (*connect.ListEvaluationFormsOutput, error) {
+	return &connect.ListEvaluationFormsOutput{}, f.call("ListEvaluationForms")
+}
+
 func (f *fakeConnect) ListPredefinedAttributes(_ context.Context, _ *connect.ListPredefinedAttributesInput, _ ...func(*connect.Options)) (*connect.ListPredefinedAttributesOutput, error) {
 	return &connect.ListPredefinedAttributesOutput{}, f.call("ListPredefinedAttributes")
 }

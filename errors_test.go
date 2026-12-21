@@ -79,6 +79,10 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeAgentStatus", []string{"agent-statuses/"}},
 		{"ListPredefinedAttributes", []string{"predefined-attributes/"}},
 		{"DescribePredefinedAttribute", []string{"predefined-attributes/"}},
+		{"ListRules", []string{"rules/"}},
+		{"DescribeRule", []string{"rules/"}},
+		{"ListEvaluationForms", []string{"evaluation-forms/"}},
+		{"DescribeEvaluationForm", []string{"evaluation-forms/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
@@ -132,7 +136,7 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		t.Fatalf("Backup() = %v, want it to wrap %v", err, errWriteFailed)
 	}
 	// The last resource type backed up was still tried
-	if !strings.Contains(err.Error(), `write queue "example-queue"`) {
+	if !strings.Contains(err.Error(), `write evaluation form "example-draft-evaluation-form"`) {
 		t.Errorf("error %q has no failed queue write: the backup stopped early", err)
 	}
 	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues,
@@ -149,6 +153,12 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[PredefinedAttributes], len(testPredefinedAttributes()); got != want {
 		t.Errorf("%s failed = %d, want %d", PredefinedAttributes, got, want)
+	}
+	if got, want := cb.tally.failed[Rules], len(testRules()); got != want {
+		t.Errorf("%s failed = %d, want %d", Rules, got, want)
+	}
+	if got, want := cb.tally.failed[EvaluationForms], len(testEvaluationFormPages()); got != want {
+		t.Errorf("%s failed = %d, want %d", EvaluationForms, got, want)
 	}
 	// The raw flow and the raw module
 	if got := cb.tally.failed[FlowsRaw]; got != 2 {

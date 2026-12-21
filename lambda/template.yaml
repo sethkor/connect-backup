@@ -122,6 +122,8 @@ Resources:
                 - connect:ListUseCases # checked on the instance only (Service Authorization Reference)
                 - connect:ListAuthenticationProfiles
                 - connect:ListAttachedFilesConfigurations
+                - connect:ListRules
+                - connect:ListEvaluationForms
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -195,6 +197,16 @@ Resources:
                 - connect:DescribeAgentStatus
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-state/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-state/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeRule
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/rule/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/rule/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeEvaluationForm
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

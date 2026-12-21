@@ -92,6 +92,10 @@ type seeded struct {
 	quickConnectIDs  map[string]string // by name
 	functionARN      string            // seedFunction's
 	agentStatusID    string            // seedAgentStatus's
+	ruleID           string            // seedRule's
+	evaluationFormID string            // seedEvaluationForm's
+	// ruleSkipped and formSkipped say why the rule or evaluation form couldn't be seeded (seedRuleIn): "" when it was
+	ruleSkipped, formSkipped string
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -138,6 +142,8 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
 		{"agent status", func() error { return s.seedAgentStatusIn(ctx, svc, in) }},
+		{"rule", func() error { return s.seedRuleIn(ctx, svc, in) }},
+		{"evaluation form", func() error { return s.seedEvaluationFormIn(ctx, svc, in) }},
 		{"Lambda function", func() error { return s.seedLambdaFunction(ctx, svc, in) }},
 		{"instance attribute", func() error { return seedAttributeIn(ctx, svc, in) }},
 		{"leftover prompt copies", func() error { return deletePromptCopies(ctx, svc, in) }},
@@ -909,6 +915,164 @@ func (s *seeded) seedProfileManualQueue(ctx context.Context, svc *connect.Client
 	})
 	if err != nil {
 		return fmt.Errorf("manual assignment queue: %w", err)
+	}
+	return nil
+}
+
+// Rules and evaluation forms (https://github.com/sethkor/connect-backup/issues/120). The seeded rule is the API
+// reference's example rule function: a real-time call analysis rule matching "refund" said by the customer in
+// seedQueue, which assigns its contact category. Contact Lens may be off in the test account, and the role may be
+// denied the calls, so neither is required: the seeder records why it couldn't seed one (ruleSkipped,
+// formSkipped) and the tests skip its checks, saying so.
+const (
+	seedRule           = "cbit-rule" // rule names take letters, digits, ".", "_" and "-" only
+	seedEvaluationForm = seedPrefix + "evaluation form"
+	seedRuleEvent      = types.EventSourceNameOnRealTimeCallAnalysisAvailable
+)
+
+// seedRuleFunction is the seeded rule's conditions, naming queueID
+func seedRuleFunction(queueID string) string {
+	return `{"Version":"2022-11-25","RuleFunction":{"Operator":"AND","Operands":[` +
+		`{"Operator":"CONTAINS_ANY","Operands":["refund"],` +
+		`"ComparisonValue":"$.ContactLens.RealTimeCall.ExactMatch.Transcript",` +
+		`"FilterClause":{"LogicOperator":"AND","Filters":[{"Type":"ParticipantRole","Data":"CUSTOMER"}]},` +
+		`"Negate":false},` +
+		`{"Operator":"CONTAINS_ANY","Operands":["` + queueID + `"],` +
+		`"ComparisonValue":"$.ContactLens.RealTimeCall.Queue.QueueId","Negate":false}]}}`
+}
+
+// optionalSeed reports whether err, from seeding a rule or an evaluation form, means the role or the account can't
+// have one (access denied, a feature that's off, a request the account refuses) rather than a failure: its reason, or
+// "" for nil or any other error
+func optionalSeed(err error) string {
+	var denied *types.AccessDeniedException
+	var invalid *types.InvalidRequestException
+	var param *types.InvalidParameterException
+	var quota *types.ServiceQuotaExceededException
+	if errors.As(err, &denied) || errors.As(err, &invalid) || errors.As(err, &param) || errors.As(err, &quota) {
+		return err.Error()
+	}
+	return ""
+}
+
+// seedRuleIn makes the seeded rule, or sets it back, naming seedQueue's ID. A rule the role or account can't have is
+// recorded in ruleSkipped and isn't an error.
+func (s *seeded) seedRuleIn(ctx context.Context, svc *connect.Client, in *string) error {
+	err := s.seedRule(ctx, svc, in)
+	if reason := optionalSeed(err); reason != "" {
+		s.ruleSkipped = reason
+		return nil
+	}
+	return err
+}
+
+func (s *seeded) seedRule(ctx context.Context, svc *connect.Client, in *string) error {
+	var id string
+	err := eachPage(ctx, connect.NewListRulesPaginator(svc, &connect.ListRulesInput{InstanceId: in}),
+		func(o *connect.ListRulesOutput) {
+			for _, r := range o.RuleSummaryList {
+				if aws.ToString(r.Name) == seedRule {
+					id = aws.ToString(r.RuleId)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	function := aws.String(seedRuleFunction(s.queueIDs[seedQueue]))
+	actions := []types.RuleAction{{
+		ActionType:                  types.ActionTypeAssignContactCategory,
+		AssignContactCategoryAction: &types.AssignContactCategoryActionDefinition{},
+	}}
+	if id != "" {
+		s.ruleID = id
+		_, err = svc.UpdateRule(ctx, &connect.UpdateRuleInput{
+			InstanceId: in, RuleId: aws.String(id), Name: aws.String(seedRule), Function: function, Actions: actions,
+			PublishStatus: types.RulePublishStatusPublished,
+		})
+		return err
+	}
+	made, err := svc.CreateRule(ctx, &connect.CreateRuleInput{
+		InstanceId: in, Name: aws.String(seedRule), Function: function, Actions: actions,
+		PublishStatus:      types.RulePublishStatusPublished,
+		TriggerEventSource: &types.RuleTriggerEventSource{EventSourceName: seedRuleEvent},
+	})
+	if err != nil {
+		return err
+	}
+	s.ruleID = aws.ToString(made.RuleId)
+	return nil
+}
+
+// seedFormItems are the seeded evaluation form's items: a section with a yes-or-no question
+func seedFormItems() []types.EvaluationFormItem {
+	return []types.EvaluationFormItem{
+		&types.EvaluationFormItemMemberSection{Value: types.EvaluationFormSection{
+			RefId: aws.String("section1"), Title: aws.String(seedPrefix + "section"),
+			Items: []types.EvaluationFormItem{
+				&types.EvaluationFormItemMemberQuestion{Value: types.EvaluationFormQuestion{
+					RefId: aws.String("question1"), Title: aws.String(seedPrefix + "question"),
+					QuestionType: types.EvaluationFormQuestionTypeSingleselect,
+					QuestionTypeProperties: &types.EvaluationFormQuestionTypePropertiesMemberSingleSelect{
+						Value: types.EvaluationFormSingleSelectQuestionProperties{
+							Options: []types.EvaluationFormSingleSelectQuestionOption{
+								{RefId: aws.String("yes"), Text: aws.String("Yes")},
+								{RefId: aws.String("no"), Text: aws.String("No")},
+							},
+						},
+					},
+				}},
+			},
+		}},
+	}
+}
+
+// seedEvaluationFormIn makes the seeded evaluation form, or activates its latest version if none is active. A form
+// the role or account can't have is recorded in formSkipped and isn't an error.
+func (s *seeded) seedEvaluationFormIn(ctx context.Context, svc *connect.Client, in *string) error {
+	err := s.seedEvaluationForm(ctx, svc, in)
+	if reason := optionalSeed(err); reason != "" {
+		s.formSkipped = reason
+		return nil
+	}
+	return err
+}
+
+func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in *string) error {
+	var found *types.EvaluationFormSummary
+	err := eachPage(ctx, connect.NewListEvaluationFormsPaginator(svc, &connect.ListEvaluationFormsInput{InstanceId: in}),
+		func(o *connect.ListEvaluationFormsOutput) {
+			for _, f := range o.EvaluationFormSummaryList {
+				if aws.ToString(f.Title) == seedEvaluationForm {
+					found = &f
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	version := int32(1)
+	if found != nil {
+		s.evaluationFormID = aws.ToString(found.EvaluationFormId)
+		if found.ActiveVersion != nil {
+			return nil
+		}
+		version = found.LatestVersion
+	} else {
+		made, err := svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
+			InstanceId: in, Title: aws.String(seedEvaluationForm), Description: aws.String(seedDescription),
+			Items: seedFormItems(),
+		})
+		if err != nil {
+			return err
+		}
+		s.evaluationFormID = aws.ToString(made.EvaluationFormId)
+	}
+	_, err = svc.ActivateEvaluationForm(ctx, &connect.ActivateEvaluationFormInput{
+		InstanceId: in, EvaluationFormId: aws.String(s.evaluationFormID), EvaluationFormVersion: version,
+	})
+	if err != nil {
+		return fmt.Errorf("activate: %w", err)
 	}
 	return nil
 }
