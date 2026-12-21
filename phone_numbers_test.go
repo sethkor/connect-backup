@@ -145,6 +145,9 @@ func TestBackupPhoneNumberFlowNotNamed(t *testing.T) {
 				TheWriter:       &FileWriter{BasePath: base},
 				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 			}
+			if err := cb.TheWriter.init(testInstanceID); err != nil {
+				t.Fatal(err)
+			}
 			err := cb.backupPhoneNumbers(context.Background())
 			if failed := tt.src.errs != nil; failed != errors.Is(err, errBoom) {
 				t.Errorf("backupPhoneNumbers() = %v, want the flow list's failure only when it fails", err)
