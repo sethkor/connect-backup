@@ -34,6 +34,8 @@ const (
 	testOverrideID    = "00000000-0000-0000-0000-000000000020"
 	testOverride2ID   = "00000000-0000-0000-0000-000000000021"
 	testChildHoursID  = "00000000-0000-0000-0000-000000000022"
+	testPhoneID       = "00000000-0000-0000-0000-000000000010"
+	testOtherPhoneID  = "00000000-0000-0000-0000-000000000011"
 	testBucket        = "example-bucket"
 	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
@@ -83,6 +85,12 @@ type fakeConnect struct {
 	noQuickConnect bool
 	noQueue        bool
 	noHours        bool
+	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
+	noPhoneNumbers, noFlowAssociations bool
+	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number
+	noPhoneNumberInAnswer bool
+	// flowAssociationPages, when set, replaces testFlowAssociationPages as ListFlowAssociations's answer
+	flowAssociationPages [][]types.FlowAssociationSummary
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues

@@ -182,6 +182,13 @@ non-zero.
   and the backup reports the failures. Neither can be restored yet (https://github.com/sethkor/connect-backup/issues/112).
 - [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
   modules and AI agents (backup only, no restore yet)
+- [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
+  claimed number as `DescribePhoneNumber` gives it and the flow it's routed to (`FlowAssociation`: the flow's ID, ARN
+  and name, the ARN and name left out for a flow that isn't listed; left out when the number isn't routed to a flow). Backup only, no restore yet
+  (https://github.com/sethkor/connect-backup/issues/116). Upgrading with your own IAM policy? Add
+  `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
+  on the instance (below): without them the backup reports the failures. An instance with no claimed numbers needs only
+  `connect:ListPhoneNumbersV2`.
 - [X] Instance
 - [X] Instance Attributes
 - [X] Lambda Functions ARN
@@ -200,6 +207,7 @@ your-connect-backup-workspace
        ├──flows
        ├──flows-raw
        ├──hours-of-operation
+       ├──phone-numbers
        ├──prompts
        ├──quick-connects
        ├──routing-profile-queues
@@ -346,6 +354,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
                 - connect:ListChildHoursOfOperations # needs the instance and the hours of operation
+                - connect:ListFlowAssociations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -406,6 +415,12 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListQueueQuickConnects
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
+            # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
+            - Effect: Allow
+              Action:
+                - connect:ListPhoneNumbersV2
+                - connect:DescribePhoneNumber
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:phone-number/*"
 ```
 
 Restore and rename-flows aren't in the Lambda's policy.  To run them, add:

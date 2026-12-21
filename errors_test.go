@@ -48,6 +48,7 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribePrompt", []string{"prompts/"}},
 		{"GetPromptFile", []string{"prompts/example-prompt.wav"}},
 		{"DescribeContactFlow", []string{"flows/", "flows-raw/example-flow.json"}},
+		// The phone numbers' flow names come from the same list: they're written without them
 		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", []string{"users/"}},
@@ -64,6 +65,9 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListSecurityProfileApplications", []string{"security-profiles/"}},
 		{"ListSecurityProfileFlowModules", []string{"security-profiles/"}},
 		{"ListSecurityProfileAIAgents", []string{"security-profiles/"}},
+		{"ListPhoneNumbersV2", []string{"phone-numbers/"}},
+		{"DescribePhoneNumber", []string{"phone-numbers/"}},
+		{"ListFlowAssociations", []string{"phone-numbers/"}},
 		{"ListQuickConnects", []string{"quick-connects/"}},
 		{"DescribeQuickConnect", []string{"quick-connects/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
@@ -112,7 +116,7 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	if !strings.Contains(err.Error(), `write queue "example-queue"`) {
 		t.Errorf("error %q has no failed queue write: the backup stopped early", err)
 	}
-	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues, Queues, SecurityProfiles, Instance} {
+	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues, Queues, SecurityProfiles, PhoneNumbers, Instance} {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
@@ -406,6 +410,7 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeSecurityProfile", notFound, SecurityProfiles, []string{"security-profiles/"}},
 		// Deleted between being described and its permissions listed
 		{"ListSecurityProfilePermissions", notFound, SecurityProfiles, []string{"security-profiles/"}},
+		{"DescribePhoneNumber", notFound, PhoneNumbers, []string{"phone-numbers/"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+"/"+tt.err.(smithy.APIError).ErrorCode(), func(t *testing.T) {
