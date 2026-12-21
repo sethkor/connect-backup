@@ -204,6 +204,10 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
 	c.svc = cr.connectAPI()
 	if err := c.Restore(ctx); err != nil {
+		if element == PhoneNumbers {
+			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
+			return fmt.Errorf("%s: %w", elementLabel(element), err)
+		}
 		return fmt.Errorf("%s %s: %w", elementLabel(element), source, err)
 	}
 	return nil

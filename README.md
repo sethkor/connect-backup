@@ -379,8 +379,9 @@ them, and still counted as failed, where before it wasn't written at all.
   silently dropped.  Now a role without it gets AccessDenied: in place, after the rest of the object is restored;
   with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
 - `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
-- `restore --type phone-numbers`, and `restore --all` of a backup holding numbers the instance has claimed, need
-  `connect:ListPhoneNumbersV2`, `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`.
+- `restore --type phone-numbers`, and `restore --all` of a backup holding phone numbers, need
+  `connect:ListPhoneNumbersV2` (even when every number is skipped), and for each number the instance has claimed
+  `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`.
 - `restore --type quick-connects`, and `restore --all` (which now restores quick connects), need
   `connect:UpdateQuickConnectName` and `connect:UpdateQuickConnectConfig`, and with `--create` (or `--create-missing`)
   `connect:CreateQuickConnect`.

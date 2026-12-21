@@ -142,7 +142,7 @@ func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
 	}
 	n := b.PhoneNumber
 	if n == nil || n.PhoneNumberId == nil || n.PhoneNumber == nil {
-		return fmt.Errorf("no PhoneNumber with a PhoneNumberId and PhoneNumber in phone number source %s", cr.Source)
+		return fmt.Errorf("no PhoneNumber with a PhoneNumberId and PhoneNumber in the phone number file")
 	}
 	// A number's ARN isn't under its instance: TargetArn, the instance it's claimed to, names the backup's instance
 	m := cr.mapper(n.TargetArn)
@@ -213,14 +213,13 @@ func (cr *ConnectRestore) restorePhoneNumberTags(ctx context.Context, svc Connec
 	if len(want) == 0 {
 		return nil
 	}
-	target := aws.ToString(n.PhoneNumberArn)
-	if !m.sameInstance() {
-		x, err := m.targetIndex(ctx, PhoneNumbers)
-		if err != nil {
-			return fmt.Errorf("%s: %w", errTagsNotRestored, err)
-		}
-		target = x.byID[aws.ToString(id)].arn
+	// The ARN the instance lists for the number restored: in the same instance too, a number released and claimed
+	// again since the backup has a new ID and ARN
+	x, err := m.targetIndex(ctx, PhoneNumbers)
+	if err != nil {
+		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
 	}
+	target := x.byID[aws.ToString(id)].arn
 	if target == "" {
 		return fmt.Errorf("%s: no ARN for phone number %s", errTagsNotRestored, aws.ToString(id))
 	}

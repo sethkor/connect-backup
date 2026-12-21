@@ -165,6 +165,10 @@ func (e *awsEnv) restore(t *testing.T, instance string, element ConnectElement, 
 		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
 	}
 	if err := cr.Restore(t.Context()); err != nil {
+		if element == PhoneNumbers {
+			// The key is named for the number, which the log never names
+			t.Fatalf("restore %s: %v", element, err)
+		}
 		t.Fatalf("restore %s %s: %v", element, key, err)
 	}
 }
