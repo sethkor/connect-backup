@@ -174,6 +174,7 @@ func TestAWSIntegration(t *testing.T) {
 			"routing-profile-queues/" + safeFileName(s.routingProfileID),
 			"users/" + safeFileName(seedUser),
 			"security-profiles/" + safeFileName(seedSecProfile),
+			"agent-statuses/" + safeFileName(seedAgentStatus),
 		}
 		for _, g := range seedGroups {
 			want = append(want, "user-hierarchy-groups/"+safeFileName(g))
@@ -195,6 +196,32 @@ func TestAWSIntegration(t *testing.T) {
 				if !slices.Contains(profile.Permissions, p) {
 					t.Errorf("security profile's permissions %q have no %s", profile.Permissions, p)
 				}
+			}
+		}
+
+		// Every agent status is backed up, the instance's own Available (ROUTABLE) and Offline (OFFLINE) as well as the
+		// seeded custom one, each with its Type, which a restore needs to skip the ones it can't create
+		statusTypes := map[types.AgentStatusType]int{}
+		for _, key := range keys {
+			if !strings.HasPrefix(key, "agent-statuses/") {
+				continue
+			}
+			var status types.AgentStatus
+			if err := decodeBackup(e.get(t, src+key), &status); err != nil {
+				t.Errorf("agent status: %v", err)
+				continue
+			}
+			statusTypes[status.Type]++
+			if aws.ToString(status.Name) == seedAgentStatus &&
+				(status.Type != types.AgentStatusTypeCustom || aws.ToString(status.Description) != seedDescription ||
+					status.State != types.AgentStatusStateEnabled) {
+				t.Errorf("agent status %q: type %s, state %s, description %q, want CUSTOM, ENABLED and the seeded one",
+					seedAgentStatus, status.Type, status.State, aws.ToString(status.Description))
+			}
+		}
+		for _, kind := range []types.AgentStatusType{types.AgentStatusTypeRoutable, types.AgentStatusTypeOffline} {
+			if statusTypes[kind] == 0 {
+				t.Errorf("no %s agent status in the backup: %v", kind, statusTypes)
 			}
 		}
 
