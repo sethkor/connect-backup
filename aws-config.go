@@ -92,6 +92,9 @@ type ConnectAPI interface {
 	// Restore
 	UpdateContactFlowContent(context.Context, *connect.UpdateContactFlowContentInput, ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error)
 	CreateContactFlow(context.Context, *connect.CreateContactFlowInput, ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error)
+	UpdateContactFlowModuleContent(context.Context, *connect.UpdateContactFlowModuleContentInput, ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error)
+	UpdateContactFlowModuleMetadata(context.Context, *connect.UpdateContactFlowModuleMetadataInput, ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error)
+	CreateContactFlowModule(context.Context, *connect.CreateContactFlowModuleInput, ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error)
 	CreateUser(context.Context, *connect.CreateUserInput, ...func(*connect.Options)) (*connect.CreateUserOutput, error)
 	UpdateUserIdentityInfo(context.Context, *connect.UpdateUserIdentityInfoInput, ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error)
 	UpdateUserSecurityProfiles(context.Context, *connect.UpdateUserSecurityProfilesInput, ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error)

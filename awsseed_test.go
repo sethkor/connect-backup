@@ -598,15 +598,31 @@ func (s *seeded) seedFlows(ctx context.Context, svc *connect.Client, in *string)
 	return nil
 }
 
+// seedModuleIn makes the flow module, or sets back its description, state and content (a run stopped between changing
+// it and restoring it would otherwise leave the next backup holding the change)
 func seedModuleIn(ctx context.Context, svc *connect.Client, in *string) error {
-	var found bool
+	var id *string
 	err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
 		func(o *connect.ListContactFlowModulesOutput) {
 			for _, m := range o.ContactFlowModulesSummaryList {
-				found = found || aws.ToString(m.Name) == seedModule
+				if aws.ToString(m.Name) == seedModule {
+					id = m.Id
+				}
 			}
 		})
-	if err != nil || found {
+	if err != nil {
+		return err
+	}
+	if id != nil {
+		if _, err := svc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+			InstanceId: in, ContactFlowModuleId: id, Description: aws.String(seedDescription),
+			State: types.ContactFlowModuleStateActive,
+		}); err != nil {
+			return err
+		}
+		_, err = svc.UpdateContactFlowModuleContent(ctx, &connect.UpdateContactFlowModuleContentInput{
+			InstanceId: in, ContactFlowModuleId: id, Content: aws.String(moduleContent),
+		})
 		return err
 	}
 	_, err = svc.CreateContactFlowModule(ctx, &connect.CreateContactFlowModuleInput{

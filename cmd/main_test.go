@@ -552,8 +552,8 @@ func TestRunRestore(t *testing.T) {
 			"DescribeHoursOfOperation", "ListChildHoursOfOperations"}},
 		{"hours-of-operation", "example-hours", "copy-of-hours", []string{"CreateHoursOfOperation"}},
 	}
-	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "queues", "routing-profiles", "users",
-		"hours-of-operation"}) {
+	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "routing-profiles",
+		"users", "hours-of-operation"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
