@@ -71,7 +71,7 @@ time: every run changes the same instances.
   identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed
   test number for a while: `CB_AWS_TEST_PHONE_NUMBER`, below). The bucket is `sethkor-connect-test-ACCOUNT_ID`; its
   objects expire after 7 days. They're made outside this repo.
-- **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`: hours of
+- **The seeder** (`awsseed_test.go`) fills the source instance on every run (and the target, for the whole-backup restore), with every object named `cbit …`: hours of
   operation with an override and child hours (and no extra override a failed run left), two queues (one with `/`, `..` and non-ASCII letters in its name), a
   routing profile with both, a queue and a user quick connect (both on the odd-named queue; a phone number one would put
   a number in the repo), a three-level user hierarchy with a group at each level, an agent, two flows (one that sets and
@@ -94,9 +94,15 @@ time: every run changes the same instances.
   the odd-named queue (its settings and a quick connect), the flow module, a user and the seeded hours of operation
   (their description, an override changed and one added, the child hours unlinked) in place after changing them; rename
   the third hierarchy level and its group, then restore the structure and the group in place; and restore the plain
-  flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows' logic.
-  Restoring objects that refer to others by ID into another
-  instance waits for https://github.com/sethkor/connect-backup/issues/128.
+  flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows' logic;
+  and restore the whole backup into the target (https://github.com/sethkor/connect-backup/issues/128). For that the
+  seeder converges the target too, with the same names and its own IDs; the test points the target queue's hours, the
+  routing profile's default outbound queue and the user's hierarchy group elsewhere, deletes the target's queue flow
+  and module, runs `restore --all --create-missing`, backs the target up into `RUN/target-all/` and checks every
+  reference names the target's object of the same name as the source's, and nothing restored names the source
+  instance. The next run's seeder puts back anything a stopped run left changed or deleted. It also logs what Connect
+  does with an `AssociateRoutingProfileQueues` request naming a queue the profile has and one it hasn't
+  (https://github.com/sethkor/connect-backup/issues/137).
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
 

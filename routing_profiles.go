@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -72,6 +73,9 @@ func (cb ConnectBackup) backupRoutingProfileQueues(ctx context.Context, routingP
 		wrapf(cb.TheWriter.writeList(routingProfileId, allOutputs), "write routing profile queues"))
 }
 
+// restoreRoutingProfile restores a routing profile and its queues (routing-profile-queues/, beside it) in place, by the
+// profile's ID (in another instance, the profile of its name there), or with --create as a new profile of that name.
+// Its queues and default outbound queue are mapped to the instance restored into (remap.go).
 func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 
 	var theProfile types.RoutingProfile
@@ -86,13 +90,35 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	// The backup writes the profile's queues beside it, in routing-profile-queues/ under a file named for the profile's
 	// ID. Read them before changing anything, so a missing or broken queues file leaves the profile as it was.
 	queuesSource := cr.siblingSource(RoutingProfileQueues, safeFileName(*theProfile.RoutingProfileId))
-	queueConfigs, err := cr.readQueueConfigs(ctx, queuesSource)
+	queueConfigs, queueNames, err := cr.readQueueConfigs(ctx, queuesSource)
 	if err != nil {
 		return err
 	}
 
+	// Every queue is mapped before anything changes, and every one that can't be is reported
+	m := cr.mapper(theProfile.RoutingProfileArn)
+	var errs []error
+	for i, c := range queueConfigs {
+		id, err := m.refID(ctx, Queues, c.QueueReference.QueueId, queueNames[i])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		ref := *c.QueueReference
+		ref.QueueId = id
+		queueConfigs[i].QueueReference = &ref
+	}
+	defaultQueue, err := m.refID(ctx, Queues, theProfile.DefaultOutboundQueueId, "")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("could not map routing profile %q to instance %s: %w", aws.ToString(theProfile.Name),
+			aws.ToString(cr.ConnectInstanceId), err)
+	}
+
 	connectSvc := cr.connectAPI()
-	routingProfileId := theProfile.RoutingProfileId
+	var routingProfileId *string
 
 	//if we have a new name then we are creating a new routing profile with the backup, rather than restoring over the
 	//top of the old one.
@@ -100,7 +126,7 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less Tags
 		newProfile := connect.CreateRoutingProfileInput{
 			AgentAvailabilityTimer: theProfile.AgentAvailabilityTimer,
-			DefaultOutboundQueueId: theProfile.DefaultOutboundQueueId,
+			DefaultOutboundQueueId: defaultQueue,
 			Description:            theProfile.Description,
 			InstanceId:             cr.ConnectInstanceId,
 			MediaConcurrencies:     theProfile.MediaConcurrencies,
@@ -113,58 +139,67 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 		}
 
 		routingProfileId = result.RoutingProfileId
-
-	} else {
-		//Update the existing profile in place, this requires several operations.
-
-		//First update the profile name and description
-		_, err := connectSvc.UpdateRoutingProfileName(ctx, &connect.UpdateRoutingProfileNameInput{
-			RoutingProfileId: routingProfileId,
-			InstanceId:       cr.ConnectInstanceId,
-			Name:             theProfile.Name,
-			Description:      theProfile.Description,
-		})
-		if err != nil {
-			return fmt.Errorf("could not update routing profile name: %w", err)
-		}
-
-		//Then the concurrency
-		_, err = connectSvc.UpdateRoutingProfileConcurrency(ctx, &connect.UpdateRoutingProfileConcurrencyInput{
-			RoutingProfileId:   routingProfileId,
-			InstanceId:         cr.ConnectInstanceId,
-			MediaConcurrencies: theProfile.MediaConcurrencies,
-		})
-		if err != nil {
-			return fmt.Errorf("could not update routing profile concurrency: %w", err)
-		}
-
-		//Now the default outbound queue
-		_, err = connectSvc.UpdateRoutingProfileDefaultOutboundQueue(ctx, &connect.UpdateRoutingProfileDefaultOutboundQueueInput{
-			RoutingProfileId:       routingProfileId,
-			InstanceId:             cr.ConnectInstanceId,
-			DefaultOutboundQueueId: theProfile.DefaultOutboundQueueId,
-		})
-		if err != nil {
-			return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
-		}
+		m.made(RoutingProfiles, objectRef{id: *theProfile.RoutingProfileId, name: cr.NewName, own: cr.NewName},
+			routingProfileId)
+		return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, true)
 	}
 
-	return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs)
+	routingProfileId, err = m.objectID(ctx, RoutingProfiles, theProfile.RoutingProfileId, aws.ToString(theProfile.Name))
+	if err != nil {
+		return err
+	}
+
+	//Update the existing profile in place, this requires several operations.
+
+	//First update the profile name and description
+	_, err = connectSvc.UpdateRoutingProfileName(ctx, &connect.UpdateRoutingProfileNameInput{
+		RoutingProfileId: routingProfileId,
+		InstanceId:       cr.ConnectInstanceId,
+		Name:             theProfile.Name,
+		Description:      theProfile.Description,
+	})
+	if err != nil {
+		return fmt.Errorf("could not update routing profile name: %w", err)
+	}
+
+	//Then the concurrency
+	_, err = connectSvc.UpdateRoutingProfileConcurrency(ctx, &connect.UpdateRoutingProfileConcurrencyInput{
+		RoutingProfileId:   routingProfileId,
+		InstanceId:         cr.ConnectInstanceId,
+		MediaConcurrencies: theProfile.MediaConcurrencies,
+	})
+	if err != nil {
+		return fmt.Errorf("could not update routing profile concurrency: %w", err)
+	}
+
+	//Now the default outbound queue
+	_, err = connectSvc.UpdateRoutingProfileDefaultOutboundQueue(ctx, &connect.UpdateRoutingProfileDefaultOutboundQueueInput{
+		RoutingProfileId:       routingProfileId,
+		InstanceId:             cr.ConnectInstanceId,
+		DefaultOutboundQueueId: defaultQueue,
+	})
+	if err != nil {
+		return fmt.Errorf("could not update routing profile default outbound queue: %w", err)
+	}
+
+	return cr.restoreRoutingProfileQueues(ctx, connectSvc, routingProfileId, queueConfigs, false)
 }
 
-// readQueueConfigs reads a routing profile's backed-up queues and turns them into the configs Connect takes
-func (cr *ConnectRestore) readQueueConfigs(ctx context.Context, source string) ([]types.RoutingProfileQueueConfig, error) {
+// readQueueConfigs reads a routing profile's backed-up queues and turns them into the configs Connect takes, with each
+// queue's name, for matching it in another instance
+func (cr *ConnectRestore) readQueueConfigs(ctx context.Context, source string) ([]types.RoutingProfileQueueConfig, []string, error) {
 	data, err := cr.readSource(ctx, source)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var items []types.RoutingProfileQueueConfigSummary
 	if err := decodeBackup(data, &items); err != nil {
-		return nil, fmt.Errorf("could not unmarshal routing profile queues %s: %w", source, err)
+		return nil, nil, fmt.Errorf("could not unmarshal routing profile queues %s: %w", source, err)
 	}
 
 	var queueConfigs []types.RoutingProfileQueueConfig
+	var names []string
 	for _, v := range items {
 		queueConfigs = append(queueConfigs, types.RoutingProfileQueueConfig{
 			Priority: v.Priority,
@@ -174,35 +209,62 @@ func (cr *ConnectRestore) readQueueConfigs(ctx context.Context, source string) (
 				Channel: v.Channel,
 			},
 		})
+		names = append(names, aws.ToString(v.QueueName))
 	}
-	return queueConfigs, nil
+	return queueConfigs, names, nil
 }
 
-func (cr *ConnectRestore) restoreRoutingProfileQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, queueConfigs []types.RoutingProfileQueueConfig) error {
+// maxRoutingProfileQueueConfigs is the most queue configs AssociateRoutingProfileQueues and
+// UpdateRoutingProfileQueues take in one call
+const maxRoutingProfileQueueConfigs = 10
+
+// restoreRoutingProfileQueues gives the profile the backed-up queue configs: it associates the queues (each with its
+// channel) the profile doesn't have, then updates the priority and delay of those it has, at most
+// maxRoutingProfileQueueConfigs to a call. A profile just made has none, so it isn't listed. Queues the profile has
+// that the backup doesn't are left (https://github.com/sethkor/connect-backup/issues/137 has why the profile is
+// listed rather than every queue associated and the error ignored).
+func (cr *ConnectRestore) restoreRoutingProfileQueues(ctx context.Context, connectSvc ConnectAPI, routingProfileId *string, queueConfigs []types.RoutingProfileQueueConfig, created bool) error {
 	// Connect takes at least one queue config, and a profile backed up with no queues has none to restore
 	if len(queueConfigs) == 0 {
 		return nil
 	}
 
-	//For routing profile queues if the queue is not associated you must associate it.  If it's associated then you
-	//must update it.  We just use brute force here and call both
-	associateQueueProfile := connect.AssociateRoutingProfileQueuesInput{
-		RoutingProfileId: routingProfileId,
-		InstanceId:       cr.ConnectInstanceId,
-		QueueConfigs:     queueConfigs,
+	type queueChannel struct{ queue, channel string }
+	current := map[queueChannel]bool{}
+	if !created {
+		err := eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(connectSvc, &connect.ListRoutingProfileQueuesInput{
+			InstanceId: cr.ConnectInstanceId, RoutingProfileId: routingProfileId,
+		}), func(o *connect.ListRoutingProfileQueuesOutput) {
+			for _, c := range o.RoutingProfileQueueConfigSummaryList {
+				current[queueChannel{aws.ToString(c.QueueId), string(c.Channel)}] = true
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("could not list routing profile queues: %w", err)
+		}
+	}
+	var associate, update []types.RoutingProfileQueueConfig
+	for _, c := range queueConfigs {
+		if current[queueChannel{aws.ToString(c.QueueReference.QueueId), string(c.QueueReference.Channel)}] {
+			update = append(update, c)
+		} else {
+			associate = append(associate, c)
+		}
 	}
 
-	// An error here is expected when the queues are already associated: the update below covers that case.
-	_, _ = connectSvc.AssociateRoutingProfileQueues(ctx, &associateQueueProfile)
-
-	updateQueueProfile := connect.UpdateRoutingProfileQueuesInput{
-		RoutingProfileId: routingProfileId,
-		InstanceId:       cr.ConnectInstanceId,
-		QueueConfigs:     queueConfigs,
+	for chunk := range slices.Chunk(associate, maxRoutingProfileQueueConfigs) {
+		if _, err := connectSvc.AssociateRoutingProfileQueues(ctx, &connect.AssociateRoutingProfileQueuesInput{
+			RoutingProfileId: routingProfileId, InstanceId: cr.ConnectInstanceId, QueueConfigs: chunk,
+		}); err != nil {
+			return fmt.Errorf("could not add routing profile queues: %w", err)
+		}
 	}
-
-	if _, err := connectSvc.UpdateRoutingProfileQueues(ctx, &updateQueueProfile); err != nil {
-		return fmt.Errorf("could not update routing profile queues: %w", err)
+	for chunk := range slices.Chunk(update, maxRoutingProfileQueueConfigs) {
+		if _, err := connectSvc.UpdateRoutingProfileQueues(ctx, &connect.UpdateRoutingProfileQueuesInput{
+			RoutingProfileId: routingProfileId, InstanceId: cr.ConnectInstanceId, QueueConfigs: chunk,
+		}); err != nil {
+			return fmt.Errorf("could not update routing profile queues: %w", err)
+		}
 	}
 	return nil
 }

@@ -546,7 +546,7 @@ func TestRunRestore(t *testing.T) {
 			"UpdateUserPhoneConfig", "UpdateUserRoutingProfile"}},
 		{"routing-profiles", "example-routing-profile", "", []string{"UpdateRoutingProfileName",
 			"UpdateRoutingProfileConcurrency", "UpdateRoutingProfileDefaultOutboundQueue",
-			"AssociateRoutingProfileQueues", "UpdateRoutingProfileQueues"}},
+			"ListRoutingProfileQueues", "UpdateRoutingProfileQueues"}},
 		// The hours have no overrides, parents or children, here or in the backup: only the reads are called
 		{"hours-of-operation", "example-hours", "", []string{"UpdateHoursOfOperation", "ListHoursOfOperationOverrides",
 			"DescribeHoursOfOperation", "ListChildHoursOfOperations"}},
@@ -615,7 +615,11 @@ func TestRunUsageErrors(t *testing.T) {
 	}{
 		{"unknown command", []string{"frobnicate"}, "expected command"},
 		{"unknown flag", []string{"backup", "--frobnicate"}, "unknown long flag"},
-		{"restore without --type", []string{"restore", "backup.json"}, "'--type' not provided"},
+		{"restore without --type", []string{"restore", "backup.json"}, "--type not provided"},
+		{"restore with --type and --all", []string{"restore", "--type", "flows", "--all", "backup"}, "can't be used together"},
+		{"restore --all with --create", []string{"restore", "--all", "--create", "x", "backup"}, "--create names one object"},
+		{"restore --type with --create-missing", []string{"restore", "--type", "flows", "--create-missing", "backup.json"},
+			"--create-missing applies to a whole backup"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
 		{"restore of a type it can't restore", []string{"restore", "--type", "security-profiles", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},

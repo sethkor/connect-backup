@@ -181,6 +181,9 @@ func (cb ConnectBackup) RenameFlows(ctx context.Context, prefix string, allFlows
 	return errors.Join(errs...)
 }
 
+// restoreFlow puts a backed-up flow's content back over the flow with its ID, or in another instance over the flow of
+// its name there, or with NewName makes a new flow from it. The ARNs in its content are mapped to the instance
+// restored into (remap.go).
 func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 
 	var theFlow types.ContactFlow
@@ -189,10 +192,21 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 		return err
 	}
 
-	// The flow's ARN must parse; the value itself isn't used yet
+	// The flow's ARN must parse: it names the instance the backup came from
 	_, err := arn.Parse(aws.ToString(theFlow.Arn))
 	if err != nil {
 		return fmt.Errorf("the flow's ARN: %w", err)
+	}
+
+	m := cr.mapper(theFlow.Arn)
+	// A stub (RestoreBackup's first pass) is made with the content as backed up, saved, not published: Connect
+	// doesn't check saved content, so flows that refer to each other can all exist before any is published
+	content := theFlow.Content
+	if !cr.stub {
+		if content, err = m.mapContent(ctx, theFlow.Content); err != nil {
+			return fmt.Errorf("could not map flow %q's content to instance %s: %w", aws.ToString(theFlow.Name),
+				aws.ToString(cr.ConnectInstanceId), err)
+		}
 	}
 
 	connectSvc := cr.connectAPI()
@@ -200,32 +214,41 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	//if we have a new flow name then we are creating a new flow with the backup, rather than restoring over the top of
 	//the old flow.
 	if cr.NewName != "" {
+		status := theFlow.Status
+		if cr.stub {
+			status = types.ContactFlowStatusSaved
+		}
 		// The members aws-sdk-go v1's awsutil.Copy carried over from the backup, less Tags
 		newFlow := connect.CreateContactFlowInput{
-			Content:     theFlow.Content,
+			Content:     content,
 			Description: theFlow.Description,
 			InstanceId:  cr.ConnectInstanceId,
 			Name:        aws.String(cr.NewName),
-			Status:      theFlow.Status,
+			Status:      status,
 			Type:        theFlow.Type,
 		}
 
-		_, err = connectSvc.CreateContactFlow(ctx, &newFlow)
-
-	} else {
-
-		_, err = connectSvc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
-			ContactFlowId: theFlow.Id,
-			Content:       theFlow.Content,
-			InstanceId:    cr.ConnectInstanceId,
-		})
+		out, err := connectSvc.CreateContactFlow(ctx, &newFlow)
+		if err != nil {
+			return fmt.Errorf("could not restore contact flow: %w", err)
+		}
+		m.made(Flows, objectRef{id: aws.ToString(theFlow.Id), name: cr.NewName, own: cr.NewName}, out.ContactFlowId)
+		return nil
 	}
 
+	id, err := m.objectID(ctx, Flows, theFlow.Id, aws.ToString(theFlow.Name))
+	if err != nil {
+		return err
+	}
+	_, err = connectSvc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
+		ContactFlowId: id,
+		Content:       content,
+		InstanceId:    cr.ConnectInstanceId,
+	})
 	if err != nil {
 		return fmt.Errorf("could not restore contact flow: %w", err)
 	}
-
-	return err
+	return nil
 }
 
 // errNotFlowModule is returned, wrapped, for a source that isn't a backed-up flow module
@@ -267,11 +290,18 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		return fmt.Errorf("%s: %w", cr.Source, err)
 	}
 
+	mp := cr.mapper(m.Arn)
+	content, err := mp.mapContent(ctx, m.Content)
+	if err != nil {
+		return fmt.Errorf("could not map flow module %q's content to instance %s: %w", aws.ToString(m.Name),
+			aws.ToString(cr.ConnectInstanceId), err)
+	}
+
 	connectSvc := cr.connectAPI()
 
 	if cr.NewName != "" {
 		out, err := connectSvc.CreateContactFlowModule(ctx, &connect.CreateContactFlowModuleInput{
-			Content:                         m.Content,
+			Content:                         content,
 			Description:                     m.Description,
 			ExternalInvocationConfiguration: m.ExternalInvocationConfiguration,
 			InstanceId:                      cr.ConnectInstanceId,
@@ -281,6 +311,7 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("could not create flow module %q: %w", cr.NewName, err)
 		}
+		mp.made(FlowModules, objectRef{id: aws.ToString(m.Id), name: cr.NewName, own: cr.NewName}, out.Id)
 		// A new module is active
 		if m.State == types.ContactFlowModuleStateArchived {
 			_, err = connectSvc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
@@ -294,12 +325,14 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		return nil
 	}
 
-	// The module written to: the backed-up one's ID, in the same instance (another instance's is
-	// https://github.com/sethkor/connect-backup/issues/128)
-	moduleID := m.Id
+	// The module written to: the backed-up one's ID, or in another instance the module of its name there
+	moduleID, err := mp.objectID(ctx, FlowModules, m.Id, aws.ToString(m.Name))
+	if err != nil {
+		return err
+	}
 	updateContent := func() error {
 		_, err := connectSvc.UpdateContactFlowModuleContent(ctx, &connect.UpdateContactFlowModuleContentInput{
-			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Content: m.Content, Settings: m.Settings,
+			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Content: content, Settings: m.Settings,
 		})
 		return wrapf(err, "could not restore flow module %q's content", aws.ToString(m.Name))
 	}

@@ -76,8 +76,9 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 				wantProfileID := testProfileID
 				var queueCalls []interface{}
 				if newName == "" {
-					if len(fake.calls) != 5 {
-						t.Fatalf("calls = %d, want 5: %v", len(fake.calls), fake.calls)
+					// The profile already has the backup's queue (the fake lists it), so it's updated, not associated
+					if len(fake.calls) != 4 {
+						t.Fatalf("calls = %d, want 4: %v", len(fake.calls), fake.calls)
 					}
 					nameIn, ok := fake.calls[0].(*connect.UpdateRoutingProfileNameInput)
 					if !ok {
@@ -105,8 +106,9 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					}
 					queueCalls = fake.calls[3:]
 				} else {
-					if len(fake.calls) != 3 {
-						t.Fatalf("calls = %d, want 3: %v", len(fake.calls), fake.calls)
+					// A new profile has no queues, so the backup's are associated, not updated
+					if len(fake.calls) != 2 {
+						t.Fatalf("calls = %d, want 2: %v", len(fake.calls), fake.calls)
 					}
 					create, ok := fake.calls[0].(*connect.CreateRoutingProfileInput)
 					if !ok {
@@ -125,18 +127,28 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					queueCalls = fake.calls[1:]
 				}
 
-				associate, ok := queueCalls[0].(*connect.AssociateRoutingProfileQueuesInput)
-				if !ok {
-					t.Fatalf("queue call 0 is %T, want *connect.AssociateRoutingProfileQueuesInput", queueCalls[0])
+				var queues struct {
+					profileID *string
+					configs   []types.RoutingProfileQueueConfig
 				}
-				update, ok := queueCalls[1].(*connect.UpdateRoutingProfileQueuesInput)
-				if !ok {
-					t.Fatalf("queue call 1 is %T, want *connect.UpdateRoutingProfileQueuesInput", queueCalls[1])
+				switch in := queueCalls[0].(type) {
+				case *connect.UpdateRoutingProfileQueuesInput:
+					if newName != "" {
+						t.Fatal("a new profile's queues were updated, not associated")
+					}
+					queues.profileID, queues.configs = in.RoutingProfileId, in.QueueConfigs
+				case *connect.AssociateRoutingProfileQueuesInput:
+					if newName == "" {
+						t.Fatal("a queue the profile has was associated again, not updated")
+					}
+					queues.profileID, queues.configs = in.RoutingProfileId, in.QueueConfigs
+				default:
+					t.Fatalf("queue call is %T, want an associate or update", queueCalls[0])
 				}
 				for _, c := range []struct {
 					profileID *string
 					configs   []types.RoutingProfileQueueConfig
-				}{{associate.RoutingProfileId, associate.QueueConfigs}, {update.RoutingProfileId, update.QueueConfigs}} {
+				}{queues} {
 					if got := aws.ToString(c.profileID); got != wantProfileID {
 						t.Errorf("queues RoutingProfileId = %q, want %q", got, wantProfileID)
 					}

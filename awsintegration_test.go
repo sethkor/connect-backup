@@ -20,9 +20,10 @@ package connect_backup
 // Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
 // a queue, a flow module and a user restored in place get back what the backup holds; hours of operation restored in
 // place get back the backup's description, overrides and child hours; the user hierarchy structure and a group
-// restored in place get back the backup's level and group names; and a flow restored into the target instance
-// under its own name has the source's content. Restoring objects that refer to others by ID into another instance is
-// https://github.com/sethkor/connect-backup/issues/128.
+// restored in place get back the backup's level and group names; a flow restored into the target instance under its
+// own name has the source's content; and the whole backup restored into the target (seeded with the same names, some
+// of its references changed and its queue flow and module deleted) leaves every reference naming the target's object
+// of the same name, and nothing naming the source instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
 	"bytes"
@@ -876,13 +877,216 @@ func TestAWSIntegration(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("the target's flow is\n%v\nwant the source's\n%v", got, want)
 		}
-		for _, k := range e.keys(t, dst+"flows/") {
-			name := strings.TrimSuffix(k, jsonExtn)
-			if strings.HasPrefix(name, "cbit") && k != safeFileName(seedPlainFlow) {
-				t.Errorf("the target has a seeded flow %s it shouldn't", k)
+	})
+
+	t.Run("whole backup restored into the target instance", func(t *testing.T) {
+		in := aws.String(e.target)
+		// The target holds an object of the same name as each seeded one (with its own IDs), as a deployment target
+		// would. Some of its references are pointed elsewhere and its queue flow and module deleted, so the restore
+		// must put each back by name and make the missing ones.
+		ts, err := seedInstance(ctx, e.connect, e.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		basicHours, err := findOrCreateHours(ctx, e.connect, in, "Basic Hours")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{
+			InstanceId: in, QueueId: aws.String(ts.queueIDs[seedQueue]), HoursOfOperationId: aws.String(basicHours),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateRoutingProfileDefaultOutboundQueue(ctx, &connect.UpdateRoutingProfileDefaultOutboundQueueInput{
+			InstanceId: in, RoutingProfileId: aws.String(ts.routingProfileID),
+			DefaultOutboundQueueId: aws.String(ts.queueIDs[seedOddQueue]),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateUserHierarchy(ctx, &connect.UpdateUserHierarchyInput{
+			InstanceId: in, UserId: aws.String(ts.userID), HierarchyGroupId: aws.String(ts.groupIDs[0]),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{
+			InstanceId: in, ContactFlowId: aws.String(ts.flowIDs[seedQueueFlow]),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
+			t.Fatal(err)
+		}
+
+		cr := ConnectRestore{
+			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src, CreateMissing: true,
+			ConnectSvc: e.connect, S3Svc: e.s3,
+		}
+		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
+		for try := 1; ; try++ {
+			err := cr.RestoreBackup(ctx)
+			var dup *types.DuplicateResourceException
+			if err == nil {
+				break
+			}
+			if !errors.As(err, &dup) || try == 6 {
+				t.Fatalf("restore the backup into the target (try %d): %v", try, err)
+			}
+			time.Sleep(10 * time.Second)
+		}
+
+		dst := e.backup(t, "target-all", e.target)
+		srcNames, dstNames := map[ConnectElement]map[string]string{}, map[ConnectElement]map[string]string{}
+		for _, el := range []ConnectElement{HoursOfOperation, Queues, QuickConnects, RoutingProfiles, SecurityProfiles,
+			UserHierarchyGroups} {
+			srcNames[el], dstNames[el] = backupNames(t, e, src, el), backupNames(t, e, dst, el)
+		}
+		// same checks the target's reference names the target's object of the same name as the source's reference
+		same := func(what string, el ConnectElement, srcID, dstID *string) {
+			t.Helper()
+			want, got := srcNames[el][aws.ToString(srcID)], dstNames[el][aws.ToString(dstID)]
+			if want == "" || got != want {
+				t.Errorf("%s: the target's is %q (%s), want the source's %q", what, got, aws.ToString(dstID), want)
 			}
 		}
+		sameAll := func(what string, el ConnectElement, srcIDs, dstIDs []string) {
+			t.Helper()
+			want, got := mapSlice(srcIDs, func(id string) string { return srcNames[el][id] }),
+				mapSlice(dstIDs, func(id string) string { return dstNames[el][id] })
+			slices.Sort(want)
+			slices.Sort(got)
+			if len(want) == 0 || !slices.Equal(got, want) {
+				t.Errorf("%s: the target's are %q, want the source's %q", what, got, want)
+			}
+		}
+
+		var sq, dq, sOdd, dOdd queueBackup
+		decode(t, e.get(t, src+"queues/"+safeFileName(seedQueue)), &sq)
+		decode(t, e.get(t, dst+"queues/"+safeFileName(seedQueue)), &dq)
+		same("queue hours", HoursOfOperation, sq.Queue.HoursOfOperationId, dq.Queue.HoursOfOperationId)
+		decode(t, e.get(t, src+"queues/"+safeFileName(seedOddQueue)), &sOdd)
+		decode(t, e.get(t, dst+"queues/"+safeFileName(seedOddQueue)), &dOdd)
+		qcIDs := func(b queueBackup) []string {
+			return mapSlice(b.QuickConnects, func(c types.QuickConnectSummary) string { return aws.ToString(c.Id) })
+		}
+		sameAll("queue quick connects", QuickConnects, qcIDs(sOdd), qcIDs(dOdd))
+
+		var sp, dp types.RoutingProfile
+		decode(t, e.get(t, src+"routing-profiles/"+safeFileName(seedRoutingProfile)), &sp)
+		decode(t, e.get(t, dst+"routing-profiles/"+safeFileName(seedRoutingProfile)), &dp)
+		same("routing profile default outbound queue", Queues, sp.DefaultOutboundQueueId, dp.DefaultOutboundQueueId)
+		var spq, dpq []types.RoutingProfileQueueConfigSummary
+		decode(t, e.get(t, src+"routing-profile-queues/"+safeFileName(aws.ToString(sp.RoutingProfileId))), &spq)
+		decode(t, e.get(t, dst+"routing-profile-queues/"+safeFileName(aws.ToString(dp.RoutingProfileId))), &dpq)
+		queueIDs := func(qs []types.RoutingProfileQueueConfigSummary) []string {
+			return mapSlice(qs, func(q types.RoutingProfileQueueConfigSummary) string { return aws.ToString(q.QueueId) })
+		}
+		sameAll("routing profile queues", Queues, queueIDs(spq), queueIDs(dpq))
+
+		var su, du types.User
+		decode(t, e.get(t, src+"users/"+safeFileName(seedUser)), &su)
+		decode(t, e.get(t, dst+"users/"+safeFileName(seedUser)), &du)
+		same("user routing profile", RoutingProfiles, su.RoutingProfileId, du.RoutingProfileId)
+		same("user hierarchy group", UserHierarchyGroups, su.HierarchyGroupId, du.HierarchyGroupId)
+		sameAll("user security profiles", SecurityProfiles, su.SecurityProfileIds, du.SecurityProfileIds)
+
+		var flow types.ContactFlow
+		decode(t, e.get(t, dst+"flows/"+safeFileName(seedQueueFlow)), &flow)
+		if flow.Status != types.ContactFlowStatusPublished {
+			t.Errorf("the queue flow made in the target is %q, want PUBLISHED", flow.Status)
+		}
+		if !strings.Contains(aws.ToString(flow.Content), aws.ToString(dq.Queue.QueueArn)) {
+			t.Errorf("the target's queue flow doesn't name the target's queue %s:\n%s", aws.ToString(dq.Queue.QueueArn),
+				aws.ToString(flow.Content))
+		}
+		if !slices.Contains(e.keys(t, dst+"flows-module/"), safeFileName(seedModule)) {
+			t.Error("the deleted module wasn't made again in the target")
+		}
+		// Nothing restored names the source instance
+		for _, folder := range []string{"flows/", "flows-module/", "queues/", "routing-profiles/", "routing-profile-queues/",
+			"users/", "hours-of-operation/", "user-hierarchy-groups/"} {
+			for _, k := range e.keys(t, dst+folder) {
+				if bytes.Contains(e.get(t, dst+folder+k), []byte(e.source)) {
+					t.Errorf("the target's %s%s names the source instance", folder, k)
+				}
+			}
+		}
+
+		// Issue 137: what Connect does with an AssociateRoutingProfileQueues request naming one queue the profile has
+		// and one it hasn't. Logged, to settle the question; the seeder puts the profile's queues back on the next run.
+		rp := dp.RoutingProfileId
+		if _, err := e.connect.DisassociateRoutingProfileQueues(ctx, &connect.DisassociateRoutingProfileQueuesInput{
+			InstanceId: in, RoutingProfileId: rp, QueueReferences: []types.RoutingProfileQueueReference{{
+				QueueId: aws.String(ts.queueIDs[seedOddQueue]), Channel: types.ChannelVoice,
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, mixedErr := e.connect.AssociateRoutingProfileQueues(ctx, &connect.AssociateRoutingProfileQueuesInput{
+			InstanceId: in, RoutingProfileId: rp, QueueConfigs: ts.seedQueueConfigs(),
+		})
+		has := false
+		err = eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(e.connect, &connect.ListRoutingProfileQueuesInput{
+			InstanceId: in, RoutingProfileId: rp,
+		}), func(o *connect.ListRoutingProfileQueuesOutput) {
+			for _, q := range o.RoutingProfileQueueConfigSummaryList {
+				has = has || aws.ToString(q.QueueId) == ts.queueIDs[seedOddQueue]
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("issue 137: AssociateRoutingProfileQueues naming a queue the profile has and one it hasn't: error %v; "+
+			"the one it hadn't is associated after: %v", mixedErr, has)
 	})
+}
+
+// backupNames maps each ID in a backup's folder for element to the name restore matches it by
+func backupNames(t *testing.T, e *awsEnv, prefix string, element ConnectElement) map[string]string {
+	t.Helper()
+	names := map[string]string{}
+	for _, k := range e.keys(t, prefix+string(element)+"/") {
+		if !strings.HasSuffix(k, jsonExtn) {
+			continue
+		}
+		r, err := backedUpRef(element, e.get(t, prefix+string(element)+"/"+k))
+		if err != nil {
+			t.Fatalf("%s%s/%s: %v", prefix, element, k, err)
+		}
+		names[r.id] = r.name
+	}
+	return names
+}
+
+// deleteModule deletes the flow module called name, if it's there
+func deleteModule(ctx context.Context, svc *connect.Client, in *string, name string) error {
+	var ids []*string
+	err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+		func(o *connect.ListContactFlowModulesOutput) {
+			for _, m := range o.ContactFlowModulesSummaryList {
+				if aws.ToString(m.Name) == name {
+					ids = append(ids, m.Id)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := svc.DeleteContactFlowModule(ctx, &connect.DeleteContactFlowModuleInput{
+			InstanceId: in, ContactFlowModuleId: id,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decode decodes a backup file, failing the test when it can't
+func decode(t *testing.T, data []byte, v any) {
+	t.Helper()
+	if err := decodeBackup(data, v); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // listOverrides lists the overrides of the hours of operation hours

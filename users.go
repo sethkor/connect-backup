@@ -42,6 +42,9 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// restoreUser restores a user in place, by the user's ID (in another instance, the user of the username there), or with
+// --create as a new user of that username. The user's routing profile, hierarchy group and security profiles are
+// mapped to the instance restored into (remap.go).
 func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 	var theUser types.User
 
@@ -49,9 +52,25 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 		return err
 	}
 
-	connectSvc := cr.connectAPI()
-
+	// Every reference is mapped before anything changes, and every one that can't be is reported
+	m := cr.mapper(theUser.Arn)
+	var errs []error
 	var err error
+	if theUser.RoutingProfileId, err = m.refID(ctx, RoutingProfiles, theUser.RoutingProfileId, ""); err != nil {
+		errs = append(errs, err)
+	}
+	if theUser.HierarchyGroupId, err = m.refID(ctx, UserHierarchyGroups, theUser.HierarchyGroupId, ""); err != nil {
+		errs = append(errs, err)
+	}
+	if theUser.SecurityProfileIds, err = m.refIDs(ctx, SecurityProfiles, theUser.SecurityProfileIds); err != nil {
+		errs = append(errs, err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("could not map user %q to instance %s: %w", aws.ToString(theUser.Username),
+			aws.ToString(cr.ConnectInstanceId), err)
+	}
+
+	connectSvc := cr.connectAPI()
 
 	//if we have a new user name then we are creating a new flow with the backup, rather than restoring over the top of
 	//the old flow.
@@ -73,15 +92,19 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 		}
 		newProfile.Password = aws.String(res)
 
-		_, err = connectSvc.CreateUser(ctx, &newProfile)
+		out, err := connectSvc.CreateUser(ctx, &newProfile)
 
 		if err != nil {
 			return fmt.Errorf("could not create user: %w", err)
 
 		}
+		m.made(Users, objectRef{id: aws.ToString(theUser.Id), name: cr.NewName, own: cr.NewName}, out.UserId)
 
 	} else {
-		//Update the existing flow in place, this requires several operations.
+		//Update the existing user in place, this requires several operations.
+		if theUser.Id, err = m.objectID(ctx, Users, theUser.Id, aws.ToString(theUser.Username)); err != nil {
+			return err
+		}
 
 		//First update the profile name and description
 		_, err = connectSvc.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
