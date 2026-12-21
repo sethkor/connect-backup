@@ -41,26 +41,33 @@ func TestBackupAgentStatusesReadBack(t *testing.T) {
 	}
 }
 
-// TestBackupAgentStatusNoAnswer checks a describe that answers without an agent status fails it, counted as failed
-// and written nowhere, and the backup goes on with everything else
+// TestBackupAgentStatusNoAnswer checks a describe that answers without an agent status, or with one that has no
+// name, fails it, counted as failed and written nowhere, and the backup goes on with everything else
 func TestBackupAgentStatusNoAnswer(t *testing.T) {
-	out := t.TempDir()
-	cb := ConnectBackup{
-		Svc:             &fakeConnect{noAgentStatus: true},
-		TheWriter:       &FileWriter{BasePath: out},
-		RawFlow:         true,
-		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
-		tally:           newTally(),
-	}
-	if err := cb.Backup(context.Background()); err == nil {
-		t.Fatal("Backup() = nil, want the failure")
-	}
-	if n := len(testAgentStatuses()); cb.tally.failed[AgentStatuses] != n || cb.tally.skipped[AgentStatuses] != 0 {
-		t.Errorf("agent statuses: %d failed, %d skipped, want %d and 0",
-			cb.tally.failed[AgentStatuses], cb.tally.skipped[AgentStatuses], n)
-	}
-	if got, want := listFiles(t, out), goldenWithout(t, "agent-statuses/"); !slices.Equal(got, want) {
-		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	for name, fake := range map[string]*fakeConnect{
+		"no status": {noAgentStatus: true},
+		"no name":   {noAgentStatusName: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := t.TempDir()
+			cb := ConnectBackup{
+				Svc:             fake,
+				TheWriter:       &FileWriter{BasePath: out},
+				RawFlow:         true,
+				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+				tally:           newTally(),
+			}
+			if err := cb.Backup(context.Background()); err == nil {
+				t.Fatal("Backup() = nil, want the failure")
+			}
+			if n := len(testAgentStatuses()); cb.tally.failed[AgentStatuses] != n || cb.tally.skipped[AgentStatuses] != 0 {
+				t.Errorf("agent statuses: %d failed, %d skipped, want %d and 0",
+					cb.tally.failed[AgentStatuses], cb.tally.skipped[AgentStatuses], n)
+			}
+			if got, want := listFiles(t, out), goldenWithout(t, "agent-statuses/"); !slices.Equal(got, want) {
+				t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+			}
+		})
 	}
 }
 

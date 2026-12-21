@@ -63,6 +63,9 @@ func (f *fakeConnect) DescribeAgentStatus(_ context.Context, in *connect.Describ
 	}
 	for _, s := range testAgentStatuses() {
 		if aws.ToString(s.AgentStatusId) == aws.ToString(in.AgentStatusId) {
+			if f.noAgentStatusName {
+				s.Name = nil
+			}
 			return &connect.DescribeAgentStatusOutput{AgentStatus: &s}, nil
 		}
 	}

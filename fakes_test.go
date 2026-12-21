@@ -83,8 +83,8 @@ type fakeConnect struct {
 	// noQuickConnect and noQueue make DescribeQuickConnect and DescribeQueue answer without one
 	noQuickConnect bool
 	noQueue        bool
-	// noAgentStatus makes DescribeAgentStatus answer without one
-	noAgentStatus bool
+	// noAgentStatus makes DescribeAgentStatus answer without one, and noAgentStatusName with one that has no name
+	noAgentStatus, noAgentStatusName bool
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number
