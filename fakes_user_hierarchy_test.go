@@ -24,10 +24,14 @@ func (f *fakeConnect) DescribeUserHierarchyGroup(_ context.Context, _ *connect.D
 	if f.hierarchyGroup != nil {
 		return &connect.DescribeUserHierarchyGroupOutput{HierarchyGroup: f.hierarchyGroup}, nil
 	}
+	// A top-level group: its path, as Connect gives it, holds only itself
 	return &connect.DescribeUserHierarchyGroupOutput{HierarchyGroup: &types.HierarchyGroup{
 		Id:      aws.String(testGroupID),
 		LevelId: aws.String("1"),
 		Name:    aws.String("example-group"),
+		HierarchyPath: &types.HierarchyPath{LevelOne: &types.HierarchyGroupSummary{
+			Id: aws.String(testGroupID), Name: aws.String("example-group"),
+		}},
 	}}, nil
 }
 

@@ -1,0 +1,753 @@
+package connect_backup
+
+// How a restore names what it writes to and what it refers to (https://github.com/sethkor/connect-backup/issues/128).
+// In the instance the backup came from, an object is named by its backed-up ID, as it always was, unless this restore
+// made it again. In another instance (or account, or Region), it's the object of the same name there: the backed-up
+// object's name comes from the backup, the target's objects from the target's own lists. A name with no match, or with
+// more than one, refuses the restore before it changes anything.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+// ErrUnmapped is returned, wrapped, when a backed-up object has no single match in the instance restored into
+var ErrUnmapped = errors.New("no single match in the instance restored into")
+
+// objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
+// group, its path of names from the top, groupPathSep between them; for a phone number, the number). own is the
+// object's own name (a group's last name), source the backup file it was read from.
+type objectRef struct {
+	id, arn, name, own, source string
+}
+
+// objectIndex is a set of objects of one type, by ID and by name
+type objectIndex struct {
+	byID   map[string]objectRef
+	byName map[string][]objectRef
+	list   []objectRef // in the order added
+}
+
+func newObjectIndex() *objectIndex {
+	return &objectIndex{byID: map[string]objectRef{}, byName: map[string][]objectRef{}}
+}
+
+func (x *objectIndex) add(r objectRef) {
+	x.byID[r.id] = r
+	x.byName[r.name] = append(x.byName[r.name], r)
+	x.list = append(x.list, r)
+}
+
+// groupPathSep separates the names in a hierarchy group's path
+const groupPathSep = " / "
+
+// instanceARN is an instance's ARN, split: the partition, Region and account its objects' ARNs share, and its ID
+type instanceARN struct {
+	partition, region, account, id string
+}
+
+// parseInstanceARN reads the instance from an instance's ARN, or any of its objects' ("instance/<id>/...")
+func parseInstanceARN(s string) (instanceARN, bool) {
+	a, err := arn.Parse(s)
+	if err != nil || a.Service != "connect" {
+		return instanceARN{}, false
+	}
+	parts := strings.Split(a.Resource, "/")
+	if len(parts) < 2 || parts[0] != "instance" || parts[1] == "" {
+		return instanceARN{}, false
+	}
+	return instanceARN{partition: a.Partition, region: a.Region, account: a.AccountID, id: parts[1]}, true
+}
+
+func (i instanceARN) String() string {
+	return "arn:" + i.partition + ":connect:" + i.region + ":" + i.account + ":instance/" + i.id
+}
+
+// mapper maps a backup's IDs and ARNs to the instance restored into. One is made per restore (and shared by every
+// object of a whole-backup restore), so each list is read once.
+type mapper struct {
+	svc    ConnectAPI
+	out    io.Writer // where a dry run prints the mapping; nil prints nothing
+	target instanceARN
+	// targetKnown is set once target's partition, Region and account are read (DescribeInstance)
+	targetKnown bool
+	// source is the instance the backup came from, its id "" while it isn't known (a file with no ARN): then the
+	// restore is taken to be into the same instance, as before
+	source instanceARN
+	// root is the backup's folder (or s3:// prefix), holding a folder for each type
+	root    string
+	targets map[ConnectElement]*objectIndex
+	sources map[ConnectElement]*objectIndex
+	// created maps a backed-up ID to the ID of the object this restore made from it
+	created map[ConnectElement]map[string]string
+	lambdas []string // the Lambda functions associated with the target, once listed
+	listed  bool
+	read    func(ctx context.Context, source string) ([]byte, error)
+	files   func(ctx context.Context, folder string) ([]string, error)
+}
+
+// mapper returns cr's mapper, made on first use. sourceARN, any ARN of the backed-up object, names the instance the
+// backup came from when that isn't known yet.
+func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
+	if cr.m == nil {
+		cr.m = &mapper{
+			svc:     cr.connectAPI(),
+			target:  instanceARN{id: aws.ToString(cr.ConnectInstanceId)},
+			root:    cr.backupRoot(),
+			targets: map[ConnectElement]*objectIndex{},
+			sources: map[ConnectElement]*objectIndex{},
+			created: map[ConnectElement]map[string]string{},
+			read:    cr.readSource,
+			files:   cr.listFolder,
+		}
+		if cr.DryRun {
+			cr.m.out = cr.output()
+		}
+		// --instance may be the instance's ARN: compare and map by its ID
+		if i, ok := parseInstanceARN(aws.ToString(cr.ConnectInstanceId)); ok {
+			cr.m.target, cr.m.targetKnown = i, true
+		}
+	}
+	if cr.m.source.id == "" && sourceARN != nil {
+		if i, ok := parseInstanceARN(*sourceARN); ok {
+			cr.m.source = i
+		}
+	}
+	return cr.m
+}
+
+// sameInstance reports whether the restore is into the instance the backup came from (or that isn't known)
+func (m *mapper) sameInstance() bool {
+	return m.source.id == "" || m.source.id == m.target.id
+}
+
+func (m *mapper) logf(format string, args ...any) {
+	if m.out != nil {
+		_, _ = fmt.Fprintf(m.out, format+"\n", args...)
+	}
+}
+
+// made records that this restore made the target object id from the backed-up object r
+func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
+	if id == nil {
+		return
+	}
+	if m.created[element] == nil {
+		m.created[element] = map[string]string{}
+	}
+	m.created[element][r.id] = *id
+	if x := m.targets[element]; x != nil {
+		x.add(objectRef{id: *id, name: r.name, own: r.own})
+	}
+	m.logf("%s %q: backup %s → made as %s", elementLabel(element), r.name, r.id, *id)
+}
+
+// refID is the target's ID for a backed-up reference srcID to an object of element. name is the backed-up object's
+// name where the backup holds it beside the ID ("" to look it up in the backup's files). nil stays nil.
+func (m *mapper) refID(ctx context.Context, element ConnectElement, srcID *string, name string) (*string, error) {
+	if srcID == nil || *srcID == "" {
+		return srcID, nil
+	}
+	if id, ok := m.created[element][*srcID]; ok {
+		return aws.String(id), nil
+	}
+	if m.sameInstance() {
+		return srcID, nil
+	}
+	if name == "" {
+		r, err := m.sourceRef(ctx, element, *srcID)
+		if err != nil {
+			return nil, err
+		}
+		name = r.name
+	}
+	r, ok, err := m.targetByName(ctx, element, name)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: no %s %q in instance %s", ErrUnmapped, elementLabel(element), name, m.target.id)
+	}
+	if r.id != *srcID {
+		m.logf("%s %q: backup %s → target %s", elementLabel(element), name, *srcID, r.id)
+	}
+	return aws.String(r.id), nil
+}
+
+// refIDs maps each of srcIDs with refID, looking each name up in the backup
+func (m *mapper) refIDs(ctx context.Context, element ConnectElement, srcIDs []string) ([]string, error) {
+	if srcIDs == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(srcIDs))
+	var errs []error
+	for _, id := range srcIDs {
+		mapped, err := m.refID(ctx, element, aws.String(id), "")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out = append(out, *mapped)
+	}
+	return out, errors.Join(errs...)
+}
+
+// objectID is the ID a restore in place writes to for the backed-up object srcID, named name: refID, with the name
+// the restore already has. In another instance, a missing one says how to make it.
+func (m *mapper) objectID(ctx context.Context, element ConnectElement, srcID *string, name string) (*string, error) {
+	id, err := m.refID(ctx, element, srcID, name)
+	if errors.Is(err, ErrUnmapped) {
+		// A hierarchy group is matched by its path, but made under its own name
+		own := name
+		if i := strings.LastIndex(name, groupPathSep); i >= 0 {
+			own = name[i+len(groupPathSep):]
+		}
+		return nil, fmt.Errorf("%w: restore it with --create %q, or the whole backup with --all --create-missing",
+			err, own)
+	}
+	return id, err
+}
+
+// find reports whether the target holds the backed-up object r: by ID in the instance the backup came from (or one
+// this restore made from it), else by name
+func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) (bool, error) {
+	if _, ok := m.created[element][r.id]; ok {
+		return true, nil
+	}
+	x, err := m.targetIndex(ctx, element)
+	if err != nil {
+		return false, err
+	}
+	if m.sameInstance() {
+		if _, ok := x.byID[r.id]; ok {
+			return true, nil
+		}
+	}
+	match, ok, err := m.targetByName(ctx, element, r.name)
+	if err != nil || !ok {
+		return false, err
+	}
+	// Mapped from here on, as an object this restore made is: in the same instance, an object made again by hand
+	// has a new ID
+	if m.created[element] == nil {
+		m.created[element] = map[string]string{}
+	}
+	if match.id != r.id {
+		m.created[element][r.id] = match.id
+		m.logf("%s %q: backup %s → target %s", elementLabel(element), r.name, r.id, match.id)
+	}
+	return true, nil
+}
+
+// targetByName is the target's one object of element named name: none (false), or an error when there are several
+func (m *mapper) targetByName(ctx context.Context, element ConnectElement, name string) (objectRef, bool, error) {
+	x, err := m.targetIndex(ctx, element)
+	if err != nil {
+		return objectRef{}, false, err
+	}
+	switch matches := x.byName[name]; len(matches) {
+	case 0:
+		return objectRef{}, false, nil
+	case 1:
+		return matches[0], true, nil
+	default:
+		return objectRef{}, false, fmt.Errorf("%w: %d of %s %q in instance %s, so which one is meant isn't known",
+			ErrUnmapped, len(matches), elementLabel(element), name, m.target.id)
+	}
+}
+
+// sourceRef is the backed-up object of element with ID id, read from the backup's files
+func (m *mapper) sourceRef(ctx context.Context, element ConnectElement, id string) (objectRef, error) {
+	x, err := m.sourceIndex(ctx, element)
+	if err != nil {
+		return objectRef{}, err
+	}
+	r, ok := x.byID[id]
+	if !ok {
+		return objectRef{}, fmt.Errorf("%w: %s %s isn't in the backup's %s/, so its name isn't known", ErrUnmapped,
+			elementLabel(element), id, element)
+	}
+	if n := len(x.byName[r.name]); n > 1 {
+		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known",
+			ErrUnmapped, n, elementLabel(element), r.name)
+	}
+	return r, nil
+}
+
+// sourceIndex reads every backed-up object of element, once
+func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*objectIndex, error) {
+	if x := m.sources[element]; x != nil {
+		return x, nil
+	}
+	files, err := m.files(ctx, joinSource(m.root, string(element)))
+	if err != nil {
+		return nil, fmt.Errorf("could not list the backup's %s: %w", element, err)
+	}
+	x := newObjectIndex()
+	for _, f := range files {
+		data, err := m.read(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		r, err := backedUpRef(element, data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		r.source = f
+		x.add(r)
+	}
+	m.sources[element] = x
+	return x, nil
+}
+
+// refFields is where a type's backup file holds the object's ID, ARN and name: under wrap when it's set
+type refFields struct{ wrap, id, arn, name string }
+
+var backupRefFields = map[ConnectElement]refFields{
+	HoursOfOperation:    {"HoursOfOperation", "HoursOfOperationId", "HoursOfOperationArn", "Name"},
+	Queues:              {"Queue", "QueueId", "QueueArn", "Name"},
+	Flows:               {"", "Id", "Arn", "Name"},
+	FlowModules:         {"", "Id", "Arn", "Name"},
+	RoutingProfiles:     {"", "RoutingProfileId", "RoutingProfileArn", "Name"},
+	SecurityProfiles:    {"SecurityProfile", "Id", "Arn", "SecurityProfileName"},
+	Prompts:             {"", "PromptId", "PromptARN", "Name"},
+	QuickConnects:       {"", "QuickConnectId", "QuickConnectARN", "Name"},
+	Users:               {"", "Id", "Arn", "Username"},
+	AgentStatuses:       {"", "AgentStatusId", "AgentStatusARN", "Name"},
+	PhoneNumbers:        {"PhoneNumber", "PhoneNumberId", "PhoneNumberArn", "PhoneNumber"},
+	UserHierarchyGroups: {"", "Id", "Arn", "Name"},
+}
+
+// backedUpRef reads an object's ID, ARN and name from its backup file
+func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
+	f, ok := backupRefFields[element]
+	if !ok {
+		return objectRef{}, fmt.Errorf("%s can't be matched by name", element)
+	}
+	if element == UserHierarchyGroups {
+		var g types.HierarchyGroup
+		if err := decodeBackup(data, &g); err != nil {
+			return objectRef{}, err
+		}
+		if g.Id == nil || g.Name == nil {
+			return objectRef{}, errors.New("no Id and Name in it")
+		}
+		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name}, nil
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return objectRef{}, err
+	}
+	if f.wrap != "" {
+		inner := top[f.wrap]
+		top = nil
+		if err := json.Unmarshal(inner, &top); err != nil || top == nil {
+			return objectRef{}, fmt.Errorf("no %s in it", f.wrap)
+		}
+	}
+	str := func(k string) string {
+		var s string
+		_ = json.Unmarshal(top[k], &s)
+		return s
+	}
+	r := objectRef{id: str(f.id), arn: str(f.arn), name: str(f.name)}
+	r.own = r.name
+	if r.id == "" || r.name == "" {
+		return objectRef{}, fmt.Errorf("no %s and %s in it", f.id, f.name)
+	}
+	return r, nil
+}
+
+// groupPath is a hierarchy group's path of names from the top level down to it, which names it in another instance:
+// a name alone may be used under several parents. A group whose path doesn't hold it is named by its name alone.
+func groupPath(g types.HierarchyGroup) string {
+	var names []string
+	if p := g.HierarchyPath; p != nil {
+		for _, level := range []*types.HierarchyGroupSummary{p.LevelOne, p.LevelTwo, p.LevelThree, p.LevelFour, p.LevelFive} {
+			if level == nil {
+				break
+			}
+			names = append(names, aws.ToString(level.Name))
+			if aws.ToString(level.Id) == aws.ToString(g.Id) {
+				return strings.Join(names, groupPathSep)
+			}
+		}
+	}
+	return aws.ToString(g.Name)
+}
+
+// parentPath is the path of g's parent group: g's path without its last name
+func parentPath(g types.HierarchyGroup) string {
+	p := groupPath(g)
+	if i := strings.LastIndex(p, groupPathSep); i >= 0 {
+		return p[:i]
+	}
+	return ""
+}
+
+// targetIndex lists the target's objects of element, once
+func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*objectIndex, error) {
+	if x := m.targets[element]; x != nil {
+		return x, nil
+	}
+	x := newObjectIndex()
+	in := aws.String(m.target.id)
+	add := func(id, a, name *string) {
+		x.add(objectRef{id: aws.ToString(id), arn: aws.ToString(a), name: aws.ToString(name), own: aws.ToString(name)})
+	}
+	var err error
+	switch element {
+	case HoursOfOperation:
+		err = eachPage(ctx, connect.NewListHoursOfOperationsPaginator(m.svc, &connect.ListHoursOfOperationsInput{InstanceId: in}),
+			func(o *connect.ListHoursOfOperationsOutput) {
+				for _, v := range o.HoursOfOperationSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case Queues:
+		err = eachPage(ctx, connect.NewListQueuesPaginator(m.svc, &connect.ListQueuesInput{InstanceId: in,
+			QueueTypes: []types.QueueType{types.QueueTypeStandard}}),
+			func(o *connect.ListQueuesOutput) {
+				for _, v := range o.QueueSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case Flows:
+		err = eachPage(ctx, connect.NewListContactFlowsPaginator(m.svc, &connect.ListContactFlowsInput{InstanceId: in}),
+			func(o *connect.ListContactFlowsOutput) {
+				for _, v := range o.ContactFlowSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case FlowModules:
+		err = eachPage(ctx, connect.NewListContactFlowModulesPaginator(m.svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+			func(o *connect.ListContactFlowModulesOutput) {
+				for _, v := range o.ContactFlowModulesSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case RoutingProfiles:
+		err = eachPage(ctx, connect.NewListRoutingProfilesPaginator(m.svc, &connect.ListRoutingProfilesInput{InstanceId: in}),
+			func(o *connect.ListRoutingProfilesOutput) {
+				for _, v := range o.RoutingProfileSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case SecurityProfiles:
+		err = eachPage(ctx, connect.NewListSecurityProfilesPaginator(m.svc, &connect.ListSecurityProfilesInput{InstanceId: in}),
+			func(o *connect.ListSecurityProfilesOutput) {
+				for _, v := range o.SecurityProfileSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case Prompts:
+		err = eachPage(ctx, connect.NewListPromptsPaginator(m.svc, &connect.ListPromptsInput{InstanceId: in}),
+			func(o *connect.ListPromptsOutput) {
+				for _, v := range o.PromptSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case QuickConnects:
+		err = eachPage(ctx, connect.NewListQuickConnectsPaginator(m.svc, &connect.ListQuickConnectsInput{InstanceId: in}),
+			func(o *connect.ListQuickConnectsOutput) {
+				for _, v := range o.QuickConnectSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case Users:
+		err = eachPage(ctx, connect.NewListUsersPaginator(m.svc, &connect.ListUsersInput{InstanceId: in}),
+			func(o *connect.ListUsersOutput) {
+				for _, v := range o.UserSummaryList {
+					add(v.Id, v.Arn, v.Username)
+				}
+			})
+	case AgentStatuses:
+		err = eachPage(ctx, connect.NewListAgentStatusesPaginator(m.svc, &connect.ListAgentStatusesInput{InstanceId: in}),
+			func(o *connect.ListAgentStatusesOutput) {
+				for _, v := range o.AgentStatusSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case PhoneNumbers:
+		err = eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(m.svc, &connect.ListPhoneNumbersV2Input{InstanceId: in}),
+			func(o *connect.ListPhoneNumbersV2Output) {
+				for _, v := range o.ListPhoneNumbersSummaryList {
+					add(v.PhoneNumberId, v.PhoneNumberArn, v.PhoneNumber)
+				}
+			})
+	case UserHierarchyGroups:
+		err = m.listGroups(ctx, x)
+	default:
+		return nil, fmt.Errorf("%s can't be matched by name", element)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not list the %s of instance %s: %w", elementLabel(element), m.target.id, err)
+	}
+	m.targets[element] = x
+	return x, nil
+}
+
+// listGroups adds the target's hierarchy groups to x, each named by its path: the list gives only names, so each
+// group is described
+func (m *mapper) listGroups(ctx context.Context, x *objectIndex) error {
+	in := aws.String(m.target.id)
+	var ids []*string
+	err := eachPage(ctx, connect.NewListUserHierarchyGroupsPaginator(m.svc, &connect.ListUserHierarchyGroupsInput{InstanceId: in}),
+		func(o *connect.ListUserHierarchyGroupsOutput) {
+			for _, v := range o.UserHierarchyGroupSummaryList {
+				ids = append(ids, v.Id)
+			}
+		})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		out, err := m.svc.DescribeUserHierarchyGroup(ctx, &connect.DescribeUserHierarchyGroupInput{
+			InstanceId: in, HierarchyGroupId: id,
+		})
+		if err != nil {
+			return err
+		}
+		if g := out.HierarchyGroup; g != nil {
+			x.add(objectRef{id: aws.ToString(g.Id), arn: aws.ToString(g.Arn), name: groupPath(*g), own: aws.ToString(g.Name)})
+		}
+	}
+	return nil
+}
+
+// targetInstance reads the target's partition, Region and account, for the ARNs content is mapped to
+func (m *mapper) targetInstance(ctx context.Context) (instanceARN, error) {
+	if m.targetKnown {
+		return m.target, nil
+	}
+	out, err := m.svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: aws.String(m.target.id)})
+	if err != nil {
+		return instanceARN{}, fmt.Errorf("could not describe instance %s: %w", m.target.id, err)
+	}
+	if out.Instance == nil {
+		return instanceARN{}, fmt.Errorf("could not describe instance %s: no instance in the answer", m.target.id)
+	}
+	i, ok := parseInstanceARN(aws.ToString(out.Instance.Arn))
+	if !ok {
+		return instanceARN{}, fmt.Errorf("instance %s's ARN %q isn't an instance's", m.target.id, aws.ToString(out.Instance.Arn))
+	}
+	m.target, m.targetKnown = i, true
+	return i, nil
+}
+
+// arnTypes is the element each object type in a Connect ARN (instance/<id>/<type>/<object id>) is mapped as
+var arnTypes = map[string]ConnectElement{
+	"queue":                Queues,
+	"queue/agent":          Users, // an agent's own queue has the agent's ID
+	"contact-flow":         Flows,
+	"flow-module":          FlowModules,
+	"operating-hours":      HoursOfOperation,
+	"prompt":               Prompts,
+	"transfer-destination": QuickConnects,
+	"agent":                Users,
+	"routing-profile":      RoutingProfiles,
+	"security-profile":     SecurityProfiles,
+	"agent-group":          UserHierarchyGroups,
+	"agent-state":          AgentStatuses,
+}
+
+const (
+	arnPart    = `arn:(aws[a-z-]*):`
+	arnAccount = `([a-z0-9-]+):([0-9]{12}):`
+	uuidPart   = `([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`
+)
+
+var (
+	// connectARNPattern is an instance's ARN, or one of its objects': partition, Region, account, instance ID, then
+	// the object's type and ID when it's an object's
+	connectARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `instance/` + uuidPart +
+		`(?:/((?:[a-z-]+/)*?[a-z-]+)/` + uuidPart + `)?`)
+	// phoneARNPattern is a phone number's ARN, which isn't under an instance
+	phoneARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `phone-number/` + uuidPart)
+	// lambdaARNPattern is a Lambda function's ARN: partition, Region, account, name, then any version or alias
+	lambdaARNPattern = regexp.MustCompile(arnPart + `lambda:` + arnAccount + `function:([A-Za-z0-9_-]+)(:[A-Za-z0-9_$-]+)?`)
+)
+
+// mapContent maps the ARNs in a flow's or module's content: each of the backed-up instance's objects to the target's
+// object of the same name, a phone number in the backup's account and Region to the target's number, and a Lambda
+// function there to the function of the same name associated with the target. Any other ARN (another account's, a Lex
+// bot's) is left as it is. Every ARN that can't be mapped is reported, together.
+func (m *mapper) mapContent(ctx context.Context, content *string) (*string, error) {
+	if content == nil || (m.sameInstance() && len(m.created) == 0) {
+		return content, nil
+	}
+	var errs []error
+	var target instanceARN
+	if !m.sameInstance() {
+		var err error
+		if target, err = m.targetInstance(ctx); err != nil {
+			return nil, err
+		}
+	}
+	mapped := connectARNPattern.ReplaceAllStringFunc(*content, func(s string) string {
+		g := connectARNPattern.FindStringSubmatch(s)
+		if g[4] != m.source.id && (m.source.id != "" || g[4] != m.target.id) {
+			return s
+		}
+		if g[5] == "" {
+			if m.sameInstance() {
+				return s
+			}
+			return target.String()
+		}
+		element, ok := arnTypes[g[5]]
+		if !ok {
+			if m.sameInstance() {
+				return s
+			}
+			errs = append(errs, fmt.Errorf("%w: %s: a %s can't be matched by name", ErrUnmapped, s, g[5]))
+			return s
+		}
+		id, err := m.refID(ctx, element, aws.String(g[6]), "")
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", s, err))
+			return s
+		}
+		if m.sameInstance() {
+			return strings.TrimSuffix(s, g[6]) + *id
+		}
+		return target.String() + "/" + g[5] + "/" + *id
+	})
+	if !m.sameInstance() {
+		mapped = phoneARNPattern.ReplaceAllStringFunc(mapped, func(s string) string {
+			g := phoneARNPattern.FindStringSubmatch(s)
+			if g[2] != m.source.region || g[3] != m.source.account {
+				return s
+			}
+			x, err := m.targetIndex(ctx, PhoneNumbers)
+			if err != nil {
+				errs = append(errs, err)
+				return s
+			}
+			id, err := m.refID(ctx, PhoneNumbers, aws.String(g[4]), "")
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", s, err))
+				return s
+			}
+			if r, ok := x.byID[*id]; ok && r.arn != "" {
+				return r.arn
+			}
+			return "arn:" + target.partition + ":connect:" + target.region + ":" + target.account + ":phone-number/" + *id
+		})
+		mapped = lambdaARNPattern.ReplaceAllStringFunc(mapped, func(s string) string {
+			g := lambdaARNPattern.FindStringSubmatch(s)
+			if g[2] != m.source.region || g[3] != m.source.account {
+				return s
+			}
+			fn, err := m.lambdaFunction(ctx, target, g[4], g[5])
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", s, err))
+				return s
+			}
+			return fn
+		})
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return &mapped, nil
+}
+
+// lambdaFunction is the target's ARN for the function name (with qualifier, ":alias" or ""), in the target's account
+// and Region, which must be associated with the target
+func (m *mapper) lambdaFunction(ctx context.Context, target instanceARN, name, qualifier string) (string, error) {
+	if !m.listed {
+		err := eachPage(ctx, connect.NewListLambdaFunctionsPaginator(m.svc, &connect.ListLambdaFunctionsInput{
+			InstanceId: aws.String(m.target.id),
+		}), func(o *connect.ListLambdaFunctionsOutput) {
+			m.lambdas = append(m.lambdas, o.LambdaFunctions...)
+		})
+		if err != nil {
+			return "", fmt.Errorf("could not list the Lambda functions of instance %s: %w", m.target.id, err)
+		}
+		m.listed = true
+	}
+	fn := "arn:" + target.partition + ":lambda:" + target.region + ":" + target.account + ":function:" + name
+	if slices.Contains(m.lambdas, fn+qualifier) || slices.Contains(m.lambdas, fn) {
+		return fn + qualifier, nil
+	}
+	return "", fmt.Errorf("%w: Lambda function %s isn't associated with instance %s", ErrUnmapped, name, m.target.id)
+}
+
+// elementLabel is how messages name an element
+func elementLabel(element ConnectElement) string {
+	return strings.ReplaceAll(string(element), "-", " ")
+}
+
+// backupRoot is the folder (or s3:// prefix) holding the backup's type folders: the source itself for a whole-backup
+// restore, else the folder above the source file's
+func (cr *ConnectRestore) backupRoot() string {
+	if cr.all {
+		return strings.TrimSuffix(cr.Source, "/")
+	}
+	if bucket, key, ok := s3Object(cr.Source); ok {
+		return "s3://" + bucket + "/" + path.Dir(path.Dir(key))
+	}
+	return filepath.Dir(filepath.Dir(cr.Source))
+}
+
+// joinSource is a file or folder name under a backup folder or s3:// prefix
+func joinSource(root string, names ...string) string {
+	if bucket, key, ok := s3Object(root); ok {
+		return "s3://" + bucket + "/" + path.Join(append([]string{key}, names...)...)
+	}
+	return filepath.Join(append([]string{root}, names...)...)
+}
+
+// listFolder lists the backup files (.json) in a backup folder, sorted: none when it isn't there
+func (cr *ConnectRestore) listFolder(ctx context.Context, folder string) ([]string, error) {
+	var files []string
+	if bucket, key, ok := s3Object(folder); ok {
+		prefix, _ := cleanS3Key(key + "/")
+		p := s3.NewListObjectsV2Paginator(cr.s3API(), &s3.ListObjectsV2Input{
+			Bucket: aws.String(bucket), Prefix: aws.String(prefix), Delimiter: aws.String("/"),
+		})
+		for p.HasMorePages() {
+			page, err := p.NextPage(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, o := range page.Contents {
+				if k := aws.ToString(o.Key); strings.HasSuffix(k, jsonExtn) {
+					files = append(files, "s3://"+bucket+"/"+k)
+				}
+			}
+		}
+	} else {
+		entries, err := os.ReadDir(folder)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), jsonExtn) {
+				files = append(files, filepath.Join(folder, e.Name()))
+			}
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}

@@ -90,19 +90,13 @@ func (cb ConnectBackup) hours(ctx context.Context, id *string) (*hoursBackup, er
 	return b, nil
 }
 
-// hoursRestoreID is the ID a restore writes to for a backed-up ID: hours of operation, an override, or the parent or
-// child hours a backup names. Restore works in the instance the backup came from, so it's the ID the backup holds.
-// Every hours restore asks here, so restoring into another instance, matching by name
-// (https://github.com/sethkor/connect-backup/issues/128), has one place to change.
-func (cr *ConnectRestore) hoursRestoreID(backedUp *string) *string {
-	return backedUp
-}
-
 // restoreHours restores an hours of operation file: the hours themselves, their overrides, the hours they inherit from
 // and, in place, the hours that inherit from them. In place, overrides the backup doesn't hold are deleted, ones it
 // holds (by ID, else by name) are updated when they differ and made again when they're gone (with a new ID), so the hours end with the
 // backup's overrides. With --create, new hours are made under the new name, inheriting from the backup's parents, with
-// the backup's overrides; the backup's child hours stay with the hours they were backed up from.
+// the backup's overrides; the backup's child hours stay with the hours they were backed up from. In another instance
+// the hours restored over are the hours of their name there, and the parent and child hours are matched by name
+// (remap.go).
 func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 	var b hoursBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -118,9 +112,35 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 	if h.HoursOfOperationId == nil {
 		return errors.New("no HoursOfOperationId in hours of operation source " + cr.Source)
 	}
+	// Every parent and child is mapped before anything changes, and every one that can't be is reported
+	m := cr.mapper(h.HoursOfOperationArn)
+	var errs []error
 	var parents []types.ParentHoursOfOperationConfig
 	for _, p := range h.ParentHoursOfOperations {
-		parents = append(parents, types.ParentHoursOfOperationConfig{HoursOfOperationId: cr.hoursRestoreID(p.Id)})
+		id, err := m.refID(ctx, HoursOfOperation, p.Id, aws.ToString(p.Name))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		parents = append(parents, types.ParentHoursOfOperationConfig{HoursOfOperationId: id})
+	}
+	children := make([]types.HoursOfOperationsIdentifier, 0, len(b.ChildHours))
+	for _, c := range b.ChildHours {
+		id, err := m.refID(ctx, HoursOfOperation, c.Id, aws.ToString(c.Name))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		children = append(children, types.HoursOfOperationsIdentifier{Id: id, Name: c.Name})
+	}
+	// A stub (RestoreBackup's first pass) is made without its parents, children and overrides, which its restore in
+	// place adds once every hours exists
+	if cr.stub {
+		parents, errs = nil, nil
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("could not map hours of operation %q to instance %s: %w", aws.ToString(h.Name),
+			aws.ToString(cr.ConnectInstanceId), err)
 	}
 	svc := cr.connectAPI()
 
@@ -133,6 +153,11 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("could not create hours of operation: %w", err)
 		}
+		m.made(HoursOfOperation, objectRef{id: *h.HoursOfOperationId, name: cr.NewName, own: cr.NewName},
+			created.HoursOfOperationId)
+		if cr.stub {
+			return nil
+		}
 		for _, o := range b.Overrides {
 			if err := cr.createOverride(ctx, svc, created.HoursOfOperationId, o); err != nil {
 				return err
@@ -141,7 +166,10 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 		return nil
 	}
 
-	id := cr.hoursRestoreID(h.HoursOfOperationId)
+	id, err := m.objectID(ctx, HoursOfOperation, h.HoursOfOperationId, aws.ToString(h.Name))
+	if err != nil {
+		return err
+	}
 	if _, err := svc.UpdateHoursOfOperation(ctx, &connect.UpdateHoursOfOperationInput{
 		HoursOfOperationId: id, InstanceId: cr.ConnectInstanceId,
 		Config: h.Config, Description: h.Description, Name: h.Name, TimeZone: h.TimeZone,
@@ -154,7 +182,7 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 	if err := cr.restoreParentHours(ctx, svc, id, parents); err != nil {
 		return err
 	}
-	if err := cr.restoreChildHours(ctx, svc, id, b.ChildHours); err != nil {
+	if err := cr.restoreChildHours(ctx, svc, id, children); err != nil {
 		return err
 	}
 	return cr.restoreTags(ctx, svc, h.HoursOfOperationArn, id, h.Tags)
@@ -213,7 +241,6 @@ func (cr *ConnectRestore) restoreOverrides(ctx context.Context, svc ConnectAPI, 
 	wanted := make([]types.HoursOfOperationOverride, len(backedUp))
 	ids := map[string]bool{}
 	for i, o := range backedUp {
-		o.HoursOfOperationOverrideId = cr.hoursRestoreID(o.HoursOfOperationOverrideId)
 		wanted[i] = o
 		ids[aws.ToString(o.HoursOfOperationOverrideId)] = true
 	}
@@ -310,7 +337,7 @@ func (cr *ConnectRestore) restoreParentHours(ctx context.Context, svc ConnectAPI
 	return nil
 }
 
-// restoreChildHours makes exactly the backed-up child hours inherit from the hours id. A child is linked from its own
+// restoreChildHours makes exactly the child hours (already mapped to the instance) inherit from the hours id. A child is linked from its own
 // side (it names its parents), so each one that's gone or extra is associated or disassociated there.
 func (cr *ConnectRestore) restoreChildHours(ctx context.Context, svc ConnectAPI, id *string, children []types.HoursOfOperationsIdentifier) error {
 	var current []string
@@ -326,7 +353,7 @@ func (cr *ConnectRestore) restoreChildHours(ctx context.Context, svc ConnectAPI,
 	}
 	var want []string
 	for _, c := range children {
-		want = append(want, aws.ToString(cr.hoursRestoreID(c.Id)))
+		want = append(want, aws.ToString(c.Id))
 	}
 
 	for _, c := range current {

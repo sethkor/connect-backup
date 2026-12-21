@@ -3,6 +3,7 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestTagTarget(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cr := ConnectRestore{ConnectInstanceId: aws.String(tt.instance)}
-			got, err := cr.tagTarget(aws.String(tt.arn), aws.String(tt.id))
+			got, err := cr.tagTarget(context.Background(), aws.String(tt.arn), aws.String(tt.id))
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("tagTarget: %v, want an error with %q", err, tt.err)
@@ -67,6 +68,49 @@ func TestTagTarget(t *testing.T) {
 				t.Errorf("tagTarget = %q, %v, want %q", got, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestTagTargetAnotherInstance tags the object in the instance restored into, in that instance's account and Region,
+// not the backup's
+func TestTagTargetAnotherInstance(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID)}
+	cr.m = &mapper{target: instanceARN{partition: "aws", region: "eu-west-1", account: "111111111111", id: targetInstanceID},
+		targetKnown: true, source: instanceARN{partition: "aws", region: "us-east-1", account: "000000000000", id: testInstanceID}}
+	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
+		aws.String(targetID(testQueueID)))
+	if want := targetInstanceArn + "/queue/" + targetID(testQueueID); err != nil || got != want {
+		t.Errorf("tagTarget = %q, %v, want %q", got, err, want)
+	}
+}
+
+// TestTagTargetDescribesTarget reads the target's account and Region from Connect when they aren't known yet
+func TestTagTargetDescribesTarget(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+		ConnectSvc: &fakeTarget{}}
+	cr.mapper(aws.String(testInstanceArn))
+	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
+		aws.String(targetID(testQueueID)))
+	if want := targetInstanceArn + "/queue/" + targetID(testQueueID); err != nil || got != want {
+		t.Errorf("tagTarget = %q, %v, want %q", got, err, want)
+	}
+}
+
+// TestMapperInstanceARN checks an --instance given as the instance's ARN counts as the backup's own instance when the
+// IDs match, and as another one when they don't
+func TestMapperInstanceARN(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceArn)}
+	if m := cr.mapper(aws.String(testInstanceArn)); !m.sameInstance() || m.target.id != testInstanceID {
+		t.Errorf("--instance %s: sameInstance %v, target %q, want the backup's own instance", testInstanceArn,
+			m.sameInstance(), m.target.id)
+	}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceArn), ConnectSvc: &fakeTarget{}}
+	m := cr.mapper(aws.String(testInstanceArn))
+	if m.sameInstance() {
+		t.Errorf("--instance %s counts as the backup's instance %s", targetInstanceArn, testInstanceArn)
+	}
+	if got, err := m.targetInstance(context.Background()); err != nil || got.String() != targetInstanceArn {
+		t.Errorf("targetInstance = %q, %v, want %q", got.String(), err, targetInstanceArn)
 	}
 }
 

@@ -159,10 +159,34 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 					DefaultOutboundQueueId: p.DefaultOutboundQueueId},
 			)
 		}
-		calls = append(calls,
-			&connect.AssociateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
-			&connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id, QueueConfigs: configs},
-		)
+		// Queues the restored-into profile has (a new one has none; in place, what the fake restored into lists) are
+		// updated, the rest associated first
+		has := map[string]bool{}
+		if newName == "" {
+			current, err := (&fakeConnect{}).ListRoutingProfileQueues(context.Background(), &connect.ListRoutingProfileQueuesInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range current.RoutingProfileQueueConfigSummaryList {
+				has[aws.ToString(q.QueueId)+"/"+string(q.Channel)] = true
+			}
+		}
+		var associate, update []types.RoutingProfileQueueConfig
+		for _, c := range configs {
+			if has[aws.ToString(c.QueueReference.QueueId)+"/"+string(c.QueueReference.Channel)] {
+				update = append(update, c)
+			} else {
+				associate = append(associate, c)
+			}
+		}
+		if associate != nil {
+			calls = append(calls, &connect.AssociateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id,
+				QueueConfigs: associate})
+		}
+		if update != nil {
+			calls = append(calls, &connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id,
+				QueueConfigs: update})
+		}
 		if newName == "" {
 			calls = append(calls, tagged(p.RoutingProfileArn))
 		}

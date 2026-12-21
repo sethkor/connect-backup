@@ -1,0 +1,368 @@
+package connect_backup
+
+// The fake instance a restore maps into (remap_test.go): it lists the objects it's given and records every change
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+// The fake target instance: another account and Region than the fixtures' source instance
+const (
+	targetInstanceID  = "11111111-1111-1111-1111-111111111111"
+	targetInstanceArn = "arn:aws:connect:eu-west-1:111111111111:instance/" + targetInstanceID
+)
+
+// targetID is the fake target's ID for the object of the same name as the backed-up object id
+func targetID(id string) string { return "11111111" + id[8:] }
+
+// fakeTarget is an instance holding objects (by type: ID and name, a group's own name) and nothing else: each change
+// is recorded in writes, and each object a create makes gets an ID from made. It embeds the interface, so any other
+// call panics.
+type fakeTarget struct {
+	ConnectAPI
+	objects map[ConnectElement][]objectRef
+	// parents is each hierarchy group's parent group, by ID
+	parents map[string]string
+	lambdas []string
+	writes  []any
+	n       int
+}
+
+func (f *fakeTarget) made() *string {
+	f.n++
+	return aws.String(fmt.Sprintf("22222222-2222-2222-2222-%012d", f.n))
+}
+
+// names lists the fake's objects of element as summaries
+func summaries[T any](f *fakeTarget, element ConnectElement, mk func(id, arn, name *string) T) []T {
+	var out []T
+	for _, r := range f.objects[element] {
+		out = append(out, mk(aws.String(r.id), aws.String(targetInstanceArn+"/x/"+r.id), aws.String(r.own)))
+	}
+	return out
+}
+
+func (f *fakeTarget) DescribeInstance(context.Context, *connect.DescribeInstanceInput, ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(targetInstanceID), Arn: aws.String(targetInstanceArn)}}, nil
+}
+
+func (f *fakeTarget) ListLambdaFunctions(context.Context, *connect.ListLambdaFunctionsInput, ...func(*connect.Options)) (*connect.ListLambdaFunctionsOutput, error) {
+	return &connect.ListLambdaFunctionsOutput{LambdaFunctions: f.lambdas}, nil
+}
+
+func (f *fakeTarget) ListHoursOfOperations(context.Context, *connect.ListHoursOfOperationsInput, ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error) {
+	return &connect.ListHoursOfOperationsOutput{HoursOfOperationSummaryList: summaries(f, HoursOfOperation, func(id, arn, name *string) types.HoursOfOperationSummary {
+		return types.HoursOfOperationSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListQueues(_ context.Context, in *connect.ListQueuesInput, _ ...func(*connect.Options)) (*connect.ListQueuesOutput, error) {
+	return &connect.ListQueuesOutput{QueueSummaryList: summaries(f, Queues, func(id, arn, name *string) types.QueueSummary {
+		return types.QueueSummary{Id: id, Arn: arn, Name: name, QueueType: types.QueueTypeStandard}
+	})}, nil
+}
+
+func (f *fakeTarget) ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	return &connect.ListContactFlowsOutput{ContactFlowSummaryList: summaries(f, Flows, func(id, arn, name *string) types.ContactFlowSummary {
+		return types.ContactFlowSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListContactFlowModules(context.Context, *connect.ListContactFlowModulesInput, ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+	return &connect.ListContactFlowModulesOutput{ContactFlowModulesSummaryList: summaries(f, FlowModules, func(id, arn, name *string) types.ContactFlowModuleSummary {
+		return types.ContactFlowModuleSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListRoutingProfiles(context.Context, *connect.ListRoutingProfilesInput, ...func(*connect.Options)) (*connect.ListRoutingProfilesOutput, error) {
+	return &connect.ListRoutingProfilesOutput{RoutingProfileSummaryList: summaries(f, RoutingProfiles, func(id, arn, name *string) types.RoutingProfileSummary {
+		return types.RoutingProfileSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListSecurityProfiles(context.Context, *connect.ListSecurityProfilesInput, ...func(*connect.Options)) (*connect.ListSecurityProfilesOutput, error) {
+	return &connect.ListSecurityProfilesOutput{SecurityProfileSummaryList: summaries(f, SecurityProfiles, func(id, arn, name *string) types.SecurityProfileSummary {
+		return types.SecurityProfileSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListPrompts(context.Context, *connect.ListPromptsInput, ...func(*connect.Options)) (*connect.ListPromptsOutput, error) {
+	return &connect.ListPromptsOutput{PromptSummaryList: summaries(f, Prompts, func(id, arn, name *string) types.PromptSummary {
+		return types.PromptSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListQuickConnects(context.Context, *connect.ListQuickConnectsInput, ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error) {
+	return &connect.ListQuickConnectsOutput{QuickConnectSummaryList: summaries(f, QuickConnects, func(id, arn, name *string) types.QuickConnectSummary {
+		return types.QuickConnectSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListUsers(context.Context, *connect.ListUsersInput, ...func(*connect.Options)) (*connect.ListUsersOutput, error) {
+	return &connect.ListUsersOutput{UserSummaryList: summaries(f, Users, func(id, arn, name *string) types.UserSummary {
+		return types.UserSummary{Id: id, Arn: arn, Username: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListAgentStatuses(context.Context, *connect.ListAgentStatusesInput, ...func(*connect.Options)) (*connect.ListAgentStatusesOutput, error) {
+	return &connect.ListAgentStatusesOutput{AgentStatusSummaryList: summaries(f, AgentStatuses, func(id, arn, name *string) types.AgentStatusSummary {
+		return types.AgentStatusSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) ListPhoneNumbersV2(context.Context, *connect.ListPhoneNumbersV2Input, ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
+	var out []types.ListPhoneNumbersSummary
+	for _, r := range f.objects[PhoneNumbers] {
+		out = append(out, types.ListPhoneNumbersSummary{PhoneNumberId: aws.String(r.id), PhoneNumber: aws.String(r.own),
+			PhoneNumberArn: aws.String("arn:aws:connect:eu-west-1:111111111111:phone-number/" + r.id)})
+	}
+	return &connect.ListPhoneNumbersV2Output{ListPhoneNumbersSummaryList: out}, nil
+}
+
+func (f *fakeTarget) ListUserHierarchyGroups(context.Context, *connect.ListUserHierarchyGroupsInput, ...func(*connect.Options)) (*connect.ListUserHierarchyGroupsOutput, error) {
+	return &connect.ListUserHierarchyGroupsOutput{UserHierarchyGroupSummaryList: summaries(f, UserHierarchyGroups, func(id, arn, name *string) types.HierarchyGroupSummary {
+		return types.HierarchyGroupSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+// DescribeUserHierarchyGroup answers with the group's path, built from parents
+func (f *fakeTarget) DescribeUserHierarchyGroup(_ context.Context, in *connect.DescribeUserHierarchyGroupInput, _ ...func(*connect.Options)) (*connect.DescribeUserHierarchyGroupOutput, error) {
+	names := map[string]string{}
+	for _, r := range f.objects[UserHierarchyGroups] {
+		names[r.id] = r.own
+	}
+	id := aws.ToString(in.HierarchyGroupId)
+	var chain []*types.HierarchyGroupSummary
+	for g := id; g != ""; g = f.parents[g] {
+		chain = append([]*types.HierarchyGroupSummary{{Id: aws.String(g), Name: aws.String(names[g])}}, chain...)
+	}
+	path := &types.HierarchyPath{}
+	for i, s := range chain {
+		*[]**types.HierarchyGroupSummary{&path.LevelOne, &path.LevelTwo, &path.LevelThree, &path.LevelFour, &path.LevelFive}[i] = s
+	}
+	return &connect.DescribeUserHierarchyGroupOutput{HierarchyGroup: &types.HierarchyGroup{
+		Id: aws.String(id), Name: aws.String(names[id]), HierarchyPath: path,
+	}}, nil
+}
+
+// The reads a restore makes of the object it restores: each has nothing yet
+
+func (f *fakeTarget) ListQueueQuickConnects(context.Context, *connect.ListQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {
+	return &connect.ListQueueQuickConnectsOutput{}, nil
+}
+
+func (f *fakeTarget) ListRoutingProfileQueues(context.Context, *connect.ListRoutingProfileQueuesInput, ...func(*connect.Options)) (*connect.ListRoutingProfileQueuesOutput, error) {
+	return &connect.ListRoutingProfileQueuesOutput{}, nil
+}
+
+func (f *fakeTarget) ListHoursOfOperationOverrides(context.Context, *connect.ListHoursOfOperationOverridesInput, ...func(*connect.Options)) (*connect.ListHoursOfOperationOverridesOutput, error) {
+	return &connect.ListHoursOfOperationOverridesOutput{}, nil
+}
+
+func (f *fakeTarget) ListChildHoursOfOperations(context.Context, *connect.ListChildHoursOfOperationsInput, ...func(*connect.Options)) (*connect.ListChildHoursOfOperationsOutput, error) {
+	return &connect.ListChildHoursOfOperationsOutput{}, nil
+}
+
+func (f *fakeTarget) DescribeHoursOfOperation(_ context.Context, in *connect.DescribeHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.DescribeHoursOfOperationOutput, error) {
+	return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{HoursOfOperationId: in.HoursOfOperationId}}, nil
+}
+
+// writeNames is the name of each recorded change's call, from its input's type
+func (f *fakeTarget) writeNames() []string {
+	var out []string
+	for _, w := range f.writes {
+		out = append(out, strings.TrimSuffix(strings.TrimPrefix(fmt.Sprintf("%T", w), "*connect."), "Input"))
+	}
+	return out
+}
+
+func (f *fakeTarget) UpdateContactFlowName(_ context.Context, in *connect.UpdateContactFlowNameInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateContactFlowNameOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateContactFlowContentOutput{}, nil
+}
+
+func (f *fakeTarget) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateContactFlowOutput{ContactFlowId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateContactFlowModuleContent(_ context.Context, in *connect.UpdateContactFlowModuleContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateContactFlowModuleContentOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateContactFlowModuleMetadata(_ context.Context, in *connect.UpdateContactFlowModuleMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateContactFlowModuleMetadataOutput{}, nil
+}
+
+func (f *fakeTarget) CreateContactFlowModule(_ context.Context, in *connect.CreateContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateContactFlowModuleOutput{Id: f.made()}, nil
+}
+
+func (f *fakeTarget) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateUserOutput{UserId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateUserIdentityInfo(_ context.Context, in *connect.UpdateUserIdentityInfoInput, _ ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserIdentityInfoOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserSecurityProfiles(_ context.Context, in *connect.UpdateUserSecurityProfilesInput, _ ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserSecurityProfilesOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserPhoneConfig(_ context.Context, in *connect.UpdateUserPhoneConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserPhoneConfigOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserRoutingProfile(_ context.Context, in *connect.UpdateUserRoutingProfileInput, _ ...func(*connect.Options)) (*connect.UpdateUserRoutingProfileOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserRoutingProfileOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserHierarchyOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserHierarchyStructure(_ context.Context, in *connect.UpdateUserHierarchyStructureInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyStructureOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserHierarchyStructureOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserHierarchyGroupName(_ context.Context, in *connect.UpdateUserHierarchyGroupNameInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyGroupNameOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserHierarchyGroupNameOutput{}, nil
+}
+
+func (f *fakeTarget) CreateUserHierarchyGroup(_ context.Context, in *connect.CreateUserHierarchyGroupInput, _ ...func(*connect.Options)) (*connect.CreateUserHierarchyGroupOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateUserHierarchyGroupOutput{HierarchyGroupId: f.made()}, nil
+}
+
+func (f *fakeTarget) CreateRoutingProfile(_ context.Context, in *connect.CreateRoutingProfileInput, _ ...func(*connect.Options)) (*connect.CreateRoutingProfileOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateRoutingProfileOutput{RoutingProfileId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateRoutingProfileName(_ context.Context, in *connect.UpdateRoutingProfileNameInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileNameOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRoutingProfileNameOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateRoutingProfileConcurrency(_ context.Context, in *connect.UpdateRoutingProfileConcurrencyInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileConcurrencyOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRoutingProfileConcurrencyOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateRoutingProfileDefaultOutboundQueue(_ context.Context, in *connect.UpdateRoutingProfileDefaultOutboundQueueInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileDefaultOutboundQueueOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRoutingProfileDefaultOutboundQueueOutput{}, nil
+}
+
+func (f *fakeTarget) AssociateRoutingProfileQueues(_ context.Context, in *connect.AssociateRoutingProfileQueuesInput, _ ...func(*connect.Options)) (*connect.AssociateRoutingProfileQueuesOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateRoutingProfileQueuesOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateRoutingProfileQueues(_ context.Context, in *connect.UpdateRoutingProfileQueuesInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileQueuesOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRoutingProfileQueuesOutput{}, nil
+}
+
+func (f *fakeTarget) CreateQueue(_ context.Context, in *connect.CreateQueueInput, _ ...func(*connect.Options)) (*connect.CreateQueueOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateQueueOutput{QueueId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateQueueName(_ context.Context, in *connect.UpdateQueueNameInput, _ ...func(*connect.Options)) (*connect.UpdateQueueNameOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQueueNameOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateQueueHoursOfOperation(_ context.Context, in *connect.UpdateQueueHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.UpdateQueueHoursOfOperationOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQueueHoursOfOperationOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateQueueMaxContacts(_ context.Context, in *connect.UpdateQueueMaxContactsInput, _ ...func(*connect.Options)) (*connect.UpdateQueueMaxContactsOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQueueMaxContactsOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateQueueOutboundCallerConfig(_ context.Context, in *connect.UpdateQueueOutboundCallerConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQueueOutboundCallerConfigOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQueueOutboundCallerConfigOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateQueueStatus(_ context.Context, in *connect.UpdateQueueStatusInput, _ ...func(*connect.Options)) (*connect.UpdateQueueStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQueueStatusOutput{}, nil
+}
+
+func (f *fakeTarget) AssociateQueueQuickConnects(_ context.Context, in *connect.AssociateQueueQuickConnectsInput, _ ...func(*connect.Options)) (*connect.AssociateQueueQuickConnectsOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateQueueQuickConnectsOutput{}, nil
+}
+
+func (f *fakeTarget) DisassociateQueueQuickConnects(_ context.Context, in *connect.DisassociateQueueQuickConnectsInput, _ ...func(*connect.Options)) (*connect.DisassociateQueueQuickConnectsOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.DisassociateQueueQuickConnectsOutput{}, nil
+}
+
+func (f *fakeTarget) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateHoursOfOperationOutput{HoursOfOperationId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateHoursOfOperation(_ context.Context, in *connect.UpdateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateHoursOfOperationOutput{}, nil
+}
+
+func (f *fakeTarget) CreateHoursOfOperationOverride(_ context.Context, in *connect.CreateHoursOfOperationOverrideInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOverrideOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateHoursOfOperationOverrideOutput{HoursOfOperationOverrideId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateHoursOfOperationOverride(_ context.Context, in *connect.UpdateHoursOfOperationOverrideInput, _ ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOverrideOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateHoursOfOperationOverrideOutput{}, nil
+}
+
+func (f *fakeTarget) DeleteHoursOfOperationOverride(_ context.Context, in *connect.DeleteHoursOfOperationOverrideInput, _ ...func(*connect.Options)) (*connect.DeleteHoursOfOperationOverrideOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.DeleteHoursOfOperationOverrideOutput{}, nil
+}
+
+func (f *fakeTarget) AssociateHoursOfOperations(_ context.Context, in *connect.AssociateHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.AssociateHoursOfOperationsOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateHoursOfOperationsOutput{}, nil
+}
+
+func (f *fakeTarget) DisassociateHoursOfOperations(_ context.Context, in *connect.DisassociateHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.DisassociateHoursOfOperationsOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.DisassociateHoursOfOperationsOutput{}, nil
+}
+
+func (f *fakeTarget) TagResource(_ context.Context, in *connect.TagResourceInput, _ ...func(*connect.Options)) (*connect.TagResourceOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.TagResourceOutput{}, nil
+}

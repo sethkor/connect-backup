@@ -77,11 +77,10 @@ func (cb ConnectBackup) queue(ctx context.Context, id *string) (*queueBackup, er
 // one call
 const maxQuickConnectIds = 50
 
-// restoreQueue restores a queue file ({Queue, QuickConnects}) in place, by the queue's ID, or with --create as a new
-// queue of that name. The hours of operation, the outbound flow and the quick connects are named by ID, so they must
-// exist in the instance restored into: restoring into another instance is
-// https://github.com/sethkor/connect-backup/issues/128. The queue's outbound email config isn't restored; its tags are
-// added (tags.go).
+// restoreQueue restores a queue file ({Queue, QuickConnects}) in place, by the queue's ID (in another instance, the
+// queue of its name there), or with --create as a new queue of that name. The hours of operation, the outbound flow,
+// the outbound caller ID number and the quick connects are mapped to the instance restored into (remap.go), so they
+// must exist there. The queue's outbound email config isn't restored; its tags are added (tags.go).
 func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var b queueBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -95,20 +94,46 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	if b.QuickConnects == nil {
 		return fmt.Errorf("no QuickConnects in queue source %s (a backup from before v0.6.0?)", cr.Source)
 	}
-	q := b.Queue
+	q := *b.Queue
+	m := cr.mapper(q.QueueArn)
+	// Every reference is mapped before anything changes, and every one that can't be is reported
+	var errs []error
 	want := make([]string, 0, len(b.QuickConnects))
 	for _, c := range b.QuickConnects {
 		if c.Id == nil {
 			return fmt.Errorf("a quick connect with no Id in queue source %s", cr.Source)
 		}
-		want = append(want, *c.Id)
+		id, err := m.refID(ctx, QuickConnects, c.Id, aws.ToString(c.Name))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		want = append(want, *id)
+	}
+	var err error
+	if q.HoursOfOperationId, err = m.refID(ctx, HoursOfOperation, q.HoursOfOperationId, ""); err != nil {
+		errs = append(errs, err)
+	}
+	if c := q.OutboundCallerConfig; c != nil {
+		mapped := *c
+		if mapped.OutboundCallerIdNumberId, err = m.refID(ctx, PhoneNumbers, c.OutboundCallerIdNumberId, ""); err != nil {
+			errs = append(errs, err)
+		}
+		if mapped.OutboundFlowId, err = m.refID(ctx, Flows, c.OutboundFlowId, ""); err != nil {
+			errs = append(errs, err)
+		}
+		q.OutboundCallerConfig = &mapped
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("could not map queue %q to instance %s: %w", aws.ToString(q.Name),
+			aws.ToString(cr.ConnectInstanceId), err)
 	}
 
 	svc := cr.connectAPI()
 	in := cr.ConnectInstanceId
-	// queueID is the queue written to: the backup's in place, or the one CreateQueue makes. current is the quick
-	// connects it has now, none for a new queue.
-	queueID := q.QueueId
+	// queueID is the queue written to: the backup's in place (in another instance, the queue of its name), or the one
+	// CreateQueue makes. current is the quick connects it has now, none for a new queue.
+	var queueID *string
 	var current []string
 
 	if cr.NewName != "" {
@@ -127,6 +152,7 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 			return fmt.Errorf("could not create queue: %w", err)
 		}
 		queueID = out.QueueId
+		m.made(Queues, objectRef{id: aws.ToString(q.QueueId), name: cr.NewName, own: cr.NewName}, queueID)
 		// A new queue is enabled
 		if q.Status == types.QueueStatusDisabled {
 			if _, err := svc.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{
@@ -136,6 +162,9 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 			}
 		}
 	} else {
+		if queueID, err = m.objectID(ctx, Queues, q.QueueId, aws.ToString(q.Name)); err != nil {
+			return err
+		}
 		if _, err := svc.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{
 			InstanceId: in, QueueId: queueID, Name: q.Name, Description: q.Description,
 		}); err != nil {

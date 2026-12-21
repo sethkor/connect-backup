@@ -31,8 +31,9 @@ help [<command>...]
 backup [<flags>]
     Backup your instance
 
-restore --type=TYPE [<flags>] <json>
-    Restore a connect component
+restore [<flags>] <json>
+    Restore a connect component, or with --all a whole backup, into --instance
+    (the instance it came from or another)
 
 rename-flows [<flags>]
     Rename all demo call flows with a prefix. Defaults to just the AWS Demo
@@ -283,18 +284,42 @@ Which won't be returned.  You will have to instruct the user to go through the p
 user already exists the user will not be recreated or updated.
 
 ## Restoring to another connect instance
-You can restore to another connect instance very simple flows using the `--create` flag with a flow name.  Only flows that do not reference any other resources can
-be restored to another instance at the moment.  Referencable resources are:
-- Announcements with wav
-- Lambda functions
-- Queues
-- Lex bots
-- Anything else that has an ARN in it
+Restore writes into `--instance`, the instance the backup came from or any other, in this account or another, in this
+Region or another (https://github.com/sethkor/connect-backup/issues/128). It tells which from the ARNs in the backup.
 
-This might make restoration to another instance seem pointless, most contact flows incorporate at least one of these.  The
-limitation here is that the ARN contains things like the source AWS account, instance id and resource id.  These all need
-to be manipulated before restoration is possible.  I am working on a solution for this at this moment.  It also means the
-type of resources that are reference must be able to be restored to a different instance too.
+- **The same instance:** objects are named by their backed-up IDs, as they always were.
+- **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up
+  object's name is read from the backup (so a single file is restored from its place in a whole backup, folder or S3
+  prefix); the target's objects are listed. A hierarchy group is matched by its path of names from the top level, a
+  phone number by the number. In flow and module content, every ARN of the backed-up instance's objects is rewritten
+  to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
+  function's in the backup's account and Region to the function of the same name in the target's account and Region,
+  which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
+
+A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
+anything changes, and every one is named. Prompts (with their audio), security profiles, quick connects, phone numbers
+and agent statuses can't be restored yet, so what refers to them needs them in the target already, by the same name.
+A phone number can be claimed by only one instance, so a queue with an outbound caller ID number, or a flow naming a
+number, can't be restored into another instance yet unless the number has moved there.
+
+`restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
+it came from) in dependency order: hours of operation, the user hierarchy (structure, then groups top level first),
+queues, routing profiles, users, flow modules and flows (not the instance's own Lambda functions, Lex bots and
+attributes in `common/`: restore those with `--type`, into the instance they came from). Flows the target doesn't have are first made saved, not
+published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
+other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
+has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
+name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
+can't be matched; after that it stops at its first failure, like any restore.
+
+`--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
+(`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
+
+```
+connect-backup --instance <target-id> restore --all --dry-run s3://my-bucket/backups/<source-id>
+connect-backup --instance <target-id> restore --all --create-missing s3://my-bucket/backups/<source-id>
+connect-backup --instance <target-id> restore --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
+```
 
 Some resources, in particular wav files can never be backed up, AWS Connect does not support this.  Nor is there an API
 command available to create a new announcement with a WAV file, this can only be done from the AWS console.  Before
@@ -513,11 +538,13 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 
 | Command | Actions |
 |---|---|
-| `restore` from S3 | `s3:GetObject` on the backup's objects |
+| `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
+| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
+| `restore --all` | the actions of the types it restores (`hours-of-operation`, `user-hierarchy-structures`, `user-hierarchy-groups`, `queues`, `routing-profiles`, `users`, `flows-module`, `flows`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
-| `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:AssociateRoutingProfileQueues`, `connect:UpdateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile`, `connect:AssociateRoutingProfileQueues` and `connect:UpdateRoutingProfileQueues` |
+| `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:ListRoutingProfileQueues`, `connect:AssociateRoutingProfileQueues` (for queues the profile doesn't have), `connect:UpdateRoutingProfileQueues` (for those it has); with `--create`, `connect:CreateRoutingProfile` and `connect:AssociateRoutingProfileQueues` |
 | `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
@@ -536,7 +563,7 @@ No.  The export/import function on the console supports a completley different f
 No.  Like the question above, the formats are very different.
 
 #### Can I restore to a different connect instance as the source?
-No, not yet anyway.  See [Restoring to another connect instance](#Restoring-to-another-connect-instance)
+Yes, matching objects by name: see [Restoring to another connect instance](#restoring-to-another-connect-instance).
 
 #### Can I back-up and restore saved flows?
 No.  Only published flows can be operated on.  This is a limitation of the AWS API.
@@ -544,7 +571,9 @@ No.  Only published flows can be operated on.  This is a limitation of the AWS A
 #### How are routing profile queues restored?
 With their routing profile: restoring `routing-profiles/<name>.json` also reads the profile's queues from
 `routing-profile-queues/<routing-profile-id>.json` in the same backup (folder or S3 prefix), so restore from a whole
-backup, not a lone copy of the profile's file. Restore reads both before it changes anything.
+backup, not a lone copy of the profile's file. Restore reads both before it changes anything. It lists the profile's
+queues, associates those the backup holds that it doesn't have and updates the priority and delay of the rest; queues
+added since the backup are left.
 
 #### How are flow modules restored?
 From a module's file in `flows-module/`; a file that isn't a module's (a flow's, say) is refused before any change. In
@@ -553,17 +582,17 @@ place, by the module's ID, restore puts back its name, description and state (ac
 backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
 backup's content, description, settings and external invocation setting, archived if the backup is. The external
 invocation setting isn't restored in place (Connect has no call to change it), nor are module versions or aliases.
-What the content refers to by ID or ARN (prompts, queues, Lambda functions) must exist in the instance;
-restoring into another instance is https://github.com/sethkor/connect-backup/issues/128.
+What the content refers to by ARN (prompts, queues, Lambda functions) must exist in the instance; in another
+instance it's matched by name ([Restoring to another connect instance](#restoring-to-another-connect-instance)).
 
 #### How are queues restored?
 From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. In place, by the queue's ID,
 restore puts back the name, description, hours of operation, maximum contacts, outbound caller ID and outbound flow,
 and status, then makes the queue's quick connects the backed-up ones: those added since are removed and those removed
 since are put back. With `--create` it makes a new queue with the backup's settings and quick connects. The hours, the
-outbound flow, the caller ID number and the quick connects are named by ID, so they must exist in the instance;
-restoring into another instance is https://github.com/sethkor/connect-backup/issues/128. The outbound email config
-isn't restored.
+outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
+came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). The
+outbound email config isn't restored.
 
 #### How are hours of operation restored?
 From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is
@@ -572,9 +601,9 @@ with exactly the backup's overrides: one the backup doesn't hold is deleted, one
 gone is made again (with a new ID), and one that matches is left alone. The hours they inherit from (their parents)
 and the hours that inherit from them (their children) are linked and unlinked to match the backup, so restoring one
 hours file can change another's parents. With `--create`, new hours are made under the new name with the backup's
-overrides and parents; the children stay with the hours they were backed up from. Restore works in the instance the
-backup came from: the parents and children are matched by ID, the overrides by ID or else by name (so one made again
-is updated, not made again, by the next restore). A description added since the backup is kept: Connect's update
+overrides and parents; the children stay with the hours they were backed up from. The parents and children are matched
+by ID in the instance the backup came from and by name in another, the overrides by ID or else by name (so one made
+again is updated, not made again, by the next restore). A description added since the backup is kept: Connect's update
 leaves out what the backup doesn't hold.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
@@ -594,7 +623,8 @@ calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PART
 `HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an
 association that fails; the rest still go ahead, and the restore then exits non-zero naming each one it couldn't
 restore. The functions and bots belong to the account and Region, so restore puts back the ARNs and names the backup
-holds; restoring into another instance, account or Region is https://github.com/sethkor/connect-backup/issues/128.
+holds, and only into the instance the backup came from: another instance's backup is refused, since these files
+replace the instance's own settings wholesale (they aren't matched by name, nor part of `restore --all`).
 
 #### How is the user hierarchy restored?
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
@@ -602,9 +632,9 @@ place: a level the backup doesn't hold is removed, which Connect refuses while t
 no levels is refused rather than remove the hierarchy. `--create` doesn't apply to it. `--type user-hierarchy-groups`
 restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
 another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
-structure first, and a parent group before its children. The parent is named by ID, so it must exist in the instance:
-a group whose parent was deleted, or restoring into another instance, needs
-https://github.com/sethkor/connect-backup/issues/128. A user's group is restored with the user.
+structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
+with `--create-missing` makes a group whose parent was deleted again, then the group under it). The parent is named by
+ID in the instance the backup came from and by its path of names in another. A user's group is restored with the user.
 
 #### Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently

@@ -1,0 +1,206 @@
+package connect_backup
+
+// Restoring a whole backup (restore --all, https://github.com/sethkor/connect-backup/issues/128)
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
+)
+
+// backupStep is one pass of a whole-backup restore over one type: make the objects the instance doesn't have
+// (create), restore each in place (restore), or both, create first
+type backupStep struct {
+	element         ConnectElement
+	create, restore bool
+	// stub makes each missing object with only what it needs to exist, for its restore in place to finish later
+	stub bool
+}
+
+// backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
+// made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
+// name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
+// its parents and children when restored. The types restore can't make yet go in issue 128's order as they're added:
+// prompts and security profiles before queues, quick connects after routing profiles, phone numbers last.
+var backupSteps = []backupStep{
+	{element: HoursOfOperation, create: true, stub: true},
+	{element: HoursOfOperation, restore: true},
+	{element: UserHierarchyStructure, restore: true},
+	{element: UserHierarchyGroups, create: true, restore: true},
+	{element: Flows, create: true, stub: true},
+	{element: Queues, create: true, restore: true},
+	{element: RoutingProfiles, create: true, restore: true},
+	{element: Users, create: true, restore: true},
+	{element: FlowModules, create: true, restore: true},
+	{element: Flows, restore: true},
+}
+
+// hierarchyStructureFile is the user hierarchy structure's file in a backup
+const hierarchyStructureFile = "common/user-hierarchy-structures.json"
+
+// RestoreBackup restores every object of a backup, Source being the backup's folder (or s3:// prefix: the one named
+// for the instance it came from), into the instance, in dependency order (backupSteps). Objects are matched as a
+// restore of one is (remap.go); one the instance has no match for is refused, or made with CreateMissing. A dry run
+// goes first, printing nothing: every object and reference must resolve before anything changes. With DryRun, that's
+// all it does, printing the mapping and the calls.
+func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
+	if cr.NewName != "" {
+		return errors.New("--create applies to one object, not to a whole backup: use --create-missing")
+	}
+	check := cr.fresh()
+	check.DryRun = true
+	if !cr.DryRun {
+		check.Out = io.Discard
+	}
+	if err := check.restoreBackup(ctx); err != nil {
+		return err
+	}
+	if cr.DryRun {
+		return nil
+	}
+	run := cr.fresh()
+	return run.restoreBackup(ctx)
+}
+
+// fresh is a copy of cr for one pass of a whole-backup restore, with its own clients and mapper
+func (cr *ConnectRestore) fresh() *ConnectRestore {
+	c := *cr
+	c.all, c.stub, c.m, c.svc = true, false, nil, nil
+	return &c
+}
+
+func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
+	m := cr.mapper(nil)
+	// The backup's instance file names the instance it came from
+	var instance types.Instance
+	if err := cr.readJSON(ctx, joinSource(m.root, "common", "instance.json"), &instance); err != nil {
+		return fmt.Errorf("%s doesn't look like a backup's folder (the one named for the instance it came from): %w",
+			cr.Source, err)
+	}
+	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
+		m.source = i
+	}
+
+	if err := cr.checkMissing(ctx, m); err != nil {
+		return err
+	}
+	for _, step := range backupSteps {
+		if err := cr.backupStep(ctx, m, step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all
+func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
+	if cr.CreateMissing {
+		return nil
+	}
+	var missing []string
+	seen := map[ConnectElement]bool{}
+	for _, step := range backupSteps {
+		if !step.create || seen[step.element] {
+			continue
+		}
+		seen[step.element] = true
+		x, err := m.sourceIndex(ctx, step.element)
+		if err != nil {
+			return err
+		}
+		for _, r := range x.list {
+			if n := len(x.byName[r.name]); n > 1 {
+				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
+					elementLabel(step.element), r.name)
+			}
+			found, err := m.find(ctx, step.element, r)
+			if err != nil {
+				return err
+			}
+			if !found {
+				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), r.name))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: instance %s has no %s: make them with --create-missing", ErrUnmapped, m.target.id,
+			strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// backupStep runs one step over every backed-up object of its type
+func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backupStep) error {
+	if step.element == UserHierarchyStructure {
+		source := joinSource(m.root, filepathOf(hierarchyStructureFile)...)
+		if _, err := cr.readSource(ctx, source); err != nil {
+			if isNotFound(err) {
+				return nil // no hierarchy in the backup
+			}
+			return err
+		}
+		return cr.restoreOne(ctx, m, step.element, source, "", false)
+	}
+	x, err := m.sourceIndex(ctx, step.element)
+	if err != nil {
+		return err
+	}
+	refs := append([]objectRef(nil), x.list...)
+	if step.element == UserHierarchyGroups {
+		// Parents first: a group's path is its parent's and its own name
+		sort.SliceStable(refs, func(i, j int) bool {
+			return strings.Count(refs[i].name, groupPathSep) < strings.Count(refs[j].name, groupPathSep)
+		})
+	}
+	for _, r := range refs {
+		found, err := m.find(ctx, step.element, r)
+		if err != nil {
+			return err
+		}
+		if step.create && !found {
+			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
+				return err
+			}
+		}
+		if step.restore {
+			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// restoreOne restores one file with the shared mapper and clients: made under newName when it's set, else in place
+func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element ConnectElement, source, newName string, stub bool) error {
+	c := *cr
+	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
+	c.svc = cr.connectAPI()
+	if err := c.Restore(ctx); err != nil {
+		return fmt.Errorf("%s %s: %w", elementLabel(element), source, err)
+	}
+	return nil
+}
+
+// filepathOf splits a backup-relative name at its "/"s, for joinSource
+func filepathOf(name string) []string {
+	return strings.Split(name, "/")
+}
+
+// isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one
+// that couldn't be read
+func isNotFound(err error) bool {
+	var noKey *s3types.NoSuchKey
+	var apiErr smithy.APIError
+	return errors.Is(err, os.ErrNotExist) || errors.As(err, &noKey) ||
+		(errors.As(err, &apiErr) && apiErr.ErrorCode() == "NotFound")
+}

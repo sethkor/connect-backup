@@ -39,10 +39,13 @@ type cli struct {
 	rawFlow     *bool
 	flowName    *string
 
-	restore *kingpin.CmdClause
-	typ     *string
-	create  *string
-	source  *string
+	restore       *kingpin.CmdClause
+	typ           *string
+	all           *bool
+	create        *string
+	createMissing *bool
+	dryRun        *bool
+	source        *string
 
 	renameFlows *kingpin.CmdClause
 	prefix      *string
@@ -67,13 +70,15 @@ func newCLI() *cli {
 	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
 	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
 
-	c.restore = app.Command("restore", "Restore a connect component")
+	c.restore = app.Command("restore", "Restore a connect component, or with --all a whole backup, into --instance (the instance it came from or another)")
 	// The values and the help come from the types Restore handles, so they can't drift from it
-	c.typ = c.restore.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")).Required().Enum(
+	c.typ = c.restore.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")+" (or --all)").Enum(
 		connect_backup.RestoreTypeNames()...)
-	c.create = c.restore.Flag("create", "Restore contact flow as a new created flow with new name instead of overwriting").String()
-	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file)").Required().String()
-	//pDestInstanceArn = pRestoreCommand.Flag("dest-arn", "Arn of the connect instance to restore to if different to the source").String()
+	c.all = c.restore.Flag("all", "Restore every object of the backup folder given, in dependency order, instead of one --type file").Default("false").Bool()
+	c.create = c.restore.Flag("create", "Restore the object as a new one with this name instead of overwriting").String()
+	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
+	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
+	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
 	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
 	c.prefix = c.renameFlows.Flag("prefix", "Prefix to use").Default("~").String()
@@ -125,6 +130,12 @@ func run(ctx context.Context, args []string, d deps) int {
 	}
 	if command == c.backup.FullCommand() {
 		if err := checkBackupFlags(*c.file, *c.s3, *c.bucketOwner); err != nil {
+			c.app.Errorf("%s", err)
+			return 1
+		}
+	}
+	if command == c.restore.FullCommand() {
+		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing); err != nil {
 			c.app.Errorf("%s", err)
 			return 1
 		}
@@ -183,6 +194,11 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			NewName:           *c.create,
 			ConnectSvc:        d.connect(cfg),
 			S3Svc:             d.s3(cfg),
+			DryRun:            *c.dryRun,
+			CreateMissing:     *c.createMissing,
+		}
+		if *c.all {
+			return cr.RestoreBackup(ctx)
 		}
 		return cr.Restore(ctx)
 
@@ -212,6 +228,22 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl bool) error {
 	if bucketOwnerFullControl && (s3 == nil || file != "") {
 		return errors.New("--bucket-owner-full-control applies only to a backup to S3: use it with --s3 and without --file")
+	}
+	return nil
+}
+
+// checkRestoreFlags takes either --type or --all, never both, and the flags that go with each: --create names one
+// object, --create-missing applies to a whole backup
+func checkRestoreFlags(typ string, all bool, create string, createMissing bool) error {
+	switch {
+	case typ == "" && !all:
+		return errors.New("required flag --type not provided: give --type, or --all for a whole backup")
+	case typ != "" && all:
+		return errors.New("--type and --all can't be used together")
+	case all && create != "":
+		return errors.New("--create names one object: use it with --type, or --create-missing with --all")
+	case !all && createMissing:
+		return errors.New("--create-missing applies to a whole backup: use it with --all, or --create with --type")
 	}
 	return nil
 }

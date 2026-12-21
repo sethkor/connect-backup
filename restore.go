@@ -24,14 +24,34 @@ type ConnectRestore struct {
 	// ConnectSvc and S3Svc, when set, replace the clients made from Config (a caller's own clients, or fakes in tests)
 	ConnectSvc ConnectAPI
 	S3Svc      S3API
+	// DryRun reads the backup and the instance and prints the mapping and each call that would change the instance,
+	// to Out (stdout when nil), instead of making it
+	DryRun bool
+	Out    io.Writer
+	// CreateMissing has RestoreBackup make each backed-up object the instance has no object of the same name for
+	CreateMissing bool
+
+	// all is set for a whole-backup restore, whose Source is the backup's folder; stub has a create make the object
+	// with only what it needs to exist (RestoreBackup restores the rest in place after)
+	all, stub bool
+	// m maps the backup's IDs to the instance's (remap.go); svc is the Connect client, made once
+	m   *mapper
+	svc ConnectAPI
 }
 
-// connectAPI returns the Connect client to restore with: ConnectSvc when set, otherwise one made from Config
+// connectAPI returns the Connect client to restore with: ConnectSvc when set, otherwise one made from Config, and for
+// a dry run one that prints each change instead of making it
 func (cr *ConnectRestore) connectAPI() ConnectAPI {
-	if cr.ConnectSvc != nil {
-		return cr.ConnectSvc
+	if cr.svc == nil {
+		cr.svc = cr.ConnectSvc
+		if cr.svc == nil {
+			cr.svc = connect.NewFromConfig(cr.Config)
+		}
+		if cr.DryRun {
+			cr.svc = &dryRunConnect{ConnectAPI: cr.svc, out: cr.output()}
+		}
 	}
-	return connect.NewFromConfig(cr.Config)
+	return cr.svc
 }
 
 // s3API returns the S3 client to read sources with: S3Svc when set, otherwise one made from Config

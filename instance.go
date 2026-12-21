@@ -106,9 +106,10 @@ func (cb ConnectBackup) backupInstanceAttributes(ctx context.Context) error {
 
 // associationRestoreRef is the Lambda function ARN, Lex V2 alias ARN or Lex V1 bot name a restore associates for a
 // backed-up one. Functions and bots belong to the account and Region, not the instance, and restore works only in the
-// instance the backup came from (readCommonList checks common/instance.json), so it's the one the backup holds. Every
-// association restore asks here, so restoring into another instance, account or Region
-// (https://github.com/sethkor/connect-backup/issues/128) has one place to change.
+// instance the backup came from (readCommonList checks common/instance.json), so it's the one the backup holds: unlike
+// the other types, which restore by name into another instance (remap.go), these replace the instance's own settings
+// wholesale, so another instance's are refused. Every association restore asks here, so one place changes if they're
+// mapped to another account or Region later.
 func (cr *ConnectRestore) associationRestoreRef(backedUp *string) *string {
 	return backedUp
 }
@@ -213,7 +214,7 @@ func (cr *ConnectRestore) checkBackupInstance(ctx context.Context) error {
 	}
 	if got, want := aws.ToString(backedUp.Id), aws.ToString(cr.ConnectInstanceId); got == "" || got != want {
 		return fmt.Errorf("%s: %s was backed up from instance %q, not %s: restoring it here would replace this "+
-			"instance's with that one's (into another instance: https://github.com/sethkor/connect-backup/issues/128)",
+			"instance's with that one's (the instance's own settings are restored only into the instance backed up)",
 			cr.Element, cr.Source, got, want)
 	}
 	return nil

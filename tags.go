@@ -45,7 +45,7 @@ func (cr *ConnectRestore) restoreTags(ctx context.Context, svc ConnectAPI, backe
 	if len(want) == 0 {
 		return nil
 	}
-	target, err := cr.tagTarget(backedUpARN, id)
+	target, err := cr.tagTarget(ctx, backedUpARN, id)
 	if err != nil {
 		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
 	}
@@ -56,9 +56,9 @@ func (cr *ConnectRestore) restoreTags(ctx context.Context, svc ConnectAPI, backe
 }
 
 // tagTarget is the ARN of the object a restore writes to: the backup's ARN (instance/<instance>/<kind>/<id>) with the
-// instance restored into and id in place of the backed-up ones. Its account and Region stay the backup's, as restore
-// works in one account and Region.
-func (cr *ConnectRestore) tagTarget(backedUpARN, id *string) (string, error) {
+// instance restored into and id in place of the backed-up ones. Restoring into another instance (remap.go), the
+// partition, account and Region are the target instance's too, which may be in another account or Region.
+func (cr *ConnectRestore) tagTarget(ctx context.Context, backedUpARN, id *string) (string, error) {
 	a, err := arn.Parse(aws.ToString(backedUpARN))
 	if err != nil {
 		return "", fmt.Errorf("the backup's ARN %q: %w", aws.ToString(backedUpARN), err)
@@ -77,5 +77,12 @@ func (cr *ConnectRestore) tagTarget(backedUpARN, id *string) (string, error) {
 	}
 	parts[1], parts[3] = instance, aws.ToString(id)
 	a.Resource = strings.Join(parts, "/")
+	if m := cr.m; m != nil && !m.sameInstance() {
+		target, err := m.targetInstance(ctx)
+		if err != nil {
+			return "", err
+		}
+		a.Partition, a.Region, a.AccountID = target.partition, target.region, target.account
+	}
 	return a.String(), nil
 }

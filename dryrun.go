@@ -1,0 +1,280 @@
+package connect_backup
+
+// A dry run (restore --dry-run): the restore reads the backup and the target as it would, and prints each call that
+// would change the target instead of making it
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+// dryRunIDPrefix starts the IDs a dry run gives the objects it would make, so the calls after them can name them
+const dryRunIDPrefix = "dry-run-"
+
+// dryRunConnect passes reads to the Connect client it wraps and prints every call that would change the instance
+// instead of making it (TestDryRunMakesNoChange checks it has each one). A read naming an object the dry run would
+// have made answers as for an object that has nothing yet.
+type dryRunConnect struct {
+	ConnectAPI
+	out io.Writer
+	n   int
+}
+
+// output is where a dry run prints: Out, or stdout
+func (cr *ConnectRestore) output() io.Writer {
+	if cr.Out != nil {
+		return cr.Out
+	}
+	return os.Stdout
+}
+
+// dryRun prints the call and its input, a password left out, and answers with out
+func dryRun[I, O any](d *dryRunConnect, call string, in *I, out *O) (*O, error) {
+	b, err := json.Marshal(in)
+	if err != nil {
+		b = []byte(fmt.Sprintf("%+v", in))
+	}
+	_, _ = fmt.Fprintf(d.out, "would call %s %s\n", call, b)
+	return out, nil
+}
+
+// madeID is the ID of an object the dry run would make
+func (d *dryRunConnect) madeID() *string {
+	d.n++
+	return aws.String(fmt.Sprintf("%s%d", dryRunIDPrefix, d.n))
+}
+
+func isDryRunID(id *string) bool { return strings.HasPrefix(aws.ToString(id), dryRunIDPrefix) }
+
+func (d *dryRunConnect) UpdateContactFlowName(_ context.Context, in *connect.UpdateContactFlowNameInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error) {
+	return dryRun(d, "UpdateContactFlowName", in, &connect.UpdateContactFlowNameOutput{})
+}
+
+func (d *dryRunConnect) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
+	return dryRun(d, "UpdateContactFlowContent", in, &connect.UpdateContactFlowContentOutput{})
+}
+
+func (d *dryRunConnect) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateContactFlow", in, &connect.CreateContactFlowOutput{ContactFlowId: id, ContactFlowArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateContactFlowModuleContent(_ context.Context, in *connect.UpdateContactFlowModuleContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error) {
+	return dryRun(d, "UpdateContactFlowModuleContent", in, &connect.UpdateContactFlowModuleContentOutput{})
+}
+
+func (d *dryRunConnect) UpdateContactFlowModuleMetadata(_ context.Context, in *connect.UpdateContactFlowModuleMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error) {
+	return dryRun(d, "UpdateContactFlowModuleMetadata", in, &connect.UpdateContactFlowModuleMetadataOutput{})
+}
+
+func (d *dryRunConnect) CreateContactFlowModule(_ context.Context, in *connect.CreateContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateContactFlowModule", in, &connect.CreateContactFlowModuleOutput{Id: id, Arn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
+	shown := *in
+	if shown.Password != nil {
+		shown.Password = aws.String("(generated)")
+	}
+	id := d.madeID()
+	return dryRun(d, "CreateUser", &shown, &connect.CreateUserOutput{UserId: id, UserArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateUserIdentityInfo(_ context.Context, in *connect.UpdateUserIdentityInfoInput, _ ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error) {
+	return dryRun(d, "UpdateUserIdentityInfo", in, &connect.UpdateUserIdentityInfoOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserSecurityProfiles(_ context.Context, in *connect.UpdateUserSecurityProfilesInput, _ ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error) {
+	return dryRun(d, "UpdateUserSecurityProfiles", in, &connect.UpdateUserSecurityProfilesOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserPhoneConfig(_ context.Context, in *connect.UpdateUserPhoneConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error) {
+	return dryRun(d, "UpdateUserPhoneConfig", in, &connect.UpdateUserPhoneConfigOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserRoutingProfile(_ context.Context, in *connect.UpdateUserRoutingProfileInput, _ ...func(*connect.Options)) (*connect.UpdateUserRoutingProfileOutput, error) {
+	return dryRun(d, "UpdateUserRoutingProfile", in, &connect.UpdateUserRoutingProfileOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
+	return dryRun(d, "UpdateUserHierarchy", in, &connect.UpdateUserHierarchyOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserHierarchyStructure(_ context.Context, in *connect.UpdateUserHierarchyStructureInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyStructureOutput, error) {
+	return dryRun(d, "UpdateUserHierarchyStructure", in, &connect.UpdateUserHierarchyStructureOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserHierarchyGroupName(_ context.Context, in *connect.UpdateUserHierarchyGroupNameInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyGroupNameOutput, error) {
+	return dryRun(d, "UpdateUserHierarchyGroupName", in, &connect.UpdateUserHierarchyGroupNameOutput{})
+}
+
+func (d *dryRunConnect) CreateUserHierarchyGroup(_ context.Context, in *connect.CreateUserHierarchyGroupInput, _ ...func(*connect.Options)) (*connect.CreateUserHierarchyGroupOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateUserHierarchyGroup", in, &connect.CreateUserHierarchyGroupOutput{HierarchyGroupId: id, HierarchyGroupArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) CreateRoutingProfile(_ context.Context, in *connect.CreateRoutingProfileInput, _ ...func(*connect.Options)) (*connect.CreateRoutingProfileOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateRoutingProfile", in, &connect.CreateRoutingProfileOutput{RoutingProfileId: id, RoutingProfileArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateRoutingProfileName(_ context.Context, in *connect.UpdateRoutingProfileNameInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileNameOutput, error) {
+	return dryRun(d, "UpdateRoutingProfileName", in, &connect.UpdateRoutingProfileNameOutput{})
+}
+
+func (d *dryRunConnect) UpdateRoutingProfileConcurrency(_ context.Context, in *connect.UpdateRoutingProfileConcurrencyInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileConcurrencyOutput, error) {
+	return dryRun(d, "UpdateRoutingProfileConcurrency", in, &connect.UpdateRoutingProfileConcurrencyOutput{})
+}
+
+func (d *dryRunConnect) UpdateRoutingProfileDefaultOutboundQueue(_ context.Context, in *connect.UpdateRoutingProfileDefaultOutboundQueueInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileDefaultOutboundQueueOutput, error) {
+	return dryRun(d, "UpdateRoutingProfileDefaultOutboundQueue", in, &connect.UpdateRoutingProfileDefaultOutboundQueueOutput{})
+}
+
+func (d *dryRunConnect) AssociateRoutingProfileQueues(_ context.Context, in *connect.AssociateRoutingProfileQueuesInput, _ ...func(*connect.Options)) (*connect.AssociateRoutingProfileQueuesOutput, error) {
+	return dryRun(d, "AssociateRoutingProfileQueues", in, &connect.AssociateRoutingProfileQueuesOutput{})
+}
+
+func (d *dryRunConnect) UpdateRoutingProfileQueues(_ context.Context, in *connect.UpdateRoutingProfileQueuesInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileQueuesOutput, error) {
+	return dryRun(d, "UpdateRoutingProfileQueues", in, &connect.UpdateRoutingProfileQueuesOutput{})
+}
+
+func (d *dryRunConnect) CreateQueue(_ context.Context, in *connect.CreateQueueInput, _ ...func(*connect.Options)) (*connect.CreateQueueOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateQueue", in, &connect.CreateQueueOutput{QueueId: id, QueueArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateQueueName(_ context.Context, in *connect.UpdateQueueNameInput, _ ...func(*connect.Options)) (*connect.UpdateQueueNameOutput, error) {
+	return dryRun(d, "UpdateQueueName", in, &connect.UpdateQueueNameOutput{})
+}
+
+func (d *dryRunConnect) UpdateQueueHoursOfOperation(_ context.Context, in *connect.UpdateQueueHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.UpdateQueueHoursOfOperationOutput, error) {
+	return dryRun(d, "UpdateQueueHoursOfOperation", in, &connect.UpdateQueueHoursOfOperationOutput{})
+}
+
+func (d *dryRunConnect) UpdateQueueMaxContacts(_ context.Context, in *connect.UpdateQueueMaxContactsInput, _ ...func(*connect.Options)) (*connect.UpdateQueueMaxContactsOutput, error) {
+	return dryRun(d, "UpdateQueueMaxContacts", in, &connect.UpdateQueueMaxContactsOutput{})
+}
+
+func (d *dryRunConnect) UpdateQueueOutboundCallerConfig(_ context.Context, in *connect.UpdateQueueOutboundCallerConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQueueOutboundCallerConfigOutput, error) {
+	return dryRun(d, "UpdateQueueOutboundCallerConfig", in, &connect.UpdateQueueOutboundCallerConfigOutput{})
+}
+
+func (d *dryRunConnect) UpdateQueueStatus(_ context.Context, in *connect.UpdateQueueStatusInput, _ ...func(*connect.Options)) (*connect.UpdateQueueStatusOutput, error) {
+	return dryRun(d, "UpdateQueueStatus", in, &connect.UpdateQueueStatusOutput{})
+}
+
+func (d *dryRunConnect) AssociateQueueQuickConnects(_ context.Context, in *connect.AssociateQueueQuickConnectsInput, _ ...func(*connect.Options)) (*connect.AssociateQueueQuickConnectsOutput, error) {
+	return dryRun(d, "AssociateQueueQuickConnects", in, &connect.AssociateQueueQuickConnectsOutput{})
+}
+
+func (d *dryRunConnect) DisassociateQueueQuickConnects(_ context.Context, in *connect.DisassociateQueueQuickConnectsInput, _ ...func(*connect.Options)) (*connect.DisassociateQueueQuickConnectsOutput, error) {
+	return dryRun(d, "DisassociateQueueQuickConnects", in, &connect.DisassociateQueueQuickConnectsOutput{})
+}
+
+func (d *dryRunConnect) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateHoursOfOperation", in, &connect.CreateHoursOfOperationOutput{HoursOfOperationId: id, HoursOfOperationArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateHoursOfOperation(_ context.Context, in *connect.UpdateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOutput, error) {
+	return dryRun(d, "UpdateHoursOfOperation", in, &connect.UpdateHoursOfOperationOutput{})
+}
+
+func (d *dryRunConnect) CreateHoursOfOperationOverride(_ context.Context, in *connect.CreateHoursOfOperationOverrideInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOverrideOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateHoursOfOperationOverride", in, &connect.CreateHoursOfOperationOverrideOutput{HoursOfOperationOverrideId: id})
+}
+
+func (d *dryRunConnect) UpdateHoursOfOperationOverride(_ context.Context, in *connect.UpdateHoursOfOperationOverrideInput, _ ...func(*connect.Options)) (*connect.UpdateHoursOfOperationOverrideOutput, error) {
+	return dryRun(d, "UpdateHoursOfOperationOverride", in, &connect.UpdateHoursOfOperationOverrideOutput{})
+}
+
+func (d *dryRunConnect) DeleteHoursOfOperationOverride(_ context.Context, in *connect.DeleteHoursOfOperationOverrideInput, _ ...func(*connect.Options)) (*connect.DeleteHoursOfOperationOverrideOutput, error) {
+	return dryRun(d, "DeleteHoursOfOperationOverride", in, &connect.DeleteHoursOfOperationOverrideOutput{})
+}
+
+func (d *dryRunConnect) AssociateHoursOfOperations(_ context.Context, in *connect.AssociateHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.AssociateHoursOfOperationsOutput, error) {
+	return dryRun(d, "AssociateHoursOfOperations", in, &connect.AssociateHoursOfOperationsOutput{})
+}
+
+func (d *dryRunConnect) DisassociateHoursOfOperations(_ context.Context, in *connect.DisassociateHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.DisassociateHoursOfOperationsOutput, error) {
+	return dryRun(d, "DisassociateHoursOfOperations", in, &connect.DisassociateHoursOfOperationsOutput{})
+}
+
+func (d *dryRunConnect) AssociateBot(_ context.Context, in *connect.AssociateBotInput, _ ...func(*connect.Options)) (*connect.AssociateBotOutput, error) {
+	return dryRun(d, "AssociateBot", in, &connect.AssociateBotOutput{})
+}
+
+func (d *dryRunConnect) AssociateLambdaFunction(_ context.Context, in *connect.AssociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.AssociateLambdaFunctionOutput, error) {
+	return dryRun(d, "AssociateLambdaFunction", in, &connect.AssociateLambdaFunctionOutput{})
+}
+
+func (d *dryRunConnect) AssociateLexBot(_ context.Context, in *connect.AssociateLexBotInput, _ ...func(*connect.Options)) (*connect.AssociateLexBotOutput, error) {
+	return dryRun(d, "AssociateLexBot", in, &connect.AssociateLexBotOutput{})
+}
+
+func (d *dryRunConnect) DisassociateBot(_ context.Context, in *connect.DisassociateBotInput, _ ...func(*connect.Options)) (*connect.DisassociateBotOutput, error) {
+	return dryRun(d, "DisassociateBot", in, &connect.DisassociateBotOutput{})
+}
+
+func (d *dryRunConnect) DisassociateLambdaFunction(_ context.Context, in *connect.DisassociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.DisassociateLambdaFunctionOutput, error) {
+	return dryRun(d, "DisassociateLambdaFunction", in, &connect.DisassociateLambdaFunctionOutput{})
+}
+
+func (d *dryRunConnect) DisassociateLexBot(_ context.Context, in *connect.DisassociateLexBotInput, _ ...func(*connect.Options)) (*connect.DisassociateLexBotOutput, error) {
+	return dryRun(d, "DisassociateLexBot", in, &connect.DisassociateLexBotOutput{})
+}
+
+func (d *dryRunConnect) UpdateInstanceAttribute(_ context.Context, in *connect.UpdateInstanceAttributeInput, _ ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error) {
+	return dryRun(d, "UpdateInstanceAttribute", in, &connect.UpdateInstanceAttributeOutput{})
+}
+
+func (d *dryRunConnect) TagResource(_ context.Context, in *connect.TagResourceInput, _ ...func(*connect.Options)) (*connect.TagResourceOutput, error) {
+	return dryRun(d, "TagResource", in, &connect.TagResourceOutput{})
+}
+
+// The reads a restore makes of an object it made: one a dry run would have made has nothing yet
+
+func (d *dryRunConnect) ListQueueQuickConnects(ctx context.Context, in *connect.ListQueueQuickConnectsInput, opts ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {
+	if isDryRunID(in.QueueId) {
+		return &connect.ListQueueQuickConnectsOutput{}, nil
+	}
+	return d.ConnectAPI.ListQueueQuickConnects(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListRoutingProfileQueues(ctx context.Context, in *connect.ListRoutingProfileQueuesInput, opts ...func(*connect.Options)) (*connect.ListRoutingProfileQueuesOutput, error) {
+	if isDryRunID(in.RoutingProfileId) {
+		return &connect.ListRoutingProfileQueuesOutput{}, nil
+	}
+	return d.ConnectAPI.ListRoutingProfileQueues(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListHoursOfOperationOverrides(ctx context.Context, in *connect.ListHoursOfOperationOverridesInput, opts ...func(*connect.Options)) (*connect.ListHoursOfOperationOverridesOutput, error) {
+	if isDryRunID(in.HoursOfOperationId) {
+		return &connect.ListHoursOfOperationOverridesOutput{}, nil
+	}
+	return d.ConnectAPI.ListHoursOfOperationOverrides(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListChildHoursOfOperations(ctx context.Context, in *connect.ListChildHoursOfOperationsInput, opts ...func(*connect.Options)) (*connect.ListChildHoursOfOperationsOutput, error) {
+	if isDryRunID(in.HoursOfOperationId) {
+		return &connect.ListChildHoursOfOperationsOutput{}, nil
+	}
+	return d.ConnectAPI.ListChildHoursOfOperations(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) DescribeHoursOfOperation(ctx context.Context, in *connect.DescribeHoursOfOperationInput, opts ...func(*connect.Options)) (*connect.DescribeHoursOfOperationOutput, error) {
+	if isDryRunID(in.HoursOfOperationId) {
+		return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{HoursOfOperationId: in.HoursOfOperationId}}, nil
+	}
+	return d.ConnectAPI.DescribeHoursOfOperation(ctx, in, opts...)
+}

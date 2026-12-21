@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
@@ -183,6 +184,21 @@ func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*
 		return nil, &s3types.NoSuchKey{Message: aws.String("no such key: " + aws.ToString(in.Key))}
 	}
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(body))}, nil
+}
+
+// ListObjectsV2 lists the bucket's keys under the prefix, in one page, those with a "/" past it left out (a delimiter
+// of "/", the only one restore uses)
+func (f *fakeS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	var out []s3types.Object
+	for k := range f.objects {
+		bucket, key, _ := strings.Cut(k, "\x00")
+		rest, ok := strings.CutPrefix(key, aws.ToString(in.Prefix))
+		if bucket != aws.ToString(in.Bucket) || !ok || strings.Contains(rest, "/") {
+			continue
+		}
+		out = append(out, s3types.Object{Key: aws.String(key)})
+	}
+	return &s3.ListObjectsV2Output{Contents: out}, nil
 }
 
 // keys lists the object keys written, in order
