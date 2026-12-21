@@ -223,7 +223,7 @@ func promptAudioSkippable(err error) bool {
 // (when the backup holds one) and the audio, so a prompt that matches the backup isn't written at all. With --create,
 // a new prompt is made with the backup's audio. Connect takes the audio from S3: CreatePrompt and UpdatePrompt read an
 // S3 URI, or a presigned URL only when GetPromptFile gave it. So the audio is given as the S3 URI of the backup's own
-// object, which Connect reads itself: the backup's bucket must let the Connect service principal read it. Audio that
+// object, which Connect reads with the caller's own S3 access (no bucket policy for Connect is needed). Audio that
 // has to be written can be restored only from a backup in S3, and from a local one the restore is refused, before any
 // change, saying so. In another instance the prompt restored over is the one of its name there (remap.go).
 func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {

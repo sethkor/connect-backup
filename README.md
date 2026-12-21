@@ -400,11 +400,10 @@ them, and still counted as failed, where before it wasn't written at all.
 - Prompts can be restored (`--type prompts`), with their audio, and `restore --all` restores them too: it needs
   `connect:DescribePrompt`, `connect:GetPromptFile` and `connect:UpdatePrompt`, and with `--create` or
   `--create-missing` `connect:CreatePrompt`, with `s3:ListBucket` on the backup's prefix (to find the audio, even for
-  `restore --type prompts`) and `s3:GetObject` on its audio.  **The backup's bucket must also let Connect read the
-  audio:** Connect reads new audio from the backup's own object by its S3 URI, as the Connect service, not as the role
-  running the restore, so the bucket policy needs the statement in
-  [How are prompts restored?](#how-are-prompts-restored) (and, for an SSE-KMS bucket, the key policy `kms:Decrypt`
-  for `connect.amazonaws.com`).  Without it, writing a prompt's audio fails with an access error.
+  `restore --type prompts`) and `s3:GetObject` on its audio objects: Connect is given the audio's S3 URI and reads it
+  with the restore's own S3 access (and, for an SSE-KMS bucket, presumably `kms:Decrypt` on its key: inferred, not
+  verified).  No bucket policy for Connect is needed in the same account; see
+  [How are prompts restored?](#how-are-prompts-restored).
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -631,7 +630,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
-| `restore --type prompts` | `connect:DescribePrompt`, `connect:GetPromptFile`, `connect:UpdatePrompt` (only when something differs); with `--create`, `connect:CreatePrompt`. From S3, `s3:ListBucket` on the backup's prefix (to find the audio beside the prompt's file) and `s3:GetObject` on the backup's audio (to compare it); for new audio, the backup's bucket policy must also let `connect.amazonaws.com` read it ([How are prompts restored?](#how-are-prompts-restored)) |
+| `restore --type prompts` | `connect:DescribePrompt`, `connect:GetPromptFile`, `connect:UpdatePrompt` (only when something differs); with `--create`, `connect:CreatePrompt`. From S3, `s3:ListBucket` on the backup's prefix (to find the audio beside the prompt's file) and `s3:GetObject` on the backup's audio objects (to compare it, and for Connect to read new audio by its S3 URI with the restore's own access; for SSE-KMS presumably `kms:Decrypt` on the key, inferred, not verified; [How are prompts restored?](#how-are-prompts-restored)) |
 | `restore --type security-profiles` | `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`, `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`, `connect:ListSecurityProfileAIAgents` (to compare the profile with the backup), `connect:UpdateSecurityProfile` (only when they differ); with `--create`, `connect:CreateSecurityProfile` |
 | `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
@@ -763,39 +762,17 @@ sends only what differs: the name, the description and the audio, compared byte 
 backup isn't written at all. With `--create` a new prompt is made, with the backup's audio. Into another instance the
 prompt restored over is the one of its name there.
 
-Connect takes a prompt's audio only from S3: `CreatePrompt` and `UpdatePrompt` take an S3 URI, or a presigned URL
-only if Connect's own `GetPromptFile` gave it. So new audio is given to Connect as the S3 URI of the backup's own audio
-object (`s3://bucket/prefix/<instance-id>/prompts/<name>.wav`), and Connect reads it as the Connect service, not as
-the role running the restore. Restoring new audio, or making a prompt with `--create` or `--all --create-missing`,
-therefore needs the backup in S3, in a bucket whose policy lets Connect read it. AWS documents this statement for
-Connect reading prompts from S3
-([Set up prompts to play from an S3 bucket](https://docs.aws.amazon.com/connect/latest/adminguide/setup-prompts-s3.html)):
-add it to the backup bucket's policy, with your bucket, account, Region and the ID of the instance restored into (one
-`aws:SourceArn` per instance, or a list of them), and narrow the object resource to the backup's prefix if you like:
+Connect takes a prompt's audio only from S3. The `CreatePrompt` API reference describes `S3Uri` as "The URI for the
+S3 bucket where the prompt is stored. You can provide S3 pre-signed URLs returned by the GetPromptFile API instead of
+providing S3 URIs." So new audio is given to Connect as the S3 URI of the backup's own audio object
+(`s3://bucket/prefix/<instance-id>/prompts/<name>.wav`). Restoring new audio, or making a prompt with `--create` or
+`--all --create-missing`, therefore needs the backup in S3.
 
-```json
-{
-    "Sid": "ConnectReadsPromptAudio",
-    "Effect": "Allow",
-    "Principal": { "Service": "connect.amazonaws.com" },
-    "Action": ["s3:ListBucket", "s3:GetObject"],
-    "Resource": [
-        "arn:aws:s3:::amzn-s3-demo-bucket",
-        "arn:aws:s3:::amzn-s3-demo-bucket/*"
-    ],
-    "Condition": {
-        "StringEquals": {
-            "aws:SourceAccount": "123456789012",
-            "aws:SourceArn": "arn:aws:connect:region:123456789012:instance/instance-id"
-        }
-    }
-}
-```
-
-The bucket must be in the same Region as the instance if that's an opt-in Region. For a bucket encrypted with
-SSE-KMS, the key must be a customer managed key whose key policy allows `kms:Decrypt` for `connect.amazonaws.com`
-(Connect can't read objects encrypted with the AWS managed `aws/s3` key). Without the statement Connect can't read the
-audio, and the create or update fails.
+The credentials running the restore need `s3:GetObject` on the backup's prompt audio objects. No bucket policy for
+Connect is needed when the bucket is in the instance's own account: the integration test restores a prompt's audio
+from a test bucket whose policy grants Connect nothing, so Connect reads the object with the caller's own S3 access.
+For an SSE-KMS bucket the credentials presumably also need `kms:Decrypt` on the bucket's key; that's inferred, not
+verified. A bucket in another account or another Region is untested.
 
 From a local folder, `--type prompts` refuses a prompt whose audio differs from the instance's, before
 any change, asking for the backup in S3 (`aws s3 sync` the folder up first); one whose audio matches restores from

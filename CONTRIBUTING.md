@@ -103,18 +103,18 @@ time: every run changes the same instances.
   place and check the tag is back and the added one kept (this needs `connect:TagResource` and `connect:UntagResource`
   in the role: without them the test skips, saying so); restore the plain flow into the target under its own name, back
   the target up into `RUN/target/` and compare the two flows' logic; restore one of the source's prompts over itself as
-  a dry run (nothing to write) and as a copy (`--create`, its audio given to Connect by the S3 backup's URI, which the
-  test bucket's policy lets Connect read), check the copy's audio is the backup's and delete it; and restore the whole
-  backup into the target (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the
-  target too, with the same names and its own IDs; the test points the target queue's hours, the routing profile's
-  default outbound queue and the user's hierarchy group elsewhere, changes the agent status's description, takes a
-  permission off the target's security profile, deletes the target's queue flow and module, runs `restore --all
-  --create-missing` (which tags what it restores in the target, so it needs `connect:TagResource`: the tags test leaves
-  its tag on the source queue), backs the target up into `RUN/target-all/` and checks every reference names the target's
-  object of the same name as the source's, and nothing restored names the source instance. The next run's seeder puts
-  back anything a stopped run left changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues`
-  request naming a queue the profile has and one it hasn't, associating the missing one
-  (https://github.com/sethkor/connect-backup/issues/137).
+  a dry run (nothing to write) and as a copy (`--create`, its audio given to Connect by the S3 backup's URI, which
+  Connect reads with the test role's own S3 access: the test bucket's policy grants Connect nothing), check the copy's
+  audio is the backup's and delete it; and restore the whole backup into the target
+  (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
+  names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
+  user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
+  profile, deletes the target's queue flow and module, runs `restore --all --create-missing` (which tags what it
+  restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue), backs
+  the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
+  source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
+  changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
+  has and one it hasn't, associating the missing one (https://github.com/sethkor/connect-backup/issues/137).
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
 
