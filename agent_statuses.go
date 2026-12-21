@@ -45,3 +45,50 @@ func (cb ConnectBackup) backupAgentStatus(ctx context.Context, v types.AgentStat
 	}
 	return cb.done(AgentStatuses, wrapf(cb.TheWriter.write(*result.AgentStatus), "write agent status %q", name))
 }
+
+// restoreAgentStatus restores an agent status file: its name, description, state (enabled or disabled) and display
+// order, then its tags. Only a CUSTOM status is restored: the instance's own Available (ROUTABLE) and Offline
+// (OFFLINE) can't be made or changed this way, so their files are left alone. With --create, a new status is made under
+// the new name. In another instance the status restored over is the one of its name there (remap.go). Connect can't
+// delete an agent status, so one made by mistake can only be disabled.
+func (cr *ConnectRestore) restoreAgentStatus(ctx context.Context) error {
+	var s types.AgentStatus
+	if err := cr.readJSON(ctx, cr.Source, &s); err != nil {
+		return err
+	}
+	if s.AgentStatusId == nil || s.Name == nil {
+		return errors.New("no AgentStatusId and Name in agent status source " + cr.Source)
+	}
+	name := aws.ToString(s.Name)
+	if s.Type != types.AgentStatusTypeCustom {
+		log.Printf("agent status %q is the instance's own (%s), which restore can't make or change: left as it is",
+			name, s.Type)
+		return nil
+	}
+	m := cr.mapper(s.AgentStatusARN)
+	svc := cr.connectAPI()
+
+	if cr.NewName != "" {
+		created, err := svc.CreateAgentStatus(ctx, &connect.CreateAgentStatusInput{
+			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), Description: s.Description,
+			DisplayOrder: s.DisplayOrder, State: s.State, Tags: restoredTags(s.Tags),
+		})
+		if err != nil {
+			return fmt.Errorf("could not create agent status: %w", err)
+		}
+		m.made(AgentStatuses, objectRef{id: *s.AgentStatusId, name: cr.NewName, own: cr.NewName}, created.AgentStatusId)
+		return nil
+	}
+
+	id, err := m.objectID(ctx, AgentStatuses, s.AgentStatusId, name)
+	if err != nil {
+		return err
+	}
+	if _, err := svc.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
+		AgentStatusId: id, InstanceId: cr.ConnectInstanceId, Name: s.Name, Description: s.Description,
+		DisplayOrder: s.DisplayOrder, State: s.State,
+	}); err != nil {
+		return fmt.Errorf("could not update agent status: %w", err)
+	}
+	return cr.restoreTags(ctx, svc, s.AgentStatusARN, id, s.Tags)
+}

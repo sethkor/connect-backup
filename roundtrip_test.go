@@ -280,6 +280,28 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 	},
 }
 
+// wantRestoreFile is wantRestore for a type whose fixture has several items, each file's calls its own: source is the
+// file restored
+var wantRestoreFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName, source string) []interface{}{
+	// Only the custom status is restored; the instance's own Available and Offline are left alone
+	AgentStatuses: func(t *testing.T, _ *fakeConnect, newName, source string) []interface{} {
+		for _, s := range testAgentStatuses() {
+			if aws.ToString(s.Name)+jsonExtn != filepath.Base(source) || s.Type != types.AgentStatusTypeCustom {
+				continue
+			}
+			id := aws.String(testInstanceID)
+			if newName != "" {
+				return []interface{}{&connect.CreateAgentStatusInput{InstanceId: id, Name: aws.String(newName),
+					Description: s.Description, DisplayOrder: s.DisplayOrder, State: s.State, Tags: restoredTags(s.Tags)}}
+			}
+			return []interface{}{&connect.UpdateAgentStatusInput{AgentStatusId: s.AgentStatusId, InstanceId: id,
+				Name: s.Name, Description: s.Description, DisplayOrder: s.DisplayOrder, State: s.State},
+				&connect.TagResourceInput{ResourceArn: s.AgentStatusARN, Tags: restoredTags(s.Tags)}}
+		}
+		return nil
+	},
+}
+
 // tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own
 func tagged(arn *string) *connect.TagResourceInput {
 	return &connect.TagResourceInput{ResourceArn: arn, Tags: testRestoredTags()}
@@ -429,6 +451,8 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 		if common, isCommon := wantRestoreCommon[element]; isCommon {
 			want, ok = common, true
 		}
+		perFile, isPerFile := wantRestoreFile[element]
+		ok = ok || isPerFile
 		if !ok {
 			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
 			continue
@@ -467,7 +491,13 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 						t.Fatal(err)
 					}
 					mask(dst.calls)
-					if wantCalls := want(t, src, newName); !reflect.DeepEqual(dst.calls, wantCalls) {
+					var wantCalls []interface{}
+					if isPerFile {
+						wantCalls = perFile(t, src, newName, source)
+					} else {
+						wantCalls = want(t, src, newName)
+					}
+					if !reflect.DeepEqual(dst.calls, wantCalls) {
 						t.Errorf("restore calls differ from the source instance\ngot:  %s\nwant: %s",
 							describeCalls(dst.calls), describeCalls(wantCalls))
 					}

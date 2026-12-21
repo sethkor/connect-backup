@@ -57,8 +57,9 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 
 // restorable are the types RestoreBackup makes; the rest must be in the target already
 var (
-	restorable    = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users, FlowModules}
-	notRestorable = []ConnectElement{SecurityProfiles, Prompts, QuickConnects, AgentStatuses, PhoneNumbers}
+	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users, FlowModules,
+		AgentStatuses}
+	notRestorable = []ConnectElement{SecurityProfiles, Prompts, QuickConnects, PhoneNumbers}
 )
 
 // TestRestoreBackupIntoAnotherInstance restores the whole golden backup into an instance holding an object of the same
@@ -86,7 +87,7 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		}
 	}
 	names := target.writeNames()
-	for _, want := range []string{"UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
+	for _, want := range []string{"UpdateAgentStatus", "UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateContactFlowModuleContent", "UpdateContactFlowContent"} {
 		if !slices.Contains(names, want) {
@@ -144,8 +145,9 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			creates = append(creates, name)
 		}
 	}
-	want := []string{"CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateContactFlow", "CreateQueue",
-		"CreateRoutingProfile", "CreateUser", "CreateContactFlowModule"}
+	// The target has no agent statuses at all: only the custom one is made, the instance's own two being skipped
+	want := []string{"CreateAgentStatus", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateContactFlow",
+		"CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateContactFlowModule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
@@ -163,6 +165,10 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 		case *connect.CreateContactFlowInput:
 			if in.Status != types.ContactFlowStatusSaved {
 				t.Errorf("flow made with status %q, want SAVED until it's published", in.Status)
+			}
+		case *connect.CreateAgentStatusInput:
+			if aws.ToString(in.Name) != "example-agent-status" {
+				t.Errorf("agent status %q made, want only the custom one", aws.ToString(in.Name))
 			}
 		case *connect.CreateHoursOfOperationInput:
 			if len(in.ParentHoursOfOperationConfigs) != 0 {
