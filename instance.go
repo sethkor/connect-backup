@@ -130,10 +130,13 @@ func errAlreadyDone(err error, wantGone bool) bool {
 	return false
 }
 
-// restoreAssociations makes the instance's associations of one kind (what, as "Lambda function") exactly the backed-up
-// ones, matched by key: it associates each backed-up one Connect doesn't list, then disassociates each listed one the
-// backup doesn't hold. One that fails is logged and the rest still go ahead; every failure is returned.
-func restoreAssociations[T any](what string, backedUp, current []T, key func(T) string, associate, disassociate func(T) error) error {
+// restoreAssociations gives the instance the backed-up associations of one kind (what, as "Lambda function"), matched
+// by key: it associates each backed-up one Connect doesn't list. Each listed one the backup doesn't hold (an extra,
+// added since the backup) is kept, and logged, unless removeExtras (restore --remove-extras) is set: then it's
+// disassociated, after the associations, so the instance ends exactly as backed up. One that fails is logged and the
+// rest still go ahead; every failure is returned.
+func restoreAssociations[T any](what string, backedUp, current []T, key func(T) string, removeExtras bool,
+	associate, disassociate func(T) error) error {
 	have := map[string]bool{}
 	for _, c := range current {
 		have[key(c)] = true
@@ -157,6 +160,10 @@ func restoreAssociations[T any](what string, backedUp, current []T, key func(T) 
 		if want[k] {
 			continue
 		}
+		if !removeExtras {
+			log.Printf("Kept %s %s: the backup doesn't hold it (--remove-extras would disassociate it)", what, k)
+			continue
+		}
 		log.Printf("Disassociating %s %s: the backup doesn't hold it", what, k)
 		if err := disassociate(c); err != nil && !errAlreadyDone(err, true) {
 			log.Printf("Warning: could not disassociate %s %s: %v", what, k, err)
@@ -166,8 +173,8 @@ func restoreAssociations[T any](what string, backedUp, current []T, key func(T) 
 	return errors.Join(errs...)
 }
 
-// refuseCreate refuses restore --create for an instance-wide type (lambdas, Lex bots, attributes): there's nothing to
-// make a copy of
+// refuseCreate refuses restore --create for an instance-wide type (lambdas, Lex bots, attributes, the integration
+// config): there's nothing to make a copy of
 func (cr *ConnectRestore) refuseCreate() error {
 	if cr.NewName != "" {
 		return fmt.Errorf("--create doesn't apply to %s: they're the instance's own settings, restored in place", cr.Element)
@@ -177,10 +184,16 @@ func (cr *ConnectRestore) refuseCreate() error {
 
 // readCommonList reads an instance-wide backup file, a list, into list. The source must be named as the backup names
 // the type's file, common/<type>.json: an empty list is a valid backup, and restoring one from another type's file
-// (lex-bots.json for lex-v2-bots, say) would disassociate everything. The backup must be the instance's own
-// (checkBackupInstance), and a file that isn't a list, or is null, is refused too. All of this is checked before any
-// call.
+// (lex-bots.json for lex-v2-bots, say) would associate the wrong things, or with --remove-extras disassociate
+// everything. The backup must be the instance's own (checkBackupInstance), and a file that isn't a list, or is null,
+// is refused too. All of this is checked before any call.
 func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) error {
+	return readCommonFile(ctx, cr, list, true)
+}
+
+// readCommonFile is readCommonList, checking the backup is the instance's own only with ownOnly: the integration
+// config types (instance_integrations.go) restore into any instance
+func readCommonFile[T any](ctx context.Context, cr *ConnectRestore, list *[]T, ownOnly bool) error {
 	if err := cr.refuseCreate(); err != nil {
 		return err
 	}
@@ -188,8 +201,10 @@ func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) e
 	if want := string(cr.Element) + jsonExtn; filepath.Base(cr.Source) != want {
 		return fmt.Errorf("%s source %s isn't a %s file: give the backup's common/%s", cr.Element, cr.Source, want, want)
 	}
-	if err := cr.checkBackupInstance(ctx); err != nil {
-		return err
+	if ownOnly {
+		if err := cr.checkBackupInstance(ctx); err != nil {
+			return err
+		}
 	}
 	if err := cr.readJSON(ctx, cr.Source, list); err != nil {
 		return err
@@ -243,6 +258,7 @@ func (cr *ConnectRestore) restoreLambdas(ctx context.Context) error {
 		return fmt.Errorf("could not list Lambda functions: %w", err)
 	}
 	return restoreAssociations("Lambda function", backedUp, current, func(f string) string { return f },
+		cr.RemoveExtras,
 		func(f string) error {
 			_, err := svc.AssociateLambdaFunction(ctx, &connect.AssociateLambdaFunctionInput{
 				InstanceId: cr.ConnectInstanceId, FunctionArn: aws.String(f),
@@ -280,7 +296,7 @@ func (cr *ConnectRestore) restoreLexBots(ctx context.Context) error {
 		return fmt.Errorf("could not list Lex bots: %w", err)
 	}
 	return restoreAssociations("Lex V1 bot", backedUp, current,
-		func(b types.LexBot) string { return aws.ToString(b.Name) + " in " + aws.ToString(b.LexRegion) },
+		func(b types.LexBot) string { return aws.ToString(b.Name) + " in " + aws.ToString(b.LexRegion) }, cr.RemoveExtras,
 		func(b types.LexBot) error {
 			_, err := svc.AssociateLexBot(ctx, &connect.AssociateLexBotInput{
 				InstanceId: cr.ConnectInstanceId, LexBot: &types.LexBot{Name: b.Name, LexRegion: b.LexRegion},
@@ -322,7 +338,7 @@ func (cr *ConnectRestore) restoreLexV2Bots(ctx context.Context) error {
 		return fmt.Errorf("could not list Lex V2 bots: %w", err)
 	}
 	return restoreAssociations("Lex V2 bot", backedUp, current,
-		func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) },
+		func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) }, cr.RemoveExtras,
 		func(b types.LexV2Bot) error {
 			_, err := svc.AssociateBot(ctx, &connect.AssociateBotInput{
 				InstanceId: cr.ConnectInstanceId, LexV2Bot: &types.LexV2Bot{AliasArn: b.AliasArn},

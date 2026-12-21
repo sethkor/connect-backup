@@ -304,6 +304,15 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
+- [X] The instance's integration config, into the instance it came from or another, each from its file in `common/`:
+  `--type instance-storage-configs`, `--type approved-origins`, `--type security-keys`, `--type
+  integration-associations` (with their use cases), `--type authentication-profiles` and `--type
+  attached-files-configurations` ([How is the instance's integration config
+  restored?](#how-is-the-instances-integration-config-restored))
+
+Associations the instance has and the backup doesn't (Lambda functions, Lex bots, approved origins, security keys,
+integration associations and their use cases: added since the backup) are kept, and logged; `--remove-extras` removes
+them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
 agent statuses, phone numbers and security profiles get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
@@ -354,8 +363,10 @@ it came from) in dependency order: agent statuses (the custom ones), predefined 
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
 connects, flow modules, then the security profiles whole, flows, and last phone
 numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
-its ID). Not the instance's own Lambda functions, Lex bots and attributes in `common/`: restore those with `--type`,
-into the instance they came from. Flows the target doesn't have are first made saved, not
+its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
+for the storage configs when the target is another instance, or the backup doesn't say which it came from: those would point it at the backed-up instance's buckets
+and streams, so restore them there with `--type instance-storage-configs`. Not the instance's own Lambda functions, Lex
+bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
@@ -409,15 +420,24 @@ Newest first.  Each entry covers what you must change when you move up from the 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
 security keys, integration associations with their use cases, authentication profiles and attached files
-configurations ([What is included in the backup](#what-is-included-in-the-backup)).  They're backup only for now:
-restoring them is the rest of https://github.com/sethkor/connect-backup/issues/125.
+configurations ([What is included in the backup](#what-is-included-in-the-backup)).  Restore gains them too, each
+with its own `--type`, into the instance they came from or another, and `restore --all` restores them first
+([How is the instance's integration config restored?](#how-is-the-instances-integration-config-restored)).
 
 **IAM (required).**  Deploy the new `lambda/template.yaml`, or add these actions to your own policy (the
 [IAM Policy](#iam-policy) section lists each with its resource): `connect:ListInstanceStorageConfigs`,
 `ListApprovedOrigins`, `ListSecurityKeys`, `ListIntegrationAssociations`, `ListUseCases`, `ListAuthenticationProfiles`,
 `ListAttachedFilesConfigurations` on the instance, and `DescribeAuthenticationProfile` on
 `instance/*/authentication-profile/*`.  Without them the backup still runs, but it reports the failures and exits
-non-zero.
+non-zero.  To restore the new types, give the role that runs `restore` the actions in their rows of the
+[restore IAM table](#iam-policy); `restore --all` now needs them too, for each file the backup holds.
+
+**Behaviour to know about (changed).**
+- Restore now keeps the Lambda functions and Lex bots the instance has and the backup doesn't, where v0.7.0 and v0.8.0
+  disassociated them: restoring an older `lambdas.json` no longer breaks a flow added since that calls a newer
+  function.  Give `--remove-extras` for the old behaviour.  The new association types (approved origins, security
+  keys, integration associations and their use cases) work the same way.
+- Storage configs are never disassociated, `--remove-extras` or not.
 
 The backup now holds proficiency routing (https://github.com/sethkor/connect-backup/issues/118): predefined attributes
 (`predefined-attributes/`), each user's proficiencies (`Proficiencies` in the user's file) and each routing profile's
@@ -617,7 +637,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListApprovedOrigins
                 - connect:ListSecurityKeys
                 - connect:ListIntegrationAssociations
-                - connect:ListUseCases
+                - connect:ListUseCases # checked on the instance only (Service Authorization Reference)
                 - connect:ListAuthenticationProfiles
                 - connect:ListAttachedFilesConfigurations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
@@ -709,7 +729,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`agent-statuses`, `predefined-attributes`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
+| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
@@ -724,10 +744,16 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
 | `restore --type predefined-attributes` | `connect:ListPredefinedAttributes` (to find the attribute by name), `connect:UpdatePredefinedAttribute`; with `--create`, `connect:CreatePredefinedAttribute` |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
-| `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
-| `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
-| `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
+| `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the associate only when the backup holds a function the instance lacks, the disassociate only with `--remove-extras`), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
+| `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
+| `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type attributes` | `connect:ListInstanceAttributes`, `connect:UpdateInstanceAttribute` (only for an attribute that differs; `connect:AttributeType` can limit which); some attributes need more, as the Connect console does: `logs:CreateLogGroup` for `CONTACTFLOW_LOGS`, `iam:CreateServiceLinkedRole` and `iam:PutRolePolicy` for `CONTACT_LENS` and the like |
+| `restore --type instance-storage-configs` | `connect:ListInstanceStorageConfigs`, `connect:AssociateInstanceStorageConfig` (for a resource type with no config of that storage type), `connect:UpdateInstanceStorageConfig` (for one with another); `connect:StorageResourceType` can limit which. To check the targets exist, `s3:ListBucket` on each bucket (for `HeadBucket`), `kinesis:DescribeStreamSummary`, `firehose:DescribeDeliveryStream` (without them the check is logged and skipped). Connect's console also needs, for the instance's service-linked role, `iam:PutRolePolicy`, and `s3:GetBucketLocation`, `s3:GetBucketAcl`, `kinesis:DescribeStream`, `firehose:DescribeDeliveryStream`, `kms:DescribeKey` and `kms:CreateGrant` for the KMS key: inferred from the console's permissions, not verified for the API |
+| `restore --type approved-origins` | `connect:ListApprovedOrigins`, `connect:AssociateApprovedOrigin`, with `--remove-extras` `connect:DisassociateApprovedOrigin` |
+| `restore --type security-keys` | `connect:ListSecurityKeys`, `connect:AssociateSecurityKey`, with `--remove-extras` `connect:DisassociateSecurityKey` |
+| `restore --type integration-associations` | `connect:ListIntegrationAssociations`, `connect:ListUseCases`, `connect:CreateIntegrationAssociation` (on the instance and `integration-association/*`), `connect:CreateUseCase` (on the instance, `integration-association/*` and `use-case/*`), with `--remove-extras` `connect:DeleteUseCase` and `connect:DeleteIntegrationAssociation`; the integrated service's own permissions as Connect's console needs them for some types (inferred, not verified) |
+| `restore --type authentication-profiles` | `connect:ListAuthenticationProfiles`, `connect:DescribeAuthenticationProfile` and `connect:UpdateAuthenticationProfile` (only when it differs) on `instance/*/authentication-profile/*` |
+| `restore --type attached-files-configurations` | `connect:ListAttachedFilesConfigurations`, `connect:UpdateAttachedFilesConfiguration` (only for a scope that differs) |
 | `rename-flows` | `connect:DescribeInstance` (with `ds:DescribeDirectories`), `connect:ListContactFlows`, `connect:UpdateContactFlowName` |
 
 ## FAQ
@@ -872,20 +898,63 @@ In place only, from their own file in `common/`, named as the backup names it (`
 copy; a file named otherwise, such as `lex-bots.json` given for `--type lex-v2-bots`, is refused before any call). The
 files don't name the instance, so the restore reads `common/instance.json` beside the file and refuses one backed up
 from another instance than `--instance`, or one without it: nothing in them is matched by ID, so another instance's
-backup would replace this one's functions, bots and attributes. The Lambda functions and Lex bots end exactly as the
-backup holds them: each one the backup holds that Connect doesn't list is associated, and each one Connect lists that
-the backup doesn't hold is disassociated, as the other types' restores remove what was added since. So restoring an
-older file can disassociate a function or bot a flow added since then uses. One already associated, or already gone,
-counts as done. Missing ones are associated before extras are disassociated, so flows keep working during a swap; an
-instance at Connect's limit on functions or bots refuses the new ones, and a second run associates them once the first
-has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only the attributes
+backup would replace this one's functions, bots and attributes. Each Lambda function or Lex bot the backup holds that
+Connect doesn't list is associated; one Connect lists that the backup doesn't hold is kept, unless `--remove-extras`
+(below). One already associated, or already gone, counts as done. With `--remove-extras`, missing ones are associated
+before extras are disassociated, so flows keep working during a swap; an instance at Connect's limit on functions or
+bots refuses the new ones, and a second run associates them once the first has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only the attributes
 whose value differs from the backup's are updated. One that fails, such as an attribute your role may not change (the
 calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PARTY_CONFERENCE` and
 `HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an
 association that fails; the rest still go ahead, and the restore then exits non-zero naming each one it couldn't
 restore. The functions and bots belong to the account and Region, so restore puts back the ARNs and names the backup
 holds, and only into the instance the backup came from: another instance's backup is refused, since these files
-replace the instance's own settings wholesale (they aren't matched by name, nor part of `restore --all`).
+name the instance's own settings, with nothing matched by name (they aren't part of `restore --all` either).
+
+Since v0.9.0 a function or bot the instance lists that the backup doesn't hold (an extra, added since the backup) is
+kept, and logged as kept; `--remove-extras` disassociates it, so the instance ends exactly as the backup holds it.
+Before v0.9.0 extras were always disassociated, so restoring an older file could disassociate a function or bot a flow
+added since then uses.
+
+#### How is the instance's integration config restored?
+Each type from its own file in `common/`, named as the backup names it (`--create` is refused, and a file named
+otherwise, or that isn't a list, is refused before any call). Unlike the Lambda functions, Lex bots and attributes,
+these restore into any instance: nothing in them is matched by the backed-up instance's IDs, but for authentication
+profiles. One that fails is logged as a warning and skipped, and the rest still go ahead; the restore then exits
+non-zero naming each one it couldn't restore. In `restore --all` a type whose restore fails or is refused (Connect's
+limit on security keys, a call the role may not make, a profile or bucket the target lacks) is passed over, the rest
+of the backup is restored, and the restore exits non-zero naming it, as for prompts.
+
+- **Approved origins** and **security keys** (matched by the key's PEM, not its association ID) are associated where the
+  instance lacks them. Connect holds at most two security keys: an instance at the limit refuses a new one until an
+  extra is removed (`--remove-extras` disassociates extras after the associations, so a second run then succeeds).
+- **Integration associations** are matched by type and integration ARN; a missing one is created with the backed-up
+  source application name, URL and type, and each gets its backed-up use cases, matched by type. With
+  `--remove-extras` an extra use case is deleted, and an extra association has its use cases deleted, then itself.
+  Connect may refuse to create some integration types through its API (ones the console sets up with other services):
+  those are logged and skipped. An association backed up without its use cases (they couldn't be listed) keeps the
+  instance's. The integration ARNs are the account's: restoring into another account or Region names the backup's.
+- **Authentication profiles** can't be made or deleted (Connect has no call for it), so each backed-up one is matched
+  to the instance's profile with its ID, or in another instance the one of its name; a profile with neither refuses
+  the restore before any change, naming them all. Only a profile whose settings differ is updated (name, description,
+  allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
+  duration). Only the settings the backup holds are compared and sent: one it leaves out, or an empty IP range list,
+  stays as the instance has it. A backed-up IP range list is added to the instance's, so a range allowed or blocked
+  since the backup is kept; with `--remove-extras` it replaces the instance's list.
+- **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
+  differ.
+- **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A
+  backed-up config the instance has already (the same in all but its association ID) is left alone; one it hasn't
+  replaces the instance's config of the same storage type (S3, Kinesis stream, Firehose), or is associated where there's
+  none. Switching a resource type to another storage type (contact trace records from a Kinesis stream to Firehose,
+  say) is left to the console: Connect may refuse the second config. A Kinesis video stream config that differs is
+  skipped, logged: Connect lists its prefix with the instance's alias added and adds it again to a prefix it's given,
+  so it can't be sent back unchanged. A config the backup doesn't hold is never disassociated, `--remove-extras` or not:
+  that would stop recordings or records being kept. **The buckets and streams must exist first:** before any change,
+  restore checks each bucket, Kinesis stream and Firehose stream a change names (`HeadBucket`, `DescribeStreamSummary`,
+  `DescribeDeliveryStream`), and refuses the restore, naming every one that doesn't exist. A check that can't tell
+  (access denied, a bucket in another Region) is logged and left to Connect. A KMS key a config names isn't checked: Connect refuses one that doesn't exist
+  or that it may not use. `restore --all` restores storage configs only into the instance the backup came from.
 
 #### How are prompts restored?
 A prompt's file in `prompts/` is restored with its audio, the file beside it of the same name (`<name>.wav`, or the

@@ -35,6 +35,9 @@ type fakeTarget struct {
 	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
 	// in place of the golden backup's audio
 	promptAudioPath string
+	// noSecurityKeys makes ListSecurityKeys answer with none, and securityKeyErr is AssociateSecurityKey's answer
+	noSecurityKeys bool
+	securityKeyErr error
 }
 
 func (f *fakeTarget) made() *string {
@@ -521,4 +524,91 @@ func (f *fakeTarget) UpdateUserProficiencies(_ context.Context, in *connect.Upda
 func (f *fakeTarget) UpdateRoutingProfileAgentAvailabilityTimer(_ context.Context, in *connect.UpdateRoutingProfileAgentAvailabilityTimerInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileAgentAvailabilityTimerOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.UpdateRoutingProfileAgentAvailabilityTimerOutput{}, nil
+}
+
+// The target's integration config: the golden backup's origins, keys, integration association (its own ID) and
+// attached files configurations, so restoring them changes nothing, and its own default authentication profile
+// (another ID than the backup's, so it's matched by name, and other settings, so it's updated); every change is
+// recorded in writes
+
+// targetAuthProfileID is the target's default authentication profile's ID
+const targetAuthProfileID = "11111111-0000-0000-0000-000000000036"
+
+func (f *fakeTarget) ListInstanceStorageConfigs(context.Context, *connect.ListInstanceStorageConfigsInput, ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
+	return &connect.ListInstanceStorageConfigsOutput{}, nil
+}
+
+func (f *fakeTarget) ListApprovedOrigins(context.Context, *connect.ListApprovedOriginsInput, ...func(*connect.Options)) (*connect.ListApprovedOriginsOutput, error) {
+	return &connect.ListApprovedOriginsOutput{Origins: []string{testApprovedOrigin}}, nil
+}
+
+func (f *fakeTarget) ListSecurityKeys(context.Context, *connect.ListSecurityKeysInput, ...func(*connect.Options)) (*connect.ListSecurityKeysOutput, error) {
+	if f.noSecurityKeys {
+		return &connect.ListSecurityKeysOutput{}, nil
+	}
+	return &connect.ListSecurityKeysOutput{SecurityKeys: []types.SecurityKey{
+		{AssociationId: aws.String(targetID(testSecurityKeyID)), Key: aws.String(testSecurityKeyPEM)},
+	}}, nil
+}
+
+func (f *fakeTarget) ListIntegrationAssociations(context.Context, *connect.ListIntegrationAssociationsInput, ...func(*connect.Options)) (*connect.ListIntegrationAssociationsOutput, error) {
+	a := testIntegrationAssociations()[0]
+	a.IntegrationAssociationId = aws.String(targetID(testIntegrationID))
+	a.IntegrationAssociationArn, a.InstanceId = nil, aws.String(targetInstanceID)
+	return &connect.ListIntegrationAssociationsOutput{IntegrationAssociationSummaryList: []types.IntegrationAssociationSummary{a}}, nil
+}
+
+func (f *fakeTarget) ListUseCases(context.Context, *connect.ListUseCasesInput, ...func(*connect.Options)) (*connect.ListUseCasesOutput, error) {
+	return &connect.ListUseCasesOutput{UseCaseSummaryList: []types.UseCase{
+		{UseCaseId: aws.String(targetID(testUseCaseID)), UseCaseType: types.UseCaseTypeRulesEvaluation},
+	}}, nil
+}
+
+func (f *fakeTarget) ListAuthenticationProfiles(context.Context, *connect.ListAuthenticationProfilesInput, ...func(*connect.Options)) (*connect.ListAuthenticationProfilesOutput, error) {
+	return &connect.ListAuthenticationProfilesOutput{AuthenticationProfileSummaryList: []types.AuthenticationProfileSummary{
+		{Id: aws.String(targetAuthProfileID), Name: aws.String("Default"), IsDefault: true},
+	}}, nil
+}
+
+func (f *fakeTarget) DescribeAuthenticationProfile(context.Context, *connect.DescribeAuthenticationProfileInput, ...func(*connect.Options)) (*connect.DescribeAuthenticationProfileOutput, error) {
+	return &connect.DescribeAuthenticationProfileOutput{AuthenticationProfile: &types.AuthenticationProfile{
+		Id: aws.String(targetAuthProfileID), Name: aws.String("Default"), IsDefault: true,
+	}}, nil
+}
+
+func (f *fakeTarget) ListAttachedFilesConfigurations(context.Context, *connect.ListAttachedFilesConfigurationsInput, ...func(*connect.Options)) (*connect.ListAttachedFilesConfigurationsOutput, error) {
+	return &connect.ListAttachedFilesConfigurationsOutput{AttachedFilesConfigurations: testAttachedFilesConfigs()}, nil
+}
+
+func (f *fakeTarget) AssociateApprovedOrigin(_ context.Context, in *connect.AssociateApprovedOriginInput, _ ...func(*connect.Options)) (*connect.AssociateApprovedOriginOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateApprovedOriginOutput{}, nil
+}
+
+func (f *fakeTarget) AssociateSecurityKey(_ context.Context, in *connect.AssociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.AssociateSecurityKeyOutput, error) {
+	if f.securityKeyErr != nil {
+		return nil, f.securityKeyErr
+	}
+	f.writes = append(f.writes, in)
+	return &connect.AssociateSecurityKeyOutput{}, nil
+}
+
+func (f *fakeTarget) CreateIntegrationAssociation(_ context.Context, in *connect.CreateIntegrationAssociationInput, _ ...func(*connect.Options)) (*connect.CreateIntegrationAssociationOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateIntegrationAssociationOutput{IntegrationAssociationId: f.made()}, nil
+}
+
+func (f *fakeTarget) CreateUseCase(_ context.Context, in *connect.CreateUseCaseInput, _ ...func(*connect.Options)) (*connect.CreateUseCaseOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateUseCaseOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateAuthenticationProfile(_ context.Context, in *connect.UpdateAuthenticationProfileInput, _ ...func(*connect.Options)) (*connect.UpdateAuthenticationProfileOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateAuthenticationProfileOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateAttachedFilesConfiguration(_ context.Context, in *connect.UpdateAttachedFilesConfigurationInput, _ ...func(*connect.Options)) (*connect.UpdateAttachedFilesConfigurationOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateAttachedFilesConfigurationOutput{}, nil
 }

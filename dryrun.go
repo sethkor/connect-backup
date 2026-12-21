@@ -454,3 +454,51 @@ func (d *dryRunConnect) ListSecurityProfileAIAgents(ctx context.Context, in *con
 	}
 	return d.ConnectAPI.ListSecurityProfileAIAgents(ctx, in, opts...)
 }
+
+func (d *dryRunConnect) AssociateApprovedOrigin(_ context.Context, in *connect.AssociateApprovedOriginInput, _ ...func(*connect.Options)) (*connect.AssociateApprovedOriginOutput, error) {
+	return dryRun(d, "AssociateApprovedOrigin", in, &connect.AssociateApprovedOriginOutput{})
+}
+
+func (d *dryRunConnect) DisassociateApprovedOrigin(_ context.Context, in *connect.DisassociateApprovedOriginInput, _ ...func(*connect.Options)) (*connect.DisassociateApprovedOriginOutput, error) {
+	return dryRun(d, "DisassociateApprovedOrigin", in, &connect.DisassociateApprovedOriginOutput{})
+}
+
+func (d *dryRunConnect) AssociateSecurityKey(_ context.Context, in *connect.AssociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.AssociateSecurityKeyOutput, error) {
+	return dryRun(d, "AssociateSecurityKey", in, &connect.AssociateSecurityKeyOutput{})
+}
+
+func (d *dryRunConnect) DisassociateSecurityKey(_ context.Context, in *connect.DisassociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.DisassociateSecurityKeyOutput, error) {
+	return dryRun(d, "DisassociateSecurityKey", in, &connect.DisassociateSecurityKeyOutput{})
+}
+
+func (d *dryRunConnect) CreateIntegrationAssociation(_ context.Context, in *connect.CreateIntegrationAssociationInput, _ ...func(*connect.Options)) (*connect.CreateIntegrationAssociationOutput, error) {
+	return dryRun(d, "CreateIntegrationAssociation", in, &connect.CreateIntegrationAssociationOutput{IntegrationAssociationId: d.madeID()})
+}
+
+func (d *dryRunConnect) DeleteIntegrationAssociation(_ context.Context, in *connect.DeleteIntegrationAssociationInput, _ ...func(*connect.Options)) (*connect.DeleteIntegrationAssociationOutput, error) {
+	return dryRun(d, "DeleteIntegrationAssociation", in, &connect.DeleteIntegrationAssociationOutput{})
+}
+
+func (d *dryRunConnect) CreateUseCase(_ context.Context, in *connect.CreateUseCaseInput, _ ...func(*connect.Options)) (*connect.CreateUseCaseOutput, error) {
+	return dryRun(d, "CreateUseCase", in, &connect.CreateUseCaseOutput{})
+}
+
+func (d *dryRunConnect) DeleteUseCase(_ context.Context, in *connect.DeleteUseCaseInput, _ ...func(*connect.Options)) (*connect.DeleteUseCaseOutput, error) {
+	return dryRun(d, "DeleteUseCase", in, &connect.DeleteUseCaseOutput{})
+}
+
+func (d *dryRunConnect) UpdateAuthenticationProfile(_ context.Context, in *connect.UpdateAuthenticationProfileInput, _ ...func(*connect.Options)) (*connect.UpdateAuthenticationProfileOutput, error) {
+	return dryRun(d, "UpdateAuthenticationProfile", in, &connect.UpdateAuthenticationProfileOutput{})
+}
+
+func (d *dryRunConnect) UpdateAttachedFilesConfiguration(_ context.Context, in *connect.UpdateAttachedFilesConfigurationInput, _ ...func(*connect.Options)) (*connect.UpdateAttachedFilesConfigurationOutput, error) {
+	return dryRun(d, "UpdateAttachedFilesConfiguration", in, &connect.UpdateAttachedFilesConfigurationOutput{})
+}
+
+func (d *dryRunConnect) AssociateInstanceStorageConfig(_ context.Context, in *connect.AssociateInstanceStorageConfigInput, _ ...func(*connect.Options)) (*connect.AssociateInstanceStorageConfigOutput, error) {
+	return dryRun(d, "AssociateInstanceStorageConfig", in, &connect.AssociateInstanceStorageConfigOutput{})
+}
+
+func (d *dryRunConnect) UpdateInstanceStorageConfig(_ context.Context, in *connect.UpdateInstanceStorageConfigInput, _ ...func(*connect.Options)) (*connect.UpdateInstanceStorageConfigOutput, error) {
+	return dryRun(d, "UpdateInstanceStorageConfig", in, &connect.UpdateInstanceStorageConfigOutput{})
+}

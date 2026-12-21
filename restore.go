@@ -30,6 +30,10 @@ type ConnectRestore struct {
 	Out    io.Writer
 	// CreateMissing has RestoreBackup make each backed-up object the instance has no object of the same name for
 	CreateMissing bool
+	// RemoveExtras has an association restore (Lambda functions, Lex bots, approved origins, security keys,
+	// integration associations and their use cases) remove what the instance has and the backup doesn't. Without it
+	// they're kept.
+	RemoveExtras bool
 
 	// all is set for a whole-backup restore, whose Source is the backup's folder; stub has a create make the object
 	// with only what it needs to exist (RestoreBackup restores the rest in place after)
@@ -66,7 +70,8 @@ func (cr *ConnectRestore) s3API() S3API {
 // help text are built from it, so they can't drift from Restore's switch (TestRestoreHandlesEveryType).
 var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, RoutingProfiles, Users, HoursOfOperation,
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
-	SecurityProfiles, AgentStatuses, PredefinedAttributes}
+	SecurityProfiles, AgentStatuses, PredefinedAttributes, StorageConfigs, ApprovedOrigins, SecurityKeys,
+	IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -119,6 +124,18 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreAgentStatus(ctx)
 	case PredefinedAttributes:
 		return cr.restorePredefinedAttribute(ctx)
+	case StorageConfigs:
+		return cr.restoreStorageConfigs(ctx)
+	case ApprovedOrigins:
+		return cr.restoreApprovedOrigins(ctx)
+	case SecurityKeys:
+		return cr.restoreSecurityKeys(ctx)
+	case IntegrationAssociations:
+		return cr.restoreIntegrationAssociations(ctx)
+	case AuthenticationProfiles:
+		return cr.restoreAuthenticationProfiles(ctx)
+	case AttachedFilesConfigurations:
+		return cr.restoreAttachedFilesConfigurations(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,
