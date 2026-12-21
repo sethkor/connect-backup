@@ -201,7 +201,7 @@ non-zero.
 - [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
 
 Each file written from a Connect describe call (a flow, queue, user, security profile and so on) holds the object's
-tags (`Tags`), so a backup needs no tagging permission. A security profile's access-control tags are in its file too, though security profiles aren't restored yet.
+tags (`Tags`), so a backup needs no tagging permission. A security profile's access-control tags are in its file too, and its restore puts them back.
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
 the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a seperate json in 
@@ -261,8 +261,7 @@ You can restore AWS Connect elements you have previously backed up:
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
 
 Flows, flow modules, queues, routing profiles, users, hours of operation, user hierarchy groups and security profiles
-get their tags back,
-as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 
@@ -367,6 +366,11 @@ object's tags.  The backup is unchanged: backups already held tags.
   silently dropped.  Now a role without it gets AccessDenied: in place, after the rest of the object is restored;
   with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
 - `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
+- Security profiles can be restored (`--type security-profiles`), and `restore --all` restores them too: it needs
+  `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`,
+  `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`,
+  `connect:ListSecurityProfileAIAgents` and `connect:UpdateSecurityProfile`, and with `--create-missing`
+  `connect:CreateSecurityProfile`.
 - Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
   actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
@@ -382,7 +386,10 @@ object's tags.  The backup is unchanged: backups already held tags.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
 - Restore adds tags and puts back their values, but never removes a tag added since the backup.
 - A routing profile's queues are listed first: missing ones are associated, the rest updated.
-- Prompts, security profiles, quick connects, phone numbers and agent statuses still can't be restored: anything a
+- `restore --all` now gives every backed-up security profile the backup's permissions, applications, flow modules
+  and access control: a permission granted since the backup is taken away.  Run with `--dry-run` first to see each
+  `UpdateSecurityProfile`.
+- Prompts, quick connects, phone numbers and agent statuses still can't be restored: anything a
   restore refers to of these types must already exist in the target, under the same name (a phone number by its
   number, and since a number belongs to one instance only, it must have been moved there first).
 
@@ -649,10 +656,11 @@ tag and hierarchy restricted resources, access control hierarchy group and granu
 in any order, and one that differs is replaced whole (emptied, if the backup's is empty); a profile that matches the
 backup isn't written at all. The description, hierarchy group and granular access control are put back only when the
 backup holds them. Connect can't rename a profile, so it keeps the instance's name, and a profile AWS manages (type
-`AWS_MANAGED`) is left as it is. With `--create`, a new profile is made with everything the backup holds. The flow
+`AWS_MANAGED`) is left as it is, never restored or copied. With `--create`, a new profile is made with everything the backup holds. The flow
 modules and the hierarchy group must exist in the instance: by ID in the instance the backup came from, by name in
 another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
-their ARN, which isn't the instance's, so it's sent as backed up.
+their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
+agent that isn't there, and the restore stops at that profile.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

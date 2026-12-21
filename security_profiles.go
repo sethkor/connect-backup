@@ -107,14 +107,15 @@ func (cb ConnectBackup) securityProfile(ctx context.Context, id *string) (*secur
 	return b, nil
 }
 
-// restoreSecurityProfile restores a security profile file: its description, permissions, applications, flow modules,
-// AI agents, access control tags, hierarchy restriction and granular access control, then its tags. In place, the
-// profile is read first and only what differs from the backup is sent, so a profile that matches the backup isn't
-// written at all, and a list the instance doesn't use (applications, AI agents) isn't sent when both are empty. A
-// profile AWS manages (Type AWS_MANAGED) is left as it is: only AWS changes it. Connect can't rename a profile, so its
-// name stays the instance's. With --create, a new profile is made under the new name. In another instance the
-// profile restored over is the one of its name there, and its flow modules and hierarchy group are matched by name
-// (remap.go); AI agents are named by ARN, outside the instance, and are sent as backed up.
+// restoreSecurityProfile restores a security profile file: its description, permissions, applications, flow modules, AI
+// agents, access control tags, hierarchy restriction and granular access control, then its tags. In place, the profile
+// is read first and only what differs from the backup is sent, so a profile that matches the backup isn't written at
+// all, and a list the instance doesn't use (applications, AI agents) isn't sent when both are empty. A profile AWS
+// manages (Type AWS_MANAGED) is left as it is, and isn't copied with --create: only AWS changes it. Connect can't
+// rename a profile, so its name stays the instance's. With --create, a new profile is made under the new name. In
+// another instance the profile restored over is the one of its name there, and its flow modules and hierarchy group are
+// matched by name (remap.go); AI agents are named by ARN, outside the instance, and are sent as backed up (into another
+// account or Region, Connect refuses one that isn't there).
 func (cr *ConnectRestore) restoreSecurityProfile(ctx context.Context) error {
 	var b securityProfileBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -159,6 +160,11 @@ func (cr *ConnectRestore) restoreSecurityProfile(ctx context.Context) error {
 	b.AllowedFlowModules = modules
 	p.AllowedAccessControlHierarchyGroupId = group
 	svc := cr.connectAPI()
+	// Only AWS changes a profile it manages, and a copy of one would be a customer-managed profile it no longer updates
+	if p.Type == types.SecurityProfileTypeAwsManaged {
+		log.Printf("security profile %q is managed by AWS: left as it is", name)
+		return nil
+	}
 
 	if cr.NewName != "" {
 		created, err := svc.CreateSecurityProfile(ctx, &connect.CreateSecurityProfileInput{
@@ -179,10 +185,6 @@ func (cr *ConnectRestore) restoreSecurityProfile(ctx context.Context) error {
 		return nil
 	}
 
-	if p.Type == types.SecurityProfileTypeAwsManaged {
-		log.Printf("security profile %q is managed by AWS: left as it is", name)
-		return nil
-	}
 	id, err := m.objectID(ctx, SecurityProfiles, p.Id, name)
 	if err != nil {
 		return err

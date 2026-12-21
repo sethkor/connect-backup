@@ -158,14 +158,22 @@ func TestRestoreSecurityProfileClearsLists(t *testing.T) {
 	}
 }
 
-// TestRestoreSecurityProfileAWSManaged leaves a profile AWS manages as it is
+// TestRestoreSecurityProfileAWSManaged leaves a profile AWS manages as it is, and doesn't copy it with --create
 func TestRestoreSecurityProfileAWSManaged(t *testing.T) {
 	managed := emptySecurityProfile()
 	managed.profile.Type = types.SecurityProfileTypeAwsManaged
 	managed.profile.Description = aws.String("managed by AWS")
 	source := backUpSecurityProfile(t, &fakeConnect{securityProfile: managed})
-	if calls := restoreSecurityProfileInto(t, &fakeConnect{}, source); len(calls) != 0 {
-		t.Errorf("calls %s, want none", describeCalls(calls))
+	for _, newName := range []string{"", "example-copy"} {
+		dst := &fakeConnect{}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: SecurityProfiles,
+			NewName: newName, ConnectSvc: dst}
+		if err := cr.Restore(context.Background()); err != nil {
+			t.Errorf("--create %q: %v", newName, err)
+		}
+		if len(dst.calls) != 0 {
+			t.Errorf("--create %q: calls %s, want none", newName, describeCalls(dst.calls))
+		}
 	}
 }
 
