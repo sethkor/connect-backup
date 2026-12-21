@@ -364,8 +364,10 @@ lacks (made without their quick connects), routing profiles, users, quick connec
 connects, flow modules, then the security profiles whole, flows, and last phone
 numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
 its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
-for the storage configs when the target is another instance, or the backup doesn't say which it came from: those would point it at the backed-up instance's buckets
-and streams, so restore them there with `--type instance-storage-configs`. Not the instance's own Lambda functions, Lex
+for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
+say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
+keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
+`--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
@@ -438,6 +440,11 @@ non-zero.  To restore the new types, give the role that runs `restore` the actio
   function.  Give `--remove-extras` for the old behaviour.  The new association types (approved origins, security
   keys, integration associations and their use cases) work the same way.
 - Storage configs are never disassociated, `--remove-extras` or not.
+- `restore --all` restores storage configs, approved origins and security keys only into the instance the backup came
+  from, and logs each it skips; into another instance, restore them with `--type`.
+- An authentication profile with no allowed IP ranges (every address allowed) keeps none unless `--remove-extras` is
+  given, and a backed-up allowed range the instance now blocks isn't allowed again
+  ([How is the instance's integration config restored?](#how-is-the-instances-integration-config-restored)).
 
 The backup now holds proficiency routing (https://github.com/sethkor/connect-backup/issues/118): predefined attributes
 (`predefined-attributes/`), each user's proficiencies (`Proficiencies` in the user's file) and each routing profile's
@@ -928,6 +935,7 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
 - **Approved origins** and **security keys** (matched by the key's PEM, not its association ID) are associated where the
   instance lacks them. Connect holds at most two security keys: an instance at the limit refuses a new one until an
   extra is removed (`--remove-extras` disassociates extras after the associations, so a second run then succeeds).
+  `restore --all` restores them only into the instance the backup came from; `--type` restores them into any.
 - **Integration associations** are matched by type and integration ARN; a missing one is created with the backed-up
   source application name, URL and type, and each gets its backed-up use cases, matched by type. With
   `--remove-extras` an extra use case is deleted, and an extra association has its use cases deleted, then itself.
@@ -940,7 +948,10 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
   allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
   duration). Only the settings the backup holds are compared and sent: one it leaves out, or an empty IP range list,
   stays as the instance has it. A backed-up IP range list is added to the instance's, so a range allowed or blocked
-  since the backup is kept; with `--remove-extras` it replaces the instance's list.
+  since the backup is kept; with `--remove-extras` it replaces the instance's list. Two exceptions keep access from
+  changing by surprise: an instance with no allowed ranges (every address allowed) is left so, unless
+  `--remove-extras` is given, when the backed-up list is put in place; and a backed-up allowed range the instance now
+  blocks isn't added back to its allowed list.
 - **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
   differ.
 - **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A
