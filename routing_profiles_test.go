@@ -110,9 +110,16 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 					}
 					queueCalls = fake.calls[3:]
 				} else {
-					// A new profile has no queues, so the backup's are associated, not updated
-					if len(fake.calls) != 2 {
-						t.Fatalf("calls = %d, want 2: %v", len(fake.calls), fake.calls)
+					// A new profile has no queues, so the backup's are associated, not updated, and then its manual
+					// assignment queue (the fake's, which the backup wrote beside it)
+					if len(fake.calls) != 3 {
+						t.Fatalf("calls = %d, want 3: %v", len(fake.calls), fake.calls)
+					}
+					manual, ok := fake.calls[2].(*connect.AssociateRoutingProfileQueuesInput)
+					if !ok || len(manual.ManualAssignmentQueueConfigs) != 1 ||
+						aws.ToString(manual.RoutingProfileId) != testNewProfileID {
+						t.Errorf("call 2 = %s, want the manual assignment queue associated with the new profile",
+							describeCalls(fake.calls[2:]))
 					}
 					create, ok := fake.calls[0].(*connect.CreateRoutingProfileInput)
 					if !ok {
@@ -128,7 +135,7 @@ func TestRestoreRoutingProfileRoundTrip(t *testing.T) {
 						t.Errorf("DefaultOutboundQueueId = %q, want %q", got, testQueueID)
 					}
 					wantProfileID = testNewProfileID
-					queueCalls = fake.calls[1:]
+					queueCalls = fake.calls[1:2]
 				}
 
 				var queues struct {
