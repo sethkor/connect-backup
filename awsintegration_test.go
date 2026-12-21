@@ -167,17 +167,29 @@ func TestAWSIntegration(t *testing.T) {
 			"routing-profiles/" + safeFileName(seedRoutingProfile),
 			"routing-profile-queues/" + safeFileName(s.routingProfileID),
 			"users/" + safeFileName(seedUser),
+			"security-profiles/" + safeFileName(seedSecProfile),
 		}
 		for _, g := range seedGroups {
 			want = append(want, "user-hierarchy-groups/"+safeFileName(g))
 		}
+		// Only the missing keys are logged: the rest name every object, users/ with usernames, in the public log
 		for _, k := range want {
 			if !slices.Contains(keys, k) {
 				t.Errorf("no %s in the backup", k)
 			}
 		}
-		if t.Failed() {
-			t.Logf("the backup holds %q", keys)
+
+		// get stops the test on a missing key, which is reported above
+		if key := "security-profiles/" + safeFileName(seedSecProfile); slices.Contains(keys, key) {
+			var profile securityProfileBackup
+			if err := decodeBackup(e.get(t, src+key), &profile); err != nil {
+				t.Errorf("security profile: %v", err)
+			}
+			for _, p := range seedSecPermissions {
+				if !slices.Contains(profile.Permissions, p) {
+					t.Errorf("security profile's permissions %q have no %s", profile.Permissions, p)
+				}
+			}
 		}
 
 		for file, names := range map[string][]string{

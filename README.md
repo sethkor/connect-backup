@@ -162,6 +162,8 @@ non-zero.
 - [X] Hours of Operation
 - [X] Quick Connects
 - [X] Queues (except the default AGENT queue)
+- [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
+  modules and AI agents (backup only, no restore yet)
 - [X] Instance
 - [X] Instance Attributes
 - [X] Lambda Functions ARN
@@ -184,6 +186,7 @@ your-connect-backup-workspace
        ├──quick-connects
        ├──routing-profile-queues
        ├──routing-profiles
+       ├──security-profiles
        ├──user-hierarchy-groups
        └──users
 ````
@@ -316,6 +319,8 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
+                - connect:ListSecurityProfiles
+                - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -349,6 +354,15 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeHoursOfOperation
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeSecurityProfile
+                - connect:ListSecurityProfilePermissions
+                - connect:ListSecurityProfileApplications
+                - connect:ListSecurityProfileFlowModules
+                - connect:ListSecurityProfileAIAgents
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/security-profile/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/security-profile/*"
 ```
 
 Restore and rename-flows aren't in the Lambda's policy.  To run them, add:
