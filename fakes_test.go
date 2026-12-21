@@ -29,9 +29,10 @@ const (
 	testSecProfileID  = "00000000-0000-0000-0000-00000000000b"
 	testAgentQueueID  = "00000000-0000-0000-0000-00000000000c"
 	testNewProfileID  = "00000000-0000-0000-0000-00000000000d"
-	testPhoneID       = "00000000-0000-0000-0000-00000000000e"
-	testOtherPhoneID  = "00000000-0000-0000-0000-00000000000f"
-	testPhoneNumber   = "+10000000000" // all zeros: no real number
+	testQueueQuickID  = "00000000-0000-0000-0000-00000000000e"
+	testPhoneQuickID  = "00000000-0000-0000-0000-00000000000f"
+	testPhoneID       = "00000000-0000-0000-0000-000000000010"
+	testOtherPhoneID  = "00000000-0000-0000-0000-000000000011"
 	testBucket        = "example-bucket"
 	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
@@ -76,6 +77,9 @@ type fakeConnect struct {
 	user           *types.User
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
+	// noQuickConnect and noQueue make DescribeQuickConnect and DescribeQueue answer without one
+	noQuickConnect bool
+	noQueue        bool
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number

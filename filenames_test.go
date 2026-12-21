@@ -192,7 +192,7 @@ func TestFileWriterStaysInFolder(t *testing.T) {
 		if err := fw.writeFlowString(name, testFlowContent); err != nil {
 			t.Errorf("writeFlowString %q: %v", name, err)
 		}
-		queue := types.Queue{Name: aws.String(name), QueueId: aws.String(testQueueID)}
+		queue := queueBackup{Queue: &types.Queue{Name: aws.String(name), QueueId: aws.String(testQueueID)}}
 		if err := fw.write(queue); err != nil {
 			t.Errorf("write queue %q: %v", name, err)
 		}
