@@ -76,12 +76,14 @@ time: every run changes the same instances.
   routing profile with both, a queue and a user quick connect (both on the odd-named queue; a phone number one would put
   a number in the repo), a three-level user hierarchy with a group at each level, an agent, two flows (one that sets and
   transfers to a queue, one that refers to nothing), a flow module, a security profile with two permissions and a custom
-  agent status (Connect can't delete one, only disable it, so it's made once and kept). It also associates the test
-  function `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes
-  from the instance's, so no account ID is in the repo); Connect adds the function's resource policy for
-  `connect.amazonaws.com` with the caller's `lambda:AddPermission`, which the role may do for that principal only. An
-  association already listed is left alone. It finds what's already there by name and puts back anything the tests
-  change. The test Lex V2 bot is made and associated with the source instance outside this repo: the role has no Lex
+  agent status (Connect can't delete one, only disable it, so it's made once and kept). The seeder finds what's already
+  there by name and puts back anything the tests change. It also associates the test function
+  `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes from the
+  instance's, so no account ID is in the repo), and leaves an association already listed alone. Connect adds the
+  function's resource policy for `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or
+  remove that policy only for that principal, but Lambda has no condition key for the grant's source, so the role could
+  let any account's Connect invoke the function; the function only logs a contact ID, and the test account owner accepts
+  that. The test Lex V2 bot is made and associated with the source instance outside this repo: the role has no Lex
   permissions and can't associate bots, so no test restores it. Not seeded yet: prompts (the tests check the instance's
   own, with their audio) and instance attributes. Phone numbers are never claimed or released by the tests (claiming one
   costs money, and the test role isn't allowed to): a test number is claimed to the source instance outside this repo,
