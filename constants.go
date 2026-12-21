@@ -40,6 +40,7 @@ const (
 	QuickConnects          ConnectElement = "quick-connects"
 	Queues                 ConnectElement = "queues"
 	SecurityProfiles       ConnectElement = "security-profiles"
+	PhoneNumbers           ConnectElement = "phone-numbers"
 	Instance               ConnectElement = "instance"
 	Lambdas                ConnectElement = "lambdas"
 	LexBots                ConnectElement = "lex-bots"

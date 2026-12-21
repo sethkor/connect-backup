@@ -109,6 +109,7 @@ Resources:
                 - connect:ListBots
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
+                - connect:ListFlowAssociations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -167,6 +168,12 @@ Resources:
                 - connect:ListQueueQuickConnects
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
+            # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
+            - Effect: Allow
+              Action:
+                - connect:ListPhoneNumbersV2
+                - connect:DescribePhoneNumber
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:phone-number/*"
 
 # If you are using S3 endpoints and need your lambda to use a local IP use the commented items below.  Just replace the
 # Security group and subnet ids with your own.

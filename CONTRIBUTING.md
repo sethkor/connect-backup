@@ -67,7 +67,7 @@ can't create or delete instances, claim numbers or start contacts. The environme
 secrets are masked for in the public logs). One run at a time: every run changes the same instances.
 
 - **The instances** stay up between runs: `sethkor-connect-test-source` and `sethkor-connect-test-target`, with SAML
-  identity and no identity provider (no user can sign in), calls off and no phone numbers. The bucket is
+  identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed test number for a while: `CB_AWS_TEST_PHONE_NUMBER`, below). The bucket is
   `sethkor-connect-test-ACCOUNT_ID`; its objects expire after 7 days. They're made outside this repo.
 - **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`:
   hours of operation, two queues (one with `/`, `..` and non-ASCII letters in its name), a routing profile with both,
@@ -75,7 +75,9 @@ secrets are masked for in the public logs). One run at a time: every run changes
   a three-level user hierarchy with a group at each level, an agent, two flows (one that sets
   and transfers to a queue, one that refers to nothing), a flow module and a security profile with two
   permissions. It finds what's already there by name and puts back anything the tests change. Not seeded yet: prompts
-  (the tests check the instance's own, with their audio), Lambda functions, Lex bots and instance attributes.
+  (the tests check the instance's own, with their audio), Lambda functions, Lex bots and instance attributes. Phone
+  numbers are never claimed or released by the tests (claiming one costs money, and the test role isn't allowed to):
+  a test number is claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object; restore
   a routing profile and a user in place after changing them; and restore the plain flow into the target under its
   own name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to
@@ -87,7 +89,11 @@ To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
 CB_AWS_TEST=1 CB_AWS_BUCKET=sethkor-connect-test-ACCOUNT_ID go test -tags awsintegration -count=1 -v -run '^TestAWS' .
 ```
 
-`CB_AWS_RUN` names the run's prefix in the bucket (default `local-` and the time).
+`CB_AWS_RUN` names the run's prefix in the bucket (default `local-` and the time). `CB_AWS_TEST_PHONE_NUMBER=1`
+says the source instance has a claimed test number: the tests then fail if it has none, and check each number's file
+in `phone-numbers/` holds the number and the flow it's routed to. Unset, the phone number checks are skipped, except
+that an instance with no numbers must back up with an empty `phone-numbers/`. CI sets it from the `aws-integration`
+environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
 
 ## Releases
 
