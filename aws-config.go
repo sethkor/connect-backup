@@ -126,6 +126,13 @@ type ConnectAPI interface {
 	DeleteHoursOfOperationOverride(context.Context, *connect.DeleteHoursOfOperationOverrideInput, ...func(*connect.Options)) (*connect.DeleteHoursOfOperationOverrideOutput, error)
 	AssociateHoursOfOperations(context.Context, *connect.AssociateHoursOfOperationsInput, ...func(*connect.Options)) (*connect.AssociateHoursOfOperationsOutput, error)
 	DisassociateHoursOfOperations(context.Context, *connect.DisassociateHoursOfOperationsInput, ...func(*connect.Options)) (*connect.DisassociateHoursOfOperationsOutput, error)
+	AssociateLambdaFunction(context.Context, *connect.AssociateLambdaFunctionInput, ...func(*connect.Options)) (*connect.AssociateLambdaFunctionOutput, error)
+	DisassociateLambdaFunction(context.Context, *connect.DisassociateLambdaFunctionInput, ...func(*connect.Options)) (*connect.DisassociateLambdaFunctionOutput, error)
+	AssociateLexBot(context.Context, *connect.AssociateLexBotInput, ...func(*connect.Options)) (*connect.AssociateLexBotOutput, error)
+	DisassociateLexBot(context.Context, *connect.DisassociateLexBotInput, ...func(*connect.Options)) (*connect.DisassociateLexBotOutput, error)
+	AssociateBot(context.Context, *connect.AssociateBotInput, ...func(*connect.Options)) (*connect.AssociateBotOutput, error)
+	DisassociateBot(context.Context, *connect.DisassociateBotInput, ...func(*connect.Options)) (*connect.DisassociateBotOutput, error)
+	UpdateInstanceAttribute(context.Context, *connect.UpdateInstanceAttributeInput, ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

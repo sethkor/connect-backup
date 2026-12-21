@@ -20,10 +20,12 @@ package connect_backup
 // Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
 // a queue, a flow module and a user restored in place get back what the backup holds; hours of operation restored in
 // place get back the backup's description, overrides and child hours; the user hierarchy structure and a group
-// restored in place get back the backup's level and group names; a queue's tags are backed up, and restoring it in
-// place puts back a changed tag and keeps one added since (when the test role may tag: it skips otherwise); and a flow
-// restored into the target instance under its own name has the source's content. Restoring objects that refer to
-// others by ID into another instance is https://github.com/sethkor/connect-backup/issues/128.
+// restored in place get back the backup's level and group names; the test function, unlinked, and seedAttribute,
+// changed, are put back by their restore, and the bots restored over themselves are left alone; a queue's tags are
+// backed up, and restoring it in place puts back a changed tag and keeps one added since (when the test role may tag:
+// it skips otherwise); and a flow restored into the target instance under its own name has the source's content.
+// Restoring objects that refer to others by ID into another instance is
+// https://github.com/sethkor/connect-backup/issues/128.
 
 import (
 	"bytes"
@@ -780,6 +782,101 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("Lambda functions restored in place", func(t *testing.T) {
+		in := aws.String(e.source)
+		key := src + "common/lambdas.json"
+		var backedUp lambdaStrings
+		if err := decodeBackup(e.get(t, key), &backedUp); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(backedUp, s.functionARN) {
+			t.Fatalf("the backup doesn't hold %s", seedFunction)
+		}
+		// The test function unlinked; put back if the restore doesn't (the seeder also does, next run)
+		if _, err := e.connect.DisassociateLambdaFunction(ctx, &connect.DisassociateLambdaFunctionInput{
+			InstanceId: in, FunctionArn: aws.String(s.functionARN),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if !slices.Contains(listLambdas(t, e, in), s.functionARN) {
+				_, _ = e.connect.AssociateLambdaFunction(context.Background(), &connect.AssociateLambdaFunctionInput{
+					InstanceId: in, FunctionArn: aws.String(s.functionARN),
+				})
+			}
+		})
+		// Connect's list may lag the disassociate: wait (up to a minute) until it no longer names the function, or the
+		// restore would find nothing to do
+		for i := 0; slices.Contains(listLambdas(t, e, in), s.functionARN); i++ {
+			if i == 12 {
+				t.Fatalf("%s still listed a minute after it was disassociated", seedFunction)
+			}
+			time.Sleep(5 * time.Second)
+		}
+
+		e.restore(t, e.source, Lambdas, key, "")
+
+		// The ARNs hold the account ID, which the workflow masks: only counts and the function's name are printed
+		got, want := slices.Sorted(slices.Values(listLambdas(t, e, in))), slices.Sorted(slices.Values(backedUp))
+		if !slices.Equal(got, want) {
+			t.Errorf("%d functions after the restore, want the backup's %d", len(got), len(want))
+		}
+		if !slices.Contains(got, s.functionARN) {
+			t.Errorf("%s isn't associated after the restore", seedFunction)
+		}
+	})
+
+	// The tests' role may not associate or disassociate bots, so the bots are restored over themselves: the restore
+	// must list them, find nothing to change and make no association call (one would be refused)
+	t.Run("Lex bots restored in place unchanged", func(t *testing.T) {
+		e.restore(t, e.source, LexBots, src+"common/lex-bots.json", "")
+		e.restore(t, e.source, LexV2Bots, src+"common/lex-v2-bots.json", "")
+	})
+
+	// seedAttribute is changed and restored. The tests' role is denied the attributes that take or place calls, which
+	// the test leaves alone: the restore updates only an attribute that differs, so it doesn't try them.
+	t.Run("instance attributes restored in place", func(t *testing.T) {
+		in := aws.String(e.source)
+		key := src + "common/attributes.json"
+		var backedUp []types.Attribute
+		if err := decodeBackup(e.get(t, key), &backedUp); err != nil {
+			t.Fatal(err)
+		}
+		want := map[types.InstanceAttributeType]string{}
+		for _, a := range backedUp {
+			want[a.AttributeType] = aws.ToString(a.Value)
+		}
+		was, ok := want[seedAttribute]
+		if !ok {
+			t.Fatalf("the backup holds no %s", seedAttribute)
+		}
+		flipped := map[string]string{"true": "false", "false": "true"}[was]
+		if flipped == "" {
+			t.Fatalf("%s is %q in the backup, want true or false", seedAttribute, was)
+		}
+		if _, err := e.connect.UpdateInstanceAttribute(ctx, &connect.UpdateInstanceAttributeInput{
+			InstanceId: in, AttributeType: seedAttribute, Value: aws.String(flipped),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if listAttributes(t, e, in)[seedAttribute] != was {
+				_, _ = e.connect.UpdateInstanceAttribute(context.Background(), &connect.UpdateInstanceAttributeInput{
+					InstanceId: in, AttributeType: seedAttribute, Value: aws.String(was),
+				})
+			}
+		})
+
+		e.restore(t, e.source, Attributes, key, "")
+
+		got := listAttributes(t, e, in)
+		for typ, v := range want {
+			if got[typ] != v {
+				t.Errorf("%s is %q after the restore, want the backup's %q", typ, got[typ], v)
+			}
+		}
+	})
+
 	t.Run("user hierarchy restored in place", func(t *testing.T) {
 		in, group := aws.String(e.source), aws.String(s.groupIDs[len(s.groupIDs)-1])
 		groupName := seedGroups[len(seedGroups)-1]
@@ -959,6 +1056,36 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 	})
+}
+
+// listLambdas lists the Lambda functions associated with the instance in
+func listLambdas(t *testing.T, e *awsEnv, in *string) []string {
+	t.Helper()
+	var out []string
+	err := eachPage(context.Background(), connect.NewListLambdaFunctionsPaginator(e.connect,
+		&connect.ListLambdaFunctionsInput{InstanceId: in}), func(o *connect.ListLambdaFunctionsOutput) {
+		out = append(out, o.LambdaFunctions...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// listAttributes lists the instance in's attributes, by type
+func listAttributes(t *testing.T, e *awsEnv, in *string) map[types.InstanceAttributeType]string {
+	t.Helper()
+	out := map[types.InstanceAttributeType]string{}
+	err := eachPage(context.Background(), connect.NewListInstanceAttributesPaginator(e.connect,
+		&connect.ListInstanceAttributesInput{InstanceId: in}), func(o *connect.ListInstanceAttributesOutput) {
+		for _, a := range o.Attributes {
+			out[a.AttributeType] = aws.ToString(a.Value)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // listOverrides lists the overrides of the hours of operation hours

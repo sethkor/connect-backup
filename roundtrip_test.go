@@ -346,7 +346,8 @@ func roundTripSource() *fakeConnect {
 			State:                           types.ContactFlowModuleStateActive,
 			Tags:                            testTags(),
 		},
-		hoursFake: roundTripHours(),
+		hoursFake:  roundTripHours(),
+		commonFake: roundTripCommon(),
 		// A second-level group, so --create has a parent to make it under
 		hierarchyGroup: &types.HierarchyGroup{
 			Arn: aws.String(testInstanceArn + "/agent-group/" + testGroupID), Tags: testTags(),
@@ -360,10 +361,17 @@ func roundTripSource() *fakeConnect {
 }
 
 // restoreFiles names, for a type whose backup isn't one file per item in its own folder, the file it's restored from
-var restoreFiles = map[ConnectElement]string{UserHierarchyStructure: filepath.Join("common", string(UserHierarchyStructure)+".json")}
+var restoreFiles = map[ConnectElement]string{
+	UserHierarchyStructure: filepath.Join("common", string(UserHierarchyStructure)+".json"),
+	Lambdas:                filepath.Join("common", string(Lambdas)+".json"),
+	LexBots:                filepath.Join("common", string(LexBots)+".json"),
+	LexV2Bots:              filepath.Join("common", string(LexV2Bots)+".json"),
+	Attributes:             filepath.Join("common", string(Attributes)+".json"),
+}
 
 // noCreate are the types restore --create doesn't apply to
-var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true}
+var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
+	Attributes: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"
@@ -394,6 +402,9 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 
 	for _, element := range RestoreTypes {
 		want, ok := wantRestore[element]
+		if common, isCommon := wantRestoreCommon[element]; isCommon {
+			want, ok = common, true
+		}
 		if !ok {
 			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
 			continue

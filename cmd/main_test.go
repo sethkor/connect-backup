@@ -551,9 +551,17 @@ func TestRunRestore(t *testing.T) {
 		{"hours-of-operation", "example-hours", "", []string{"UpdateHoursOfOperation", "ListHoursOfOperationOverrides",
 			"DescribeHoursOfOperation", "ListChildHoursOfOperations"}},
 		{"hours-of-operation", "example-hours", "copy-of-hours", []string{"CreateHoursOfOperation"}},
+		// The instance has no functions, bots or attributes, here or in the backup: only the lists are called
+		{"lambdas", "lambdas", "", []string{"ListLambdaFunctions"}},
+		{"lex-bots", "lex-bots", "", []string{"ListLexBots"}},
+		{"lex-v2-bots", "lex-v2-bots", "", []string{"ListBots"}},
+		{"attributes", "attributes", "", []string{"ListInstanceAttributes"}},
 	}
+	// The instance-wide types are one file each in common/
+	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "routing-profiles",
-		"users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups"}) {
+		"users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups", "lambdas", "lex-bots",
+		"lex-v2-bots", "attributes"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -565,7 +573,11 @@ func TestRunRestore(t *testing.T) {
 				if tt.create != "" {
 					args = append(args, "--create", tt.create)
 				}
-				if code := r.run(append(args, source(tt.typ, tt.name))...); code != 0 {
+				folder := tt.typ
+				if slices.Contains(common, tt.typ) {
+					folder = "common"
+				}
+				if code := r.run(append(args, source(folder, tt.name))...); code != 0 {
 					t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
 				}
 				if !slices.Equal(r.connect.calls, tt.want) {

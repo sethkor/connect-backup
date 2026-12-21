@@ -9,6 +9,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
+// fakeCommon is what a fakeConnect's instance-wide lists answer with in place of the defaults: each field that's nil
+// keeps its default, and an empty one answers with none
+type fakeCommon struct {
+	lambdas    []string
+	lexBots    []types.LexBot
+	lexV2Bots  []types.LexV2Bot
+	attributes []types.Attribute
+}
+
 func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesInput, _ ...func(*connect.Options)) (*connect.ListInstancesOutput, error) {
 	if err := f.errs["ListInstances"]; err != nil {
 		return nil, err
@@ -35,6 +44,9 @@ func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListI
 	if err := f.errs["ListInstanceAttributes"]; err != nil {
 		return nil, err
 	}
+	if f.commonFake != nil && f.commonFake.attributes != nil {
+		return &connect.ListInstanceAttributesOutput{Attributes: f.commonFake.attributes}, nil
+	}
 	return &connect.ListInstanceAttributesOutput{Attributes: []types.Attribute{{
 		AttributeType: types.InstanceAttributeTypeContactflowLogs,
 		Value:         aws.String("true"),
@@ -45,6 +57,9 @@ func (f *fakeConnect) ListLambdaFunctions(_ context.Context, _ *connect.ListLamb
 	if err := f.errs["ListLambdaFunctions"]; err != nil {
 		return nil, err
 	}
+	if f.commonFake != nil && f.commonFake.lambdas != nil {
+		return &connect.ListLambdaFunctionsOutput{LambdaFunctions: f.commonFake.lambdas}, nil
+	}
 	return &connect.ListLambdaFunctionsOutput{LambdaFunctions: []string{
 		"arn:aws:lambda:us-east-1:000000000000:function:example-function",
 	}}, nil
@@ -53,6 +68,9 @@ func (f *fakeConnect) ListLambdaFunctions(_ context.Context, _ *connect.ListLamb
 func (f *fakeConnect) ListLexBots(_ context.Context, _ *connect.ListLexBotsInput, _ ...func(*connect.Options)) (*connect.ListLexBotsOutput, error) {
 	if err := f.errs["ListLexBots"]; err != nil {
 		return nil, err
+	}
+	if f.commonFake != nil && f.commonFake.lexBots != nil {
+		return &connect.ListLexBotsOutput{LexBots: f.commonFake.lexBots}, nil
 	}
 	return &connect.ListLexBotsOutput{LexBots: []types.LexBot{{
 		LexRegion: aws.String("us-east-1"),
@@ -71,7 +89,51 @@ func (f *fakeConnect) ListBots(_ context.Context, in *connect.ListBotsInput, _ .
 	if in.LexVersion != types.LexVersionV2 {
 		return nil, fmt.Errorf("fake ListBots: LexVersion %q, want %q", in.LexVersion, types.LexVersionV2)
 	}
+	if f.commonFake != nil && f.commonFake.lexV2Bots != nil {
+		var bots []types.LexBotConfig
+		for _, b := range f.commonFake.lexV2Bots {
+			bots = append(bots, types.LexBotConfig{LexV2Bot: &b})
+		}
+		return &connect.ListBotsOutput{LexBots: bots}, nil
+	}
 	return &connect.ListBotsOutput{LexBots: []types.LexBotConfig{{
 		LexV2Bot: &types.LexV2Bot{AliasArn: aws.String(testLexV2AliasArn)},
 	}}}, nil
+}
+
+// The instance-wide restore calls record their inputs in calls and fail with errs, under the method's name
+
+func (f *fakeConnect) AssociateLambdaFunction(_ context.Context, in *connect.AssociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.AssociateLambdaFunctionOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateLambdaFunctionOutput{}, f.errs["AssociateLambdaFunction"]
+}
+
+func (f *fakeConnect) DisassociateLambdaFunction(_ context.Context, in *connect.DisassociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.DisassociateLambdaFunctionOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateLambdaFunctionOutput{}, f.errs["DisassociateLambdaFunction"]
+}
+
+func (f *fakeConnect) AssociateLexBot(_ context.Context, in *connect.AssociateLexBotInput, _ ...func(*connect.Options)) (*connect.AssociateLexBotOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateLexBotOutput{}, f.errs["AssociateLexBot"]
+}
+
+func (f *fakeConnect) DisassociateLexBot(_ context.Context, in *connect.DisassociateLexBotInput, _ ...func(*connect.Options)) (*connect.DisassociateLexBotOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateLexBotOutput{}, f.errs["DisassociateLexBot"]
+}
+
+func (f *fakeConnect) AssociateBot(_ context.Context, in *connect.AssociateBotInput, _ ...func(*connect.Options)) (*connect.AssociateBotOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateBotOutput{}, f.errs["AssociateBot"]
+}
+
+func (f *fakeConnect) DisassociateBot(_ context.Context, in *connect.DisassociateBotInput, _ ...func(*connect.Options)) (*connect.DisassociateBotOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateBotOutput{}, f.errs["DisassociateBot"]
+}
+
+func (f *fakeConnect) UpdateInstanceAttribute(_ context.Context, in *connect.UpdateInstanceAttributeInput, _ ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateInstanceAttributeOutput{}, f.errs["UpdateInstanceAttribute"]
 }
