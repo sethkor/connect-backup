@@ -1,0 +1,79 @@
+package connect_backup
+
+import (
+	"context"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	if err := f.errs["ListContactFlows"]; err != nil {
+		return nil, err
+	}
+	return &connect.ListContactFlowsOutput{ContactFlowSummaryList: []types.ContactFlowSummary{{
+		Id:   aws.String(testFlowID),
+		Name: aws.String("example-flow"),
+	}}}, nil
+}
+
+func (f *fakeConnect) DescribeContactFlow(_ context.Context, _ *connect.DescribeContactFlowInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error) {
+	if err := f.errs["DescribeContactFlow"]; err != nil {
+		return nil, err
+	}
+	if f.flow != nil {
+		return &connect.DescribeContactFlowOutput{ContactFlow: f.flow}, nil
+	}
+	flow := testFlow()
+	return &connect.DescribeContactFlowOutput{ContactFlow: &flow}, nil
+}
+
+func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+	if err := f.errs["ListContactFlowModules"]; err != nil {
+		return nil, err
+	}
+	return &connect.ListContactFlowModulesOutput{ContactFlowModulesSummaryList: []types.ContactFlowModuleSummary{{
+		Id:   aws.String(testModuleID),
+		Name: aws.String("example-module"),
+	}}}, nil
+}
+
+func (f *fakeConnect) DescribeContactFlowModule(_ context.Context, _ *connect.DescribeContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowModuleOutput, error) {
+	if err := f.errs["DescribeContactFlowModule"]; err != nil {
+		return nil, err
+	}
+	return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: &types.ContactFlowModule{
+		Content: aws.String(testFlowContent),
+		Id:      aws.String(testModuleID),
+		Name:    aws.String("example-module"),
+		State:   types.ContactFlowModuleStateActive,
+	}}, nil
+}
+
+// Restore calls: each records its input
+
+func (f *fakeConnect) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
+	if err := f.errs["UpdateContactFlowContent"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateContactFlowContentOutput{}, nil
+}
+
+func (f *fakeConnect) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
+	if err := f.errs["CreateContactFlow"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.CreateContactFlowOutput{}, nil
+}
+
+// UpdateContactFlowName is RenameFlows's call; it records its input
+func (f *fakeConnect) UpdateContactFlowName(_ context.Context, in *connect.UpdateContactFlowNameInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error) {
+	if err := f.errs["UpdateContactFlowName"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateContactFlowNameOutput{}, nil
+}

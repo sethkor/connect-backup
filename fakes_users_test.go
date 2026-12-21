@@ -1,0 +1,78 @@
+package connect_backup
+
+import (
+	"context"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+func (f *fakeConnect) ListUsers(_ context.Context, _ *connect.ListUsersInput, _ ...func(*connect.Options)) (*connect.ListUsersOutput, error) {
+	if err := f.errs["ListUsers"]; err != nil {
+		return nil, err
+	}
+	return &connect.ListUsersOutput{UserSummaryList: []types.UserSummary{{
+		Id:       aws.String(testUserID),
+		Username: aws.String("example.user"),
+	}}}, nil
+}
+
+func (f *fakeConnect) DescribeUser(_ context.Context, _ *connect.DescribeUserInput, _ ...func(*connect.Options)) (*connect.DescribeUserOutput, error) {
+	if err := f.errs["DescribeUser"]; err != nil {
+		return nil, err
+	}
+	if f.user != nil {
+		return &connect.DescribeUserOutput{User: f.user}, nil
+	}
+	user := testUser()
+	return &connect.DescribeUserOutput{User: &user}, nil
+}
+
+func (f *fakeConnect) UpdateUserIdentityInfo(_ context.Context, in *connect.UpdateUserIdentityInfoInput, _ ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error) {
+	if err := f.errs["UpdateUserIdentityInfo"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserIdentityInfoOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateUserSecurityProfiles(_ context.Context, in *connect.UpdateUserSecurityProfilesInput, _ ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error) {
+	if err := f.errs["UpdateUserSecurityProfiles"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserSecurityProfilesOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateUserPhoneConfig(_ context.Context, in *connect.UpdateUserPhoneConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error) {
+	if err := f.errs["UpdateUserPhoneConfig"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserPhoneConfigOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateUserRoutingProfile(_ context.Context, in *connect.UpdateUserRoutingProfileInput, _ ...func(*connect.Options)) (*connect.UpdateUserRoutingProfileOutput, error) {
+	if err := f.errs["UpdateUserRoutingProfile"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserRoutingProfileOutput{}, nil
+}
+
+func (f *fakeConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
+	if err := f.errs["CreateUser"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.CreateUserOutput{}, nil
+}
+
+func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
+	if err := f.errs["UpdateUserHierarchy"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserHierarchyOutput{}, nil
+}
