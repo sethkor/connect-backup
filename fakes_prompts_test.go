@@ -27,10 +27,11 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// fakeAudioServer answers testAudioHost with testAudioContent as audio/wav, and anything else with 404
+// fakeAudioServer answers testAudioHost with testAudioContent as audio/wav. Any other host goes to the network as
+// usual: the integration tests (awsintegration_test.go), built with these files, download real prompts' audio.
 func fakeAudioServer(r *http.Request) (*http.Response, error) {
 	if r.URL.Host != testAudioHost {
-		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: r}, nil
+		return http.DefaultTransport.RoundTrip(r)
 	}
 	return &http.Response{
 		StatusCode:    http.StatusOK,
