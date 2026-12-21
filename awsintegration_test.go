@@ -165,7 +165,7 @@ func TestAWSIntegration(t *testing.T) {
 			"quick-connects/" + safeFileName(seedQuickConnect), "quick-connects/" + safeFileName(seedUserQC),
 			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
 			"flows-module/" + safeFileName(seedModule),
-			"hours-of-operation/" + safeFileName(seedHours),
+			"hours-of-operation/" + safeFileName(seedHours), "hours-of-operation/" + safeFileName(seedChildHours),
 			"queues/" + safeFileName(seedQueue), "queues/" + safeFileName(seedOddQueue),
 			"routing-profiles/" + safeFileName(seedRoutingProfile),
 			"routing-profile-queues/" + safeFileName(s.routingProfileID),
@@ -244,6 +244,23 @@ func TestAWSIntegration(t *testing.T) {
 			}
 			if qc.QuickConnectConfig == nil || !check(qc.QuickConnectConfig) {
 				t.Errorf("quick connect %q: the backup doesn't hold its seeded destination and flow", name)
+			}
+		}
+		// The hours hold their override and their child hours
+		if key := "hours-of-operation/" + safeFileName(seedHours); slices.Contains(keys, key) {
+			var hours hoursBackup
+			if err := decodeBackup(e.get(t, src+key), &hours); err != nil {
+				t.Errorf("hours: %v", err)
+			}
+			if !slices.ContainsFunc(hours.Overrides, func(o types.HoursOfOperationOverride) bool {
+				return aws.ToString(o.Name) == seedOverride && len(o.Config) > 0
+			}) {
+				t.Errorf("hours %q have no override %q with its config", seedHours, seedOverride)
+			}
+			if !slices.ContainsFunc(hours.ChildHours, func(c types.HoursOfOperationsIdentifier) bool {
+				return aws.ToString(c.Name) == seedChildHours
+			}) {
+				t.Errorf("hours %q have no child hours %q", seedHours, seedChildHours)
 			}
 		}
 		if key := "queues/" + safeFileName(seedOddQueue); slices.Contains(keys, key) {

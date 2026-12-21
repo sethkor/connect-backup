@@ -55,6 +55,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeUserHierarchyGroup", []string{"user-hierarchy-groups/"}},
 		{"DescribeUserHierarchyStructure", []string{"common/user-hierarchy-structures.json"}},
 		{"DescribeHoursOfOperation", []string{"hours-of-operation/"}},
+		{"ListHoursOfOperationOverrides", []string{"hours-of-operation/"}},
+		{"ListChildHoursOfOperations", []string{"hours-of-operation/"}},
 		{"DescribeQueue", []string{"queues/"}},
 		{"ListQueueQuickConnects", []string{"queues/"}},
 		{"ListSecurityProfiles", []string{"security-profiles/"}},
@@ -116,7 +118,7 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	if !strings.Contains(err.Error(), `write queue "example-queue"`) {
 		t.Errorf("error %q has no failed queue write: the backup stopped early", err)
 	}
-	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, RoutingProfileQueues, Queues, SecurityProfiles, PhoneNumbers, Instance} {
+	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues, Queues, SecurityProfiles, PhoneNumbers, Instance} {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
@@ -404,6 +406,9 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
+		// Deleted between being described and their overrides or child hours listed
+		{"ListHoursOfOperationOverrides", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
+		{"ListChildHoursOfOperations", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		{"DescribeQueue", notFound, Queues, []string{"queues/"}},
 		// Deleted between being described and its quick connects listed
 		{"ListQueueQuickConnects", notFound, Queues, []string{"queues/"}},

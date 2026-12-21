@@ -70,7 +70,8 @@ secrets are masked for in the public logs). One run at a time: every run changes
   identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed test number for a while: `CB_AWS_TEST_PHONE_NUMBER`, below). The bucket is
   `sethkor-connect-test-ACCOUNT_ID`; its objects expire after 7 days. They're made outside this repo.
 - **The seeder** (`awsseed_test.go`) fills the source instance on every run, with every object named `cbit …`:
-  hours of operation, two queues (one with `/`, `..` and non-ASCII letters in its name), a routing profile with both,
+  hours of operation with an override and child hours, two queues (one with `/`, `..` and non-ASCII letters in its
+  name), a routing profile with both,
   a queue and a user quick connect (both on the odd-named queue; a phone number one would put a number in the repo),
   a three-level user hierarchy with a group at each level, an agent, two flows (one that sets
   and transfers to a queue, one that refers to nothing), a flow module, a security profile with two
