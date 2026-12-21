@@ -26,6 +26,9 @@ func (f *fakeConnect) DescribeSecurityProfile(_ context.Context, _ *connect.Desc
 	if err := f.errs["DescribeSecurityProfile"]; err != nil {
 		return nil, err
 	}
+	if f.noSecurityProfile {
+		return &connect.DescribeSecurityProfileOutput{}, nil
+	}
 	return &connect.DescribeSecurityProfileOutput{SecurityProfile: &types.SecurityProfile{
 		AllowedAccessControlTags: map[string]string{"team": "example"},
 		Arn:                      aws.String(testInstanceArn + "/security-profile/" + testSecProfileID),

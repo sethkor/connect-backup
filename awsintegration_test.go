@@ -179,13 +179,16 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
-		var profile securityProfileBackup
-		if err := decodeBackup(e.get(t, src+"security-profiles/"+safeFileName(seedSecProfile)), &profile); err != nil {
-			t.Errorf("security profile: %v", err)
-		}
-		for _, p := range seedSecPermissions {
-			if !slices.Contains(profile.Permissions, p) {
-				t.Errorf("security profile's permissions %q have no %s", profile.Permissions, p)
+		// get stops the test on a missing key, which is reported above
+		if key := "security-profiles/" + safeFileName(seedSecProfile); slices.Contains(keys, key) {
+			var profile securityProfileBackup
+			if err := decodeBackup(e.get(t, src+key), &profile); err != nil {
+				t.Errorf("security profile: %v", err)
+			}
+			for _, p := range seedSecPermissions {
+				if !slices.Contains(profile.Permissions, p) {
+					t.Errorf("security profile's permissions %q have no %s", profile.Permissions, p)
+				}
 			}
 		}
 
