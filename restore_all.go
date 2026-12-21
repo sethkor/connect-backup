@@ -186,14 +186,19 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 var integrationSteps = map[ConnectElement]bool{StorageConfigs: true, ApprovedOrigins: true, SecurityKeys: true,
 	IntegrationAssociations: true, AuthenticationProfiles: true, AttachedFilesConfigurations: true}
 
+// sameInstanceOnly are the integration config types a whole-backup restore restores only into the instance the backup
+// came from: storage configs would point another instance at the backed-up instance's buckets and streams, and
+// approved origins and security keys would let the backed-up instance's web sites embed it, and the tokens signed
+// with its keys in
+var sameInstanceOnly = map[ConnectElement]bool{StorageConfigs: true, ApprovedOrigins: true, SecurityKeys: true}
+
 // integrationStep restores one integration config file of the backup: a backup taken before it was backed up has none,
-// and is passed over. Storage configs go only into the instance the backup came from: into another, they would point
-// it at the backed-up instance's buckets and streams, so they're restored there only on request (restore --type
-// instance-storage-configs).
+// and is passed over. Storage configs, approved origins and security keys go only into the instance the backup came
+// from (sameInstanceOnly): into another, they're restored only on request (restore --type <type>).
 func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, element ConnectElement) error {
-	// m.source.id is empty where the backup doesn't say which instance it came from: storage configs aren't restored
-	// then either, as it could be another
-	if element == StorageConfigs && (m.source.id == "" || !m.sameInstance()) {
+	// m.source.id is empty where the backup doesn't say which instance it came from: these aren't restored then
+	// either, as it could be another
+	if sameInstanceOnly[element] && (m.source.id == "" || !m.sameInstance()) {
 		m.logf("%s: not restored into another instance by --all: restore them with --type %s", element, element)
 		if !cr.DryRun {
 			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s)",
