@@ -49,6 +49,10 @@ connect-backup calls, and [zizmor](https://github.com/zizmorcore/zizmor) checks 
 Go code; its findings go to the Security tab. Test coverage (the total, each package's and the 15 least-covered
 functions) is in the summary of the `test (ubuntu-latest)` job; locally, `go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1` gives the total.
 
+A pull request that changes only documentation (Markdown files, `LICENSE`, the issue forms) skips the Go steps: the
+CI jobs still run and pass, so the required checks report, but they build and test nothing (CodeQL still runs, so
+Scorecard's SAST check counts every pull request). Mixing docs with any other file runs everything.
+
 ### Integration tests against Connect
 
 The fakes can't show what Connect itself does (request shapes, pagination, permissions, what each Describe really
