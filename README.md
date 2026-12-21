@@ -194,7 +194,7 @@ non-zero.
   `connect:ListPhoneNumbersV2`.
 - [X] Agent Statuses: one file each in `agent-statuses/`, as `DescribeAgentStatus` gives it, the instance's own
   Available and Offline included: their `Type` (`ROUTABLE`, `OFFLINE`; custom ones are `CUSTOM`) tells a restore which
-  it can't create. Backup only, no restore yet (https://github.com/sethkor/connect-backup/issues/115). Upgrading with
+  it can't create. Restore the custom ones with `restore --type agent-statuses` (below). Upgrading with
   your own IAM policy? Add `connect:ListAgentStatuses` and `connect:DescribeAgentStatus` on `instance/*/agent-state/*`
   (below): without them the backup reports the failures.
 - [X] Instance
@@ -262,12 +262,13 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
 - [X] User Hierarchy Groups: `--type user-hierarchy-groups`
 - [X] Security Profiles, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
+- [X] Agent Statuses, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
 - [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
 
-Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups and
-security profiles get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
+agent statuses and security profiles get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 
@@ -304,16 +305,16 @@ Region or another (https://github.com/sethkor/connect-backup/issues/128). It tel
   which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
 
 A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
-anything changes, and every one is named. Prompts (with their audio), phone numbers and agent statuses can't be
+anything changes, and every one is named. Prompts (with their audio) and phone numbers can't be
 restored yet, so what refers to them needs them in the target already, by the same name.
 A phone number can be claimed by only one instance, so a queue with an outbound caller ID number, or a flow naming a
 number, can't be restored into another instance yet unless the number has moved there.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: hours of operation, the user hierarchy (structure, then groups top level first),
-security profiles (made without their flow modules), the queues the target lacks (made without their quick
-connects), routing profiles, users, quick connects, then every queue with its quick connects, flow modules, then the
-security profiles whole, and flows (not the instance's own Lambda functions, Lex bots and
+it came from) in dependency order: agent statuses (the custom ones), hours of operation, the user hierarchy
+(structure, then groups top level first), security profiles (made without their flow modules), the queues the target
+lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
+connects, flow modules, then the security profiles whole, and flows (not the instance's own Lambda functions, Lex bots and
 attributes in `common/`: restore those with `--type`, into the instance they came from). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
@@ -378,6 +379,8 @@ still counted as failed, where before it wasn't written at all.
 - `restore --type quick-connects`, and `restore --all` (which now restores quick connects), need
   `connect:UpdateQuickConnectName` and `connect:UpdateQuickConnectConfig`, and with `--create` (or `--create-missing`)
   `connect:CreateQuickConnect`.
+- Agent statuses can be restored (`--type agent-statuses`), and `restore --all` restores the custom ones too: it needs
+  `connect:UpdateAgentStatus`, and with `--create-missing` `connect:CreateAgentStatus`.
 - Security profiles can be restored (`--type security-profiles`), and `restore --all` restores them too: it needs
   `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`,
   `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`,
@@ -403,7 +406,7 @@ still counted as failed, where before it wasn't written at all.
 - `restore --all` now gives every backed-up security profile the backup's permissions, applications, flow modules
   and access control: a permission granted since the backup is taken away.  Run with `--dry-run` first to see each
   `UpdateSecurityProfile`.
-- Prompts, phone numbers and agent statuses still can't be restored: anything a
+- Prompts and phone numbers still can't be restored: anything a
   restore refers to of these types must already exist in the target, under the same name (a phone number by its
   number, and since a number belongs to one instance only, it must have been moved there first).
 
@@ -595,7 +598,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`hours-of-operation`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
+| `restore --all` | the actions of the types it restores (`agent-statuses`, `hours-of-operation`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
@@ -606,6 +609,7 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
 | `restore --type security-profiles` | `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`, `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`, `connect:ListSecurityProfileAIAgents` (to compare the profile with the backup), `connect:UpdateSecurityProfile` (only when they differ); with `--create`, `connect:CreateSecurityProfile` |
+| `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the last two only when the bots differ), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -689,6 +693,14 @@ modules and the hierarchy group must exist in the instance: by ID in the instanc
 another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
 their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
 agent that isn't there, and the restore stops at that profile.
+
+#### How are agent statuses restored?
+From a status's file in `agent-statuses/`. Only a custom status (type `CUSTOM`) is restored: the instance's own
+Available and Offline can't be made or changed this way, so their files are skipped, with a message. In place, the
+status gets the backup's name, description, state (enabled or disabled) and display order with `UpdateAgentStatus`;
+with `--create`, a new status is made with them. In another instance the status restored over is the one of its name
+there ([Restoring to another connect instance](#restoring-to-another-connect-instance)). Connect can't delete an agent
+status, so one made by mistake can only be disabled.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

@@ -18,16 +18,17 @@ package connect_backup
 // object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its Lex
 // V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile, a
-// queue, a flow module, a user and a security profile restored in place get back what the backup holds (a profile
-// restored again then matches it, with nothing to write); hours of operation restored in place get back the backup's
-// description, overrides and child hours; the user hierarchy structure and a group restored in place get back the
-// backup's level and group names; the test function, unlinked, and seedAttribute, changed, are put back by their
-// restore, and the bots restored over themselves are left alone; a queue's tags are backed up, and restoring it in
-// place puts back a changed tag and keeps one added since (when the test role may tag: it skips otherwise); a flow
-// restored into the target instance under its own name has the source's content; and the whole backup restored into the
-// target (seeded with the same names, some of its references and its security profile's permissions changed and its
-// queue flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming
-// the source instance (https://github.com/sethkor/connect-backup/issues/128).
+// queue, a flow module, a user, the custom agent status and a security profile restored in place get back what the
+// backup holds (the instance's own Available and Offline are left alone, and a profile restored again then matches it,
+// with nothing to write); hours of operation restored in place get back the backup's description, overrides and child
+// hours; the user hierarchy structure and a group restored in place get back the backup's level and group names; the
+// test function, unlinked, and seedAttribute, changed, are put back by their restore, and the bots restored over
+// themselves are left alone; a queue's tags are backed up, and restoring it in place puts back a changed tag and keeps
+// one added since (when the test role may tag: it skips otherwise); a flow restored into the target instance under its
+// own name has the source's content; and the whole backup restored into the target (seeded with the same names, some of
+// its references and its agent status's description and its security profile's permissions changed and its queue flow
+// and module deleted) leaves every reference naming the target's object of the same name, and nothing naming the source
+// instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
 	"bytes"
@@ -749,6 +750,39 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("agent status restored in place", func(t *testing.T) {
+		key := src + "agent-statuses/" + safeFileName(seedAgentStatus)
+		var want types.AgentStatus
+		decode(t, e.get(t, key), &want)
+		in, id := aws.String(e.source), want.AgentStatusId
+		// Its display order isn't changed: the seeder couldn't put it back after a stopped run, and the restore sends it
+		// as backed up, which is checked below
+		if _, err := e.connect.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
+			InstanceId: in, AgentStatusId: id, Description: aws.String("changed by run " + e.run),
+			State: types.AgentStatusStateDisabled,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, AgentStatuses, key, "")
+		// The instance's own statuses are left alone: restoring them changes nothing and doesn't fail
+		for _, own := range []string{"Available", "Offline"} {
+			e.restore(t, e.source, AgentStatuses, src+"agent-statuses/"+safeFileName(own), "")
+		}
+
+		got, err := e.connect.DescribeAgentStatus(ctx, &connect.DescribeAgentStatusInput{InstanceId: in, AgentStatusId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := got.AgentStatus
+		if aws.ToString(g.Description) != seedDescription || g.State != types.AgentStatusStateEnabled ||
+			aws.ToInt32(g.DisplayOrder) != aws.ToInt32(want.DisplayOrder) {
+			t.Errorf("after the restore: description %q, state %s, display order %d; want %q, ENABLED, %d",
+				aws.ToString(g.Description), g.State, aws.ToInt32(g.DisplayOrder), seedDescription,
+				aws.ToInt32(want.DisplayOrder))
+		}
+	})
+
 	t.Run("security profile restored in place", func(t *testing.T) {
 		key := src + "security-profiles/" + safeFileName(seedSecProfile)
 		var want securityProfileBackup
@@ -1188,6 +1222,12 @@ func TestAWSIntegration(t *testing.T) {
 		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
 			t.Fatal(err)
 		}
+		// The target's custom agent status gets another description, which the restore puts back
+		if _, err := e.connect.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
+			InstanceId: in, AgentStatusId: aws.String(ts.agentStatusID), Description: aws.String("changed by run " + e.run),
+		}); err != nil {
+			t.Fatal(err)
+		}
 		// The target's security profile loses a permission, which the restore puts back
 		var targetProfile *string
 		err = eachPage(ctx, connect.NewListSecurityProfilesPaginator(e.connect, &connect.ListSecurityProfilesInput{InstanceId: in}),
@@ -1306,6 +1346,12 @@ func TestAWSIntegration(t *testing.T) {
 				ssp.Permissions)
 		}
 
+		var status types.AgentStatus
+		decode(t, e.get(t, dst+"agent-statuses/"+safeFileName(seedAgentStatus)), &status)
+		if d := aws.ToString(status.Description); d != seedDescription {
+			t.Errorf("the target's agent status has description %q, want the source's %q", d, seedDescription)
+		}
+
 		var flow types.ContactFlow
 		decode(t, e.get(t, dst+"flows/"+safeFileName(seedQueueFlow)), &flow)
 		if flow.Status != types.ContactFlowStatusPublished {
@@ -1320,7 +1366,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		// Nothing restored names the source instance
 		for _, folder := range []string{"flows/", "flows-module/", "queues/", "quick-connects/", "routing-profiles/",
-			"routing-profile-queues/", "users/", "hours-of-operation/", "user-hierarchy-groups/", "security-profiles/"} {
+			"routing-profile-queues/", "users/", "hours-of-operation/", "user-hierarchy-groups/", "agent-statuses/",
+			"security-profiles/"} {
 			for _, k := range e.keys(t, dst+folder) {
 				if bytes.Contains(e.get(t, dst+folder+k), []byte(e.source)) {
 					t.Errorf("the target's %s%s names the source instance", folder, k)

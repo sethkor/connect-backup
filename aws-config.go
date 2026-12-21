@@ -138,6 +138,8 @@ type ConnectAPI interface {
 	UpdateInstanceAttribute(context.Context, *connect.UpdateInstanceAttributeInput, ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error)
 	CreateSecurityProfile(context.Context, *connect.CreateSecurityProfileInput, ...func(*connect.Options)) (*connect.CreateSecurityProfileOutput, error)
 	UpdateSecurityProfile(context.Context, *connect.UpdateSecurityProfileInput, ...func(*connect.Options)) (*connect.UpdateSecurityProfileOutput, error)
+	CreateAgentStatus(context.Context, *connect.CreateAgentStatusInput, ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error)
+	UpdateAgentStatus(context.Context, *connect.UpdateAgentStatusInput, ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

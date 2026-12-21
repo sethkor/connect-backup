@@ -421,3 +421,13 @@ func (f *fakeTarget) UpdateSecurityProfile(_ context.Context, in *connect.Update
 	f.writes = append(f.writes, in)
 	return &connect.UpdateSecurityProfileOutput{}, nil
 }
+
+func (f *fakeTarget) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateAgentStatusOutput{AgentStatusId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateAgentStatusOutput{}, nil
+}

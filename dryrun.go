@@ -264,6 +264,15 @@ func (d *dryRunConnect) UpdateSecurityProfile(_ context.Context, in *connect.Upd
 	return dryRun(d, "UpdateSecurityProfile", in, &connect.UpdateSecurityProfileOutput{})
 }
 
+func (d *dryRunConnect) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateAgentStatus", in, &connect.CreateAgentStatusOutput{AgentStatusId: id, AgentStatusARN: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
+	return dryRun(d, "UpdateAgentStatus", in, &connect.UpdateAgentStatusOutput{})
+}
+
 // The reads a restore makes of an object it made: one a dry run would have made has nothing yet
 
 func (d *dryRunConnect) ListQueueQuickConnects(ctx context.Context, in *connect.ListQueueQuickConnectsInput, opts ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {
