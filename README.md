@@ -361,10 +361,11 @@ object's tags.  The backup is unchanged: backups already held tags.
 **IAM.**  Nothing changes for the backup or `lambda/template.yaml`.  For the role that runs `restore` (the
 [restore IAM table](#iam-policy) lists each row):
 - Restoring a tagged object needs `connect:TagResource`, in place or with `--create`.  Before, its tags were
-  silently dropped; now a role without it gets AccessDenied after the rest of the object is restored.
+  silently dropped.  Now a role without it gets AccessDenied: in place, after the rest of the object is restored;
+  with `--create` (or `--all --create-missing`), on the create call itself, so nothing is made.
 - `restore --type routing-profiles` needs `connect:ListRoutingProfileQueues`.
-- Restoring into another instance, or with `--all`, needs the list actions in the table's rows, and from S3
-  `s3:ListBucket` on the backup's prefix.
+- Restoring into another instance, or with `--all`, needs every action in that row of the table (list and describe
+  actions both), and from S3 `s3:ListBucket` on the backup's prefix.
 
 **Command line.**
 - `--type` is required unless `--all` is given; without either, `restore` says "required flag --type not provided:
@@ -379,7 +380,8 @@ object's tags.  The backup is unchanged: backups already held tags.
 - Restore adds tags and puts back their values, but never removes a tag added since the backup.
 - A routing profile's queues are listed first: missing ones are associated, the rest updated.
 - Prompts, security profiles, quick connects, phone numbers and agent statuses still can't be restored: anything a
-  restore refers to of these types must already exist in the target, under the same name.
+  restore refers to of these types must already exist in the target, under the same name (a phone number by its
+  number, and since a number belongs to one instance only, it must have been moved there first).
 
 ### To v0.7.0 (from v0.6.0)
 Restore gains queues (with their quick connects), flow modules, hours of operation (with their overrides and parent
