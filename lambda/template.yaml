@@ -106,6 +106,8 @@ Resources:
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
+                - connect:ListSecurityProfiles
+                - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -145,6 +147,15 @@ Resources:
                 - connect:GetPromptFile
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/prompt/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/prompt/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeSecurityProfile
+                - connect:ListSecurityProfilePermissions
+                - connect:ListSecurityProfileApplications
+                - connect:ListSecurityProfileFlowModules
+                - connect:ListSecurityProfileAIAgents
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/security-profile/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/security-profile/*"
 
 # If you are using S3 endpoints and need your lambda to use a local IP use the commented items below.  Just replace the
 # Security group and subnet ids with your own.

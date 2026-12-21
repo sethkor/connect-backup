@@ -40,6 +40,8 @@ func TestBuildPrefix(t *testing.T) {
 		{types.HierarchyStructure{}, "common/user-hierarchy-structures.json"},
 		{types.Queue{Name: name}, "queues/example.json"},
 		{types.Prompt{Name: name}, "prompts/example.json"},
+		{securityProfileBackup{SecurityProfile: &types.SecurityProfile{SecurityProfileName: name}},
+			"security-profiles/example.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -97,7 +99,7 @@ func TestFileWriterInit(t *testing.T) {
 	for _, dir := range []string{
 		string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
-		string(Queues), common,
+		string(Queues), string(SecurityProfiles), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -287,9 +289,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 12 child folders and the 3 files
-	if checked != 16 {
-		t.Errorf("checked %d paths, want 16", checked)
+	// The instance folder, its 13 child folders and the 3 files
+	if checked != 17 {
+		t.Errorf("checked %d paths, want 17", checked)
 	}
 }
 

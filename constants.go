@@ -39,6 +39,7 @@ const (
 	HoursOfOperation       ConnectElement = "hours-of-operation"
 	QuickConnects          ConnectElement = "quick-connects"
 	Queues                 ConnectElement = "queues"
+	SecurityProfiles       ConnectElement = "security-profiles"
 	Instance               ConnectElement = "instance"
 	Lambdas                ConnectElement = "lambdas"
 	LexBots                ConnectElement = "lex-bots"

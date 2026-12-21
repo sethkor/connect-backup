@@ -143,6 +143,7 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupFlows(ctx),
 		cb.backupFlowModules(ctx),
 		cb.backupUsers(ctx),
+		cb.backupSecurityProfiles(ctx),
 		cb.backupRoutingProfile(ctx),
 		cb.backupUserHierarchyGroups(ctx),
 		cb.backupUserHierarchyStructure(ctx),
