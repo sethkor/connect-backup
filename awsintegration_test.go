@@ -18,14 +18,15 @@ package connect_backup
 // object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its
 // Lex V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile,
-// a queue, a flow module and a user restored in place get back what the backup holds; hours of operation restored in
+// a queue, a flow module, a user and a security profile restored in place get back what the backup holds (a profile
+// restored again then matches it, with nothing to write); hours of operation restored in
 // place get back the backup's description, overrides and child hours; the user hierarchy structure and a group
 // restored in place get back the backup's level and group names; the test function, unlinked, and seedAttribute,
 // changed, are put back by their restore, and the bots restored over themselves are left alone; a queue's tags are
 // backed up, and restoring it in place puts back a changed tag and keeps one added since (when the test role may tag:
 // it skips otherwise); a flow restored into the target instance under its own name has the source's content; and the
-// whole backup restored into the target (seeded with the same names, some of its references changed and its queue
-// flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming the
+// whole backup restored into the target (seeded with the same names, some of its references and its security
+// profile's permissions changed and its queue flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming the
 // source instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
@@ -686,6 +687,42 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("security profile restored in place", func(t *testing.T) {
+		key := src + "security-profiles/" + safeFileName(seedSecProfile)
+		var want securityProfileBackup
+		decode(t, e.get(t, key), &want)
+		in, id := aws.String(e.source), want.SecurityProfile.Id
+		if _, err := e.connect.UpdateSecurityProfile(ctx, &connect.UpdateSecurityProfileInput{
+			InstanceId: in, SecurityProfileId: id, Description: aws.String("changed by run " + e.run),
+			Permissions: []string{"BasicAgentAccess"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, SecurityProfiles, key, "")
+
+		got, err := ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: in}}.securityProfile(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := aws.ToString(got.SecurityProfile.Description); d != seedDescription {
+			t.Errorf("description %q after the restore, want %q", d, seedDescription)
+		}
+		if !sameSet(got.Permissions, want.Permissions) {
+			t.Errorf("permissions %q after the restore, want %q", got.Permissions, want.Permissions)
+		}
+		// Restored again, it matches: nothing to write
+		var out bytes.Buffer
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
+			Element: SecurityProfiles, ConnectSvc: e.connect, S3Svc: e.s3, DryRun: true, Out: &out}
+		if err := cr.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "would call UpdateSecurityProfile") {
+			t.Errorf("a restored profile still differs from its backup:\n%s", out.String())
+		}
+	})
+
 	t.Run("hours of operation restored in place", func(t *testing.T) {
 		in, hours := aws.String(e.source), aws.String(s.hoursID)
 		key := src + "hours-of-operation/" + safeFileName(seedHours)
@@ -1089,6 +1126,24 @@ func TestAWSIntegration(t *testing.T) {
 		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
 			t.Fatal(err)
 		}
+		// The target's security profile loses a permission, which the restore puts back
+		var targetProfile *string
+		err = eachPage(ctx, connect.NewListSecurityProfilesPaginator(e.connect, &connect.ListSecurityProfilesInput{InstanceId: in}),
+			func(o *connect.ListSecurityProfilesOutput) {
+				for _, p := range o.SecurityProfileSummaryList {
+					if aws.ToString(p.Name) == seedSecProfile {
+						targetProfile = p.Id
+					}
+				}
+			})
+		if err != nil || targetProfile == nil {
+			t.Fatalf("the target's security profile %q: %v", seedSecProfile, err)
+		}
+		if _, err := e.connect.UpdateSecurityProfile(ctx, &connect.UpdateSecurityProfileInput{
+			InstanceId: in, SecurityProfileId: targetProfile, Permissions: []string{"BasicAgentAccess"},
+		}); err != nil {
+			t.Fatal(err)
+		}
 
 		cr := ConnectRestore{
 			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src, CreateMissing: true,
@@ -1161,6 +1216,13 @@ func TestAWSIntegration(t *testing.T) {
 		same("user routing profile", RoutingProfiles, su.RoutingProfileId, du.RoutingProfileId)
 		same("user hierarchy group", UserHierarchyGroups, su.HierarchyGroupId, du.HierarchyGroupId)
 		sameAll("user security profiles", SecurityProfiles, su.SecurityProfileIds, du.SecurityProfileIds)
+		var ssp, dsp securityProfileBackup
+		decode(t, e.get(t, src+"security-profiles/"+safeFileName(seedSecProfile)), &ssp)
+		decode(t, e.get(t, dst+"security-profiles/"+safeFileName(seedSecProfile)), &dsp)
+		if !sameSet(dsp.Permissions, ssp.Permissions) {
+			t.Errorf("the target's security profile has permissions %q, want the source's %q", dsp.Permissions,
+				ssp.Permissions)
+		}
 
 		var flow types.ContactFlow
 		decode(t, e.get(t, dst+"flows/"+safeFileName(seedQueueFlow)), &flow)
@@ -1176,7 +1238,7 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		// Nothing restored names the source instance
 		for _, folder := range []string{"flows/", "flows-module/", "queues/", "routing-profiles/", "routing-profile-queues/",
-			"users/", "hours-of-operation/", "user-hierarchy-groups/"} {
+			"users/", "hours-of-operation/", "user-hierarchy-groups/", "security-profiles/"} {
 			for _, k := range e.keys(t, dst+folder) {
 				if bytes.Contains(e.get(t, dst+folder+k), []byte(e.source)) {
 					t.Errorf("the target's %s%s names the source instance", folder, k)
