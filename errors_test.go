@@ -64,6 +64,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"ListSecurityProfileAIAgents", []string{"security-profiles/"}},
 		{"ListQuickConnects", []string{"quick-connects/"}},
 		{"DescribeQuickConnect", []string{"quick-connects/"}},
+		{"ListAgentStatuses", []string{"agent-statuses/"}},
+		{"DescribeAgentStatus", []string{"agent-statuses/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
@@ -117,6 +119,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[QuickConnects], len(testQuickConnects()); got != want {
 		t.Errorf("%s failed = %d, want %d", QuickConnects, got, want)
+	}
+	if got, want := cb.tally.failed[AgentStatuses], len(testAgentStatuses()); got != want {
+		t.Errorf("%s failed = %d, want %d", AgentStatuses, got, want)
 	}
 	// The raw flow and the raw module
 	if got := cb.tally.failed[FlowsRaw]; got != 2 {

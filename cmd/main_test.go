@@ -126,6 +126,10 @@ func (f *fakeConnect) ListSecurityProfiles(_ context.Context, _ *connect.ListSec
 	return &connect.ListSecurityProfilesOutput{}, f.call("ListSecurityProfiles")
 }
 
+func (f *fakeConnect) ListAgentStatuses(_ context.Context, _ *connect.ListAgentStatusesInput, _ ...func(*connect.Options)) (*connect.ListAgentStatusesOutput, error) {
+	return &connect.ListAgentStatusesOutput{}, f.call("ListAgentStatuses")
+}
+
 func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
 	if err := f.call("ListContactFlows"); err != nil {
 		return nil, err

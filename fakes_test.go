@@ -15,26 +15,29 @@ import (
 
 // Fixture IDs: obviously fake, so nothing here looks like a real instance or account.
 const (
-	testInstanceID    = "00000000-0000-0000-0000-000000000000"
-	testFlowID        = "00000000-0000-0000-0000-000000000001"
-	testModuleID      = "00000000-0000-0000-0000-000000000002"
-	testUserID        = "00000000-0000-0000-0000-000000000003"
-	testGroupID       = "00000000-0000-0000-0000-000000000004"
-	testHoursID       = "00000000-0000-0000-0000-000000000005"
-	testQueueID       = "00000000-0000-0000-0000-000000000006"
-	testProfileID     = "00000000-0000-0000-0000-000000000007"
-	testPromptID      = "00000000-0000-0000-0000-000000000008"
-	testQuickID       = "00000000-0000-0000-0000-000000000009"
-	testLevelID       = "00000000-0000-0000-0000-00000000000a"
-	testSecProfileID  = "00000000-0000-0000-0000-00000000000b"
-	testAgentQueueID  = "00000000-0000-0000-0000-00000000000c"
-	testNewProfileID  = "00000000-0000-0000-0000-00000000000d"
-	testQueueQuickID  = "00000000-0000-0000-0000-00000000000e"
-	testPhoneQuickID  = "00000000-0000-0000-0000-00000000000f"
-	testBucket        = "example-bucket"
-	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
-	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
-	testLexV2AliasArn = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"
+	testInstanceID        = "00000000-0000-0000-0000-000000000000"
+	testFlowID            = "00000000-0000-0000-0000-000000000001"
+	testModuleID          = "00000000-0000-0000-0000-000000000002"
+	testUserID            = "00000000-0000-0000-0000-000000000003"
+	testGroupID           = "00000000-0000-0000-0000-000000000004"
+	testHoursID           = "00000000-0000-0000-0000-000000000005"
+	testQueueID           = "00000000-0000-0000-0000-000000000006"
+	testProfileID         = "00000000-0000-0000-0000-000000000007"
+	testPromptID          = "00000000-0000-0000-0000-000000000008"
+	testQuickID           = "00000000-0000-0000-0000-000000000009"
+	testLevelID           = "00000000-0000-0000-0000-00000000000a"
+	testSecProfileID      = "00000000-0000-0000-0000-00000000000b"
+	testAgentQueueID      = "00000000-0000-0000-0000-00000000000c"
+	testNewProfileID      = "00000000-0000-0000-0000-00000000000d"
+	testQueueQuickID      = "00000000-0000-0000-0000-00000000000e"
+	testPhoneQuickID      = "00000000-0000-0000-0000-00000000000f"
+	testAvailableStatusID = "00000000-0000-0000-0000-000000000010"
+	testOfflineStatusID   = "00000000-0000-0000-0000-000000000011"
+	testCustomStatusID    = "00000000-0000-0000-0000-000000000012"
+	testBucket            = "example-bucket"
+	testInstanceArn       = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
+	testFlowContent       = `{"Version":"2019-10-30","Actions":[]}`
+	testLexV2AliasArn     = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"
 )
 
 func testFlow() types.ContactFlow {
@@ -78,6 +81,8 @@ type fakeConnect struct {
 	// noQuickConnect and noQueue make DescribeQuickConnect and DescribeQueue answer without one
 	noQuickConnect bool
 	noQueue        bool
+	// noAgentStatus makes DescribeAgentStatus answer without one
+	noAgentStatus bool
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues

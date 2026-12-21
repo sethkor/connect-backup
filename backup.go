@@ -144,6 +144,7 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupFlowModules(ctx),
 		cb.backupUsers(ctx),
 		cb.backupSecurityProfiles(ctx),
+		cb.backupAgentStatuses(ctx),
 		cb.backupRoutingProfile(ctx),
 		cb.backupUserHierarchyGroups(ctx),
 		cb.backupUserHierarchyStructure(ctx),

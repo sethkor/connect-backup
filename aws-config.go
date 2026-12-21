@@ -78,6 +78,8 @@ type ConnectAPI interface {
 	ListSecurityProfileApplications(context.Context, *connect.ListSecurityProfileApplicationsInput, ...func(*connect.Options)) (*connect.ListSecurityProfileApplicationsOutput, error)
 	ListSecurityProfileFlowModules(context.Context, *connect.ListSecurityProfileFlowModulesInput, ...func(*connect.Options)) (*connect.ListSecurityProfileFlowModulesOutput, error)
 	ListSecurityProfileAIAgents(context.Context, *connect.ListSecurityProfileAIAgentsInput, ...func(*connect.Options)) (*connect.ListSecurityProfileAIAgentsOutput, error)
+	ListAgentStatuses(context.Context, *connect.ListAgentStatusesInput, ...func(*connect.Options)) (*connect.ListAgentStatusesOutput, error)
+	DescribeAgentStatus(context.Context, *connect.DescribeAgentStatusInput, ...func(*connect.Options)) (*connect.DescribeAgentStatusOutput, error)
 
 	// rename-flows
 	UpdateContactFlowName(context.Context, *connect.UpdateContactFlowNameInput, ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error)
