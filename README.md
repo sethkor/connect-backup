@@ -189,6 +189,11 @@ non-zero.
   `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
   on the instance (below): without them the backup reports the failures. An instance with no claimed numbers needs only
   `connect:ListPhoneNumbersV2`.
+- [X] Agent Statuses: one file each in `agent-statuses/`, as `DescribeAgentStatus` gives it, the instance's own
+  Available and Offline included: their `Type` (`ROUTABLE`, `OFFLINE`; custom ones are `CUSTOM`) tells a restore which
+  it can't create. Backup only, no restore yet (https://github.com/sethkor/connect-backup/issues/115). Upgrading with
+  your own IAM policy? Add `connect:ListAgentStatuses` and `connect:DescribeAgentStatus` on `instance/*/agent-state/*`
+  (below): without them the backup reports the failures.
 - [X] Instance
 - [X] Instance Attributes
 - [X] Lambda Functions ARN
@@ -203,6 +208,7 @@ is not there it will create it on the fly:
 ```
 your-connect-backup-workspace
    └──your-connect-instance-id
+       ├──agent-statuses
        ├──common
        ├──flows
        ├──flows-raw
@@ -415,6 +421,12 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListQueueQuickConnects
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
+            - Effect: Allow
+              Action:
+                - connect:ListAgentStatuses
+                - connect:DescribeAgentStatus
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-state/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-state/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

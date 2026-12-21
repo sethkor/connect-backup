@@ -15,31 +15,34 @@ import (
 
 // Fixture IDs: obviously fake, so nothing here looks like a real instance or account.
 const (
-	testInstanceID    = "00000000-0000-0000-0000-000000000000"
-	testFlowID        = "00000000-0000-0000-0000-000000000001"
-	testModuleID      = "00000000-0000-0000-0000-000000000002"
-	testUserID        = "00000000-0000-0000-0000-000000000003"
-	testGroupID       = "00000000-0000-0000-0000-000000000004"
-	testHoursID       = "00000000-0000-0000-0000-000000000005"
-	testQueueID       = "00000000-0000-0000-0000-000000000006"
-	testProfileID     = "00000000-0000-0000-0000-000000000007"
-	testPromptID      = "00000000-0000-0000-0000-000000000008"
-	testQuickID       = "00000000-0000-0000-0000-000000000009"
-	testLevelID       = "00000000-0000-0000-0000-00000000000a"
-	testSecProfileID  = "00000000-0000-0000-0000-00000000000b"
-	testAgentQueueID  = "00000000-0000-0000-0000-00000000000c"
-	testNewProfileID  = "00000000-0000-0000-0000-00000000000d"
-	testQueueQuickID  = "00000000-0000-0000-0000-00000000000e"
-	testPhoneQuickID  = "00000000-0000-0000-0000-00000000000f"
-	testOverrideID    = "00000000-0000-0000-0000-000000000020"
-	testOverride2ID   = "00000000-0000-0000-0000-000000000021"
-	testChildHoursID  = "00000000-0000-0000-0000-000000000022"
-	testPhoneID       = "00000000-0000-0000-0000-000000000010"
-	testOtherPhoneID  = "00000000-0000-0000-0000-000000000011"
-	testBucket        = "example-bucket"
-	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
-	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
-	testLexV2AliasArn = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"
+	testInstanceID        = "00000000-0000-0000-0000-000000000000"
+	testFlowID            = "00000000-0000-0000-0000-000000000001"
+	testModuleID          = "00000000-0000-0000-0000-000000000002"
+	testUserID            = "00000000-0000-0000-0000-000000000003"
+	testGroupID           = "00000000-0000-0000-0000-000000000004"
+	testHoursID           = "00000000-0000-0000-0000-000000000005"
+	testQueueID           = "00000000-0000-0000-0000-000000000006"
+	testProfileID         = "00000000-0000-0000-0000-000000000007"
+	testPromptID          = "00000000-0000-0000-0000-000000000008"
+	testQuickID           = "00000000-0000-0000-0000-000000000009"
+	testLevelID           = "00000000-0000-0000-0000-00000000000a"
+	testSecProfileID      = "00000000-0000-0000-0000-00000000000b"
+	testAgentQueueID      = "00000000-0000-0000-0000-00000000000c"
+	testNewProfileID      = "00000000-0000-0000-0000-00000000000d"
+	testQueueQuickID      = "00000000-0000-0000-0000-00000000000e"
+	testPhoneQuickID      = "00000000-0000-0000-0000-00000000000f"
+	testOverrideID        = "00000000-0000-0000-0000-000000000020"
+	testOverride2ID       = "00000000-0000-0000-0000-000000000021"
+	testChildHoursID      = "00000000-0000-0000-0000-000000000022"
+	testPhoneID           = "00000000-0000-0000-0000-000000000010"
+	testOtherPhoneID      = "00000000-0000-0000-0000-000000000011"
+	testAvailableStatusID = "00000000-0000-0000-0000-000000000012"
+	testOfflineStatusID   = "00000000-0000-0000-0000-000000000013"
+	testCustomStatusID    = "00000000-0000-0000-0000-000000000014"
+	testBucket            = "example-bucket"
+	testInstanceArn       = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
+	testFlowContent       = `{"Version":"2019-10-30","Actions":[]}`
+	testLexV2AliasArn     = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"
 )
 
 func testFlow() types.ContactFlow {
@@ -85,6 +88,8 @@ type fakeConnect struct {
 	noQuickConnect bool
 	noQueue        bool
 	noHours        bool
+	// noAgentStatus makes DescribeAgentStatus answer without one, and noAgentStatusName with one that has no name
+	noAgentStatus, noAgentStatusName bool
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number

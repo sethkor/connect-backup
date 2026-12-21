@@ -1,0 +1,1 @@
+{"AgentStatusARN":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/agent-state/00000000-0000-0000-0000-000000000014","AgentStatusId":"00000000-0000-0000-0000-000000000014","Description":"example agent status description","DisplayOrder":3,"Name":"example-agent-status","State":"ENABLED","Tags":{"team":"example"},"Type":"CUSTOM"}
