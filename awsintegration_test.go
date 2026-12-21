@@ -1225,8 +1225,14 @@ func TestAWSIntegration(t *testing.T) {
 
 		e.restore(t, e.source, Lambdas, key, "")
 
-		// The ARNs hold the account ID, which the workflow masks: only counts and the function's name are printed
-		got, want := slices.Sorted(slices.Values(listLambdas(t, e, in))), slices.Sorted(slices.Values(backedUp))
+		// The ARNs hold the account ID, which the workflow masks: only counts and the function's name are printed.
+		// The list may lag the associate as it lagged the disassociate: wait (up to a minute) for it to match.
+		want := slices.Sorted(slices.Values(backedUp))
+		got := slices.Sorted(slices.Values(listLambdas(t, e, in)))
+		for i := 0; i < 12 && !slices.Equal(got, want); i++ {
+			time.Sleep(5 * time.Second)
+			got = slices.Sorted(slices.Values(listLambdas(t, e, in)))
+		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%d functions after the restore, want the backup's %d", len(got), len(want))
 		}
@@ -1240,6 +1246,101 @@ func TestAWSIntegration(t *testing.T) {
 	t.Run("Lex bots restored in place unchanged", func(t *testing.T) {
 		e.restore(t, e.source, LexBots, src+"common/lex-bots.json", "")
 		e.restore(t, e.source, LexV2Bots, src+"common/lex-v2-bots.json", "")
+	})
+
+	// The integration config is made outside this repo (or is the instance's own defaults), so each file is restored
+	// over itself: the restore must list it, find nothing to change and make no change call
+	// (a file the backup couldn't write, the role denied its list or the account without the feature, is skipped)
+	t.Run("integration config restored in place unchanged", func(t *testing.T) {
+		keys := e.keys(t, src)
+		for _, element := range []ConnectElement{StorageConfigs, ApprovedOrigins, SecurityKeys, IntegrationAssociations,
+			AuthenticationProfiles, AttachedFilesConfigurations} {
+			file := "common/" + string(element) + ".json"
+			if !slices.Contains(keys, file) {
+				t.Logf("%s isn't in the backup: not restored", file)
+				continue
+			}
+			// A dry run first: it must print no change call
+			var out bytes.Buffer
+			cr := ConnectRestore{ConnectInstanceId: aws.String(e.source), Config: e.cfg, Source: "s3://" + e.bucket + "/" +
+				src + file, Element: element, ConnectSvc: e.connect, S3Svc: e.s3, DryRun: true, Out: &out}
+			if err := cr.Restore(ctx); err != nil {
+				t.Fatalf("dry run of %s: %v", file, err)
+			}
+			if strings.Contains(out.String(), "would call") {
+				t.Errorf("restoring %s over itself would change the instance:\n%s", file, out.String())
+			}
+			e.restore(t, e.source, element, src+file, "")
+		}
+	})
+
+	// An approved origin added since the backup is kept by a restore, and removed with --remove-extras
+	// (https://github.com/sethkor/connect-backup/issues/159). The role may not associate origins: then it's skipped.
+	t.Run("approved origin added since the backup kept, removed with --remove-extras", func(t *testing.T) {
+		in, origin := aws.String(e.source), "https://cbit.example.com"
+		listed := func() []string {
+			var list []string
+			err := eachPage(ctx, connect.NewListApprovedOriginsPaginator(e.connect, &connect.ListApprovedOriginsInput{
+				InstanceId: in,
+			}), func(o *connect.ListApprovedOriginsOutput) { list = append(list, o.Origins...) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			return list
+		}
+		// waitFor polls (up to a minute) until the list does or doesn't hold the origin, as Connect's lists can lag
+		waitFor := func(want bool) bool {
+			for i := 0; i < 12; i++ {
+				if slices.Contains(listed(), origin) == want {
+					return true
+				}
+				time.Sleep(5 * time.Second)
+			}
+			return false
+		}
+		key := src + "common/approved-origins.json"
+		var backedUp approvedOrigins
+		if err := decodeBackup(e.get(t, key), &backedUp); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(backedUp, origin) {
+			// A stopped run left it: take it off for the next run, whose backup then won't hold it
+			_, _ = e.connect.DisassociateApprovedOrigin(ctx, &connect.DisassociateApprovedOriginInput{
+				InstanceId: in, Origin: aws.String(origin),
+			})
+			t.Skip("the backup holds the test origin a stopped run left: taken off for the next run")
+		}
+		if _, err := e.connect.AssociateApprovedOrigin(ctx, &connect.AssociateApprovedOriginInput{
+			InstanceId: in, Origin: aws.String(origin),
+		}); err != nil {
+			var denied *types.AccessDeniedException
+			if errors.As(err, &denied) {
+				t.Skipf("the role may not associate approved origins: %v", err)
+			}
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = e.connect.DisassociateApprovedOrigin(context.Background(), &connect.DisassociateApprovedOriginInput{
+				InstanceId: in, Origin: aws.String(origin),
+			})
+		})
+		if !waitFor(true) {
+			t.Fatal("the origin added isn't listed a minute later")
+		}
+		e.restore(t, e.source, ApprovedOrigins, key, "")
+		if !slices.Contains(listed(), origin) {
+			t.Error("a restore without --remove-extras removed the origin added since the backup")
+		}
+		cr := ConnectRestore{
+			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + key, Element: ApprovedOrigins,
+			ConnectSvc: e.connect, S3Svc: e.s3, RemoveExtras: true,
+		}
+		if err := cr.Restore(ctx); err != nil {
+			t.Fatalf("restore approved-origins --remove-extras: %v", err)
+		}
+		if !waitFor(false) {
+			t.Error("a restore with --remove-extras left the origin added since the backup")
+		}
 	})
 
 	// seedAttribute is changed and restored. The tests' role is denied the attributes that take or place calls, which

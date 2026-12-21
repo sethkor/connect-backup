@@ -580,13 +580,23 @@ func TestRunRestore(t *testing.T) {
 		{"lex-bots", "lex-bots", "", []string{"ListLexBots"}},
 		{"lex-v2-bots", "lex-v2-bots", "", []string{"ListBots"}},
 		{"attributes", "attributes", "", []string{"ListInstanceAttributes"}},
+		// Nor any integration config: only the lists are called, none for an empty storage configs file
+		{"instance-storage-configs", "instance-storage-configs", "", nil},
+		{"approved-origins", "approved-origins", "", []string{"ListApprovedOrigins"}},
+		{"security-keys", "security-keys", "", []string{"ListSecurityKeys"}},
+		{"integration-associations", "integration-associations", "", []string{"ListIntegrationAssociations"}},
+		{"authentication-profiles", "authentication-profiles", "", []string{"ListAuthenticationProfiles"}},
+		{"attached-files-configurations", "attached-files-configurations", "", []string{"ListAttachedFilesConfigurations"}},
 	}
 	// The instance-wide types are one file each in common/
-	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes"}
+	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes", "instance-storage-configs",
+		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
+		"attached-files-configurations"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "quick-connects",
 		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
 		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
-		"agent-statuses"}) {
+		"agent-statuses", "instance-storage-configs", "approved-origins", "security-keys", "integration-associations",
+		"authentication-profiles", "attached-files-configurations"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {

@@ -510,9 +510,10 @@ func roundTripSource() *fakeConnect {
 			State:                           types.ContactFlowModuleStateActive,
 			Tags:                            testTags(),
 		},
-		hoursFake:       roundTripHours(),
-		securityProfile: roundTripSecurityProfile(),
-		commonFake:      roundTripCommon(),
+		hoursFake:        roundTripHours(),
+		securityProfile:  roundTripSecurityProfile(),
+		commonFake:       roundTripCommon(),
+		integrationsFake: roundTripIntegrations(),
 		// A second-level group, so --create has a parent to make it under
 		hierarchyGroup: &types.HierarchyGroup{
 			Arn: aws.String(testInstanceArn + "/agent-group/" + testGroupID), Tags: testTags(),
@@ -532,6 +533,14 @@ var restoreFiles = map[ConnectElement]string{
 	LexBots:                filepath.Join("common", string(LexBots)+".json"),
 	LexV2Bots:              filepath.Join("common", string(LexV2Bots)+".json"),
 	Attributes:             filepath.Join("common", string(Attributes)+".json"),
+}
+
+func init() {
+	for _, e := range []ConnectElement{StorageConfigs, ApprovedOrigins, SecurityKeys, IntegrationAssociations,
+		AuthenticationProfiles, AttachedFilesConfigurations} {
+		restoreFiles[e] = filepath.Join("common", string(e)+".json")
+		noCreate[e] = true
+	}
 }
 
 // noCreate are the types restore --create doesn't apply to, and prompts, which a local round trip can't create (a

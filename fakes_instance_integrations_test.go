@@ -7,6 +7,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 // Fixture values of the instance's integration config
@@ -218,4 +219,97 @@ func (f *fakeConnect) ListAttachedFilesConfigurations(_ context.Context, _ *conn
 		return nil, err
 	}
 	return &connect.ListAttachedFilesConfigurationsOutput{AttachedFilesConfigurations: f.integrations().attachedFilesConfigs}, nil
+}
+
+// The integration config restore calls record their inputs in calls and fail with errs, under the method's name
+
+func (f *fakeConnect) AssociateApprovedOrigin(_ context.Context, in *connect.AssociateApprovedOriginInput, _ ...func(*connect.Options)) (*connect.AssociateApprovedOriginOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateApprovedOriginOutput{}, f.errs["AssociateApprovedOrigin"]
+}
+
+func (f *fakeConnect) DisassociateApprovedOrigin(_ context.Context, in *connect.DisassociateApprovedOriginInput, _ ...func(*connect.Options)) (*connect.DisassociateApprovedOriginOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateApprovedOriginOutput{}, f.errs["DisassociateApprovedOrigin"]
+}
+
+func (f *fakeConnect) AssociateSecurityKey(_ context.Context, in *connect.AssociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.AssociateSecurityKeyOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateSecurityKeyOutput{}, f.errs["AssociateSecurityKey"]
+}
+
+func (f *fakeConnect) DisassociateSecurityKey(_ context.Context, in *connect.DisassociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.DisassociateSecurityKeyOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateSecurityKeyOutput{}, f.errs["DisassociateSecurityKey"]
+}
+
+func (f *fakeConnect) DeleteIntegrationAssociation(_ context.Context, in *connect.DeleteIntegrationAssociationInput, _ ...func(*connect.Options)) (*connect.DeleteIntegrationAssociationOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DeleteIntegrationAssociationOutput{}, f.errs["DeleteIntegrationAssociation"]
+}
+
+func (f *fakeConnect) CreateUseCase(_ context.Context, in *connect.CreateUseCaseInput, _ ...func(*connect.Options)) (*connect.CreateUseCaseOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.CreateUseCaseOutput{}, f.errs["CreateUseCase"]
+}
+
+func (f *fakeConnect) DeleteUseCase(_ context.Context, in *connect.DeleteUseCaseInput, _ ...func(*connect.Options)) (*connect.DeleteUseCaseOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DeleteUseCaseOutput{}, f.errs["DeleteUseCase"]
+}
+
+func (f *fakeConnect) UpdateAuthenticationProfile(_ context.Context, in *connect.UpdateAuthenticationProfileInput, _ ...func(*connect.Options)) (*connect.UpdateAuthenticationProfileOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateAuthenticationProfileOutput{}, f.errs["UpdateAuthenticationProfile"]
+}
+
+func (f *fakeConnect) UpdateAttachedFilesConfiguration(_ context.Context, in *connect.UpdateAttachedFilesConfigurationInput, _ ...func(*connect.Options)) (*connect.UpdateAttachedFilesConfigurationOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateAttachedFilesConfigurationOutput{}, f.errs["UpdateAttachedFilesConfiguration"]
+}
+
+func (f *fakeConnect) AssociateInstanceStorageConfig(_ context.Context, in *connect.AssociateInstanceStorageConfigInput, _ ...func(*connect.Options)) (*connect.AssociateInstanceStorageConfigOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateInstanceStorageConfigOutput{}, f.errs["AssociateInstanceStorageConfig"]
+}
+
+func (f *fakeConnect) UpdateInstanceStorageConfig(_ context.Context, in *connect.UpdateInstanceStorageConfigInput, _ ...func(*connect.Options)) (*connect.UpdateInstanceStorageConfigOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateInstanceStorageConfigOutput{}, f.errs["UpdateInstanceStorageConfig"]
+}
+
+// testNewIntegrationID is the ID CreateIntegrationAssociation gives the association it makes
+const testNewIntegrationID = "00000000-0000-0000-0000-000000000038"
+
+func (f *fakeConnect) CreateIntegrationAssociation(_ context.Context, in *connect.CreateIntegrationAssociationInput, _ ...func(*connect.Options)) (*connect.CreateIntegrationAssociationOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateIntegrationAssociation"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateIntegrationAssociationOutput{IntegrationAssociationId: aws.String(testNewIntegrationID)}, nil
+}
+
+// testMissingBucket is the one bucket the tests' storage lookup says doesn't exist, and testUnknownBucket the one it
+// can't tell about
+const (
+	testMissingBucket = "example-missing-bucket"
+	testUnknownBucket = "example-forbidden-bucket"
+)
+
+// The tests make no AWS call to look up a storage config's bucket or stream: every one exists, but testMissingBucket
+// (S3's 404) and testUnknownBucket (a 403, which can't tell)
+func init() {
+	lookUpStorageTarget = func(_ context.Context, _ aws.Config, c types.InstanceStorageConfig) (string, error) {
+		if c.S3Config == nil {
+			return "", nil
+		}
+		what := "S3 bucket " + aws.ToString(c.S3Config.BucketName)
+		switch aws.ToString(c.S3Config.BucketName) {
+		case testMissingBucket:
+			return what, &smithy.GenericAPIError{Code: "NotFound", Message: "Not Found"}
+		case testUnknownBucket:
+			return what, &smithy.GenericAPIError{Code: "Forbidden", Message: "Forbidden"}
+		}
+		return what, nil
+	}
 }
