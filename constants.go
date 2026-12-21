@@ -49,4 +49,11 @@ const (
 	Attributes             ConnectElement = "attributes"
 )
 
+// Proficiency routing (https://github.com/sethkor/connect-backup/issues/118): the predefined attributes, and a routing
+// profile's manual assignment queues, written beside it as its queues are
+const (
+	PredefinedAttributes       ConnectElement = "predefined-attributes"
+	RoutingProfileManualQueues ConnectElement = "routing-profile-manual-assignment-queues"
+)
+
 type lambdaStrings []string

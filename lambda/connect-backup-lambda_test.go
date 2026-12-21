@@ -134,6 +134,10 @@ func (f *fakeConnect) ListAgentStatuses(_ context.Context, _ *connect.ListAgentS
 	return &connect.ListAgentStatusesOutput{}, f.call("ListAgentStatuses")
 }
 
+func (f *fakeConnect) ListPredefinedAttributes(_ context.Context, _ *connect.ListPredefinedAttributesInput, _ ...func(*connect.Options)) (*connect.ListPredefinedAttributesOutput, error) {
+	return &connect.ListPredefinedAttributesOutput{}, f.call("ListPredefinedAttributes")
+}
+
 func (f *fakeConnect) ListPhoneNumbersV2(_ context.Context, _ *connect.ListPhoneNumbersV2Input, _ ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
 	return &connect.ListPhoneNumbersV2Output{}, f.call("ListPhoneNumbersV2")
 }

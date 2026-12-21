@@ -76,8 +76,10 @@ time: every run changes the same instances.
   a failed run left), two queues (one with `/`, `..` and non-ASCII letters in its name), a routing profile with both, a
   queue and a user quick connect (both on the odd-named queue; a phone number one would put a number in the repo), a
   three-level user hierarchy with a group at each level, an agent, two flows (one that sets and transfers to a queue,
-  one that refers to nothing), a flow module, a security profile with two permissions and a custom agent status (Connect
-  can't delete one, only disable it, so it's made once and kept). The seeder finds what's already there by name and puts
+  one that refers to nothing), a flow module, a security profile with two permissions, a custom agent status (Connect
+  can't delete one, only disable it, so it's made once and kept) and proficiency routing: a predefined attribute
+  (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
+  assignment queue (the plain queue, for chat). The seeder finds what's already there by name and puts
   back anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
@@ -91,7 +93,8 @@ time: every run changes the same instances.
   claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
   claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
-  instance's own Available and Offline agent statuses, with their type, that `common/lambdas.json` names the test
+  instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
+  agent's proficiency and the routing profile's timer and manual assignment queue, that `common/lambdas.json` names the test
   function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile, the
   odd-named queue (its settings and a quick connect), the queue quick connect (its description and queue), the flow
   module, a user, the custom agent status (its description and state; Available and Offline are left alone), the seeded

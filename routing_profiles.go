@@ -40,6 +40,8 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 			// The profile's queues are listed by its ID, so they're backed up even when describing the profile failed otherwise
 			errs = append(errs, wrapf(cb.backupRoutingProfileQueues(ctx, aws.ToString(v.Id)),
 				"routing profile %q", name))
+			errs = append(errs, wrapf(cb.backupRoutingProfileManualQueues(ctx, aws.ToString(v.Id)),
+				"routing profile %q", name))
 
 		}
 	})
@@ -71,6 +73,26 @@ func (cb ConnectBackup) backupRoutingProfileQueues(ctx context.Context, routingP
 	}
 	return cb.done(RoutingProfileQueues,
 		wrapf(cb.TheWriter.writeList(routingProfileId, allOutputs), "write routing profile queues"))
+}
+
+// backupRoutingProfileManualQueues writes a routing profile's manual assignment queues (proficiency routing's queues an
+// agent picks contacts from), every page, to one file named for the profile's ID in
+// routing-profile-manual-assignment-queues/, "[]" when it has none. The profile's own file holds their IDs
+// (AssociatedManualAssignmentQueueIds); this one has each queue's name and channel, which a restore needs.
+func (cb ConnectBackup) backupRoutingProfileManualQueues(ctx context.Context, routingProfileId string) error {
+	all := []types.RoutingProfileManualAssignmentQueueConfigSummary{}
+	err := eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(cb.Svc,
+		&connect.ListRoutingProfileManualAssignmentQueuesInput{
+			InstanceId:       cb.ConnectInstance.Id,
+			RoutingProfileId: aws.String(routingProfileId),
+		}), func(output *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
+		all = append(all, output.RoutingProfileManualAssignmentQueueConfigSummaryList...)
+	})
+	if err != nil {
+		return cb.done(RoutingProfileManualQueues, wrapf(err, "list routing profile manual assignment queues"))
+	}
+	return cb.done(RoutingProfileManualQueues,
+		wrapf(cb.TheWriter.writeList(routingProfileId, all), "write routing profile manual assignment queues"))
 }
 
 // restoreRoutingProfile restores a routing profile and its queues (routing-profile-queues/, beside it) in place, by the

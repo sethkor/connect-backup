@@ -107,6 +107,9 @@ Resources:
                 - connect:ListLambdaFunctions
                 - connect:ListLexBots
                 - connect:ListBots
+                - connect:ListPredefinedAttributes
+                - connect:DescribePredefinedAttribute
+                - connect:ListUserProficiencies # needs the instance and the user
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
@@ -127,12 +130,14 @@ Resources:
             - Effect: Allow
               Action:
                 - connect:DescribeUser
+                - connect:ListUserProficiencies
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent/*"
             - Effect: Allow
               Action:
                 - connect:DescribeRoutingProfile
                 - connect:ListRoutingProfileQueues
+                - connect:ListRoutingProfileManualAssignmentQueues
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/routing-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/routing-profile/*"
             - Effect: Allow

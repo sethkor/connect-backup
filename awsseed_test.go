@@ -51,7 +51,8 @@ const (
 	seedModule         = seedPrefix + "module"
 	seedSecProfile     = seedPrefix + "security profile"
 	seedAgentStatus    = seedPrefix + "agent status"
-	seedUser           = "cbit-agent" // usernames take no spaces
+	seedPredefined     = "cbit-language" // a predefined attribute, which users' proficiencies name
+	seedUser           = "cbit-agent"    // usernames take no spaces
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
 	seedFunction       = "sethkor-connect-test-function" // made outside this repo
@@ -128,7 +129,10 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"queues", func() error { return s.seedQueues(ctx, svc, in) }},
 		{"routing profile", func() error { return s.seedRoutingProfile(ctx, svc, in) }},
 		{"user hierarchy", func() error { return s.seedHierarchy(ctx, svc, in) }},
+		{"predefined attribute", func() error { return seedPredefinedAttributeIn(ctx, svc, in) }},
 		{"user", func() error { return s.seedUser(ctx, svc, in) }},
+		{"user proficiency", func() error { return s.seedUserProficiency(ctx, svc, in) }},
+		{"routing profile proficiency settings", func() error { return s.seedProfileManualQueue(ctx, svc, in) }},
 		{"quick connects", func() error { return s.seedQuickConnects(ctx, svc, in) }},
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
@@ -801,5 +805,110 @@ func (s *seeded) seedAgentStatusIn(ctx context.Context, svc *connect.Client, in 
 		return err
 	}
 	s.agentStatusID = aws.ToString(made.AgentStatusId)
+	return nil
+}
+
+// Proficiency routing (https://github.com/sethkor/connect-backup/issues/118): the seeded predefined attribute's values,
+// the seeded user's proficiency in it, the routing profile's agent availability timer and its manual assignment queue
+// (seedQueue, for chat)
+var seedPredefinedValues = []string{"English", "French"}
+
+const (
+	seedProficiencyValue  = "English"
+	seedProficiencyLevel  = float32(3)
+	seedAvailabilityTimer = types.AgentAvailabilityTimerTimeSinceLastInbound
+	seedManualChannel     = types.ChannelChat
+)
+
+// seedPredefinedAttributeIn makes the predefined attribute, or sets back its values
+func seedPredefinedAttributeIn(ctx context.Context, svc *connect.Client, in *string) error {
+	found := false
+	err := eachPage(ctx, connect.NewListPredefinedAttributesPaginator(svc, &connect.ListPredefinedAttributesInput{
+		InstanceId: in,
+	}), func(o *connect.ListPredefinedAttributesOutput) {
+		for _, a := range o.PredefinedAttributeSummaryList {
+			if aws.ToString(a.Name) == seedPredefined {
+				found = true
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	values := &types.PredefinedAttributeValuesMemberStringList{Value: seedPredefinedValues}
+	if found {
+		_, err = svc.UpdatePredefinedAttribute(ctx, &connect.UpdatePredefinedAttributeInput{
+			InstanceId: in, Name: aws.String(seedPredefined), Values: values,
+		})
+		return err
+	}
+	_, err = svc.CreatePredefinedAttribute(ctx, &connect.CreatePredefinedAttributeInput{
+		InstanceId: in, Name: aws.String(seedPredefined), Values: values,
+	})
+	return err
+}
+
+// seedUserProficiency gives the seeded user its proficiency in the seeded attribute, or sets back its level
+func (s *seeded) seedUserProficiency(ctx context.Context, svc *connect.Client, in *string) error {
+	has := false
+	err := eachPage(ctx, connect.NewListUserProficienciesPaginator(svc, &connect.ListUserProficienciesInput{
+		InstanceId: in, UserId: aws.String(s.userID),
+	}), func(o *connect.ListUserProficienciesOutput) {
+		for _, p := range o.UserProficiencyList {
+			if aws.ToString(p.AttributeName) == seedPredefined && aws.ToString(p.AttributeValue) == seedProficiencyValue {
+				has = true
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	proficiency := []types.UserProficiency{{AttributeName: aws.String(seedPredefined),
+		AttributeValue: aws.String(seedProficiencyValue), Level: aws.Float32(seedProficiencyLevel)}}
+	if has {
+		_, err = svc.UpdateUserProficiencies(ctx, &connect.UpdateUserProficienciesInput{
+			InstanceId: in, UserId: aws.String(s.userID), UserProficiencies: proficiency,
+		})
+		return err
+	}
+	_, err = svc.AssociateUserProficiencies(ctx, &connect.AssociateUserProficienciesInput{
+		InstanceId: in, UserId: aws.String(s.userID), UserProficiencies: proficiency,
+	})
+	return err
+}
+
+// seedProfileManualQueue sets the routing profile's agent availability timer back and gives it its manual assignment
+// queue if it hasn't one
+func (s *seeded) seedProfileManualQueue(ctx context.Context, svc *connect.Client, in *string) error {
+	rp := aws.String(s.routingProfileID)
+	if _, err := svc.UpdateRoutingProfileAgentAvailabilityTimer(ctx, &connect.UpdateRoutingProfileAgentAvailabilityTimerInput{
+		InstanceId: in, RoutingProfileId: rp, AgentAvailabilityTimer: seedAvailabilityTimer,
+	}); err != nil {
+		return fmt.Errorf("agent availability timer: %w", err)
+	}
+	has := false
+	err := eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(svc,
+		&connect.ListRoutingProfileManualAssignmentQueuesInput{InstanceId: in, RoutingProfileId: rp},
+	), func(o *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
+		for _, q := range o.RoutingProfileManualAssignmentQueueConfigSummaryList {
+			if aws.ToString(q.QueueId) == s.queueIDs[seedQueue] && q.Channel == seedManualChannel {
+				has = true
+			}
+		}
+	})
+	if err != nil || has {
+		return err
+	}
+	_, err = svc.AssociateRoutingProfileQueues(ctx, &connect.AssociateRoutingProfileQueuesInput{
+		InstanceId: in, RoutingProfileId: rp,
+		ManualAssignmentQueueConfigs: []types.RoutingProfileManualAssignmentQueueConfig{{
+			QueueReference: &types.RoutingProfileQueueReference{
+				QueueId: aws.String(s.queueIDs[seedQueue]), Channel: seedManualChannel,
+			},
+		}},
+	})
+	if err != nil {
+		return fmt.Errorf("manual assignment queue: %w", err)
+	}
 	return nil
 }

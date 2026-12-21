@@ -1,1 +1,1 @@
-{"DefaultOutboundQueueId":"00000000-0000-0000-0000-000000000006","IsDefault":false,"Name":"example-routing-profile","RoutingProfileId":"00000000-0000-0000-0000-000000000007"}
+{"AgentAvailabilityTimer":"TIME_SINCE_LAST_INBOUND","AssociatedManualAssignmentQueueIds":["00000000-0000-0000-0000-000000000006"],"DefaultOutboundQueueId":"00000000-0000-0000-0000-000000000006","IsDefault":false,"Name":"example-routing-profile","RoutingProfileId":"00000000-0000-0000-0000-000000000007"}

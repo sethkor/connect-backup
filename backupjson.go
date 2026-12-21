@@ -126,13 +126,16 @@ func encodeValue(buf *bytes.Buffer, v reflect.Value) error {
 	return nil
 }
 
-// jsonField is a struct member as the backup format names it
+// jsonField is a struct member as the backup format names it, and its index (FieldByIndex: a member of an embedded
+// struct has two)
 type jsonField struct {
 	name  string
-	index int
+	index []int
 }
 
-// jsonFields lists the exported members of struct type t, sorted by name
+// jsonFields lists the exported members of struct type t, sorted by name. The members of an embedded struct (one
+// that isn't a pointer) are listed as t's own, as encoding/json does, so a backup type can add members to an SDK
+// type (userBackup) and still write and read the SDK type's file.
 func jsonFields(t reflect.Type) []jsonField {
 	var fields []jsonField
 	for i := 0; i < t.NumField(); i++ {
@@ -140,7 +143,13 @@ func jsonFields(t reflect.Type) []jsonField {
 		if f.PkgPath != "" {
 			continue
 		}
-		fields = append(fields, jsonField{name: f.Name, index: i})
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			for _, inner := range jsonFields(f.Type) {
+				fields = append(fields, jsonField{name: inner.name, index: append([]int{i}, inner.index...)})
+			}
+			continue
+		}
+		fields = append(fields, jsonField{name: f.Name, index: []int{i}})
 	}
 	sort.SliceStable(fields, func(i, j int) bool { return fields[i].name < fields[j].name })
 	return fields
@@ -167,7 +176,7 @@ func encodeStruct(buf *bytes.Buffer, v reflect.Value) error {
 	buf.WriteByte('{')
 	first := true
 	for _, f := range jsonFields(v.Type()) {
-		member := v.Field(f.index)
+		member := v.FieldByIndex(f.index)
 		if unset(member) {
 			continue
 		}
@@ -279,7 +288,7 @@ func decodeValue(v reflect.Value, data interface{}) error {
 			return fmt.Errorf("backup format: %s: want an object, got %T", v.Type(), data)
 		}
 		for _, f := range jsonFields(v.Type()) {
-			if err := decodeValue(v.Field(f.index), obj[f.name]); err != nil {
+			if err := decodeValue(v.FieldByIndex(f.index), obj[f.name]); err != nil {
 				return fmt.Errorf("%s: %w", f.name, err)
 			}
 		}

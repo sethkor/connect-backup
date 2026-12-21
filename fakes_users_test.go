@@ -76,3 +76,27 @@ func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateU
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserHierarchyOutput{}, nil
 }
+
+// testUserProficiencyPages are the fake user's proficiencies as ListUserProficiencies lists them, in two pages, so the
+// backup must follow NextToken to get them all
+func testUserProficiencyPages() [][]types.UserProficiency {
+	return [][]types.UserProficiency{
+		{{AttributeName: aws.String("example-language"), AttributeValue: aws.String("English"), Level: aws.Float32(4)}},
+		{{AttributeName: aws.String("example-skill"), AttributeValue: aws.String("billing"), Level: aws.Float32(2.5)}},
+	}
+}
+
+func (f *fakeConnect) ListUserProficiencies(_ context.Context, in *connect.ListUserProficienciesInput, _ ...func(*connect.Options)) (*connect.ListUserProficienciesOutput, error) {
+	if err := f.errs["ListUserProficiencies"]; err != nil {
+		return nil, err
+	}
+	pages := f.userProficiencyPages
+	if pages == nil {
+		pages = testUserProficiencyPages()
+	}
+	page, next, err := pageOf(pages, in.NextToken)
+	if err != nil {
+		return nil, err
+	}
+	return &connect.ListUserProficienciesOutput{UserProficiencyList: page, NextToken: next}, nil
+}

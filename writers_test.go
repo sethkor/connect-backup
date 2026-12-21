@@ -33,7 +33,7 @@ func TestBuildPrefix(t *testing.T) {
 		{types.ContactFlowModule{Name: name}, "flows-module/example.json"},
 		{types.RoutingProfile{Name: name}, "routing-profiles/example.json"},
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
-		{types.User{Username: name}, "users/example.json"},
+		{userBackup{User: types.User{Username: name}}, "users/example.json"},
 		{types.HierarchyGroup{Name: name}, "user-hierarchy-groups/example.json"},
 		{hoursBackup{HoursOfOperation: &types.HoursOfOperation{Name: name}}, "hours-of-operation/example.json"},
 		{types.QuickConnect{Name: name}, "quick-connects/example.json"},
@@ -43,6 +43,7 @@ func TestBuildPrefix(t *testing.T) {
 		{securityProfileBackup{SecurityProfile: &types.SecurityProfile{SecurityProfileName: name}},
 			"security-profiles/example.json"},
 		{types.AgentStatus{Name: name}, "agent-statuses/example.json"},
+		{predefinedAttributeBackup{Name: name}, "predefined-attributes/example.json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
 			"phone-numbers/+10000000000.json"},
 		{types.Instance{}, "common/instance.json"},
@@ -77,6 +78,8 @@ func TestBuildPrefixList(t *testing.T) {
 		want string
 	}{
 		{[]types.RoutingProfileQueueConfigSummary{}, "routing-profile-queues/example.json"},
+		{[]types.RoutingProfileManualAssignmentQueueConfigSummary{},
+			"routing-profile-manual-assignment-queues/example.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefixList("example", "/", tt.in)
@@ -102,7 +105,8 @@ func TestFileWriterInit(t *testing.T) {
 	for _, dir := range []string{
 		string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
-		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses), common,
+		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
+		string(PredefinedAttributes), string(RoutingProfileManualQueues), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -292,9 +296,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 15 child folders and the 3 files
-	if checked != 19 {
-		t.Errorf("checked %d paths, want 19", checked)
+	// The instance folder, its 17 child folders and the 3 files
+	if checked != 21 {
+		t.Errorf("checked %d paths, want 21", checked)
 	}
 }
 
