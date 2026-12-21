@@ -178,7 +178,8 @@ non-zero.
   connects its agents can transfer to under `QuickConnects` (older versions wrote the queue alone, at the top of the
   file). Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:DescribeQuickConnect` and
   `connect:ListQueueQuickConnects` to your own policy (below): without them no quick connect or queue is backed up
-  and the backup reports the failures. Neither can be restored yet (https://github.com/sethkor/connect-backup/issues/112).
+  and the backup reports the failures. A queue restores with its quick connects (`--type queues`); a quick connect
+  itself can't be restored yet (https://github.com/sethkor/connect-backup/issues/112).
 - [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
   modules and AI agents (backup only, no restore yet)
 - [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
@@ -317,6 +318,28 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
+
+### To v0.7.0 (from v0.6.0)
+Restore gains queues (with their quick connects), flow modules, hours of operation (with their overrides and parent
+and child hours), the user hierarchy structure and groups, and the instance's Lambda functions, Lex bots and
+attributes ([Restoration](#restoration) lists the `--type` values).  The backup is unchanged.
+
+**IAM.**  Nothing changes for the backup or `lambda/template.yaml`.  To restore a new type, give the role that runs
+`restore` the actions in its row of the [restore IAM table](#iam-policy).  Lambda functions, Lex bots and some
+attributes need `lambda:`, `lex:`, `iam:` or `logs:` actions as well as `connect:` ones.
+
+**Backup files.**  Restore reads only the files v0.6.0 writes: a queue's `{Queue, QuickConnects}` and an hours of
+operation file's `{HoursOfOperation, Overrides, ChildHours}`.  Older ones are refused before any call: take a new
+backup with v0.6.0 or later first.
+
+**Behaviour to know about.**
+- Queue quick connects, hours overrides and links, and an instance's Lambda functions and Lex bots are made to match
+  the backup: ones added since are removed.  Restoring an older backup can remove a function or bot a newer flow uses.
+- `lambdas`, `lex-bots`, `lex-v2-bots` and `attributes` restore in place only, from their own `common/<type>.json`,
+  and refuse a backup whose `common/instance.json` names another instance than `--instance`, or that has none: restore
+  them from a whole backup's `common/` folder.
+- The new types write by ID into the instance the backup came from.  Restoring them into another instance waits for
+  https://github.com/sethkor/connect-backup/issues/128.
 
 ### To v0.6.0 (from v0.5.0)
 **IAM (required).**  Deploy the new `lambda/template.yaml`, or add these actions to your own policy (the
