@@ -208,7 +208,7 @@ func audioType(urlPath, header string) (extn, contentType string) {
 
 // errAudioNotInS3 is returned, wrapped, for a prompt whose audio has to be written from a backup that isn't in S3:
 // Connect reads prompt audio only from S3. restore --all skips the prompt and goes on (restore_all.go).
-var errAudioNotInS3 = errors.New("Connect reads prompt audio only from S3")
+var errAudioNotInS3 = errors.New("prompt audio must be in S3 for Connect to read it")
 
 // errNoPromptAudio is returned, wrapped, for a prompt file with no audio beside it (its backup couldn't download it,
 // or wrote to stdout): restore --all skips the prompt and goes on, as for errAudioNotInS3
@@ -415,8 +415,8 @@ func (cr *ConnectRestore) samePromptAudio(ctx context.Context, svc ConnectAPI, i
 func (cr *ConnectRestore) promptAudioURL(ctx context.Context, name, audioSource string) (string, error) {
 	bucket, key, ok := s3Object(audioSource)
 	if !ok {
-		return "", fmt.Errorf("prompt %q: %w, so its audio can be written only from the backup in S3 (or copy the "+
-			"backup there first)", name, errAudioNotInS3)
+		return "", fmt.Errorf("prompt %q: %w: restore it from the backup in S3 (or copy the backup there first)", name,
+			errAudioNotInS3)
 	}
 	key, ok = cleanS3Key(key)
 	if !ok {
