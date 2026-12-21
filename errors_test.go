@@ -53,6 +53,12 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeUserHierarchyStructure", []string{"common/user-hierarchy-structures.json"}},
 		{"DescribeHoursOfOperation", []string{"hours-of-operation/"}},
 		{"DescribeQueue", []string{"queues/"}},
+		{"ListSecurityProfiles", []string{"security-profiles/"}},
+		{"DescribeSecurityProfile", []string{"security-profiles/"}},
+		{"ListSecurityProfilePermissions", []string{"security-profiles/"}},
+		{"ListSecurityProfileApplications", []string{"security-profiles/"}},
+		{"ListSecurityProfileFlowModules", []string{"security-profiles/"}},
+		{"ListSecurityProfileAIAgents", []string{"security-profiles/"}},
 		{"ListQuickConnects", []string{"quick-connects/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
@@ -100,7 +106,7 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	if !strings.Contains(err.Error(), `write queue "example-queue"`) {
 		t.Errorf("error %q has no failed queue write: the backup stopped early", err)
 	}
-	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, RoutingProfileQueues, Queues, Instance} {
+	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, RoutingProfileQueues, Queues, SecurityProfiles, Instance} {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
@@ -379,6 +385,9 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		{"DescribeQueue", notFound, Queues, []string{"queues/"}},
+		{"DescribeSecurityProfile", notFound, SecurityProfiles, []string{"security-profiles/"}},
+		// Deleted between being described and its permissions listed
+		{"ListSecurityProfilePermissions", notFound, SecurityProfiles, []string{"security-profiles/"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+"/"+tt.err.(smithy.APIError).ErrorCode(), func(t *testing.T) {

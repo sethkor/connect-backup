@@ -33,10 +33,14 @@ const (
 	seedPlainFlow      = seedPrefix + "plain flow"
 	seedQueueFlow      = seedPrefix + "queue flow"
 	seedModule         = seedPrefix + "module"
+	seedSecProfile     = seedPrefix + "security profile"
 	seedUser           = "cbit-agent" // usernames take no spaces
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
 )
+
+// seedSecPermissions are the seeded security profile's permissions
+var seedSecPermissions = []string{"BasicAgentAccess", "OutboundCallAccess"}
 
 // seedLevels are the user hierarchy's level names, top first; seedGroups the group made at each level, each the
 // parent of the next
@@ -94,6 +98,7 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"user", func() error { return s.seedUser(ctx, svc, in) }},
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
+		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
@@ -442,6 +447,34 @@ func seedModuleIn(ctx context.Context, svc *connect.Client, in *string) error {
 	_, err = svc.CreateContactFlowModule(ctx, &connect.CreateContactFlowModuleInput{
 		InstanceId: in, Name: aws.String(seedModule), Description: aws.String(seedDescription),
 		Content: aws.String(moduleContent),
+	})
+	return err
+}
+
+// seedSecurityProfile makes the security profile, or sets back its description and permissions
+func seedSecurityProfile(ctx context.Context, svc *connect.Client, in *string) error {
+	var id string
+	err := eachPage(ctx, connect.NewListSecurityProfilesPaginator(svc, &connect.ListSecurityProfilesInput{InstanceId: in}),
+		func(o *connect.ListSecurityProfilesOutput) {
+			for _, p := range o.SecurityProfileSummaryList {
+				if aws.ToString(p.Name) == seedSecProfile {
+					id = aws.ToString(p.Id)
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		_, err = svc.UpdateSecurityProfile(ctx, &connect.UpdateSecurityProfileInput{
+			InstanceId: in, SecurityProfileId: aws.String(id), Description: aws.String(seedDescription),
+			Permissions: seedSecPermissions,
+		})
+		return err
+	}
+	_, err = svc.CreateSecurityProfile(ctx, &connect.CreateSecurityProfileInput{
+		InstanceId: in, SecurityProfileName: aws.String(seedSecProfile), Description: aws.String(seedDescription),
+		Permissions: seedSecPermissions,
 	})
 	return err
 }

@@ -39,6 +39,8 @@ func TestBuildPrefix(t *testing.T) {
 		{[]types.QuickConnectSummary{}, "quick-connects/quick-connects.json"},
 		{types.HierarchyStructure{}, "common/user-hierarchy-structures.json"},
 		{types.Queue{Name: name}, "queues/example.json"},
+		{securityProfileBackup{SecurityProfile: &types.SecurityProfile{SecurityProfileName: name}},
+			"security-profiles/example.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -97,7 +99,7 @@ func TestFileWriterInit(t *testing.T) {
 	for _, dir := range []string{
 		string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
-		string(Queues), common,
+		string(Queues), string(SecurityProfiles), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {

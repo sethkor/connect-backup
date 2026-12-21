@@ -12,7 +12,7 @@ import (
 // included, with an error naming it and the supported types, before any call
 // (https://github.com/sethkor/connect-backup/issues/106)
 func TestRestoreRefusesOtherElements(t *testing.T) {
-	for _, element := range []ConnectElement{Queues, UserHierarchyGroups, UserHierarchyStructure} {
+	for _, element := range []ConnectElement{Queues, SecurityProfiles, UserHierarchyGroups, UserHierarchyStructure} {
 		fake := &fakeConnect{}
 		cr := ConnectRestore{Element: element, ConnectSvc: fake}
 		err := cr.Restore(context.Background())

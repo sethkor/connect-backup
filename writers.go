@@ -87,6 +87,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(UserHierarchyStructure) + jsonExtn
 	case types.Queue:
 		objectPrefix = string(Queues) + separator + safeFileName(*r.Name)
+	case securityProfileBackup:
+		objectPrefix = string(SecurityProfiles) + separator + safeFileName(*r.SecurityProfile.SecurityProfileName)
 	case types.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
 	case []types.Attribute:
@@ -137,7 +139,7 @@ func (fw *FileWriter) init(instance string) error {
 	dirs := []string{
 		"", string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
-		string(Queues), common,
+		string(Queues), string(SecurityProfiles), common,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {
