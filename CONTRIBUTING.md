@@ -24,7 +24,8 @@ Thanks for your interest in connect-backup.
   `<resource>_test.go` and its fake Connect methods in `fakes_<resource>_test.go`. Beyond that, a type adds a line
   each to `constants.go`, `backupItems` (`backup.go`), and `RestoreTypes` and `Restore`'s switch (`restore.go`), its
   Connect calls to `ConnectAPI` (`aws-config.go`), its object types to `buildPrefix`/`buildPrefixList`'s switch
-  (`writers.go`; a type missing there fails with "unexpected type passed to writer"), its expected calls to
+  (`writers.go`; a type missing there fails with "unexpected type passed to writer"), its folder, if it writes one
+  file per item, to `FileWriter.init`'s `dirs` (`writers.go`; nothing else creates it), its expected calls to
   `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and README.md's
   IAM Policy section.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
