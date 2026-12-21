@@ -62,8 +62,9 @@ func notAvailable(err error) bool {
 }
 
 // backupStorageConfigs writes common/instance-storage-configs.json: the storage configs of each resource type that
-// has any. A resource type Connect refuses to list (one the instance or Region doesn't offer) is logged and left out;
-// one whose list fails otherwise is left out too, and the file still written with the rest, counted as failed.
+// has any. A resource type Connect refuses to list (one the instance or Region doesn't offer) is logged and left out.
+// When a list fails otherwise, nothing is written, so the last backup's file isn't replaced by one missing that
+// resource type's configs, and the file is counted as failed.
 func (cb ConnectBackup) backupStorageConfigs(ctx context.Context) error {
 	log.Println("Backing up Instance Storage Configs")
 
@@ -86,11 +87,13 @@ func (cb ConnectBackup) backupStorageConfigs(ctx context.Context) error {
 			all = append(all, storageConfigsBackup{ResourceType: rt, StorageConfigs: configs})
 		}
 	}
+	if len(errs) > 0 {
+		return cb.done(StorageConfigs, errors.Join(errs...))
+	}
 	if all == nil {
 		all = []storageConfigsBackup{}
 	}
-	errs = append(errs, wrapf(cb.TheWriter.write(all), "write instance storage configs"))
-	return cb.done(StorageConfigs, errors.Join(errs...))
+	return cb.done(StorageConfigs, wrapf(cb.TheWriter.write(all), "write instance storage configs"))
 }
 
 // backupApprovedOrigins writes common/approved-origins.json
@@ -171,8 +174,10 @@ func (cb ConnectBackup) backupIntegrationAssociations(ctx context.Context) error
 }
 
 // backupAuthenticationProfiles writes common/authentication-profiles.json: each profile as
-// DescribeAuthenticationProfile gives it. One whose describe fails is left out, and the file counted as failed; one
-// deleted since it was listed is left out and logged.
+// DescribeAuthenticationProfile gives it. When a describe fails, nothing is written (the last backup's file isn't
+// replaced by one missing that profile), and the file is counted as failed; a profile deleted since it was listed is
+// left out and logged. An account Connect refuses the list to (authentication profiles are a feature Connect turns on
+// per account) writes nothing and is counted as skipped.
 func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error {
 	log.Println("Backing up Authentication Profiles")
 
@@ -182,6 +187,11 @@ func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error 
 	}), func(o *connect.ListAuthenticationProfilesOutput) {
 		summaries = append(summaries, o.AuthenticationProfileSummaryList...)
 	})
+	if err != nil && notAvailable(err) {
+		cb.tally.skip(AuthenticationProfiles)
+		log.Printf("Skipped authentication profiles: %v", err)
+		return nil
+	}
 	if err != nil {
 		return cb.done(AuthenticationProfiles, wrapf(err, "list authentication profiles"))
 	}
@@ -206,8 +216,10 @@ func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error 
 		}
 		all = append(all, *out.AuthenticationProfile)
 	}
-	errs = append(errs, wrapf(cb.TheWriter.write(all), "write authentication profiles"))
-	return cb.done(AuthenticationProfiles, errors.Join(errs...))
+	if len(errs) > 0 {
+		return cb.done(AuthenticationProfiles, errors.Join(errs...))
+	}
+	return cb.done(AuthenticationProfiles, wrapf(cb.TheWriter.write(all), "write authentication profiles"))
 }
 
 // backupAttachedFilesConfigurations writes common/attached-files-configurations.json: each attachment scope's

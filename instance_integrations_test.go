@@ -62,48 +62,44 @@ func TestBackupIntegrationsEmpty(t *testing.T) {
 }
 
 // TestBackupStorageConfigsPerResourceType checks a resource type Connect refuses (one the instance doesn't offer) is
-// left out without failing the backup, and one whose list fails otherwise is left out, the rest still written and
-// the file counted as failed
+// left out without failing the backup, and one whose list fails otherwise writes nothing (the last backup's file
+// stays) and counts the file as failed
 func TestBackupStorageConfigsPerResourceType(t *testing.T) {
-	refused := &types.InvalidRequestException{Message: aws.String("not available")}
-	tests := []struct {
-		name    string
-		err     error
-		wantErr bool
-	}{
-		{"not available", refused, false},
-		{"failed", errBoom, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			fake := &fakeConnect{integrationsFake: &fakeIntegrations{
-				storageErrs: map[types.InstanceStorageResourceType]error{
-					types.InstanceStorageResourceTypeContactTraceRecords: tt.err,
-				},
-			}}
-			cb, out, err := backupIntegrationsOf(t, fake)
-			if gotErr := err != nil; gotErr != tt.wantErr {
-				t.Fatalf("backup error = %v, want an error: %v", err, tt.wantErr)
-			}
-			if tt.wantErr && (!errors.Is(err, errBoom) || !strings.Contains(err.Error(), "CONTACT_TRACE_RECORDS")) {
-				t.Errorf("error %v doesn't wrap the failure or name the resource type", err)
-			}
-			got := commonFile(t, out, StorageConfigs)
-			if strings.Contains(got, "CONTACT_TRACE_RECORDS") {
-				t.Errorf("file holds the resource type whose list failed: %s", got)
-			}
-			if !strings.Contains(got, `"ResourceType":"CALL_RECORDINGS"`) || !strings.Contains(got, `"ResourceType":"MEDIA_STREAMS"`) {
-				t.Errorf("file lacks the resource types listed: %s", got)
-			}
-			wantFailed := 0
-			if tt.wantErr {
-				wantFailed = 1
-			}
-			if n := cb.tally.failed[StorageConfigs]; n != wantFailed {
-				t.Errorf("storage configs counted failed %d times, want %d", n, wantFailed)
-			}
-		})
-	}
+	ctr := types.InstanceStorageResourceTypeContactTraceRecords
+	t.Run("not available", func(t *testing.T) {
+		fake := &fakeConnect{integrationsFake: &fakeIntegrations{storageErrs: map[types.InstanceStorageResourceType]error{
+			ctr: &types.InvalidRequestException{Message: aws.String("not available")},
+		}}}
+		cb, out, err := backupIntegrationsOf(t, fake)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := commonFile(t, out, StorageConfigs)
+		if strings.Contains(got, string(ctr)) {
+			t.Errorf("file holds the resource type Connect refused: %s", got)
+		}
+		if !strings.Contains(got, `"ResourceType":"CALL_RECORDINGS"`) || !strings.Contains(got, `"ResourceType":"MEDIA_STREAMS"`) {
+			t.Errorf("file lacks the resource types listed: %s", got)
+		}
+		if n := cb.tally.failed[StorageConfigs]; n != 0 {
+			t.Errorf("storage configs counted failed %d times", n)
+		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		fake := &fakeConnect{integrationsFake: &fakeIntegrations{storageErrs: map[types.InstanceStorageResourceType]error{
+			ctr: errBoom,
+		}}}
+		cb, out, err := backupIntegrationsOf(t, fake)
+		if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), string(ctr)) {
+			t.Errorf("backup error %v doesn't wrap the failure or name the resource type", err)
+		}
+		if _, err := os.Stat(filepath.Join(out, testInstanceID, "common", string(StorageConfigs)+".json")); !os.IsNotExist(err) {
+			t.Errorf("storage configs file written after a failed list (stat: %v)", err)
+		}
+		if n := cb.tally.failed[StorageConfigs]; n != 1 {
+			t.Errorf("storage configs counted failed %d times, want 1", n)
+		}
+	})
 }
 
 // TestBackupIntegrationAssociationUseCasesUnknown checks an association whose use cases can't be listed is written
@@ -116,6 +112,23 @@ func TestBackupIntegrationAssociationUseCasesUnknown(t *testing.T) {
 	got := commonFile(t, out, IntegrationAssociations)
 	if strings.Contains(got, "UseCases") || !strings.Contains(got, testIntegrationID) {
 		t.Errorf("integration associations = %s, want the association without UseCases", got)
+	}
+}
+
+// TestBackupAuthenticationProfilesNotAvailable checks an account Connect refuses authentication profiles to (a feature
+// it turns on per account) writes no file and counts it as skipped, not failed
+func TestBackupAuthenticationProfilesNotAvailable(t *testing.T) {
+	refused := &types.InvalidRequestException{Message: aws.String("Account is not allowed to use this feature")}
+	cb, out, err := backupIntegrationsOf(t, failing("ListAuthenticationProfiles", refused))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, testInstanceID, "common", string(AuthenticationProfiles)+".json")); !os.IsNotExist(err) {
+		t.Errorf("authentication profiles file written (stat: %v)", err)
+	}
+	if cb.tally.skipped[AuthenticationProfiles] != 1 || cb.tally.failed[AuthenticationProfiles] != 0 {
+		t.Errorf("authentication profiles counted %d skipped, %d failed; want 1 and 0",
+			cb.tally.skipped[AuthenticationProfiles], cb.tally.failed[AuthenticationProfiles])
 	}
 }
 

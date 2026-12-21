@@ -77,6 +77,49 @@ type awsEnv struct {
 	s3             *s3.Client
 	bucket, run    string
 	source, target string // instance IDs
+	// denied holds the common/ files a backup couldn't write because the role is denied their list call (deniable)
+	denied map[string]bool
+}
+
+// deniable are the list calls the tests' role may be denied, and the common/ file each writes. The integration config
+// can name buckets, streams, keys and integrations, which the role may be kept from reading so the public logs can't
+// show them: a backup denied one of these goes on, and the checks of its file are skipped, saying so.
+var deniable = map[string]string{
+	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
+	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
+	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
+}
+
+// leafErrors flattens err's joined errors, each leaf keeping the messages wrapped around it alone
+func leafErrors(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		var leaves []error
+		for _, e := range j.Unwrap() {
+			leaves = append(leaves, leafErrors(e)...)
+		}
+		return leaves
+	}
+	if u := errors.Unwrap(err); u != nil {
+		if inner := leafErrors(u); len(inner) > 1 {
+			return inner
+		}
+	}
+	return []error{err}
+}
+
+// deniedFile is the common/ file err, one leaf of a backup's error, left unwritten because the role is denied a
+// deniable list call; "" for any other error
+func deniedFile(err error) string {
+	var denied *types.AccessDeniedException
+	if !errors.As(err, &denied) {
+		return ""
+	}
+	for action, file := range deniable {
+		if strings.Contains(err.Error(), action+" ") {
+			return file
+		}
+	}
+	return ""
 }
 
 func newAWSEnv(t *testing.T) *awsEnv {
@@ -96,7 +139,8 @@ func newAWSEnv(t *testing.T) *awsEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &awsEnv{cfg: cfg, connect: connect.NewFromConfig(cfg), s3: s3.NewFromConfig(cfg), bucket: bucket, run: run}
+	e := &awsEnv{cfg: cfg, connect: connect.NewFromConfig(cfg), s3: s3.NewFromConfig(cfg), bucket: bucket, run: run,
+		denied: map[string]bool{}}
 
 	ids := map[string]string{}
 	err = eachPage(t.Context(), connect.NewListInstancesPaginator(e.connect, &connect.ListInstancesInput{}),
@@ -125,7 +169,20 @@ func (e *awsEnv) backup(t *testing.T, name, instance string) string {
 		ConnectInstance: types.Instance{Id: aws.String(instance)},
 	}
 	if err := cb.Backup(t.Context()); err != nil {
-		t.Fatalf("back up %s: %v", name, err)
+		var other []error
+		for _, leaf := range leafErrors(err) {
+			if file := deniedFile(leaf); file != "" {
+				if !e.denied[file] {
+					t.Logf("the role is denied the list call for %s: its checks are skipped", file)
+				}
+				e.denied[file] = true
+				continue
+			}
+			other = append(other, leaf)
+		}
+		if len(other) > 0 {
+			t.Fatalf("back up %s: %v", name, errors.Join(other...))
+		}
 	}
 	return path.Join(e.run, name, instance) + "/"
 }
@@ -196,8 +253,9 @@ func TestAWSIntegration(t *testing.T) {
 			"common/instance.json", "common/attributes.json", "common/user-hierarchy-structures.json",
 			"common/lambdas.json", "common/lex-v2-bots.json",
 			"common/instance-storage-configs.json", "common/approved-origins.json", "common/security-keys.json",
-			"common/integration-associations.json", "common/authentication-profiles.json",
-			"common/attached-files-configurations.json",
+			"common/integration-associations.json", "common/attached-files-configurations.json",
+			// Not common/authentication-profiles.json: Connect turns the feature on per account, and the test
+			// account's isn't, so it's skipped there (checked below when it's written)
 			"quick-connects/" + safeFileName(seedQuickConnect), "quick-connects/" + safeFileName(seedUserQC),
 			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
 			"flows-module/" + safeFileName(seedModule),
@@ -214,6 +272,9 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		// Only the missing keys are logged: the rest name every object, users/ with usernames, in the public log
 		for _, k := range want {
+			if e.denied[k] {
+				continue
+			}
 			if !slices.Contains(keys, k) {
 				t.Errorf("no %s in the backup", k)
 			}

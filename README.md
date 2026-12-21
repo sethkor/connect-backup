@@ -206,11 +206,14 @@ non-zero.
 - [X] Instance storage configs (where call recordings, chat transcripts, scheduled reports, contact trace records,
   agent events, media streams and the rest go): `common/instance-storage-configs.json`, one entry per resource type
   that has any, with its configs as `ListInstanceStorageConfigs` gives them. A resource type Connect refuses to list
-  for the instance (one it doesn't offer there) is left out, logged.
+  for the instance (one it doesn't offer there) is left out, logged; any other failure writes nothing, so the last
+  backup's file stays.
 - [X] Approved origins: `common/approved-origins.json`
 - [X] Security keys (their public key, PEM): `common/security-keys.json`
 - [X] Integration associations, each with its use cases: `common/integration-associations.json`
-- [X] Authentication profiles, as `DescribeAuthenticationProfile` gives them: `common/authentication-profiles.json`
+- [X] Authentication profiles, as `DescribeAuthenticationProfile` gives them: `common/authentication-profiles.json`.
+  Connect turns them on per account: where it refuses them ("not allowed to use this feature") they're skipped, and
+  no file is written. A profile that can't be described writes nothing, so the last backup's file stays.
 - [X] Attached files configurations (each attachment scope's allowed extensions and size limit, the defaults included):
   `common/attached-files-configurations.json`
 

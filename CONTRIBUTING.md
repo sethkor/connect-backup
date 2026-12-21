@@ -95,7 +95,10 @@ time: every run changes the same instances.
   function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
-  configurations) reads back; restore a routing profile, the
+  configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
+  and `connect:ListIntegrationAssociations`, so the public logs can't show what they name: the backup then goes on
+  without those files and the test skips their checks, saying so; the test account has no authentication profiles
+  feature, so that file isn't required); restore a routing profile, the
   odd-named queue (its settings and a quick connect), the queue quick connect (its description and queue), the flow
   module, a user, the custom agent status (its description and state; Available and Offline are left alone), the seeded
   security profile (its description and permissions) and the seeded hours of operation (their description, an override
