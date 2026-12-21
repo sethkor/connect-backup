@@ -130,7 +130,7 @@ statement, or the backup fails with AccessDenied.  If you are using the same bac
 instance id as a prefix in the `S3DestURL` value of the json.
 
 You can also specify the connect instance is and s3 destination URL as environment vars and leave the event blank.  This
-provides some backward compatibility to early generations of this lambda that relied soley on environment vars.
+provides some backward compatibility to early generations of this lambda that relied solely on environment vars.
 
 If you want to undeploy you can run:
 ```
@@ -207,8 +207,8 @@ Each file written from a Connect describe call (a flow, queue, user, security pr
 tags (`Tags`), so a backup needs no tagging permission. A security profile's access-control tags are in its file too, and its restore puts them back.
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
-the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a seperate json in 
-the `flows-raw` directory of prefix.  This seperate raw flow is for informational purposes only and is not involved in restoration.
+the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a separate json in 
+the `flows-raw` directory of prefix.  This separate raw flow is for informational purposes only and is not involved in restoration.
 
 connect-backup use a directory/prefix (see what I did there?) structure so everything is neat and tidy.  If the structure
 is not there it will create it on the fly:
@@ -338,10 +338,10 @@ connect-backup --instance <target-id> restore --all --create-missing s3://my-buc
 connect-backup --instance <target-id> restore --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
 ```
 
-Some resources, in particular wav files can never be backed up, AWS Connect does not support this.  Nor is there an API
-command available to create a new announcement with a WAV file, this can only be done from the AWS console.  Before
-restoring any call flow with a WAV file consider <strong>YOU MUST</strong> manually crate the announcements with the WAV
-via the AWS console.
+Prompts are backed up with their audio, but restore doesn't create them yet
+(https://github.com/sethkor/connect-backup/issues/113). Before restoring a flow that plays a prompt into an instance
+that doesn't have it, **you must** create the prompt there first, with the same name: in the Connect console, or with
+Connect's `CreatePrompt` API from the backed-up audio file uploaded to S3.
 
 ## Dynamic IDs
 Any dynamic id usage will require the logic you implement to generate the dynamic id to handle the account the id is in and
@@ -349,8 +349,7 @@ the id resource id.  This tool can not assist with this, you should implement yo
 enough to handle this.
 
 ## Renaming all the contact flows
-AWS Connect won't let you delete any contact flows. Ever.  Also every new instance you create comes with a bunch of example 
-contact flows you can never delete either.  This leads to your contact flow workspace jumbling up the contact flows you
+Every new instance you create comes with a bunch of example contact flows.  This leads to your contact flow workspace jumbling up the contact flows you
 create and work with every day with the examples making things annoyingly hard to find.  Now you can use the `rename-flows` command,
 which will add a prefix to the default set of AWS demo contact flows that are created when your AWS Connect Instance is first created
 which can help you with sorting and put all the example flows at the bottom of  your contact flow list.  If you
@@ -642,13 +641,37 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 
 ## FAQ
 #### Can I take a backup json and restore it manually via the AWS Connect Console?
-No.  The export/import function on the console supports a completley different format to the AWs API leveraged by `connect-backup`
+No.  The export/import function on the console supports a completely different format to the AWS API leveraged by `connect-backup`
 
 #### How about restoring a call flow export taken manually from the AWS Connect Console?
 No.  Like the question above, the formats are very different.
 
 #### Can I restore to a different connect instance as the source?
 Yes, matching objects by name: see [Restoring to another connect instance](#restoring-to-another-connect-instance).
+
+#### Why not use CloudFormation's IaC generator instead?
+The [IaC generator](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC.html) scans the
+resources an account has now and writes a CloudFormation template for them, which you can then import into a stack.
+It's the right tool if you want an instance managed as a stack from here on. It isn't a backup:
+
+- **It only sees what exists now.** A flow changed or deleted yesterday, or an instance that's gone, can't be scanned.
+  A connect-backup backup is a copy you can restore from after the change. Each run rewrites the files of the objects
+  that still exist in the same folder or prefix, and leaves the files of deleted or renamed objects in place (so a
+  `restore --all` can bring them back); the [Lambda](#lambda) template's bucket has versioning on, so earlier runs are
+  kept as object versions: copy the versions you want to an empty prefix and restore from there.
+- **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
+  (read December 2026) leave out, among others, the user hierarchy structure, Contact Lens rules, flow module versions
+  and aliases, workspaces and notifications. connect-backup backs up and restores the hierarchy structure, but none of
+  the others. A template models at most 500 resources, so a large instance's users, queues and flows
+  need several templates. Write-only properties, such as a user's password, have to be filled in by hand.
+- **Restoring means deploying a stack.** connect-backup writes the [types it restores](#restoration) back into an
+  instance as it is, one type or the whole backup, with a `--dry-run` first. Most go into the same instance or another,
+  matching objects by name and rewriting the ARNs in flow content to the target's (see
+  [Restoring to another connect instance](#restoring-to-another-connect-instance)); phone numbers and the instance's
+  Lambda functions, Lex bots and attributes go back only into the instance they came from.
+
+The two work together: a connect-backup backup to recover from, and the IaC generator if you later want the instance
+in CloudFormation.
 
 #### Can I back-up and restore saved flows?
 No.  Only published flows can be operated on.  This is a limitation of the AWS API.
@@ -803,14 +826,14 @@ read easily.  The ecapsulating json object also has other attributes (name, desc
 A Raw flow takes this json object within the json object, unescapes it and pretty prints it so you can have a better visual
 representation of your contact flow as a json object.
 
-#### I've found a bug, what do I fo?
+#### I've found a bug, what do I do?
 Report it and I'll take a look.
 
 #### Do you accept feature requests?
 Yes.  Let me know what you would like to see and I'll consider adding it to the backlog.
 
 #### Will you provide any other handy tools for AWS Connect.
-Yes, now that we finally have an AWS API I'll add usefull things over time.  You may also want to take a look at my tools
+Yes, now that we finally have an AWS API I'll add useful things over time.  You may also want to take a look at my tools
 for provisioning AWS Lex chat bots via yaml/json called [Lexbelt](https://github.com/sethkor/lexbelt)
 
 ## Contributing and security
