@@ -559,9 +559,9 @@ func TestRunRestore(t *testing.T) {
 	}
 	// The instance-wide types are one file each in common/
 	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes"}
-	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "routing-profiles",
-		"users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups", "lambdas", "lex-bots",
-		"lex-v2-bots", "attributes", "agent-statuses"}) {
+	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "quick-connects",
+		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups", "lambdas",
+		"lex-bots", "lex-v2-bots", "attributes", "agent-statuses"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {

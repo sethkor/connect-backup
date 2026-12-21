@@ -327,6 +327,21 @@ func (f *fakeTarget) DisassociateQueueQuickConnects(_ context.Context, in *conne
 	return &connect.DisassociateQueueQuickConnectsOutput{}, nil
 }
 
+func (f *fakeTarget) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateQuickConnectOutput{QuickConnectId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateQuickConnectName(_ context.Context, in *connect.UpdateQuickConnectNameInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectNameOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQuickConnectNameOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateQuickConnectConfig(_ context.Context, in *connect.UpdateQuickConnectConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateQuickConnectConfigOutput{}, nil
+}
+
 func (f *fakeTarget) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.CreateHoursOfOperationOutput{HoursOfOperationId: f.made()}, nil

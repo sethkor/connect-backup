@@ -75,7 +75,7 @@ func (f *fakeConnect) UpdateRoutingProfileDefaultOutboundQueue(_ context.Context
 
 func (f *fakeConnect) AssociateRoutingProfileQueues(_ context.Context, in *connect.AssociateRoutingProfileQueuesInput, _ ...func(*connect.Options)) (*connect.AssociateRoutingProfileQueuesOutput, error) {
 	f.calls = append(f.calls, in)
-	return &connect.AssociateRoutingProfileQueuesOutput{}, nil
+	return &connect.AssociateRoutingProfileQueuesOutput{}, f.errs["AssociateRoutingProfileQueues"]
 }
 
 func (f *fakeConnect) UpdateRoutingProfileQueues(_ context.Context, in *connect.UpdateRoutingProfileQueuesInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileQueuesOutput, error) {

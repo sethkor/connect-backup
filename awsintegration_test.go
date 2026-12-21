@@ -290,14 +290,15 @@ func TestAWSIntegration(t *testing.T) {
 			var queue queueBackup
 			if err := decodeBackup(e.get(t, src+key), &queue); err != nil {
 				t.Errorf("queue: %v", err)
-			}
-			var names []string
-			for _, q := range queue.QuickConnects {
-				names = append(names, aws.ToString(q.Name))
-			}
-			for _, n := range []string{seedQuickConnect, seedUserQC} {
-				if !slices.Contains(names, n) {
-					t.Errorf("queue %q's quick connects %q have no %q", seedOddQueue, names, n)
+			} else {
+				var names []string
+				for _, q := range queue.QuickConnects {
+					names = append(names, aws.ToString(q.Name))
+				}
+				for _, n := range []string{seedQuickConnect, seedUserQC} {
+					if !slices.Contains(names, n) {
+						t.Errorf("queue %q's quick connects %q have no %q", seedOddQueue, names, n)
+					}
 				}
 			}
 		}
@@ -622,6 +623,67 @@ func TestAWSIntegration(t *testing.T) {
 		wantIDs := quickConnectIDs(want.QuickConnects)
 		if !reflect.DeepEqual(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(wantIDs))) {
 			t.Errorf("quick connects %q after the restore, want %q", ids, wantIDs)
+		}
+	})
+
+	t.Run("quick connect restored in place", func(t *testing.T) {
+		in := aws.String(e.source)
+		key := src + "quick-connects/" + safeFileName(seedQuickConnect)
+		var want types.QuickConnect
+		if err := decodeBackup(e.get(t, key), &want); err != nil {
+			t.Fatal(err)
+		}
+		if want.QuickConnectConfig == nil || want.QuickConnectConfig.QueueConfig == nil {
+			t.Fatalf("no queue config in %s", key)
+		}
+		id := want.QuickConnectId
+		// The seeder leaves a quick connect it finds as it is, so a failed restore's changes are put back here
+		t.Cleanup(func() {
+			if _, err := e.connect.UpdateQuickConnectName(ctx, &connect.UpdateQuickConnectNameInput{InstanceId: in,
+				QuickConnectId: id, Name: want.Name, Description: want.Description}); err != nil {
+				t.Errorf("put the quick connect's name back: %v", err)
+			}
+			if _, err := e.connect.UpdateQuickConnectConfig(ctx, &connect.UpdateQuickConnectConfigInput{InstanceId: in,
+				QuickConnectId: id, QuickConnectConfig: want.QuickConnectConfig}); err != nil {
+				t.Errorf("put the quick connect's config back: %v", err)
+			}
+		})
+
+		// Point it at the other queue and change its description
+		changed := *want.QuickConnectConfig
+		queueConfig := *changed.QueueConfig
+		queueConfig.QueueId = aws.String(s.queueIDs[seedOddQueue])
+		changed.QueueConfig = &queueConfig
+		if _, err := e.connect.UpdateQuickConnectName(ctx, &connect.UpdateQuickConnectNameInput{InstanceId: in,
+			QuickConnectId: id, Name: want.Name, Description: aws.String("changed by run " + e.run)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateQuickConnectConfig(ctx, &connect.UpdateQuickConnectConfigInput{InstanceId: in,
+			QuickConnectId: id, QuickConnectConfig: &changed}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, QuickConnects, key, "")
+
+		got, err := e.connect.DescribeQuickConnect(ctx, &connect.DescribeQuickConnectInput{InstanceId: in, QuickConnectId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := got.QuickConnect
+		if g == nil || g.QuickConnectConfig == nil || g.QuickConnectConfig.QueueConfig == nil {
+			t.Fatalf("no queue config described after the restore: %+v", g)
+		}
+		for _, f := range []struct{ name, got, want string }{
+			{"name", aws.ToString(g.Name), aws.ToString(want.Name)},
+			{"description", aws.ToString(g.Description), aws.ToString(want.Description)},
+			{"type", string(g.QuickConnectConfig.QuickConnectType), string(want.QuickConnectConfig.QuickConnectType)},
+			{"queue", aws.ToString(g.QuickConnectConfig.QueueConfig.QueueId), aws.ToString(want.QuickConnectConfig.QueueConfig.QueueId)},
+			{"flow", aws.ToString(g.QuickConnectConfig.QueueConfig.ContactFlowId),
+				aws.ToString(want.QuickConnectConfig.QueueConfig.ContactFlowId)},
+		} {
+			if f.got != f.want {
+				t.Errorf("%s %q after the restore, want %q", f.name, f.got, f.want)
+			}
 		}
 	})
 
@@ -1150,7 +1212,7 @@ func TestAWSIntegration(t *testing.T) {
 		dst := e.backup(t, "target-all", e.target)
 		srcNames, dstNames := map[ConnectElement]map[string]string{}, map[ConnectElement]map[string]string{}
 		for _, el := range []ConnectElement{HoursOfOperation, Queues, QuickConnects, RoutingProfiles, SecurityProfiles,
-			UserHierarchyGroups} {
+			UserHierarchyGroups, Users} {
 			srcNames[el], dstNames[el] = backupNames(t, e, src, el), backupNames(t, e, dst, el)
 		}
 		// same checks the target's reference names the target's object of the same name as the source's reference
@@ -1182,6 +1244,26 @@ func TestAWSIntegration(t *testing.T) {
 			return mapSlice(b.QuickConnects, func(c types.QuickConnectSummary) string { return aws.ToString(c.Id) })
 		}
 		sameAll("queue quick connects", QuickConnects, qcIDs(sOdd), qcIDs(dOdd))
+		// The quick connects name the target's queue and user
+		var sqc, dqc, suqc, duqc types.QuickConnect
+		decode(t, e.get(t, src+"quick-connects/"+safeFileName(seedQuickConnect)), &sqc)
+		decode(t, e.get(t, dst+"quick-connects/"+safeFileName(seedQuickConnect)), &dqc)
+		decode(t, e.get(t, src+"quick-connects/"+safeFileName(seedUserQC)), &suqc)
+		decode(t, e.get(t, dst+"quick-connects/"+safeFileName(seedUserQC)), &duqc)
+		if sqc.QuickConnectConfig == nil || sqc.QuickConnectConfig.QueueConfig == nil ||
+			dqc.QuickConnectConfig == nil || dqc.QuickConnectConfig.QueueConfig == nil {
+			t.Errorf("quick connect %q: no queue config in the source's or the target's backup", seedQuickConnect)
+		} else {
+			same("quick connect queue", Queues, sqc.QuickConnectConfig.QueueConfig.QueueId,
+				dqc.QuickConnectConfig.QueueConfig.QueueId)
+		}
+		if suqc.QuickConnectConfig == nil || suqc.QuickConnectConfig.UserConfig == nil ||
+			duqc.QuickConnectConfig == nil || duqc.QuickConnectConfig.UserConfig == nil {
+			t.Errorf("quick connect %q: no user config in the source's or the target's backup", seedUserQC)
+		} else {
+			same("quick connect user", Users, suqc.QuickConnectConfig.UserConfig.UserId,
+				duqc.QuickConnectConfig.UserConfig.UserId)
+		}
 
 		var sp, dp types.RoutingProfile
 		decode(t, e.get(t, src+"routing-profiles/"+safeFileName(seedRoutingProfile)), &sp)
@@ -1221,8 +1303,8 @@ func TestAWSIntegration(t *testing.T) {
 			t.Error("the deleted module wasn't made again in the target")
 		}
 		// Nothing restored names the source instance
-		for _, folder := range []string{"flows/", "flows-module/", "queues/", "routing-profiles/", "routing-profile-queues/",
-			"users/", "hours-of-operation/", "user-hierarchy-groups/", "agent-statuses/"} {
+		for _, folder := range []string{"flows/", "flows-module/", "queues/", "quick-connects/", "routing-profiles/",
+			"routing-profile-queues/", "users/", "hours-of-operation/", "user-hierarchy-groups/", "agent-statuses/"} {
 			for _, k := range e.keys(t, dst+folder) {
 				if bytes.Contains(e.get(t, dst+folder+k), []byte(e.source)) {
 					t.Errorf("the target's %s%s names the source instance", folder, k)

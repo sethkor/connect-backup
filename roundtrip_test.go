@@ -280,13 +280,36 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 	},
 }
 
-// wantRestoreFile is wantRestore for a type whose fixture has several items, each file's calls its own: source is the
-// file restored
-var wantRestoreFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName, source string) []interface{}{
+// wantRestoreByFile is wantRestore for a type whose fixture has several items: each function is given the restored
+// file's name too, to pick the item
+var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName, file string) []interface{}{
+	QuickConnects: func(t *testing.T, src *fakeConnect, newName, file string) []interface{} {
+		var q types.QuickConnect
+		for _, c := range src.quickConnectList() {
+			if safeFileName(aws.ToString(c.Name)) == file {
+				q = c
+			}
+		}
+		if q.QuickConnectId == nil {
+			t.Fatalf("no quick connect in the source for %s", file)
+		}
+		id := aws.String(testInstanceID)
+		if newName != "" {
+			return []interface{}{&connect.CreateQuickConnectInput{Description: q.Description, InstanceId: id,
+				Name: aws.String(newName), QuickConnectConfig: q.QuickConnectConfig, Tags: testRestoredTags()}}
+		}
+		return []interface{}{
+			&connect.UpdateQuickConnectNameInput{InstanceId: id, QuickConnectId: q.QuickConnectId, Name: q.Name,
+				Description: q.Description},
+			&connect.UpdateQuickConnectConfigInput{InstanceId: id, QuickConnectId: q.QuickConnectId,
+				QuickConnectConfig: q.QuickConnectConfig},
+			tagged(q.QuickConnectARN),
+		}
+	},
 	// Only the custom status is restored; the instance's own Available and Offline are left alone
-	AgentStatuses: func(t *testing.T, _ *fakeConnect, newName, source string) []interface{} {
+	AgentStatuses: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
 		for _, s := range testAgentStatuses() {
-			if aws.ToString(s.Name)+jsonExtn != filepath.Base(source) || s.Type != types.AgentStatusTypeCustom {
+			if aws.ToString(s.Name)+jsonExtn != file || s.Type != types.AgentStatusTypeCustom {
 				continue
 			}
 			id := aws.String(testInstanceID)
@@ -358,10 +381,16 @@ func roundTripSource() *fakeConnect {
 	queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
 	queue.Tags = testTags()
 
+	quickConnects := testQuickConnects()
+	for i := range quickConnects {
+		quickConnects[i].Tags = testTags()
+	}
+
 	return &fakeConnect{
-		flow:  &flow,
-		user:  &user,
-		queue: queue,
+		flow:          &flow,
+		user:          &user,
+		queue:         queue,
+		quickConnects: quickConnects,
 		routingProfile: &types.RoutingProfile{
 			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
 			DefaultOutboundQueueId: aws.String(testQueueID),
@@ -451,8 +480,8 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 		if common, isCommon := wantRestoreCommon[element]; isCommon {
 			want, ok = common, true
 		}
-		perFile, isPerFile := wantRestoreFile[element]
-		ok = ok || isPerFile
+		byFile, isByFile := wantRestoreByFile[element]
+		ok = ok || isByFile
 		if !ok {
 			t.Errorf("%s: no expected calls for this type: add it to wantRestore", element)
 			continue
@@ -492,8 +521,8 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 					}
 					mask(dst.calls)
 					var wantCalls []interface{}
-					if isPerFile {
-						wantCalls = perFile(t, src, newName, source)
+					if isByFile {
+						wantCalls = byFile(t, src, newName, filepath.Base(source))
 					} else {
 						wantCalls = want(t, src, newName)
 					}
