@@ -391,3 +391,13 @@ func (f *fakeTarget) TagResource(_ context.Context, in *connect.TagResourceInput
 	f.writes = append(f.writes, in)
 	return &connect.TagResourceOutput{}, nil
 }
+
+func (f *fakeTarget) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateAgentStatusOutput{AgentStatusId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateAgentStatusOutput{}, nil
+}

@@ -323,6 +323,23 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			tagged(q.QuickConnectARN),
 		}
 	},
+	// Only the custom status is restored; the instance's own Available and Offline are left alone
+	AgentStatuses: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, s := range testAgentStatuses() {
+			if aws.ToString(s.Name)+jsonExtn != file || s.Type != types.AgentStatusTypeCustom {
+				continue
+			}
+			id := aws.String(testInstanceID)
+			if newName != "" {
+				return []interface{}{&connect.CreateAgentStatusInput{InstanceId: id, Name: aws.String(newName),
+					Description: s.Description, DisplayOrder: s.DisplayOrder, State: s.State, Tags: restoredTags(s.Tags)}}
+			}
+			return []interface{}{&connect.UpdateAgentStatusInput{AgentStatusId: s.AgentStatusId, InstanceId: id,
+				Name: s.Name, Description: s.Description, DisplayOrder: s.DisplayOrder, State: s.State},
+				&connect.TagResourceInput{ResourceArn: s.AgentStatusARN, Tags: restoredTags(s.Tags)}}
+		}
+		return nil
+	},
 }
 
 // tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own

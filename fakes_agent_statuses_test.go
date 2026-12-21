@@ -71,3 +71,22 @@ func (f *fakeConnect) DescribeAgentStatus(_ context.Context, in *connect.Describ
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such agent status")}
 }
+
+// testNewStatusID is the ID CreateAgentStatus gives the status it makes
+const testNewStatusID = "00000000-0000-0000-0000-000000000018"
+
+func (f *fakeConnect) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateAgentStatus"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateAgentStatusOutput{AgentStatusId: aws.String(testNewStatusID)}, nil
+}
+
+func (f *fakeConnect) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["UpdateAgentStatus"]; err != nil {
+		return nil, err
+	}
+	return &connect.UpdateAgentStatusOutput{}, nil
+}
