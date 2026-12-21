@@ -130,6 +130,10 @@ func (f *fakeConnect) ListSecurityProfiles(_ context.Context, _ *connect.ListSec
 	return &connect.ListSecurityProfilesOutput{}, f.call("ListSecurityProfiles")
 }
 
+func (f *fakeConnect) ListPhoneNumbersV2(_ context.Context, _ *connect.ListPhoneNumbersV2Input, _ ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
+	return &connect.ListPhoneNumbersV2Output{}, f.call("ListPhoneNumbersV2")
+}
+
 // fakeS3 records the objects put
 type fakeS3 struct {
 	connect_backup.S3API

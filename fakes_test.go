@@ -29,6 +29,9 @@ const (
 	testSecProfileID  = "00000000-0000-0000-0000-00000000000b"
 	testAgentQueueID  = "00000000-0000-0000-0000-00000000000c"
 	testNewProfileID  = "00000000-0000-0000-0000-00000000000d"
+	testPhoneID       = "00000000-0000-0000-0000-00000000000e"
+	testOtherPhoneID  = "00000000-0000-0000-0000-00000000000f"
+	testPhoneNumber   = "+10000000000" // all zeros: no real number
 	testBucket        = "example-bucket"
 	testInstanceArn   = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
 	testFlowContent   = `{"Version":"2019-10-30","Actions":[]}`
@@ -73,6 +76,10 @@ type fakeConnect struct {
 	user           *types.User
 	// noSecurityProfile makes DescribeSecurityProfile answer without a profile
 	noSecurityProfile bool
+	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
+	noPhoneNumbers, noFlowAssociations bool
+	// flowAssociationPages, when set, replaces testFlowAssociationPages as ListFlowAssociations's answer
+	flowAssociationPages [][]types.FlowAssociationSummary
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer
 	errs map[string]error
 	// promptPages and profileQueuePages, when set, replace the one page ListPrompts and ListRoutingProfileQueues

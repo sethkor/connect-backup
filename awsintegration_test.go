@@ -13,9 +13,9 @@ package connect_backup
 // change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
 //
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
-// object, and each of the source's prompts with its description and audio; a routing profile and a user restored in
-// place get back what the backup holds; and a flow restored into the target instance under its own name has the
-// source's content. Restoring objects that refer to others by ID into another instance is
+// object, each of the source's prompts with its description and audio, and a file for each phone number it has
+// claimed (none: numbers aren't seeded); a routing profile and a user restored in place get back what the backup
+// holds; and a flow restored into the target instance under its own name has the source's content. Restoring objects that refer to others by ID into another instance is
 // https://github.com/sethkor/connect-backup/issues/128.
 
 import (
@@ -202,6 +202,32 @@ func TestAWSIntegration(t *testing.T) {
 				if !bytes.Contains(data, []byte(n)) {
 					t.Errorf("%s doesn't name %q", file, n)
 				}
+			}
+		}
+	})
+
+	// Phone numbers aren't seeded: claiming one costs money, and the test role isn't allowed to claim one. The backup
+	// holds a file for each number the source has, none when it has none; the log names a number by its ID only.
+	t.Run("backup holds a file per claimed phone number", func(t *testing.T) {
+		var numbers []types.ListPhoneNumbersSummary
+		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
+			&connect.ListPhoneNumbersV2Input{InstanceId: aws.String(e.source)}),
+			func(o *connect.ListPhoneNumbersV2Output) { numbers = append(numbers, o.ListPhoneNumbersSummaryList...) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var files []string
+		for _, k := range e.keys(t, src) {
+			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
+				files = append(files, k)
+			}
+		}
+		if len(files) != len(numbers) {
+			t.Errorf("%d phone number files in the backup, want one for each of the %d claimed", len(files), len(numbers))
+		}
+		for _, n := range numbers {
+			if !slices.Contains(files, string(PhoneNumbers)+"/"+safeFileName(aws.ToString(n.PhoneNumber))) {
+				t.Errorf("no file for phone number %s", aws.ToString(n.PhoneNumberId))
 			}
 		}
 	})
