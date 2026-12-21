@@ -547,10 +547,11 @@ leaves out what the backup doesn't hold.
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
 copy; a file named otherwise, such as `lex-bots.json` given for `--type lex-v2-bots`, is refused before any call). The
-files don't name the instance, so `--instance` decides where they go: given another instance's backup, the restore
-replaces this instance's functions, bots and attributes with that one's. The Lambda functions and Lex bots end exactly
-as the backup holds them: each one the backup holds that Connect doesn't list is associated, and each one Connect lists
-that the backup doesn't hold is disassociated, as the other types' restores remove what was added since. So restoring an
+files don't name the instance, so the restore reads `common/instance.json` beside the file and refuses one backed up
+from another instance than `--instance`, or one without it: nothing in them is matched by ID, so another instance's
+backup would replace this one's functions, bots and attributes. The Lambda functions and Lex bots end exactly as the
+backup holds them: each one the backup holds that Connect doesn't list is associated, and each one Connect lists that
+the backup doesn't hold is disassociated, as the other types' restores remove what was added since. So restoring an
 older file can disassociate a function or bot a flow added since then uses. One already associated, or already gone,
 counts as done. Missing ones are associated before extras are disassociated, so flows keep working during a swap; an
 instance at Connect's limit on functions or bots refuses the new ones, and a second run associates them once the first
@@ -560,7 +561,7 @@ calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PART
 `HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an
 association that fails; the rest still go ahead, and the restore then exits non-zero naming each one it couldn't
 restore. The functions and bots belong to the account and Region, so restore puts back the ARNs and names the backup
-holds; restoring into another account or Region is https://github.com/sethkor/connect-backup/issues/128.
+holds; restoring into another instance, account or Region is https://github.com/sethkor/connect-backup/issues/128.
 
 #### How is the user hierarchy restored?
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in

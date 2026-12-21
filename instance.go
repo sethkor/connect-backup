@@ -105,9 +105,10 @@ func (cb ConnectBackup) backupInstanceAttributes(ctx context.Context) error {
 }
 
 // associationRestoreRef is the Lambda function ARN, Lex V2 alias ARN or Lex V1 bot name a restore associates for a
-// backed-up one. Functions and bots belong to the account and Region, not the instance, and restore works in the
-// instance the backup came from, so it's the one the backup holds. Every association restore asks here, so restoring
-// into another account or Region (https://github.com/sethkor/connect-backup/issues/128) has one place to change.
+// backed-up one. Functions and bots belong to the account and Region, not the instance, and restore works only in the
+// instance the backup came from (readCommonList checks common/instance.json), so it's the one the backup holds. Every
+// association restore asks here, so restoring into another instance, account or Region
+// (https://github.com/sethkor/connect-backup/issues/128) has one place to change.
 func (cr *ConnectRestore) associationRestoreRef(backedUp *string) *string {
 	return backedUp
 }
@@ -175,8 +176,9 @@ func (cr *ConnectRestore) refuseCreate() error {
 
 // readCommonList reads an instance-wide backup file, a list, into list. The source must be named as the backup names
 // the type's file, common/<type>.json: an empty list is a valid backup, and restoring one from another type's file
-// (lex-bots.json for lex-v2-bots, say) would disassociate everything. A file that isn't a list, or is null, is refused
-// too. All of this is checked before any call.
+// (lex-bots.json for lex-v2-bots, say) would disassociate everything. The backup must be the instance's own
+// (checkBackupInstance), and a file that isn't a list, or is null, is refused too. All of this is checked before any
+// call.
 func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) error {
 	if err := cr.refuseCreate(); err != nil {
 		return err
@@ -185,12 +187,34 @@ func readCommonList[T any](ctx context.Context, cr *ConnectRestore, list *[]T) e
 	if want := string(cr.Element) + jsonExtn; filepath.Base(cr.Source) != want {
 		return fmt.Errorf("%s source %s isn't a %s file: give the backup's common/%s", cr.Element, cr.Source, want, want)
 	}
+	if err := cr.checkBackupInstance(ctx); err != nil {
+		return err
+	}
 	if err := cr.readJSON(ctx, cr.Source, list); err != nil {
 		return err
 	}
 	if *list == nil {
 		return fmt.Errorf("%s source %s holds null, not a list: give the backup's common/%s.json", cr.Element, cr.Source,
 			cr.Element)
+	}
+	return nil
+}
+
+// checkBackupInstance refuses to restore an instance-wide file into an instance other than the one backed up: the
+// files hold no instance ID and nothing in them is matched by ID, so another instance's backup would replace this
+// instance's functions, bots and attributes with that one's. The backed-up instance is the Id in common/instance.json,
+// beside the source; a backup without one is refused too.
+func (cr *ConnectRestore) checkBackupInstance(ctx context.Context) error {
+	source := cr.siblingSource(common, string(Instance)+jsonExtn)
+	var backedUp types.Instance
+	if err := cr.readJSON(ctx, source, &backedUp); err != nil {
+		return fmt.Errorf("%s: can't tell which instance %s was backed up from (%w): restore from a whole backup's "+
+			"common/ folder", cr.Element, cr.Source, err)
+	}
+	if got, want := aws.ToString(backedUp.Id), aws.ToString(cr.ConnectInstanceId); got == "" || got != want {
+		return fmt.Errorf("%s: %s was backed up from instance %q, not %s: restoring it here would replace this "+
+			"instance's with that one's (into another instance: https://github.com/sethkor/connect-backup/issues/128)",
+			cr.Element, cr.Source, got, want)
 	}
 	return nil
 }

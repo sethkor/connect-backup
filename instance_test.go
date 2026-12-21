@@ -62,13 +62,30 @@ const (
 	testOtherAliasArn = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEOTHER/EXAMPLEALIAS"
 )
 
-// restoreCommonInto restores data, a common/ file of element's, in place into dst
-func restoreCommonInto(t *testing.T, element ConnectElement, data string, dst *fakeConnect, newName string) error {
+// writeCommon writes data as common/<name> in a backup folder of its own, beside a common/instance.json for instance
+// (none when instance is ""), and returns its path
+func writeCommon(t *testing.T, name, data, instance string) string {
 	t.Helper()
-	source := filepath.Join(t.TempDir(), string(element)+jsonExtn)
+	dir := filepath.Join(t.TempDir(), testInstanceID, "common")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if instance != "" {
+		if err := os.WriteFile(filepath.Join(dir, "instance.json"), []byte(`{"Id":"`+instance+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := filepath.Join(dir, name)
 	if err := os.WriteFile(source, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return source
+}
+
+// restoreCommonInto restores data, a common/ file of element's backed up from the test instance, in place into dst
+func restoreCommonInto(t *testing.T, element ConnectElement, data string, dst *fakeConnect, newName string) error {
+	t.Helper()
+	source := writeCommon(t, string(element)+jsonExtn, data, testInstanceID)
 	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: element,
 		NewName: newName, ConnectSvc: dst}
 	return cr.Restore(context.Background())
@@ -232,12 +249,8 @@ func TestRestoreCommonRefuses(t *testing.T) {
 // TestRestoreCommonRefusesOtherTypesFile checks a source not named as the type's own common/ file is refused before
 // any call, an empty list included: restoring common/lex-bots.json's [] as lex-v2-bots would disassociate every V2 bot
 func TestRestoreCommonRefusesOtherTypesFile(t *testing.T) {
-	dir := t.TempDir()
 	for _, name := range []string{"lex-bots.json", "lambdas.json.bak", "example.json"} {
-		source := filepath.Join(dir, name)
-		if err := os.WriteFile(source, []byte("[]"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		source := writeCommon(t, name, "[]", testInstanceID)
 		for _, element := range []ConnectElement{Lambdas, LexV2Bots, Attributes} {
 			dst := &fakeConnect{}
 			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: element,
@@ -249,6 +262,41 @@ func TestRestoreCommonRefusesOtherTypesFile(t *testing.T) {
 				t.Errorf("restoring %s as %s: calls %s, want none", name, element, describeCalls(dst.calls))
 			}
 		}
+	}
+}
+
+// TestRestoreCommonRefusesOtherInstance checks a common/ file is refused before any call when the common/instance.json
+// beside it names another instance, names none, or is missing: nothing in these files is matched by ID, so another
+// instance's backup would replace this one's functions, bots and attributes
+func TestRestoreCommonRefusesOtherInstance(t *testing.T) {
+	for name, instance := range map[string]string{
+		"another instance": "00000000-0000-0000-0000-0000000000ff",
+		"no instance.json": "",
+	} {
+		for _, element := range []ConnectElement{Lambdas, LexBots, LexV2Bots, Attributes} {
+			t.Run(name+"/"+string(element), func(t *testing.T) {
+				dst := &fakeConnect{}
+				cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID),
+					Source: writeCommon(t, string(element)+jsonExtn, "[]", instance), Element: element, ConnectSvc: dst}
+				if err := cr.Restore(context.Background()); err == nil {
+					t.Error("Restore() = nil, want an error")
+				}
+				if len(dst.calls) != 0 {
+					t.Errorf("calls %s, want none", describeCalls(dst.calls))
+				}
+			})
+		}
+	}
+	// An instance.json with no Id
+	dst := &fakeConnect{}
+	source := writeCommon(t, "lambdas.json", "[]", testInstanceID)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(source), "instance.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Lambdas, ConnectSvc: dst}
+	if err := cr.Restore(context.Background()); err == nil || len(dst.calls) != 0 {
+		t.Errorf("instance.json without an Id: Restore() = %v, calls %s, want an error and none", err,
+			describeCalls(dst.calls))
 	}
 }
 
