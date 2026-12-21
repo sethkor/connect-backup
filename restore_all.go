@@ -38,8 +38,15 @@ type backupStep struct {
 // anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
 // connects exist. Phone numbers go last, routed to their flows once those are published; one the instance hasn't
-// claimed is skipped.
+// claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type
+// from its file in common/ (integrationSteps).
 var backupSteps = []backupStep{
+	{element: StorageConfigs, restore: true},
+	{element: ApprovedOrigins, restore: true},
+	{element: SecurityKeys, restore: true},
+	{element: IntegrationAssociations, restore: true},
+	{element: AuthenticationProfiles, restore: true},
+	{element: AttachedFilesConfigurations, restore: true},
 	{element: AgentStatuses, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
@@ -172,8 +179,38 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 	return nil
 }
 
+// integrationSteps are the integration config types a whole-backup restore restores, each from common/<type>.json
+var integrationSteps = map[ConnectElement]bool{StorageConfigs: true, ApprovedOrigins: true, SecurityKeys: true,
+	IntegrationAssociations: true, AuthenticationProfiles: true, AttachedFilesConfigurations: true}
+
+// integrationStep restores one integration config file of the backup: a backup taken before it was backed up has none,
+// and is passed over. Storage configs go only into the instance the backup came from: into another, they would point
+// it at the backed-up instance's buckets and streams, so they're restored there only on request (restore --type
+// instance-storage-configs).
+func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, element ConnectElement) error {
+	if element == StorageConfigs && !m.sameInstance() {
+		m.logf("%s: not restored into another instance by --all: restore them with --type %s", element, element)
+		if !cr.DryRun {
+			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s)",
+				element, element)
+		}
+		return nil
+	}
+	source := joinSource(m.root, "common", string(element)+jsonExtn)
+	if _, err := cr.readSource(ctx, source); err != nil {
+		if isNotFound(err) {
+			return nil // backed up by an older version
+		}
+		return err
+	}
+	return cr.restoreOne(ctx, m, element, source, "", false)
+}
+
 // backupStep runs one step over every backed-up object of its type
 func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backupStep) error {
+	if integrationSteps[step.element] {
+		return cr.integrationStep(ctx, m, step.element)
+	}
 	if step.element == UserHierarchyStructure {
 		source := joinSource(m.root, filepathOf(hierarchyStructureFile)...)
 		if _, err := cr.readSource(ctx, source); err != nil {

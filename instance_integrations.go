@@ -7,13 +7,21 @@ package connect_backup
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/firehose"
+	"github.com/aws/aws-sdk-go-v2/service/kinesis"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 )
 
@@ -237,4 +245,565 @@ func (cb ConnectBackup) backupAttachedFilesConfigurations(ctx context.Context) e
 		return cb.done(AttachedFilesConfigurations, wrapf(err, "list attached files configurations"))
 	}
 	return cb.done(AttachedFilesConfigurations, wrapf(cb.TheWriter.write(all), "write attached files configurations"))
+}
+
+// Restore. The integration config isn't matched by ID (but for authentication profiles, matched by name in another
+// instance), so unlike the Lambda functions, Lex bots and attributes it restores into any instance: another
+// instance's file names the same origins, keys, integrations, storage and attachment settings. readCommonFile refuses
+// --create, a file not named as the backup names it, and one that isn't a list, before any call.
+
+// restoreApprovedOrigins gives the instance common/approved-origins.json's origins
+func (cr *ConnectRestore) restoreApprovedOrigins(ctx context.Context) error {
+	var backedUp []string
+	if err := readCommonFile(ctx, cr, &backedUp, false); err != nil {
+		return err
+	}
+	for i, o := range backedUp {
+		if o == "" {
+			return fmt.Errorf("approved-origins source %s: origin %d is empty", cr.Source, i)
+		}
+	}
+	svc := cr.connectAPI()
+	var current []string
+	err := eachPage(ctx, connect.NewListApprovedOriginsPaginator(svc, &connect.ListApprovedOriginsInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListApprovedOriginsOutput) {
+		current = append(current, o.Origins...)
+	})
+	if err != nil {
+		return fmt.Errorf("could not list approved origins: %w", err)
+	}
+	return restoreAssociations("approved origin", backedUp, current, func(o string) string { return o }, cr.RemoveExtras,
+		func(o string) error {
+			_, err := svc.AssociateApprovedOrigin(ctx, &connect.AssociateApprovedOriginInput{
+				InstanceId: cr.ConnectInstanceId, Origin: aws.String(o),
+			})
+			return err
+		},
+		func(o string) error {
+			_, err := svc.DisassociateApprovedOrigin(ctx, &connect.DisassociateApprovedOriginInput{
+				InstanceId: cr.ConnectInstanceId, Origin: aws.String(o),
+			})
+			return err
+		})
+}
+
+// restoreSecurityKeys gives the instance common/security-keys.json's keys, matched by their PEM (an association ID
+// is the instance's own). Connect holds at most two keys: the backed-up ones are associated before any extra is
+// disassociated, so an instance at the limit refuses them, and a second run with --remove-extras associates them.
+func (cr *ConnectRestore) restoreSecurityKeys(ctx context.Context) error {
+	var backedUp []types.SecurityKey
+	if err := readCommonFile(ctx, cr, &backedUp, false); err != nil {
+		return err
+	}
+	for i, k := range backedUp {
+		if strings.TrimSpace(aws.ToString(k.Key)) == "" {
+			return fmt.Errorf("security-keys source %s: key %d has no Key", cr.Source, i)
+		}
+	}
+	svc := cr.connectAPI()
+	var current []types.SecurityKey
+	err := eachPage(ctx, connect.NewListSecurityKeysPaginator(svc, &connect.ListSecurityKeysInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListSecurityKeysOutput) {
+		current = append(current, o.SecurityKeys...)
+	})
+	if err != nil {
+		return fmt.Errorf("could not list security keys: %w", err)
+	}
+	// Matched by the PEM, named in the log by a short SHA-256 of it
+	return restoreAssociations("security key", backedUp, current, securityKeyName, cr.RemoveExtras,
+		func(k types.SecurityKey) error {
+			_, err := svc.AssociateSecurityKey(ctx, &connect.AssociateSecurityKeyInput{
+				InstanceId: cr.ConnectInstanceId, Key: k.Key,
+			})
+			return err
+		},
+		func(k types.SecurityKey) error {
+			_, err := svc.DisassociateSecurityKey(ctx, &connect.DisassociateSecurityKeyInput{
+				InstanceId: cr.ConnectInstanceId, AssociationId: k.AssociationId,
+			})
+			return err
+		})
+}
+
+// securityKeyName matches a security key by its PEM, and names it by the first 16 hex digits of the PEM's SHA-256
+func securityKeyName(k types.SecurityKey) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(aws.ToString(k.Key))))
+	return "sha256:" + hex.EncodeToString(sum[:])[:16]
+}
+
+// integrationKey matches an integration association: its type and the resource it integrates
+func integrationKey(a *types.IntegrationAssociationSummary) string {
+	return string(a.IntegrationType) + " " + aws.ToString(a.IntegrationArn)
+}
+
+// restoreIntegrationAssociations gives the instance common/integration-associations.json's associations, matched by
+// type and integration ARN, and each its backed-up use cases, matched by type. A missing association is created, a
+// missing use case too. Extras (an association or use case the backup doesn't hold) are kept, unless RemoveExtras:
+// then an extra association's use cases are deleted, then the association. An association whose UseCases the backup
+// left out (they couldn't be listed) keeps its use cases as they are. One that fails is logged and the rest still go
+// ahead; every failure is returned.
+func (cr *ConnectRestore) restoreIntegrationAssociations(ctx context.Context) error {
+	var backedUp []integrationAssociationBackup
+	if err := readCommonFile(ctx, cr, &backedUp, false); err != nil {
+		return err
+	}
+	for i, b := range backedUp {
+		if b.IntegrationAssociation == nil || b.IntegrationAssociation.IntegrationType == "" ||
+			aws.ToString(b.IntegrationAssociation.IntegrationArn) == "" {
+			return fmt.Errorf("integration-associations source %s: association %d has no IntegrationType or "+
+				"IntegrationArn", cr.Source, i)
+		}
+	}
+	svc := cr.connectAPI()
+	var current []types.IntegrationAssociationSummary
+	err := eachPage(ctx, connect.NewListIntegrationAssociationsPaginator(svc, &connect.ListIntegrationAssociationsInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListIntegrationAssociationsOutput) {
+		current = append(current, o.IntegrationAssociationSummaryList...)
+	})
+	if err != nil {
+		return fmt.Errorf("could not list integration associations: %w", err)
+	}
+	have := map[string]*types.IntegrationAssociationSummary{}
+	for i := range current {
+		have[integrationKey(&current[i])] = &current[i]
+	}
+	want := map[string]bool{}
+	var errs []error
+	for _, b := range backedUp {
+		k := integrationKey(b.IntegrationAssociation)
+		want[k] = true
+		id, made := (*string)(nil), false
+		if c := have[k]; c != nil {
+			id = c.IntegrationAssociationId
+		} else {
+			log.Printf("Creating integration association %s", k)
+			out, err := svc.CreateIntegrationAssociation(ctx, &connect.CreateIntegrationAssociationInput{
+				InstanceId:            cr.ConnectInstanceId,
+				IntegrationArn:        b.IntegrationAssociation.IntegrationArn,
+				IntegrationType:       b.IntegrationAssociation.IntegrationType,
+				SourceApplicationName: b.IntegrationAssociation.SourceApplicationName,
+				SourceApplicationUrl:  b.IntegrationAssociation.SourceApplicationUrl,
+				SourceType:            b.IntegrationAssociation.SourceType,
+			})
+			if err != nil {
+				log.Printf("Warning: could not create integration association %s: %v", k, err)
+				errs = append(errs, fmt.Errorf("could not create integration association %s: %w", k, err))
+				continue
+			}
+			id, made = out.IntegrationAssociationId, true
+		}
+		if b.UseCases != nil {
+			errs = append(errs, cr.restoreUseCases(ctx, svc, k, id, made, b.UseCases))
+		}
+	}
+	for _, c := range current {
+		k := integrationKey(&c)
+		if want[k] {
+			continue
+		}
+		if !cr.RemoveExtras {
+			log.Printf("Kept integration association %s: the backup doesn't hold it (--remove-extras would delete it)", k)
+			continue
+		}
+		errs = append(errs, cr.deleteIntegrationAssociation(ctx, svc, k, c.IntegrationAssociationId))
+	}
+	return errors.Join(errs...)
+}
+
+// listUseCases lists an integration association's use cases
+func (cr *ConnectRestore) listUseCases(ctx context.Context, svc ConnectAPI, id *string) ([]types.UseCase, error) {
+	var list []types.UseCase
+	err := eachPage(ctx, connect.NewListUseCasesPaginator(svc, &connect.ListUseCasesInput{
+		InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id,
+	}), func(o *connect.ListUseCasesOutput) {
+		list = append(list, o.UseCaseSummaryList...)
+	})
+	return list, err
+}
+
+// restoreUseCases gives integration association id (what, by integrationKey) the backed-up use cases, matched by
+// type; made says this restore just created it, so it has none to list
+func (cr *ConnectRestore) restoreUseCases(ctx context.Context, svc ConnectAPI, what string, id *string, made bool,
+	backedUp []types.UseCase) error {
+	var current []types.UseCase
+	if !made {
+		var err error
+		if current, err = cr.listUseCases(ctx, svc, id); err != nil {
+			return fmt.Errorf("could not list the use cases of integration association %s: %w", what, err)
+		}
+	}
+	return restoreAssociations("use case of integration association "+what, backedUp, current,
+		func(u types.UseCase) string { return string(u.UseCaseType) }, cr.RemoveExtras,
+		func(u types.UseCase) error {
+			_, err := svc.CreateUseCase(ctx, &connect.CreateUseCaseInput{
+				InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id, UseCaseType: u.UseCaseType,
+			})
+			return err
+		},
+		func(u types.UseCase) error {
+			_, err := svc.DeleteUseCase(ctx, &connect.DeleteUseCaseInput{
+				InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id, UseCaseId: u.UseCaseId,
+			})
+			return err
+		})
+}
+
+// deleteIntegrationAssociation deletes an extra integration association, its use cases first (Connect refuses to
+// delete one that has any)
+func (cr *ConnectRestore) deleteIntegrationAssociation(ctx context.Context, svc ConnectAPI, what string, id *string) error {
+	useCases, err := cr.listUseCases(ctx, svc, id)
+	if err != nil {
+		return fmt.Errorf("could not list the use cases of integration association %s: %w", what, err)
+	}
+	for _, u := range useCases {
+		if _, err := svc.DeleteUseCase(ctx, &connect.DeleteUseCaseInput{
+			InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id, UseCaseId: u.UseCaseId,
+		}); err != nil && !errAlreadyDone(err, true) {
+			log.Printf("Warning: could not delete a use case of integration association %s: %v", what, err)
+			return fmt.Errorf("could not delete use case %s of integration association %s: %w", u.UseCaseType, what, err)
+		}
+	}
+	log.Printf("Deleting integration association %s: the backup doesn't hold it", what)
+	if _, err := svc.DeleteIntegrationAssociation(ctx, &connect.DeleteIntegrationAssociationInput{
+		InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id,
+	}); err != nil && !errAlreadyDone(err, true) {
+		log.Printf("Warning: could not delete integration association %s: %v", what, err)
+		return fmt.Errorf("could not delete integration association %s: %w", what, err)
+	}
+	return nil
+}
+
+// restoreAuthenticationProfiles gives each of the instance's authentication profiles common/
+// authentication-profiles.json's settings. Connect has no call to make or delete one, so each backed-up profile must
+// already be there: the one with its ID, or (in another instance) the one of its name. One with neither refuses the
+// restore before any change, naming every one. Only a profile whose settings differ is updated.
+func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) error {
+	var backedUp []types.AuthenticationProfile
+	if err := readCommonFile(ctx, cr, &backedUp, false); err != nil {
+		return err
+	}
+	for i, p := range backedUp {
+		if aws.ToString(p.Id) == "" || aws.ToString(p.Name) == "" {
+			return fmt.Errorf("authentication-profiles source %s: profile %d has no Id or Name", cr.Source, i)
+		}
+	}
+	svc := cr.connectAPI()
+	var current []types.AuthenticationProfileSummary
+	err := eachPage(ctx, connect.NewListAuthenticationProfilesPaginator(svc, &connect.ListAuthenticationProfilesInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListAuthenticationProfilesOutput) {
+		current = append(current, o.AuthenticationProfileSummaryList...)
+	})
+	if err != nil {
+		return fmt.Errorf("could not list authentication profiles: %w", err)
+	}
+	targets := make([]*string, len(backedUp))
+	var missing []string
+	for i, p := range backedUp {
+		var byName []*string
+		for _, c := range current {
+			if aws.ToString(c.Id) == aws.ToString(p.Id) {
+				targets[i] = c.Id
+				break
+			}
+			if aws.ToString(c.Name) == aws.ToString(p.Name) {
+				byName = append(byName, c.Id)
+			}
+		}
+		if targets[i] == nil && len(byName) == 1 {
+			targets[i] = byName[0]
+		}
+		if targets[i] == nil {
+			missing = append(missing, fmt.Sprintf("%q", aws.ToString(p.Name)))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: instance %s has no single authentication profile with the ID or name of %s (Connect "+
+			"can't make one)", ErrUnmapped, aws.ToString(cr.ConnectInstanceId), strings.Join(missing, ", "))
+	}
+	var errs []error
+	for i, p := range backedUp {
+		out, err := svc.DescribeAuthenticationProfile(ctx, &connect.DescribeAuthenticationProfileInput{
+			InstanceId: cr.ConnectInstanceId, AuthenticationProfileId: targets[i],
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("could not describe authentication profile %s: %w", aws.ToString(p.Name), err))
+			continue
+		}
+		update := &connect.UpdateAuthenticationProfileInput{
+			InstanceId:                       cr.ConnectInstanceId,
+			AuthenticationProfileId:          targets[i],
+			AllowedIps:                       p.AllowedIps,
+			BlockedIps:                       p.BlockedIps,
+			Description:                      p.Description,
+			Name:                             p.Name,
+			PeriodicSessionDuration:          p.PeriodicSessionDuration,
+			SessionInactivityDuration:        p.SessionInactivityDuration,
+			SessionInactivityHandlingEnabled: p.SessionInactivityHandlingEnabled,
+		}
+		if now := out.AuthenticationProfile; now != nil && sameAuthenticationProfile(*now, p) {
+			continue
+		}
+		log.Printf("Updating authentication profile %s", aws.ToString(p.Name))
+		if _, err := svc.UpdateAuthenticationProfile(ctx, update); err != nil {
+			log.Printf("Warning: could not update authentication profile %s: %v", aws.ToString(p.Name), err)
+			errs = append(errs, fmt.Errorf("could not update authentication profile %s: %w", aws.ToString(p.Name), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sameAuthenticationProfile reports whether a profile already has the settings an update would send
+func sameAuthenticationProfile(now, backedUp types.AuthenticationProfile) bool {
+	return aws.ToString(now.Name) == aws.ToString(backedUp.Name) &&
+		aws.ToString(now.Description) == aws.ToString(backedUp.Description) &&
+		slices.Equal(now.AllowedIps, backedUp.AllowedIps) && slices.Equal(now.BlockedIps, backedUp.BlockedIps) &&
+		aws.ToInt32(now.PeriodicSessionDuration) == aws.ToInt32(backedUp.PeriodicSessionDuration) &&
+		aws.ToInt32(now.SessionInactivityDuration) == aws.ToInt32(backedUp.SessionInactivityDuration) &&
+		aws.ToBool(now.SessionInactivityHandlingEnabled) == aws.ToBool(backedUp.SessionInactivityHandlingEnabled)
+}
+
+// restoreAttachedFilesConfigurations gives each attachment scope in common/attached-files-configurations.json its
+// backed-up allowed extensions and size limit, where they differ from the instance's
+func (cr *ConnectRestore) restoreAttachedFilesConfigurations(ctx context.Context) error {
+	var backedUp []types.AttachedFilesConfigurationSummary
+	if err := readCommonFile(ctx, cr, &backedUp, false); err != nil {
+		return err
+	}
+	for i, c := range backedUp {
+		if c.AttachmentScope == "" {
+			return fmt.Errorf("attached-files-configurations source %s: configuration %d has no AttachmentScope",
+				cr.Source, i)
+		}
+	}
+	svc := cr.connectAPI()
+	current := map[types.AttachmentScope]types.AttachedFilesConfigurationSummary{}
+	err := eachPage(ctx, connect.NewListAttachedFilesConfigurationsPaginator(svc,
+		&connect.ListAttachedFilesConfigurationsInput{InstanceId: cr.ConnectInstanceId},
+	), func(o *connect.ListAttachedFilesConfigurationsOutput) {
+		for _, c := range o.AttachedFilesConfigurations {
+			current[c.AttachmentScope] = c
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("could not list attached files configurations: %w", err)
+	}
+	var errs []error
+	for _, c := range backedUp {
+		if now, ok := current[c.AttachmentScope]; ok && sameAttachedFiles(now, c) {
+			continue
+		}
+		log.Printf("Updating the attached files configuration of %s", c.AttachmentScope)
+		if _, err := svc.UpdateAttachedFilesConfiguration(ctx, &connect.UpdateAttachedFilesConfigurationInput{
+			InstanceId:              cr.ConnectInstanceId,
+			AttachmentScope:         c.AttachmentScope,
+			ExtensionConfiguration:  c.ExtensionConfiguration,
+			MaximumSizeLimitInBytes: c.MaximumSizeLimitInBytes,
+		}); err != nil {
+			log.Printf("Warning: could not update the attached files configuration of %s: %v", c.AttachmentScope, err)
+			errs = append(errs, fmt.Errorf("could not update the attached files configuration of %s: %w",
+				c.AttachmentScope, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// extensions is an attached files configuration's allowed extensions, sorted
+func extensions(c types.AttachedFilesConfigurationSummary) []string {
+	var list []string
+	if c.ExtensionConfiguration != nil {
+		for _, e := range c.ExtensionConfiguration.AllowedExtensions {
+			list = append(list, aws.ToString(e.Extension))
+		}
+	}
+	slices.Sort(list)
+	return list
+}
+
+func sameAttachedFiles(now, backedUp types.AttachedFilesConfigurationSummary) bool {
+	return slices.Equal(extensions(now), extensions(backedUp)) &&
+		aws.ToInt64(now.MaximumSizeLimitInBytes) == aws.ToInt64(backedUp.MaximumSizeLimitInBytes)
+}
+
+// storageChange is one call a storage config restore makes: associate the config, or update association id to it
+type storageChange struct {
+	resourceType types.InstanceStorageResourceType
+	config       types.InstanceStorageConfig
+	id           *string // the association to update; nil to associate
+}
+
+// storageConfigBody is a storage config without its association ID (the instance's own), to compare by
+func storageConfigBody(c types.InstanceStorageConfig) string {
+	c.AssociationId = nil
+	b, _ := encodeBackup(c)
+	return string(b)
+}
+
+// restoreStorageConfigs gives each resource type in common/instance-storage-configs.json the backed-up storage
+// configs. A backed-up config the instance has already, the same in all but its association ID, is left alone; one
+// it hasn't replaces (UpdateInstanceStorageConfig) a config of the same storage type the backup doesn't hold, or is
+// associated if there's none. A config the backup doesn't hold is never disassociated, --remove-extras or not:
+// that would stop recordings or records being kept. A resource type the file doesn't hold is left alone. Every
+// bucket, Kinesis stream and Firehose stream a change names is checked first (lookUpStorageTarget): one that doesn't
+// exist refuses the restore before any change, naming every one. A change that fails is logged and the rest still go
+// ahead; every failure is returned.
+func (cr *ConnectRestore) restoreStorageConfigs(ctx context.Context) error {
+	var backedUp []storageConfigsBackup
+	if err := readCommonFile(ctx, cr, &backedUp, false); err != nil {
+		return err
+	}
+	for i, b := range backedUp {
+		if b.ResourceType == "" {
+			return fmt.Errorf("instance-storage-configs source %s: entry %d has no ResourceType", cr.Source, i)
+		}
+		for j, c := range b.StorageConfigs {
+			if c.StorageType == "" {
+				return fmt.Errorf("instance-storage-configs source %s: %s config %d has no StorageType", cr.Source,
+					b.ResourceType, j)
+			}
+		}
+	}
+	svc := cr.connectAPI()
+	var changes []storageChange
+	for _, b := range backedUp {
+		var current []types.InstanceStorageConfig
+		err := eachPage(ctx, connect.NewListInstanceStorageConfigsPaginator(svc, &connect.ListInstanceStorageConfigsInput{
+			InstanceId: cr.ConnectInstanceId, ResourceType: b.ResourceType,
+		}), func(o *connect.ListInstanceStorageConfigsOutput) {
+			current = append(current, o.StorageConfigs...)
+		})
+		if err != nil {
+			return fmt.Errorf("could not list the storage configs of %s: %w", b.ResourceType, err)
+		}
+		changes = append(changes, planStorage(b, current)...)
+	}
+	var missing []error
+	for _, c := range changes {
+		if err := storageTargetResult(lookUpStorageTarget(ctx, cr.Config, c.config)); err != nil {
+			missing = append(missing, fmt.Errorf("%s: %w", c.resourceType, err))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("instance-storage-configs: nothing restored, the target's storage must exist first: %w",
+			errors.Join(missing...))
+	}
+	var errs []error
+	for _, c := range changes {
+		config := c.config
+		config.AssociationId = nil
+		var err error
+		if c.id == nil {
+			log.Printf("Associating a %s storage config for %s", config.StorageType, c.resourceType)
+			_, err = svc.AssociateInstanceStorageConfig(ctx, &connect.AssociateInstanceStorageConfigInput{
+				InstanceId: cr.ConnectInstanceId, ResourceType: c.resourceType, StorageConfig: &config,
+			})
+		} else {
+			log.Printf("Updating the %s storage config %s for %s", config.StorageType, aws.ToString(c.id), c.resourceType)
+			_, err = svc.UpdateInstanceStorageConfig(ctx, &connect.UpdateInstanceStorageConfigInput{
+				InstanceId: cr.ConnectInstanceId, ResourceType: c.resourceType, AssociationId: c.id,
+				StorageConfig: &config,
+			})
+		}
+		if err != nil {
+			log.Printf("Warning: could not restore a %s storage config for %s: %v", config.StorageType, c.resourceType, err)
+			errs = append(errs, fmt.Errorf("could not restore a %s storage config for %s: %w", config.StorageType,
+				c.resourceType, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// planStorage is the changes that give one resource type the backed-up configs, given the instance's (current)
+func planStorage(b storageConfigsBackup, current []types.InstanceStorageConfig) []storageChange {
+	used := make([]bool, len(current))
+	var rest []types.InstanceStorageConfig
+	for _, want := range b.StorageConfigs {
+		found := false
+		for i, c := range current {
+			if !used[i] && storageConfigBody(c) == storageConfigBody(want) {
+				used[i], found = true, true
+				break
+			}
+		}
+		if !found {
+			rest = append(rest, want)
+		}
+	}
+	var changes []storageChange
+	for _, want := range rest {
+		change := storageChange{resourceType: b.ResourceType, config: want}
+		for i, c := range current {
+			if !used[i] && c.StorageType == want.StorageType {
+				used[i], change.id = true, c.AssociationId
+				break
+			}
+		}
+		changes = append(changes, change)
+	}
+	return changes
+}
+
+// errNotAnARN is a storage config's stream ARN that can't be read
+var errNotAnARN = errors.New("not an ARN")
+
+// lookUpStorageTarget looks up the bucket, Kinesis stream or Firehose stream a storage config names, returning what
+// it looked up ("" for a config that names none: a Kinesis video stream config, whose streams Connect makes itself)
+// and the lookup's error. Tests replace it, so they make no AWS call.
+var lookUpStorageTarget = func(ctx context.Context, cfg aws.Config, c types.InstanceStorageConfig) (string, error) {
+	switch {
+	case c.S3Config != nil:
+		what := "S3 bucket " + aws.ToString(c.S3Config.BucketName)
+		_, err := s3.NewFromConfig(cfg).HeadBucket(ctx, &s3.HeadBucketInput{Bucket: c.S3Config.BucketName})
+		return what, err
+	case c.KinesisStreamConfig != nil:
+		what := "Kinesis stream " + aws.ToString(c.KinesisStreamConfig.StreamArn)
+		_, err := kinesis.NewFromConfig(cfg, inRegionOf(c.KinesisStreamConfig.StreamArn)).DescribeStreamSummary(ctx,
+			&kinesis.DescribeStreamSummaryInput{StreamARN: c.KinesisStreamConfig.StreamArn})
+		return what, err
+	case c.KinesisFirehoseConfig != nil:
+		what := "Firehose stream " + aws.ToString(c.KinesisFirehoseConfig.FirehoseArn)
+		a, err := arn.Parse(aws.ToString(c.KinesisFirehoseConfig.FirehoseArn))
+		if err != nil {
+			return what, fmt.Errorf("%w: %w", errNotAnARN, err)
+		}
+		_, err = firehose.NewFromConfig(cfg, func(o *firehose.Options) { o.Region = a.Region }).DescribeDeliveryStream(ctx,
+			&firehose.DescribeDeliveryStreamInput{
+				DeliveryStreamName: aws.String(strings.TrimPrefix(a.Resource, "deliverystream/")),
+			})
+		return what, err
+	}
+	return "", nil
+}
+
+// storageTargetResult reads lookUpStorageTarget's answer: nil when the target exists or it can't tell (access denied,
+// the bucket in another Region: logged, and Connect then decides), an error naming it when it's known not to exist
+// or its ARN can't be read
+func storageTargetResult(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errNotAnARN) {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.ErrorCode() {
+		case "NotFound", "NoSuchBucket", "ResourceNotFoundException":
+			return fmt.Errorf("%s doesn't exist", what)
+		}
+	}
+	log.Printf("Warning: could not check that %s exists (Connect will): %v", what, err)
+	return nil
+}
+
+// inRegionOf has a Kinesis client call the Region an ARN names
+func inRegionOf(s *string) func(*kinesis.Options) {
+	return func(o *kinesis.Options) {
+		if a, err := arn.Parse(aws.ToString(s)); err == nil && a.Region != "" {
+			o.Region = a.Region
+		}
+	}
 }
