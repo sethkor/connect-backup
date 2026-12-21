@@ -95,9 +95,10 @@ time: every run changes the same instances.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
   agent's proficiency and the routing profile's timer and manual assignment queue, that `common/lambdas.json` names the test
-  function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile, the
-  odd-named queue (its settings and a quick connect), the queue quick connect (its description and queue), the flow
-  module, a user, the custom agent status (its description and state; Available and Offline are left alone), the seeded
+  function and that `common/lex-v2-bots.json` holds the bots Connect lists, at least one; restore a routing profile (a
+  queue, its agent availability timer and its manual assignment queue), the odd-named queue (its settings and a quick
+  connect), the queue quick connect (its description and queue), the flow module, a user (its name and its
+  proficiency's level), the predefined attribute (a value added), the custom agent status (its description and state; Available and Offline are left alone), the seeded
   security profile (its description and permissions) and the seeded hours of operation (their description, an override
   changed and one added, the child hours unlinked), the test function (unlinked) and `AUTO_RESOLVE_BEST_VOICES`
   (flipped: the role is denied the attributes that take or place calls, which the test leaves alone) in place after

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -81,13 +82,15 @@ func (cb ConnectBackup) userProficiencies(ctx context.Context, userID *string, b
 
 // restoreUser restores a user in place, by the user's ID (in another instance, the user of the username there), or with
 // --create as a new user of that username. The user's routing profile, hierarchy group and security profiles are
-// mapped to the instance restored into (remap.go).
+// mapped to the instance restored into (remap.go). Its proficiencies, when the file has them, are restored last
+// (restoreUserProficiencies).
 func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
-	var theUser types.User
+	var b userBackup
 
-	if err := cr.readJSON(ctx, cr.Source, &theUser); err != nil {
+	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
 		return err
 	}
+	theUser := b.User
 
 	// Every reference is mapped before anything changes, and every one that can't be is reported
 	m := cr.mapper(theUser.Arn)
@@ -137,10 +140,17 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 
 		}
 		m.made(Users, objectRef{id: aws.ToString(theUser.Id), name: cr.NewName, own: cr.NewName}, out.UserId)
+		return madeButFailed("user", cr.NewName, out.UserId,
+			cr.restoreUserProficiencies(ctx, connectSvc, out.UserId, b.Proficiencies, proficiencyKeys{}))
 
 	} else {
 		//Update the existing user in place, this requires several operations.
 		if theUser.Id, err = m.objectID(ctx, Users, theUser.Id, aws.ToString(theUser.Username)); err != nil {
+			return err
+		}
+		// The user's proficiencies are listed before anything changes, so a failed list leaves the user as it was
+		has, err := cr.userProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies)
+		if err != nil {
 			return err
 		}
 
@@ -197,8 +207,74 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			}
 
 		}
-		err = cr.restoreTags(ctx, connectSvc, theUser.Arn, theUser.Id, theUser.Tags)
+		if err := cr.restoreUserProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies, has); err != nil {
+			return err
+		}
+		// The user is named by its ID here, not its username
+		err = wrapf(cr.restoreTags(ctx, connectSvc, theUser.Arn, theUser.Id, theUser.Tags), "user %s",
+			aws.ToString(theUser.Id))
 
 	}
 	return err
+}
+
+// maxUserProficiencies is the most proficiencies AssociateUserProficiencies and UpdateUserProficiencies take in one
+// call
+const maxUserProficiencies = 20
+
+// proficiencyKey is a proficiency's attribute and value, which name it
+type proficiencyKey struct{ name, value string }
+
+// proficiencyKeys is the set of proficiencies a user has
+type proficiencyKeys map[proficiencyKey]bool
+
+// userProficiencies lists the proficiencies the user has, when the backup has any to restore (else there's nothing to
+// list them for)
+func (cr *ConnectRestore) userProficiencies(ctx context.Context, svc ConnectAPI, userID *string, want []types.UserProficiency) (proficiencyKeys, error) {
+	has := proficiencyKeys{}
+	if len(want) == 0 {
+		return has, nil
+	}
+	err := eachPage(ctx, connect.NewListUserProficienciesPaginator(svc, &connect.ListUserProficienciesInput{
+		InstanceId: cr.ConnectInstanceId, UserId: userID,
+	}), func(o *connect.ListUserProficienciesOutput) {
+		for _, p := range o.UserProficiencyList {
+			has[proficiencyKey{aws.ToString(p.AttributeName), aws.ToString(p.AttributeValue)}] = true
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("could not list user proficiencies: %w", err)
+	}
+	return has, nil
+}
+
+// restoreUserProficiencies gives the user the backed-up proficiencies: it associates those not in has, the user's
+// own (userProficiencies; none for a user just made), by attribute name and value, and updates the level of those in
+// it. Proficiencies the user has that the backup doesn't are left. A file without Proficiencies (an older version's,
+// or one whose proficiencies couldn't be listed) leaves them all as they are. Attributes are named, not mapped: the
+// target needs predefined attributes of the same names (restore --all restores them first).
+func (cr *ConnectRestore) restoreUserProficiencies(ctx context.Context, svc ConnectAPI, userID *string, want []types.UserProficiency, has proficiencyKeys) error {
+	var associate, update []types.UserProficiency
+	for _, p := range want {
+		if has[proficiencyKey{aws.ToString(p.AttributeName), aws.ToString(p.AttributeValue)}] {
+			update = append(update, p)
+		} else {
+			associate = append(associate, p)
+		}
+	}
+	for chunk := range slices.Chunk(associate, maxUserProficiencies) {
+		if _, err := svc.AssociateUserProficiencies(ctx, &connect.AssociateUserProficienciesInput{
+			InstanceId: cr.ConnectInstanceId, UserId: userID, UserProficiencies: chunk,
+		}); err != nil {
+			return fmt.Errorf("could not add user proficiencies: %w", err)
+		}
+	}
+	for chunk := range slices.Chunk(update, maxUserProficiencies) {
+		if _, err := svc.UpdateUserProficiencies(ctx, &connect.UpdateUserProficienciesInput{
+			InstanceId: cr.ConnectInstanceId, UserId: userID, UserProficiencies: chunk,
+		}); err != nil {
+			return fmt.Errorf("could not update user proficiencies: %w", err)
+		}
+	}
+	return nil
 }

@@ -99,3 +99,8 @@ func (f *fakeConnect) UpdateRoutingProfileQueues(_ context.Context, in *connect.
 	f.calls = append(f.calls, in)
 	return &connect.UpdateRoutingProfileQueuesOutput{}, nil
 }
+
+func (f *fakeConnect) UpdateRoutingProfileAgentAvailabilityTimer(_ context.Context, in *connect.UpdateRoutingProfileAgentAvailabilityTimerInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileAgentAvailabilityTimerOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateRoutingProfileAgentAvailabilityTimerOutput{}, f.errs["UpdateRoutingProfileAgentAvailabilityTimer"]
+}

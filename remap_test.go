@@ -59,7 +59,7 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 // prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
-		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses}
+		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -88,7 +88,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		}
 	}
 	names := target.writeNames()
-	for _, want := range []string{"UpdateAgentStatus", "UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
+	for _, want := range []string{"UpdateAgentStatus", "UpdatePredefinedAttribute", "AssociateUserProficiencies",
+		"UpdateRoutingProfileAgentAvailabilityTimer", "UpdateHoursOfOperation", "UpdateUserHierarchyStructure", "UpdateUserHierarchyGroupName",
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
@@ -132,6 +133,15 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		if in, ok := w.(*connect.UpdatePromptInput); ok && (in.S3Uri != nil || in.Name != nil) {
 			t.Errorf("prompt's audio or name written, though the target's are the backup's: %s", describeCalls([]any{in}))
 		}
+		if in, ok := w.(*connect.AssociateUserProficienciesInput); ok && aws.ToString(in.UserId) != targetID(testUserID) {
+			t.Errorf("proficiencies given to user %s, want the target's %s", aws.ToString(in.UserId), targetID(testUserID))
+		}
+		if in, ok := w.(*connect.AssociateRoutingProfileQueuesInput); ok && in.ManualAssignmentQueueConfigs != nil &&
+			(len(in.ManualAssignmentQueueConfigs) != 1 ||
+				aws.ToString(in.ManualAssignmentQueueConfigs[0].QueueReference.QueueId) != targetID(testQueueID)) {
+			t.Errorf("routing profile's manual assignment queues %s, want the target's %s",
+				dump(reflect.ValueOf(in.ManualAssignmentQueueConfigs)), targetID(testQueueID))
+		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
 			if !slices.Equal(in.QuickConnectIds, want) {
@@ -171,7 +181,7 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
-	want := []string{"CreateAgentStatus", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
 		"CreateContactFlow", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateQuickConnect", "CreateContactFlowModule"}
 	if !slices.Equal(creates, want) {

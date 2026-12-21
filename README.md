@@ -267,8 +267,12 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Queues including their quick connects: `--type queues`
 - [X] Quick Connects, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
   `--type quick-connects`
-- [X] Routing Profiles including Routing Profile Queues: `--type routing-profiles`
-- [X] User Data (except Passwords): `--type users`
+- [X] Routing Profiles including Routing Profile Queues, the agent availability timer and the manual assignment queues
+  (associated where the profile lacks them; none removed): `--type routing-profiles`
+- [X] User Data (except Passwords), with the user's proficiencies (missing ones associated, the rest given the backup's
+  level; none removed): `--type users`
+- [X] Predefined Attributes, their values, purposes and configuration, matched by name in any instance (read-only ones
+  left alone): `--type predefined-attributes`
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
 - [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
 - [X] User Hierarchy Groups: `--type user-hierarchy-groups`
@@ -326,7 +330,7 @@ one instance, so a phone number, a queue with an outbound caller ID number, or a
 restored into another instance unless the number has moved there.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: agent statuses (the custom ones), hours of operation, prompts, the user hierarchy
+it came from) in dependency order: agent statuses (the custom ones), predefined attributes, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
 connects, flow modules, then the security profiles whole, flows, and last phone
@@ -387,13 +391,23 @@ Newest first.  Each entry covers what you must change when you move up from the 
 The backup now holds proficiency routing (https://github.com/sethkor/connect-backup/issues/118): predefined attributes
 (`predefined-attributes/`), each user's proficiencies (`Proficiencies` in the user's file) and each routing profile's
 manual assignment queues (`routing-profile-manual-assignment-queues/`); a routing profile's file already held its
-agent availability timer. Older versions read a user's file as before, ignoring `Proficiencies`.
+agent availability timer. Older versions read a user's file as before, ignoring `Proficiencies`. Restore puts them
+back: `restore --type predefined-attributes` (and first in `restore --all`, before the users whose proficiencies name
+them), a user's proficiencies with `--type users`, and a routing profile's timer and manual assignment queues with
+`--type routing-profiles`. A backup from an older version has no proficiencies or manual assignment queues files, so
+those are left as they are; its routing profiles' files already held the agent availability timer, which is now
+restored too.
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListPredefinedAttributes`
 and `connect:DescribePredefinedAttribute` on the instance, `connect:ListUserProficiencies` on the instance and
 `instance/*/agent/*`, and `connect:ListRoutingProfileManualAssignmentQueues` on `instance/*/routing-profile/*`.
 Without them the backup reports the failures: no predefined attribute or manual assignment queues are written, and
-each user is written without its proficiencies and counted as failed.
+each user is written without its proficiencies and counted as failed. For the role that runs `restore`, the
+[restore IAM table](#iam-policy) lists the new actions in its `predefined-attributes`, `users` and `routing-profiles`
+rows: restoring a backup taken with this version needs them, and restoring any routing profile whose file has a timer
+(older backups' included) needs `connect:UpdateRoutingProfileAgentAvailabilityTimer`.
+
+**Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
 ### To v0.8.0 (from v0.7.0)
 Restore can now restore into another instance, account or Region, matching objects and their references by name, and
@@ -650,20 +664,21 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | Command | Actions |
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
-| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`agent-statuses`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
+| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
+| `restore --all` | the actions of the types it restores (`agent-statuses`, `predefined-attributes`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the `common/` types' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
 | `restore --type quick-connects` | `connect:UpdateQuickConnectName`, `connect:UpdateQuickConnectConfig`; with `--create`, `connect:CreateQuickConnect` |
-| `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:ListRoutingProfileQueues`, `connect:AssociateRoutingProfileQueues` (for queues the profile doesn't have), `connect:UpdateRoutingProfileQueues` (for those it has); with `--create`, `connect:CreateRoutingProfile` and `connect:AssociateRoutingProfileQueues` |
-| `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group); with `--create`, `connect:CreateUser` |
+| `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:ListRoutingProfileQueues`, `connect:AssociateRoutingProfileQueues` (for queues the profile doesn't have), `connect:UpdateRoutingProfileQueues` (for those it has), `connect:UpdateRoutingProfileAgentAvailabilityTimer` (when the backup has a timer), and when the backup has manual assignment queues `connect:ListRoutingProfileManualAssignmentQueues` and `connect:AssociateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile` and `connect:AssociateRoutingProfileQueues` |
+| `restore --type users` | `connect:UpdateUserIdentityInfo`, `connect:UpdateUserSecurityProfiles`, `connect:UpdateUserPhoneConfig`, `connect:UpdateUserRoutingProfile`, `connect:UpdateUserHierarchy` (when the user has a hierarchy group), and when the backup has proficiencies `connect:ListUserProficiencies`, `connect:AssociateUserProficiencies` and `connect:UpdateUserProficiencies`; with `--create`, `connect:CreateUser` and `connect:AssociateUserProficiencies` |
 | `restore --type hours-of-operation` | `connect:UpdateHoursOfOperation`, `connect:ListHoursOfOperationOverrides`, `connect:CreateHoursOfOperationOverride`, `connect:UpdateHoursOfOperationOverride`, `connect:DeleteHoursOfOperationOverride`, `connect:DescribeHoursOfOperation`, `connect:ListChildHoursOfOperations`, `connect:AssociateHoursOfOperations`, `connect:DisassociateHoursOfOperations` (the last two only when the parents or children differ); with `--create`, `connect:CreateHoursOfOperation` and `connect:CreateHoursOfOperationOverride` |
 | `restore --type user-hierarchy-structures` | `connect:UpdateUserHierarchyStructure` |
 | `restore --type user-hierarchy-groups` | `connect:UpdateUserHierarchyGroupName`; with `--create`, `connect:CreateUserHierarchyGroup` |
 | `restore --type prompts` | `connect:DescribePrompt`, `connect:GetPromptFile`, `connect:UpdatePrompt` (only when something differs); with `--create`, `connect:CreatePrompt`. From S3, `s3:ListBucket` on the backup's prefix (to find the audio beside the prompt's file) and `s3:GetObject` on the backup's audio objects (to compare it, and for Connect to read new audio by its S3 URI with the restore's own access; for SSE-KMS presumably `kms:Decrypt` on the key, inferred, not verified; [How are prompts restored?](#how-are-prompts-restored)) |
 | `restore --type security-profiles` | `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`, `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`, `connect:ListSecurityProfileAIAgents` (to compare the profile with the backup), `connect:UpdateSecurityProfile` (only when they differ); with `--create`, `connect:CreateSecurityProfile` |
 | `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
+| `restore --type predefined-attributes` | `connect:ListPredefinedAttributes` (to find the attribute by name), `connect:UpdatePredefinedAttribute`; with `--create`, `connect:CreatePredefinedAttribute` |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the last two only when the functions differ), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the last two only when the bots differ), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -789,6 +804,21 @@ status gets the backup's name, description, state (enabled or disabled) and disp
 with `--create`, a new status is made with them. In another instance the status restored over is the one of its name
 there ([Restoring to another connect instance](#restoring-to-another-connect-instance)). Connect can't delete an agent
 status, so one made by mistake can only be disabled.
+
+#### How is proficiency routing restored?
+Predefined attributes are named, with no ID, so `--type predefined-attributes` restores over the attribute of the same
+name, in this instance or another, and refuses one the instance hasn't (`--create NAME`, or `--all --create-missing`,
+makes it). Its values are replaced by the backup's whole list. A read-only attribute is left alone.
+
+A user's proficiencies name attributes and values by name, so they need no mapping, but the instance needs the
+attributes (`restore --all` restores them first). The user's proficiencies are listed: those it lacks are associated
+and the rest given the backup's level; one it has that the backup doesn't is left. A user file from an older version,
+without `Proficiencies`, leaves them as they are.
+
+A routing profile's agent availability timer is set from its file, when the file has one. Its manual assignment queues
+(`routing-profile-manual-assignment-queues/`, read only when the profile's file names some) are matched by name like
+its other queues; those it lacks are associated, and none are removed. A backup without that file (one older than
+v0.9.0, or one whose list of them failed) leaves them as they are, with a warning.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

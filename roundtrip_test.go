@@ -80,7 +80,8 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 				PhoneConfig: u.PhoneConfig, RoutingProfileId: u.RoutingProfileId, SecurityProfileIds: u.SecurityProfileIds,
 				Tags: testRestoredTags(), Username: aws.String(newName),
 				Password: aws.String(maskedPassword),
-			}}
+			}, &connect.AssociateUserProficienciesInput{InstanceId: id, UserId: aws.String(testNewUserID),
+				UserProficiencies: joinPages(testUserProficiencyPages())}}
 		}
 		calls := []interface{}{
 			&connect.UpdateUserIdentityInfoInput{InstanceId: id, UserId: u.Id, IdentityInfo: u.IdentityInfo},
@@ -92,6 +93,9 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			calls = append(calls, &connect.UpdateUserHierarchyInput{InstanceId: id, UserId: u.Id,
 				HierarchyGroupId: u.HierarchyGroupId})
 		}
+		// The fresh instance's user has every backed-up proficiency already: their levels are updated
+		calls = append(calls, &connect.UpdateUserProficienciesInput{InstanceId: id, UserId: u.Id,
+			UserProficiencies: joinPages(testUserProficiencyPages())})
 		return append(calls, tagged(u.Arn))
 	},
 	Queues: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
@@ -167,6 +171,8 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 					MediaConcurrencies: p.MediaConcurrencies},
 				&connect.UpdateRoutingProfileDefaultOutboundQueueInput{RoutingProfileId: profileID, InstanceId: id,
 					DefaultOutboundQueueId: p.DefaultOutboundQueueId},
+				&connect.UpdateRoutingProfileAgentAvailabilityTimerInput{RoutingProfileId: profileID, InstanceId: id,
+					AgentAvailabilityTimer: p.AgentAvailabilityTimer},
 			)
 		}
 		// Queues the restored-into profile has (a new one has none; in place, what the fake restored into lists) are
@@ -196,6 +202,21 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		if update != nil {
 			calls = append(calls, &connect.UpdateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id,
 				QueueConfigs: update})
+		}
+		// The manual assignment queue goes to a new profile; the fresh instance's has it already
+		if newName != "" {
+			manual, err := src.ListRoutingProfileManualAssignmentQueues(context.Background(),
+				&connect.ListRoutingProfileManualAssignmentQueuesInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var configs []types.RoutingProfileManualAssignmentQueueConfig
+			for _, q := range manual.RoutingProfileManualAssignmentQueueConfigSummaryList {
+				configs = append(configs, types.RoutingProfileManualAssignmentQueueConfig{
+					QueueReference: &types.RoutingProfileQueueReference{QueueId: q.QueueId, Channel: q.Channel}})
+			}
+			calls = append(calls, &connect.AssociateRoutingProfileQueuesInput{RoutingProfileId: profileID, InstanceId: id,
+				ManualAssignmentQueueConfigs: configs})
 		}
 		if newName == "" {
 			calls = append(calls, tagged(p.RoutingProfileArn))
@@ -410,6 +431,27 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		}
 		return nil
 	},
+	PredefinedAttributes: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, a := range testPredefinedAttributes() {
+			if aws.ToString(a.Name)+jsonExtn != file {
+				continue
+			}
+			var config *types.InputPredefinedAttributeConfiguration
+			if a.AttributeConfiguration != nil {
+				config = &types.InputPredefinedAttributeConfiguration{
+					EnableValueValidationOnAssociation: a.AttributeConfiguration.EnableValueValidationOnAssociation}
+			}
+			id := aws.String(testInstanceID)
+			if newName != "" {
+				return []interface{}{&connect.CreatePredefinedAttributeInput{InstanceId: id, Name: aws.String(newName),
+					Values: a.Values, Purposes: a.Purposes, AttributeConfiguration: config}}
+			}
+			return []interface{}{&connect.UpdatePredefinedAttributeInput{InstanceId: id, Name: a.Name, Values: a.Values,
+				Purposes: a.Purposes, AttributeConfiguration: config}}
+		}
+		t.Fatalf("no predefined attribute in the source for %s", file)
+		return nil
+	},
 }
 
 // tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own
@@ -481,9 +523,10 @@ func roundTripSource() *fakeConnect {
 		promptDescription: aws.String("example prompt description, as backed up"),
 		promptTags:        testTags(),
 		routingProfile: &types.RoutingProfile{
-			AgentAvailabilityTimer: types.AgentAvailabilityTimerTimeSinceLastInbound,
-			DefaultOutboundQueueId: aws.String(testQueueID),
-			Description:            aws.String("example routing profile description"),
+			AgentAvailabilityTimer:             types.AgentAvailabilityTimerTimeSinceLastInbound,
+			AssociatedManualAssignmentQueueIds: []string{testQueueID},
+			DefaultOutboundQueueId:             aws.String(testQueueID),
+			Description:                        aws.String("example routing profile description"),
 			MediaConcurrencies: []types.MediaConcurrency{
 				{Channel: types.ChannelVoice, Concurrency: aws.Int32(1)},
 				{Channel: types.ChannelChat, Concurrency: aws.Int32(2)},

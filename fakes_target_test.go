@@ -476,3 +476,49 @@ func (f *fakeTarget) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgen
 	f.writes = append(f.writes, in)
 	return &connect.UpdateAgentStatusOutput{}, nil
 }
+
+// A predefined attribute is named, with no ID: the target lists its own by name
+func (f *fakeTarget) ListPredefinedAttributes(context.Context, *connect.ListPredefinedAttributesInput, ...func(*connect.Options)) (*connect.ListPredefinedAttributesOutput, error) {
+	var out []types.PredefinedAttributeSummary
+	for _, r := range f.objects[PredefinedAttributes] {
+		out = append(out, types.PredefinedAttributeSummary{Name: aws.String(r.own)})
+	}
+	return &connect.ListPredefinedAttributesOutput{PredefinedAttributeSummaryList: out}, nil
+}
+
+// CreatePredefinedAttribute takes a number from made, as every create does, though the attribute has no ID: the
+// tests number what the target makes in order
+func (f *fakeTarget) CreatePredefinedAttribute(_ context.Context, in *connect.CreatePredefinedAttributeInput, _ ...func(*connect.Options)) (*connect.CreatePredefinedAttributeOutput, error) {
+	f.writes = append(f.writes, in)
+	f.made()
+	return &connect.CreatePredefinedAttributeOutput{}, nil
+}
+
+func (f *fakeTarget) UpdatePredefinedAttribute(_ context.Context, in *connect.UpdatePredefinedAttributeInput, _ ...func(*connect.Options)) (*connect.UpdatePredefinedAttributeOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdatePredefinedAttributeOutput{}, nil
+}
+
+// The target's users have no proficiencies, and its routing profiles no manual assignment queues
+func (f *fakeTarget) ListUserProficiencies(context.Context, *connect.ListUserProficienciesInput, ...func(*connect.Options)) (*connect.ListUserProficienciesOutput, error) {
+	return &connect.ListUserProficienciesOutput{}, nil
+}
+
+func (f *fakeTarget) ListRoutingProfileManualAssignmentQueues(context.Context, *connect.ListRoutingProfileManualAssignmentQueuesInput, ...func(*connect.Options)) (*connect.ListRoutingProfileManualAssignmentQueuesOutput, error) {
+	return &connect.ListRoutingProfileManualAssignmentQueuesOutput{}, nil
+}
+
+func (f *fakeTarget) AssociateUserProficiencies(_ context.Context, in *connect.AssociateUserProficienciesInput, _ ...func(*connect.Options)) (*connect.AssociateUserProficienciesOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateUserProficienciesOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateUserProficiencies(_ context.Context, in *connect.UpdateUserProficienciesInput, _ ...func(*connect.Options)) (*connect.UpdateUserProficienciesOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateUserProficienciesOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateRoutingProfileAgentAvailabilityTimer(_ context.Context, in *connect.UpdateRoutingProfileAgentAvailabilityTimerInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileAgentAvailabilityTimerOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRoutingProfileAgentAvailabilityTimerOutput{}, nil
+}

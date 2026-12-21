@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -222,5 +224,131 @@ func TestRestoreRoutingProfileCreateThenFail(t *testing.T) {
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), testNewProfileID) {
 		t.Errorf("Restore() = %v, want it to name the profile made, %s", err, testNewProfileID)
+	}
+}
+
+// copyRoutingProfileBackup copies the golden routing profile, its queues and its manual assignment queues into a new
+// backup folder, the profile's file passed through edit first, and returns the profile's file
+func copyRoutingProfileBackup(t *testing.T, edit func(*types.RoutingProfile)) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, f := range []string{
+		filepath.Join(string(RoutingProfiles), "example-routing-profile"+jsonExtn),
+		filepath.Join(string(RoutingProfileQueues), testProfileID+jsonExtn),
+		filepath.Join(string(RoutingProfileManualQueues), testProfileID+jsonExtn),
+	} {
+		data, err := os.ReadFile(filepath.Join(goldenBackup, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(f, string(RoutingProfiles)+string(filepath.Separator)) {
+			var p types.RoutingProfile
+			if err := decodeBackup(data, &p); err != nil {
+				t.Fatal(err)
+			}
+			edit(&p)
+			if data, err = encodeBackup(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, string(RoutingProfiles), "example-routing-profile"+jsonExtn)
+}
+
+// TestRestoreRoutingProfileProficiencySettings restores the agent availability timer and the manual assignment
+// queues the profile hasn't; a backup from before either was backed up leaves them alone, its manual assignment
+// queues never listed or read; and a failed list of them changes nothing
+func TestRestoreRoutingProfileProficiencySettings(t *testing.T) {
+	restore := func(dst *fakeConnect, source string) error {
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: RoutingProfiles,
+			ConnectSvc: dst}
+		return cr.Restore(context.Background())
+	}
+	// The fake lists the profile's manual assignment queue (the example queue, for chat) as associated already: the
+	// backup's for tasks isn't
+	source := copyRoutingProfileBackup(t, func(p *types.RoutingProfile) {})
+	manual := filepath.Join(filepath.Dir(filepath.Dir(source)), string(RoutingProfileManualQueues), testProfileID+jsonExtn)
+	if err := os.WriteFile(manual, []byte(`[{"Channel":"CHAT","QueueId":"`+testQueueID+`","QueueName":"example-queue"},`+
+		`{"Channel":"TASK","QueueId":"`+testQueueID+`","QueueName":"example-queue"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := &fakeConnect{}
+	if err := restore(dst, source); err != nil {
+		t.Fatal(err)
+	}
+	var timer *connect.UpdateRoutingProfileAgentAvailabilityTimerInput
+	var manualAssociated []types.RoutingProfileManualAssignmentQueueConfig
+	for _, c := range dst.calls {
+		switch in := c.(type) {
+		case *connect.UpdateRoutingProfileAgentAvailabilityTimerInput:
+			timer = in
+		case *connect.AssociateRoutingProfileQueuesInput:
+			manualAssociated = append(manualAssociated, in.ManualAssignmentQueueConfigs...)
+		}
+	}
+	if timer == nil || timer.AgentAvailabilityTimer != types.AgentAvailabilityTimerTimeSinceLastInbound {
+		t.Errorf("timer update %s, want TIME_SINCE_LAST_INBOUND", describeCalls([]any{timer}))
+	}
+	if len(manualAssociated) != 1 || manualAssociated[0].QueueReference.Channel != types.ChannelTask {
+		t.Errorf("manual assignment queues associated %s, want only the task one", dump(reflect.ValueOf(manualAssociated)))
+	}
+
+	// An older backup: no timer, no manual assignment queue IDs (and the list would fail if it were called)
+	old := copyRoutingProfileBackup(t, func(p *types.RoutingProfile) {
+		p.AgentAvailabilityTimer, p.AssociatedManualAssignmentQueueIds = "", nil
+	})
+	dst = &fakeConnect{errs: map[string]error{"ListRoutingProfileManualAssignmentQueues": errBoom}}
+	if err := restore(dst, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range dst.calls {
+		switch in := c.(type) {
+		case *connect.UpdateRoutingProfileAgentAvailabilityTimerInput:
+			t.Errorf("timer set from a backup without one: %s", describeCalls([]any{in}))
+		case *connect.AssociateRoutingProfileQueuesInput:
+			if in.ManualAssignmentQueueConfigs != nil {
+				t.Errorf("manual assignment queues associated from a backup without them: %s", describeCalls([]any{in}))
+			}
+		}
+	}
+
+	// A v0.8.0 backup: the profile's file names its manual assignment queues and holds its timer, but there's no
+	// manual assignment queues file. The timer is restored and the queues left alone.
+	noFile := copyRoutingProfileBackup(t, func(p *types.RoutingProfile) {})
+	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(noFile)), string(RoutingProfileManualQueues),
+		testProfileID+jsonExtn)); err != nil {
+		t.Fatal(err)
+	}
+	dst = &fakeConnect{errs: map[string]error{"ListRoutingProfileManualAssignmentQueues": errBoom}}
+	if err := restore(dst, noFile); err != nil {
+		t.Fatalf("Restore() = %v, want the manual assignment queues left alone", err)
+	}
+	timerSet := false
+	for _, c := range dst.calls {
+		switch in := c.(type) {
+		case *connect.UpdateRoutingProfileAgentAvailabilityTimerInput:
+			timerSet = true
+		case *connect.AssociateRoutingProfileQueuesInput:
+			if in.ManualAssignmentQueueConfigs != nil {
+				t.Errorf("manual assignment queues associated without their file: %s", describeCalls([]any{in}))
+			}
+		}
+	}
+	if !timerSet {
+		t.Error("the timer wasn't restored from a backup without the manual assignment queues file")
+	}
+
+	dst = &fakeConnect{errs: map[string]error{"ListRoutingProfileManualAssignmentQueues": errBoom}}
+	if err := restore(dst, source); !errors.Is(err, errBoom) {
+		t.Errorf("Restore() = %v, want the list's failure", err)
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("changed the profile after a failed list: %s", describeCalls(dst.calls))
 	}
 }

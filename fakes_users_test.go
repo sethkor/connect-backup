@@ -66,7 +66,7 @@ func (f *fakeConnect) CreateUser(_ context.Context, in *connect.CreateUserInput,
 		return nil, err
 	}
 	f.calls = append(f.calls, in)
-	return &connect.CreateUserOutput{}, nil
+	return &connect.CreateUserOutput{UserId: aws.String(testNewUserID)}, nil
 }
 
 func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
@@ -76,6 +76,9 @@ func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateU
 	f.calls = append(f.calls, in)
 	return &connect.UpdateUserHierarchyOutput{}, nil
 }
+
+// testNewUserID is the ID CreateUser gives the user it makes
+const testNewUserID = "00000000-0000-0000-0000-000000000060"
 
 // testUserProficiencyPages are the fake user's proficiencies as ListUserProficiencies lists them, in two pages, so the
 // backup must follow NextToken to get them all
@@ -99,4 +102,14 @@ func (f *fakeConnect) ListUserProficiencies(_ context.Context, in *connect.ListU
 		return nil, err
 	}
 	return &connect.ListUserProficienciesOutput{UserProficiencyList: page, NextToken: next}, nil
+}
+
+func (f *fakeConnect) AssociateUserProficiencies(_ context.Context, in *connect.AssociateUserProficienciesInput, _ ...func(*connect.Options)) (*connect.AssociateUserProficienciesOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateUserProficienciesOutput{}, f.errs["AssociateUserProficiencies"]
+}
+
+func (f *fakeConnect) UpdateUserProficiencies(_ context.Context, in *connect.UpdateUserProficienciesInput, _ ...func(*connect.Options)) (*connect.UpdateUserProficienciesOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserProficienciesOutput{}, f.errs["UpdateUserProficiencies"]
 }

@@ -36,7 +36,8 @@ func (cr *ConnectRestore) output() io.Writer {
 	return os.Stdout
 }
 
-// dryRun prints the call and its input, a password left out, and answers with out
+// dryRun prints the call and its input, and answers with out. A user's password and personal data are left out by the
+// user calls before they get here.
 func dryRun[I, O any](d *dryRunConnect, call string, in *I, out *O) (*O, error) {
 	b, err := json.Marshal(in)
 	if err != nil {
@@ -80,17 +81,52 @@ func (d *dryRunConnect) CreateContactFlowModule(_ context.Context, in *connect.C
 	return dryRun(d, "CreateContactFlowModule", in, &connect.CreateContactFlowModuleOutput{Id: id, Arn: aws.String("arn:dry-run:" + *id)})
 }
 
+// redacted stands in a dry run's output for an agent's personal data: names, email addresses and phone numbers
+const redacted = "(redacted)"
+
+// redactString is redacted for a set string, nil for an unset one
+func redactString(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	return aws.String(redacted)
+}
+
+// redactIdentity is a user's identity info with its names, email addresses and mobile number redacted
+func redactIdentity(i *types.UserIdentityInfo) *types.UserIdentityInfo {
+	if i == nil {
+		return nil
+	}
+	return &types.UserIdentityInfo{Email: redactString(i.Email), FirstName: redactString(i.FirstName), LastName: redactString(i.LastName),
+		Mobile: redactString(i.Mobile), SecondaryEmail: redactString(i.SecondaryEmail)}
+}
+
+// redactPhoneConfig is a user's phone config with its desk phone number redacted: the settings it shows are named,
+// so one a newer SDK adds isn't printed
+func redactPhoneConfig(p *types.UserPhoneConfig) *types.UserPhoneConfig {
+	if p == nil {
+		return nil
+	}
+	return &types.UserPhoneConfig{PhoneType: p.PhoneType, AutoAccept: p.AutoAccept,
+		AfterContactWorkTimeLimit: p.AfterContactWorkTimeLimit, PersistentConnection: p.PersistentConnection,
+		DeskPhoneNumber: redactString(p.DeskPhoneNumber)}
+}
+
 func (d *dryRunConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
 	shown := *in
 	if shown.Password != nil {
 		shown.Password = aws.String("(generated)")
 	}
+	shown.IdentityInfo = redactIdentity(in.IdentityInfo)
+	shown.PhoneConfig = redactPhoneConfig(in.PhoneConfig)
 	id := d.madeID()
 	return dryRun(d, "CreateUser", &shown, &connect.CreateUserOutput{UserId: id, UserArn: aws.String("arn:dry-run:" + *id)})
 }
 
 func (d *dryRunConnect) UpdateUserIdentityInfo(_ context.Context, in *connect.UpdateUserIdentityInfoInput, _ ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error) {
-	return dryRun(d, "UpdateUserIdentityInfo", in, &connect.UpdateUserIdentityInfoOutput{})
+	shown := *in
+	shown.IdentityInfo = redactIdentity(in.IdentityInfo)
+	return dryRun(d, "UpdateUserIdentityInfo", &shown, &connect.UpdateUserIdentityInfoOutput{})
 }
 
 func (d *dryRunConnect) UpdateUserSecurityProfiles(_ context.Context, in *connect.UpdateUserSecurityProfilesInput, _ ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error) {
@@ -98,7 +134,9 @@ func (d *dryRunConnect) UpdateUserSecurityProfiles(_ context.Context, in *connec
 }
 
 func (d *dryRunConnect) UpdateUserPhoneConfig(_ context.Context, in *connect.UpdateUserPhoneConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error) {
-	return dryRun(d, "UpdateUserPhoneConfig", in, &connect.UpdateUserPhoneConfigOutput{})
+	shown := *in
+	shown.PhoneConfig = redactPhoneConfig(in.PhoneConfig)
+	return dryRun(d, "UpdateUserPhoneConfig", &shown, &connect.UpdateUserPhoneConfigOutput{})
 }
 
 func (d *dryRunConnect) UpdateUserRoutingProfile(_ context.Context, in *connect.UpdateUserRoutingProfileInput, _ ...func(*connect.Options)) (*connect.UpdateUserRoutingProfileOutput, error) {
@@ -286,6 +324,27 @@ func (d *dryRunConnect) CreateAgentStatus(_ context.Context, in *connect.CreateA
 	return dryRun(d, "CreateAgentStatus", in, &connect.CreateAgentStatusOutput{AgentStatusId: id, AgentStatusARN: aws.String("arn:dry-run:" + *id)})
 }
 
+func (d *dryRunConnect) CreatePredefinedAttribute(_ context.Context, in *connect.CreatePredefinedAttributeInput, _ ...func(*connect.Options)) (*connect.CreatePredefinedAttributeOutput, error) {
+	return dryRun(d, "CreatePredefinedAttribute", in, &connect.CreatePredefinedAttributeOutput{})
+}
+
+func (d *dryRunConnect) UpdatePredefinedAttribute(_ context.Context, in *connect.UpdatePredefinedAttributeInput, _ ...func(*connect.Options)) (*connect.UpdatePredefinedAttributeOutput, error) {
+	return dryRun(d, "UpdatePredefinedAttribute", in, &connect.UpdatePredefinedAttributeOutput{})
+}
+
+func (d *dryRunConnect) AssociateUserProficiencies(_ context.Context, in *connect.AssociateUserProficienciesInput, _ ...func(*connect.Options)) (*connect.AssociateUserProficienciesOutput, error) {
+	return dryRun(d, "AssociateUserProficiencies", in, &connect.AssociateUserProficienciesOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserProficiencies(_ context.Context, in *connect.UpdateUserProficienciesInput, _ ...func(*connect.Options)) (*connect.UpdateUserProficienciesOutput, error) {
+	return dryRun(d, "UpdateUserProficiencies", in, &connect.UpdateUserProficienciesOutput{})
+}
+
+func (d *dryRunConnect) UpdateRoutingProfileAgentAvailabilityTimer(_ context.Context, in *connect.UpdateRoutingProfileAgentAvailabilityTimerInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileAgentAvailabilityTimerOutput, error) {
+	return dryRun(d, "UpdateRoutingProfileAgentAvailabilityTimer", in,
+		&connect.UpdateRoutingProfileAgentAvailabilityTimerOutput{})
+}
+
 func (d *dryRunConnect) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
 	return dryRun(d, "UpdateAgentStatus", in, &connect.UpdateAgentStatusOutput{})
 }
@@ -304,6 +363,20 @@ func (d *dryRunConnect) ListRoutingProfileQueues(ctx context.Context, in *connec
 		return &connect.ListRoutingProfileQueuesOutput{}, nil
 	}
 	return d.ConnectAPI.ListRoutingProfileQueues(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListRoutingProfileManualAssignmentQueues(ctx context.Context, in *connect.ListRoutingProfileManualAssignmentQueuesInput, opts ...func(*connect.Options)) (*connect.ListRoutingProfileManualAssignmentQueuesOutput, error) {
+	if isDryRunID(in.RoutingProfileId) {
+		return &connect.ListRoutingProfileManualAssignmentQueuesOutput{}, nil
+	}
+	return d.ConnectAPI.ListRoutingProfileManualAssignmentQueues(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListUserProficiencies(ctx context.Context, in *connect.ListUserProficienciesInput, opts ...func(*connect.Options)) (*connect.ListUserProficienciesOutput, error) {
+	if isDryRunID(in.UserId) {
+		return &connect.ListUserProficienciesOutput{}, nil
+	}
+	return d.ConnectAPI.ListUserProficiencies(ctx, in, opts...)
 }
 
 func (d *dryRunConnect) ListHoursOfOperationOverrides(ctx context.Context, in *connect.ListHoursOfOperationOverridesInput, opts ...func(*connect.Options)) (*connect.ListHoursOfOperationOverridesOutput, error) {

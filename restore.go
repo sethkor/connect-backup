@@ -66,7 +66,7 @@ func (cr *ConnectRestore) s3API() S3API {
 // help text are built from it, so they can't drift from Restore's switch (TestRestoreHandlesEveryType).
 var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, RoutingProfiles, Users, HoursOfOperation,
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
-	SecurityProfiles, AgentStatuses}
+	SecurityProfiles, AgentStatuses, PredefinedAttributes}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -117,6 +117,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreSecurityProfile(ctx)
 	case AgentStatuses:
 		return cr.restoreAgentStatus(ctx)
+	case PredefinedAttributes:
+		return cr.restorePredefinedAttribute(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

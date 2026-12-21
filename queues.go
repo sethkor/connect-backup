@@ -236,7 +236,7 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 			}
 		}
 	}
-	return cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags)
+	return wrapf(cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags), "queue %q", aws.ToString(q.Name))
 }
 
 // madeButFailed is err, when it isn't nil, from finishing an object a --create has made: it names the new object and

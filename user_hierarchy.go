@@ -149,7 +149,7 @@ func (cr *ConnectRestore) restoreUserHierarchyGroup(ctx context.Context) error {
 		return fmt.Errorf("could not update user hierarchy group name (a deleted group is made again with --create): %w",
 			err)
 	}
-	return cr.restoreTags(ctx, svc, g.Arn, id, g.Tags)
+	return wrapf(cr.restoreTags(ctx, svc, g.Arn, id, g.Tags), "user hierarchy group %q", aws.ToString(g.Name))
 }
 
 // hierarchyParent is the ID of g's parent group, read from its hierarchy path: the group at the level above g's own.

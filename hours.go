@@ -185,7 +185,8 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 	if err := cr.restoreChildHours(ctx, svc, id, children); err != nil {
 		return err
 	}
-	return cr.restoreTags(ctx, svc, h.HoursOfOperationArn, id, h.Tags)
+	return wrapf(cr.restoreTags(ctx, svc, h.HoursOfOperationArn, id, h.Tags), "hours of operation %q",
+		aws.ToString(h.Name))
 }
 
 // createOverride makes the backed-up override o on the hours id
