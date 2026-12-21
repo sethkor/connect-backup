@@ -35,6 +35,7 @@ const (
 	seedQueueFlow      = seedPrefix + "queue flow"
 	seedModule         = seedPrefix + "module"
 	seedSecProfile     = seedPrefix + "security profile"
+	seedAgentStatus    = seedPrefix + "agent status"
 	seedUser           = "cbit-agent" // usernames take no spaces
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
@@ -102,6 +103,7 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
+		{"agent status", func() error { return seedAgentStatusIn(ctx, svc, in) }},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
@@ -529,6 +531,36 @@ func seedSecurityProfile(ctx context.Context, svc *connect.Client, in *string) e
 	_, err = svc.CreateSecurityProfile(ctx, &connect.CreateSecurityProfileInput{
 		InstanceId: in, SecurityProfileName: aws.String(seedSecProfile), Description: aws.String(seedDescription),
 		Permissions: seedSecPermissions,
+	})
+	return err
+}
+
+// seedAgentStatusIn makes the custom agent status, or sets back its description and enables it. Connect can't delete
+// an agent status, only disable it, so it's found by name and made only once
+func seedAgentStatusIn(ctx context.Context, svc *connect.Client, in *string) error {
+	var id string
+	err := eachPage(ctx, connect.NewListAgentStatusesPaginator(svc, &connect.ListAgentStatusesInput{
+		InstanceId: in, AgentStatusTypes: []types.AgentStatusType{types.AgentStatusTypeCustom},
+	}), func(o *connect.ListAgentStatusesOutput) {
+		for _, a := range o.AgentStatusSummaryList {
+			if aws.ToString(a.Name) == seedAgentStatus {
+				id = aws.ToString(a.Id)
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		_, err = svc.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
+			InstanceId: in, AgentStatusId: aws.String(id), Description: aws.String(seedDescription),
+			State: types.AgentStatusStateEnabled,
+		})
+		return err
+	}
+	_, err = svc.CreateAgentStatus(ctx, &connect.CreateAgentStatusInput{
+		InstanceId: in, Name: aws.String(seedAgentStatus), Description: aws.String(seedDescription),
+		State: types.AgentStatusStateEnabled,
 	})
 	return err
 }
