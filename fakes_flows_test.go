@@ -13,6 +13,7 @@ func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContact
 		return nil, err
 	}
 	return &connect.ListContactFlowsOutput{ContactFlowSummaryList: []types.ContactFlowSummary{{
+		Arn:  aws.String(testInstanceArn + "/contact-flow/" + testFlowID),
 		Id:   aws.String(testFlowID),
 		Name: aws.String("example-flow"),
 	}}}, nil

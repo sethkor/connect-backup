@@ -36,6 +36,9 @@ jobs:
       CB_AWS_TEST: "1"
       # The run's prefix in the bucket, unique to the run and its attempt
       CB_AWS_RUN: r${{ github.run_id }}-${{ github.run_attempt }}
+      # "1" once the source instance has a claimed test number (claimed outside this repo, never by the tests): the
+      # environment's variable, empty when it isn't set
+      CB_AWS_TEST_PHONE_NUMBER: ${{ vars.CB_AWS_TEST_PHONE_NUMBER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

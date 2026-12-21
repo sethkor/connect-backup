@@ -42,6 +42,8 @@ func TestBuildPrefix(t *testing.T) {
 		{types.Prompt{Name: name}, "prompts/example.json"},
 		{securityProfileBackup{SecurityProfile: &types.SecurityProfile{SecurityProfileName: name}},
 			"security-profiles/example.json"},
+		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
+			"phone-numbers/+10000000000.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -99,7 +101,7 @@ func TestFileWriterInit(t *testing.T) {
 	for _, dir := range []string{
 		string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
-		string(Queues), string(SecurityProfiles), common,
+		string(Queues), string(SecurityProfiles), string(PhoneNumbers), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -289,9 +291,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 13 child folders and the 3 files
-	if checked != 17 {
-		t.Errorf("checked %d paths, want 17", checked)
+	// The instance folder, its 14 child folders and the 3 files
+	if checked != 18 {
+		t.Errorf("checked %d paths, want 18", checked)
 	}
 }
 
