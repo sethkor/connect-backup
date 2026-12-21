@@ -79,6 +79,9 @@ func unionsByType(lists ...[]unionType) map[reflect.Type]unionType {
 // restore wrong.
 func encodeUnion(buf *bytes.Buffer, v reflect.Value, u unionType) error {
 	member := v.Elem()
+	if member.Kind() == reflect.Pointer && member.IsNil() {
+		return fmt.Errorf("backup format: %s: a nil %s", u.iface, member.Type())
+	}
 	name, ok := u.byType[member.Type()]
 	if !ok {
 		return fmt.Errorf("backup format: %s: a kind this version can't back up (%s)", u.iface, member.Type())

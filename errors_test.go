@@ -137,7 +137,7 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	// The last resource type backed up was still tried
 	if !strings.Contains(err.Error(), `write evaluation form "example-draft-evaluation-form"`) {
-		t.Errorf("error %q has no failed queue write: the backup stopped early", err)
+		t.Errorf("error %q has no failed evaluation form write: the backup stopped early", err)
 	}
 	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues,
 		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users} {

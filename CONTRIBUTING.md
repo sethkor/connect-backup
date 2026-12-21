@@ -81,8 +81,9 @@ time: every run changes the same instances.
   (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
   assignment queue (the plain queue, for chat), and, where the role and the account allow (Contact Lens may be off), a
   rule (`cbit-rule`: real-time call analysis, the API reference's example conditions naming the plain queue, assigning
-  its contact category) and an active evaluation form (a section with a yes-or-no question); one that can't be made is
-  logged and its checks skipped. The seeder finds what's already there by name and puts
+  its contact category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or
+  one Connect refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below)
+  says the account has them, which makes a refusal a failure. The seeder finds what's already there by name and puts
   back anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
@@ -145,6 +146,10 @@ in `phone-numbers/` holds the number and the flow it's routed to, and restore on
 description and routing it to another seeded flow. Unset, the phone number checks are skipped, except
 that an instance with no numbers must back up with an empty `phone-numbers/`. CI sets it from the `aws-integration`
 environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
+`CB_AWS_TEST_RULES=1` says the test account has rules and evaluation forms (Contact Lens on): the seeder then fails
+when Connect refuses to make the rule or the form, where unset it skips their checks, saying so (access denied is
+skipped either way); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
+the account's support is confirmed.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

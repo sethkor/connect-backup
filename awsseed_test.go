@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -942,15 +943,23 @@ func seedRuleFunction(queueID string) string {
 }
 
 // optionalSeed reports whether err, from seeding a rule or an evaluation form, means the role or the account can't
-// have one (access denied, a feature that's off, a request the account refuses) rather than a failure: its reason, or
-// "" for nil or any other error
+// have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
+// Connect refuses (a feature that's off, a quota) is too, unless CB_AWS_TEST_RULES is 1, which says the test account
+// has rules and evaluation forms: then a refused request is a failure, so a mistake in the seeder's own request
+// (its rule function, a form item) can't pass by skipping the checks.
 func optionalSeed(err error) string {
 	var denied *types.AccessDeniedException
+	if errors.As(err, &denied) {
+		return err.Error()
+	}
+	if os.Getenv("CB_AWS_TEST_RULES") == "1" {
+		return ""
+	}
 	var invalid *types.InvalidRequestException
 	var param *types.InvalidParameterException
 	var quota *types.ServiceQuotaExceededException
-	if errors.As(err, &denied) || errors.As(err, &invalid) || errors.As(err, &param) || errors.As(err, &quota) {
-		return err.Error()
+	if errors.As(err, &invalid) || errors.As(err, &param) || errors.As(err, &quota) {
+		return err.Error() + " (set CB_AWS_TEST_RULES=1 to make this a failure)"
 	}
 	return ""
 }
