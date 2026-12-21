@@ -124,3 +124,66 @@ func TestBackupNoPhoneNumbers(t *testing.T) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
 	}
 }
+
+// TestBackupPhoneNumberFlowNotNamed checks a number is still written with its flow's ID when the flow can't be named:
+// the flow isn't in the instance's list (deleted since), or the list fails, which the backup reports
+func TestBackupPhoneNumberFlowNotNamed(t *testing.T) {
+	unknown := aws.String("00000000-0000-0000-0000-0000000000ff")
+	for name, tt := range map[string]struct {
+		src    *fakeConnect
+		flowID *string
+	}{
+		"flow not listed": {&fakeConnect{flowAssociationPages: [][]types.FlowAssociationSummary{
+			{{FlowId: unknown, ResourceId: aws.String(testPhoneID)}},
+		}}, unknown},
+		"flows not listed": {&fakeConnect{errs: map[string]error{"ListContactFlows": errBoom}}, aws.String(testFlowID)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			cb := ConnectBackup{
+				Svc:             tt.src,
+				TheWriter:       &FileWriter{BasePath: base},
+				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+			}
+			err := cb.backupPhoneNumbers(context.Background())
+			if failed := tt.src.errs != nil; failed != errors.Is(err, errBoom) {
+				t.Errorf("backupPhoneNumbers() = %v, want the flow list's failure only when it fails", err)
+			}
+			data, err := os.ReadFile(filepath.Join(base, testInstanceID, string(PhoneNumbers), testPhoneNumber+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got phoneNumberBackup
+			if err := decodeBackup(data, &got); err != nil {
+				t.Fatal(err)
+			}
+			want := &phoneNumberFlow{FlowId: tt.flowID}
+			if !reflect.DeepEqual(got.FlowAssociation, want) {
+				t.Errorf("flow read back %s, want %s", dump(reflect.ValueOf(got.FlowAssociation)), dump(reflect.ValueOf(want)))
+			}
+		})
+	}
+}
+
+// TestBackupPhoneNumberNoAnswer checks a describe that answers without a number fails that number, counted as failed
+// and written nowhere
+func TestBackupPhoneNumberNoAnswer(t *testing.T) {
+	out := t.TempDir()
+	cb := ConnectBackup{
+		Svc:             &fakeConnect{noPhoneNumberInAnswer: true},
+		TheWriter:       &FileWriter{BasePath: out},
+		RawFlow:         true,
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+		tally:           newTally(),
+	}
+	if err := cb.Backup(context.Background()); err == nil {
+		t.Fatal("Backup() = nil, want the number's failure")
+	}
+	if cb.tally.failed[PhoneNumbers] != 1 || cb.tally.skipped[PhoneNumbers] != 0 {
+		t.Errorf("phone numbers: %d failed, %d skipped, want 1 and 0",
+			cb.tally.failed[PhoneNumbers], cb.tally.skipped[PhoneNumbers])
+	}
+	if got, want := listFiles(t, out), goldenWithout(t, "phone-numbers/"); !reflect.DeepEqual(got, want) {
+		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+}

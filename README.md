@@ -171,7 +171,7 @@ non-zero.
   modules and AI agents (backup only, no restore yet)
 - [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
   claimed number as `DescribePhoneNumber` gives it and the flow it's routed to (`FlowAssociation`: the flow's ID, ARN
-  and name; left out when the number isn't routed to a flow). Backup only, no restore yet
+  and name, the ARN and name left out for a flow that isn't listed; left out when the number isn't routed to a flow). Backup only, no restore yet
   (https://github.com/sethkor/connect-backup/issues/116). Upgrading with your own IAM policy? Add
   `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
   on the instance (below): without them the backup reports the failures. An instance with no claimed numbers needs only

@@ -44,6 +44,9 @@ func (f *fakeConnect) DescribePhoneNumber(_ context.Context, _ *connect.Describe
 	if err := f.errs["DescribePhoneNumber"]; err != nil {
 		return nil, err
 	}
+	if f.noPhoneNumberInAnswer {
+		return &connect.DescribePhoneNumberOutput{}, nil
+	}
 	return &connect.DescribePhoneNumberOutput{ClaimedPhoneNumberSummary: &types.ClaimedPhoneNumberSummary{
 		InstanceId:             aws.String(testInstanceID),
 		PhoneNumber:            aws.String(testPhoneNumber),

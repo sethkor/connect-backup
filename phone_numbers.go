@@ -28,8 +28,9 @@ type phoneNumberFlow struct {
 
 // backupPhoneNumbers writes each phone number claimed to the instance, with the flow it's routed to, to one file named
 // for the number. The flow associations are listed once for the instance and joined to the numbers. If they can't be
-// listed, no number is written: a number without its flow would restore as one routed nowhere. Errors name a number
-// by its ID, not the number.
+// listed, no number is written: a number without its flow would restore as one routed nowhere. If only the flows'
+// names can't be listed, each number is still written with its flow's ID, and the failure is returned. Errors name a
+// number by its ID, not the number.
 func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	log.Println("Backing up Phone Numbers")
 	var numbers []types.ListPhoneNumbersSummary
@@ -45,12 +46,14 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 		return nil
 	}
 
+	var errs []error
 	flows, err := cb.phoneNumberFlows(ctx)
-	if err != nil {
+	if flows == nil {
 		return cb.done(PhoneNumbers, err)
 	}
-
-	var errs []error
+	if err != nil {
+		errs = append(errs, cb.done(PhoneNumbers, err))
+	}
 	for _, v := range numbers {
 		id := aws.ToString(v.PhoneNumberId)
 		described, err := cb.Svc.DescribePhoneNumber(ctx, &connect.DescribePhoneNumberInput{PhoneNumberId: v.PhoneNumberId})
@@ -75,7 +78,10 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 // phoneNumberFlows lists the instance's voice phone number flow associations, keyed by the association's resource
 // ID, with each flow's ARN and name from the instance's flows. The API reference doesn't say whether a resource ID is
 // the number's ID or its ARN, or whether a flow ID is the flow's ID or its ARN, so the caller looks a number up by
-// both and a flow is matched on either.
+// both and a flow is matched on either. A flow that isn't listed (deleted since) keeps its ID only.
+//
+// It returns a nil map, and the error, when the associations can't be listed; the map, with the flows' IDs only, and
+// the error when the flows can't be listed for their names.
 func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phoneNumberFlow, error) {
 	in := cb.ConnectInstance.Id
 	byNumber := map[string]*phoneNumberFlow{}
@@ -106,13 +112,10 @@ func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phone
 				}
 			}
 		})
-	if err != nil {
-		return nil, wrapf(err, "list flows for the phone numbers' flow names")
-	}
 	for _, a := range byNumber {
 		if f, ok := byFlow[*a.FlowId]; ok {
 			a.FlowArn, a.FlowName = f.Arn, f.Name
 		}
 	}
-	return byNumber, nil
+	return byNumber, wrapf(err, "list flows for the phone numbers' flow names")
 }

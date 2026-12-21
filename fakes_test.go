@@ -78,6 +78,8 @@ type fakeConnect struct {
 	noSecurityProfile bool
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
+	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number
+	noPhoneNumberInAnswer bool
 	// flowAssociationPages, when set, replaces testFlowAssociationPages as ListFlowAssociations's answer
 	flowAssociationPages [][]types.FlowAssociationSummary
 	// errs makes a call fail: the error under the method's name (as "DescribeRoutingProfile") is its answer

@@ -8,15 +8,17 @@ package connect_backup
 //
 //   - CB_AWS_BUCKET: the bucket the backups are written to (objects there expire on their own)
 //   - CB_AWS_RUN: this run's prefix in the bucket (default: local-<time>)
+//   - CB_AWS_TEST_PHONE_NUMBER: 1 when the source instance has a claimed test number (claimed outside this repo,
+//     never by the tests); unset, only a backup of an instance with no numbers is checked
 //
 // Credentials and the Region come from the usual AWS settings. One run at a time per pair of instances: the tests
 // change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
 //
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
-// object, each of the source's prompts with its description and audio, and a file for each phone number it has
-// claimed (none: numbers aren't seeded); a routing profile and a user restored in place get back what the backup
-// holds; and a flow restored into the target instance under its own name has the source's content. Restoring objects that refer to others by ID into another instance is
-// https://github.com/sethkor/connect-backup/issues/128.
+// object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
+// (when CB_AWS_TEST_PHONE_NUMBER is 1); a routing profile and a user restored in place get back what the backup
+// holds; and a flow restored into the target instance under its own name has the source's content. Restoring
+// objects that refer to others by ID into another instance is https://github.com/sethkor/connect-backup/issues/128.
 
 import (
 	"bytes"
@@ -206,9 +208,9 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Phone numbers aren't seeded: claiming one costs money, and the test role isn't allowed to claim one. The backup
-	// holds a file for each number the source has, none when it has none; the log names a number by its ID only.
-	t.Run("backup holds a file per claimed phone number", func(t *testing.T) {
+	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
+	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
+	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
 			&connect.ListPhoneNumbersV2Input{InstanceId: aws.String(e.source)}),
@@ -222,12 +224,65 @@ func TestAWSIntegration(t *testing.T) {
 				files = append(files, k)
 			}
 		}
+
+		if os.Getenv("CB_AWS_TEST_PHONE_NUMBER") != "1" {
+			if len(numbers) > 0 {
+				t.Skipf("CB_AWS_TEST_PHONE_NUMBER isn't 1: the %d claimed numbers aren't checked", len(numbers))
+			}
+			// An instance with no numbers backs up (the backup above succeeded) with no phone number files
+			if len(files) != 0 {
+				t.Fatalf("%d phone number files in the backup of an instance with none", len(files))
+			}
+			t.Skip("CB_AWS_TEST_PHONE_NUMBER isn't 1: only the backup of an instance with no numbers is checked")
+		}
+		if len(numbers) == 0 {
+			t.Fatal("CB_AWS_TEST_PHONE_NUMBER is 1, but the source instance has no claimed phone number")
+		}
 		if len(files) != len(numbers) {
 			t.Errorf("%d phone number files in the backup, want one for each of the %d claimed", len(files), len(numbers))
 		}
+
+		// Each number's flow, as Connect has it now, keyed as ListFlowAssociations gives it (the number's ID or ARN)
+		flows := map[string]string{}
+		err = eachPage(ctx, connect.NewListFlowAssociationsPaginator(e.connect, &connect.ListFlowAssociationsInput{
+			InstanceId: aws.String(e.source), ResourceType: types.ListFlowAssociationResourceTypeVoicePhoneNumber,
+		}), func(o *connect.ListFlowAssociationsOutput) {
+			for _, a := range o.FlowAssociationSummaryList {
+				flows[aws.ToString(a.ResourceId)] = aws.ToString(a.FlowId)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		for _, n := range numbers {
-			if !slices.Contains(files, string(PhoneNumbers)+"/"+safeFileName(aws.ToString(n.PhoneNumber))) {
-				t.Errorf("no file for phone number %s", aws.ToString(n.PhoneNumberId))
+			id := aws.ToString(n.PhoneNumberId)
+			key := string(PhoneNumbers) + "/" + safeFileName(aws.ToString(n.PhoneNumber))
+			if !slices.Contains(files, key) {
+				t.Errorf("no file for phone number %s", id)
+				continue
+			}
+			var got phoneNumberBackup
+			if err := decodeBackup(e.get(t, src+key), &got); err != nil {
+				t.Errorf("phone number %s: %v", id, err)
+				continue
+			}
+			if got.PhoneNumber == nil || aws.ToString(got.PhoneNumber.PhoneNumberId) != id ||
+				aws.ToString(got.PhoneNumber.PhoneNumber) != aws.ToString(n.PhoneNumber) {
+				t.Errorf("phone number %s: the file doesn't hold the number", id)
+			}
+			flow, routed := flows[id]
+			if !routed {
+				flow, routed = flows[aws.ToString(n.PhoneNumberArn)]
+			}
+			switch {
+			case !routed && got.FlowAssociation != nil:
+				t.Errorf("phone number %s: the file has a flow, Connect has none", id)
+			case routed && got.FlowAssociation == nil:
+				t.Errorf("phone number %s: the file has no flow, Connect routes it to %s", id, flow)
+			case routed && (aws.ToString(got.FlowAssociation.FlowId) != flow || got.FlowAssociation.FlowName == nil):
+				t.Errorf("phone number %s: the file's flow is %q named %q, want %s with its name", id,
+					aws.ToString(got.FlowAssociation.FlowId), aws.ToString(got.FlowAssociation.FlowName), flow)
 			}
 		}
 	})

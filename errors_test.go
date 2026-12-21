@@ -48,8 +48,8 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribePrompt", []string{"prompts/"}},
 		{"GetPromptFile", []string{"prompts/example-prompt.wav"}},
 		{"DescribeContactFlow", []string{"flows/", "flows-raw/example-flow.json"}},
-		// The phone numbers' flow names come from the same list
-		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json", "phone-numbers/"}},
+		// The phone numbers' flow names come from the same list: they're written without them
+		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", []string{"users/"}},
 		{"DescribeUserHierarchyGroup", []string{"user-hierarchy-groups/"}},
