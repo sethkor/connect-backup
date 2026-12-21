@@ -149,6 +149,10 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 	t.Helper()
 	out, err := e.s3.GetObject(t.Context(), &s3.GetObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(key)})
 	if err != nil {
+		if strings.Contains(key, string(PhoneNumbers)+"/") {
+			// Named for the number, which the log never names
+			t.Fatalf("get a phone number file: %v", err)
+		}
 		t.Fatalf("get %s: %v", key, err)
 	}
 	defer func() { _ = out.Body.Close() }()
@@ -460,7 +464,7 @@ func TestAWSIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if want.PhoneNumber == nil {
-			t.Fatalf("no phone number in %s", key)
+			t.Fatal("no phone number in the backed-up file")
 		}
 		in, id := aws.String(e.source), want.PhoneNumber.PhoneNumberId
 		var flow *string
