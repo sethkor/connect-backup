@@ -13,9 +13,10 @@ package connect_backup
 // change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
 //
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
-// object; a routing profile and a user restored in place get back what the backup holds; and a flow restored into
-// the target instance under its own name has the source's content. Restoring objects that refer to others by ID into
-// another instance is https://github.com/sethkor/connect-backup/issues/128.
+// object, and each of the source's prompts with its description and audio; a routing profile and a user restored in
+// place get back what the backup holds; and a flow restored into the target instance under its own name has the
+// source's content. Restoring objects that refer to others by ID into another instance is
+// https://github.com/sethkor/connect-backup/issues/128.
 
 import (
 	"bytes"
@@ -240,6 +241,51 @@ func TestAWSIntegration(t *testing.T) {
 				if !bytes.Contains(data, []byte(n)) {
 					t.Errorf("%s doesn't name %q", file, n)
 				}
+			}
+		}
+	})
+
+	// Prompts aren't seeded yet: the instance's own (a new instance comes with Connect's default prompts) are checked
+	t.Run("prompts backed up with their audio", func(t *testing.T) {
+		keys := e.keys(t, src)
+		var prompts []types.PromptSummary
+		err := eachPage(ctx, connect.NewListPromptsPaginator(e.connect, &connect.ListPromptsInput{InstanceId: aws.String(e.source)}),
+			func(o *connect.ListPromptsOutput) { prompts = append(prompts, o.PromptSummaryList...) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prompts) == 0 {
+			t.Skip("the source instance has no prompts")
+		}
+		for _, p := range prompts {
+			name := aws.ToString(p.Name)
+			file := "prompts/" + safeFileName(name)
+			if !slices.Contains(keys, file) {
+				t.Errorf("no %s in the backup", file)
+				continue
+			}
+			var got types.Prompt
+			if err := decodeBackup(e.get(t, src+file), &got); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			want, err := e.connect.DescribePrompt(ctx, &connect.DescribePromptInput{InstanceId: aws.String(e.source), PromptId: p.Id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if aws.ToString(got.Description) != aws.ToString(want.Prompt.Description) || aws.ToString(got.PromptId) != aws.ToString(p.Id) {
+				t.Errorf("%s holds %q, %q; Connect has %q, %q", file, aws.ToString(got.PromptId),
+					aws.ToString(got.Description), aws.ToString(p.Id), aws.ToString(want.Prompt.Description))
+			}
+			audio := strings.TrimSuffix(file, jsonExtn) + "."
+			i := slices.IndexFunc(keys, func(k string) bool {
+				return strings.HasPrefix(k, audio) && audioExtn.MatchString(k[len(audio)-1:]) && !strings.HasSuffix(k, jsonExtn)
+			})
+			if i < 0 {
+				t.Errorf("no audio for prompt %q in the backup", name)
+				continue
+			}
+			if data := e.get(t, src+keys[i]); len(data) == 0 {
+				t.Errorf("%s is empty", keys[i])
 			}
 		}
 	})

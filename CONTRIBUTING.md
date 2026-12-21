@@ -74,7 +74,8 @@ secrets are masked for in the public logs). One run at a time: every run changes
   a queue and a user quick connect (both on the odd-named queue; a phone number one would put a number in the repo),
   a three-level user hierarchy with a group at each level, an agent, two flows (one that sets
   and transfers to a queue, one that refers to nothing), a flow module and a security profile with two
-  permissions. It finds what's already there by name and puts back anything the tests change. Not seeded yet: prompts, Lambda functions, Lex bots and instance attributes.
+  permissions. It finds what's already there by name and puts back anything the tests change. Not seeded yet: prompts
+  (the tests check the instance's own, with their audio), Lambda functions, Lex bots and instance attributes.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object; restore
   a routing profile and a user in place after changing them; and restore the plain flow into the target under its
   own name, back the target up into `RUN/target/` and compare the two flows' logic. Restoring objects that refer to

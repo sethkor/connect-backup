@@ -158,7 +158,12 @@ non-zero.
 - [X] User Data (except Passwords)
 - [X] User Hierarchy Groups
 - [X] User Hierarchy
-- [X] Prompt Data (But not any wav files)
+- [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
+  (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's
+  `GetPromptFile` gives, so a Lambda in a VPC needs a route to S3. A backup to stdout writes the prompts' JSON only, not their audio. Older
+  versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
+  there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` (below): without
+  them no prompt is backed up and the backup reports the failures. Prompts can't be restored yet (https://github.com/sethkor/connect-backup/issues/113).
 - [X] Hours of Operation
 - [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
   (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
@@ -199,7 +204,7 @@ your-connect-backup-workspace
 
 Backups hold user records (names, emails, hierarchy), so in a folder they're readable by their owner only: folders are
 created `0700` and files written `0600`. A backup into a folder an older version made tightens its folders and the
-files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix).
+files it rewrites; `chmod -R go-rwx` on the folder covers the rest. In S3 the keys are `<prefix>/<instance-id>/<folder>/<name>.json` (just `<instance-id>/…` without a prefix), and a prompt's audio is `<prefix>/<instance-id>/prompts/<name>.wav` beside its JSON.
 
 `<name>` is the element's name with any character that's unsafe in a file name or S3 key (`/`, `\`, `<>:"|?*`,
 control characters) percent-encoded, so a flow named `Sales/Support` is `flows/Sales%2FSupport.json`. A Windows device name
@@ -290,6 +295,10 @@ which also gets CloudWatch Logs access (`AWSLambdaBasicExecutionRole`).  The res
 use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the
 comments below).  Outside the template, replace `${s3Bucket.Arn}` with your bucket's ARN.
 
+`s3:GetObject` lets a backup to S3 leave a prompt's audio alone when the object already holds the same bytes (checked
+with `HeadObject` and the object's SHA-256), so a scheduled backup into a versioned bucket doesn't keep another copy
+of every prompt's audio each run. Without it the audio is put every time, as the JSON files are.
+
 `s3:PutObjectAcl` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
 Lambda): the template leaves it out, since its own bucket is in the same account.
 
@@ -297,6 +306,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
             - Effect: Allow
               Action:
                 - s3:PutObject
+                - s3:GetObject # prompt audio that hasn't changed isn't put again
                 # Add s3:PutObjectAcl if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !Sub "${s3Bucket.Arn}/*"
             - Effect: Allow
@@ -360,6 +370,12 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeHoursOfOperation
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribePrompt
+                - connect:GetPromptFile
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/prompt/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/prompt/*"
             - Effect: Allow
               Action:
                 - connect:DescribeSecurityProfile
