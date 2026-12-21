@@ -210,6 +210,25 @@ non-zero.
 - [X] Instance Attributes: `common/attributes.json`
 - [X] Lambda Functions ARN: `common/lambdas.json`
 - [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
+- [X] Instance storage configs (where call recordings, chat transcripts, scheduled reports, contact trace records,
+  agent events, media streams and the rest go): `common/instance-storage-configs.json`, one entry per resource type
+  that has any, with its configs as `ListInstanceStorageConfigs` gives them. A resource type Connect refuses to list
+  for the instance (one it doesn't offer there) is left out, logged; any other failure writes nothing, so the last
+  backup's file stays.
+- [X] Approved origins: `common/approved-origins.json`
+- [X] Security keys (their public key, PEM): `common/security-keys.json`
+- [X] Integration associations, each with its use cases: `common/integration-associations.json`
+- [X] Authentication profiles, as `DescribeAuthenticationProfile` gives them: `common/authentication-profiles.json`.
+  Connect turns them on per account: where it refuses them ("not allowed to use this feature") they're skipped, and
+  no file is written. A profile that can't be described writes nothing, so the last backup's file stays.
+- [X] Attached files configurations (each attachment scope's allowed extensions and size limit, the defaults included):
+  `common/attached-files-configurations.json`
+
+Upgrading with your own IAM policy? The instance's integration config needs `connect:ListInstanceStorageConfigs`,
+`connect:ListApprovedOrigins`, `connect:ListSecurityKeys`, `connect:ListIntegrationAssociations`,
+`connect:ListUseCases`, `connect:ListAuthenticationProfiles` and `connect:ListAttachedFilesConfigurations` on the
+instance, and `connect:DescribeAuthenticationProfile` on `instance/*/authentication-profile/*` (below): without them
+the backup reports the failures.
 
 Each file written from a Connect describe call (a flow, queue, user, security profile and so on) holds the object's
 tags (`Tags`), so a backup needs no tagging permission. A security profile's access-control tags are in its file too, and its restore puts them back.
@@ -388,13 +407,25 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
 ### To v0.9.0 (from v0.8.0)
+The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
+security keys, integration associations with their use cases, authentication profiles and attached files
+configurations ([What is included in the backup](#what-is-included-in-the-backup)).  They're backup only for now:
+restoring them is the rest of https://github.com/sethkor/connect-backup/issues/125.
+
+**IAM (required).**  Deploy the new `lambda/template.yaml`, or add these actions to your own policy (the
+[IAM Policy](#iam-policy) section lists each with its resource): `connect:ListInstanceStorageConfigs`,
+`ListApprovedOrigins`, `ListSecurityKeys`, `ListIntegrationAssociations`, `ListUseCases`, `ListAuthenticationProfiles`,
+`ListAttachedFilesConfigurations` on the instance, and `DescribeAuthenticationProfile` on
+`instance/*/authentication-profile/*`.  Without them the backup still runs, but it reports the failures and exits
+non-zero.
+
 The backup now holds proficiency routing (https://github.com/sethkor/connect-backup/issues/118): predefined attributes
 (`predefined-attributes/`), each user's proficiencies (`Proficiencies` in the user's file) and each routing profile's
 manual assignment queues (`routing-profile-manual-assignment-queues/`); a routing profile's file already held its
 agent availability timer. Older versions read a user's file as before, ignoring `Proficiencies`. Restore puts them
-back: `restore --type predefined-attributes` (and second in `restore --all`, after agent statuses and before the users whose
-proficiencies name them), a user's proficiencies with `--type users`, and a routing profile's timer and manual assignment queues with
-`--type routing-profiles`. A backup from an older version has no proficiencies or manual assignment queues files, so
+back: `restore --type predefined-attributes` (and second in `restore --all`, after agent statuses and before the users
+whose proficiencies name them), a user's proficiencies with `--type users`, and a routing profile's timer and manual
+assignment queues with `--type routing-profiles`. A backup from an older version has no proficiencies or manual assignment queues files, so
 those are left as they are; its routing profiles' files already held the agent availability timer, which is now
 restored too.
 
@@ -582,8 +613,20 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
                 - connect:ListChildHoursOfOperations # needs the instance and the hours of operation
                 - connect:ListFlowAssociations
+                - connect:ListInstanceStorageConfigs
+                - connect:ListApprovedOrigins
+                - connect:ListSecurityKeys
+                - connect:ListIntegrationAssociations
+                - connect:ListUseCases
+                - connect:ListAuthenticationProfiles
+                - connect:ListAttachedFilesConfigurations
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
+            - Effect: Allow
+              Action:
+                - connect:DescribeAuthenticationProfile
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/authentication-profile/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
             - Effect: Allow
               Action:
                 - connect:DescribeContactFlow

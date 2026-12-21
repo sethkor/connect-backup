@@ -76,7 +76,7 @@ func (t *tally) log() {
 	}
 	log.Println("Summary: written, failed and skipped per resource type")
 	for _, kind := range t.order {
-		log.Printf("  %-26s %5d written %5d failed %5d skipped", kind, t.written[kind], t.failed[kind], t.skipped[kind])
+		log.Printf("  %-30s %5d written %5d failed %5d skipped", kind, t.written[kind], t.failed[kind], t.skipped[kind])
 	}
 }
 
@@ -137,6 +137,7 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupInstance(ctx),
 		cb.backupLambdas(ctx),
 		cb.backupLex(ctx),
+		cb.backupInstanceIntegrations(ctx),
 		cb.backupPrompts(ctx),
 		cb.backupHours(ctx),
 		cb.backupQuickConnects(ctx),
