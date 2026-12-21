@@ -560,8 +560,9 @@ func TestRunRestore(t *testing.T) {
 	// The instance-wide types are one file each in common/
 	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "quick-connects",
-		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups", "lambdas",
-		"lex-bots", "lex-v2-bots", "attributes", "prompts", "agent-statuses"}) {
+		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
+		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
+		"agent-statuses"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -633,7 +634,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{"restore --type with --create-missing", []string{"restore", "--type", "flows", "--create-missing", "backup.json"},
 			"--create-missing applies to a whole backup"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
-		{"restore of a type it can't restore", []string{"restore", "--type", "security-profiles", "backup.json"}, "enum value must be one of"},
+		{"restore of a type it can't restore", []string{"restore", "--type", "routing-profile-queues", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},
 		{"backup to a bad URL", []string{"backup", "--s3", "s3://bad host/"}, "invalid URL"},
 		{"the ACL without --s3", []string{"backup", "--bucket-owner-full-control"}, "applies only to a backup to S3"},
@@ -713,15 +714,16 @@ func TestRenameFlows(t *testing.T) {
 	}
 }
 
-// TestRestoreTypeEnum checks restore --type takes exactly the types Restore handles, and refuses types it can't
-// restore yet (https://github.com/sethkor/connect-backup/issues/106)
+// TestRestoreTypeEnum checks restore --type takes exactly the types Restore handles, and refuses others
+// (https://github.com/sethkor/connect-backup/issues/106): names that are never restore types, so the check holds as
+// types are added
 func TestRestoreTypeEnum(t *testing.T) {
 	for _, name := range connect_backup.RestoreTypeNames() {
 		if cmd, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err != nil || cmd != "restore" {
 			t.Errorf("restore --type %s: Parse() = %q, %v, want restore", name, cmd, err)
 		}
 	}
-	for _, name := range []string{"flow", string(connect_backup.SecurityProfiles), string(connect_backup.PhoneNumbers)} {
+	for _, name := range []string{"flow", string(connect_backup.RoutingProfileQueues), "not-a-type"} {
 		if _, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err == nil {
 			t.Errorf("restore --type %s: Parse() gave no error", name)
 		}

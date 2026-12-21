@@ -180,6 +180,14 @@ func (d *dryRunConnect) DisassociateQueueQuickConnects(_ context.Context, in *co
 	return dryRun(d, "DisassociateQueueQuickConnects", in, &connect.DisassociateQueueQuickConnectsOutput{})
 }
 
+func (d *dryRunConnect) UpdatePhoneNumberMetadata(_ context.Context, in *connect.UpdatePhoneNumberMetadataInput, _ ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error) {
+	return dryRun(d, "UpdatePhoneNumberMetadata", in, &connect.UpdatePhoneNumberMetadataOutput{})
+}
+
+func (d *dryRunConnect) AssociatePhoneNumberContactFlow(_ context.Context, in *connect.AssociatePhoneNumberContactFlowInput, _ ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error) {
+	return dryRun(d, "AssociatePhoneNumberContactFlow", in, &connect.AssociatePhoneNumberContactFlowOutput{})
+}
+
 func (d *dryRunConnect) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
 	id := d.madeID()
 	return dryRun(d, "CreateQuickConnect", in, &connect.CreateQuickConnectOutput{QuickConnectId: id, QuickConnectARN: aws.String("arn:dry-run:" + *id)})
@@ -264,6 +272,15 @@ func (d *dryRunConnect) UpdatePrompt(_ context.Context, in *connect.UpdatePrompt
 	return dryRun(d, "UpdatePrompt", in, &connect.UpdatePromptOutput{})
 }
 
+func (d *dryRunConnect) CreateSecurityProfile(_ context.Context, in *connect.CreateSecurityProfileInput, _ ...func(*connect.Options)) (*connect.CreateSecurityProfileOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateSecurityProfile", in, &connect.CreateSecurityProfileOutput{SecurityProfileId: id, SecurityProfileArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateSecurityProfile(_ context.Context, in *connect.UpdateSecurityProfileInput, _ ...func(*connect.Options)) (*connect.UpdateSecurityProfileOutput, error) {
+	return dryRun(d, "UpdateSecurityProfile", in, &connect.UpdateSecurityProfileOutput{})
+}
+
 func (d *dryRunConnect) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {
 	id := d.madeID()
 	return dryRun(d, "CreateAgentStatus", in, &connect.CreateAgentStatusOutput{AgentStatusId: id, AgentStatusARN: aws.String("arn:dry-run:" + *id)})
@@ -324,4 +341,43 @@ func (d *dryRunConnect) GetPromptFile(ctx context.Context, in *connect.GetPrompt
 		return &connect.GetPromptFileOutput{}, nil
 	}
 	return d.ConnectAPI.GetPromptFile(ctx, in, opts...)
+}
+
+// DescribeSecurityProfile answers for a profile the dry run would have made with one that has no settings: its
+// restore in place then reads it as empty
+func (d *dryRunConnect) DescribeSecurityProfile(ctx context.Context, in *connect.DescribeSecurityProfileInput, opts ...func(*connect.Options)) (*connect.DescribeSecurityProfileOutput, error) {
+	if isDryRunID(in.SecurityProfileId) {
+		return &connect.DescribeSecurityProfileOutput{SecurityProfile: &types.SecurityProfile{
+			Id: in.SecurityProfileId, SecurityProfileName: aws.String(""),
+		}}, nil
+	}
+	return d.ConnectAPI.DescribeSecurityProfile(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListSecurityProfilePermissions(ctx context.Context, in *connect.ListSecurityProfilePermissionsInput, opts ...func(*connect.Options)) (*connect.ListSecurityProfilePermissionsOutput, error) {
+	if isDryRunID(in.SecurityProfileId) {
+		return &connect.ListSecurityProfilePermissionsOutput{}, nil
+	}
+	return d.ConnectAPI.ListSecurityProfilePermissions(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListSecurityProfileApplications(ctx context.Context, in *connect.ListSecurityProfileApplicationsInput, opts ...func(*connect.Options)) (*connect.ListSecurityProfileApplicationsOutput, error) {
+	if isDryRunID(in.SecurityProfileId) {
+		return &connect.ListSecurityProfileApplicationsOutput{}, nil
+	}
+	return d.ConnectAPI.ListSecurityProfileApplications(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListSecurityProfileFlowModules(ctx context.Context, in *connect.ListSecurityProfileFlowModulesInput, opts ...func(*connect.Options)) (*connect.ListSecurityProfileFlowModulesOutput, error) {
+	if isDryRunID(in.SecurityProfileId) {
+		return &connect.ListSecurityProfileFlowModulesOutput{}, nil
+	}
+	return d.ConnectAPI.ListSecurityProfileFlowModules(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListSecurityProfileAIAgents(ctx context.Context, in *connect.ListSecurityProfileAIAgentsInput, opts ...func(*connect.Options)) (*connect.ListSecurityProfileAIAgentsOutput, error) {
+	if isDryRunID(in.SecurityProfileId) {
+		return &connect.ListSecurityProfileAIAgentsOutput{}, nil
+	}
+	return d.ConnectAPI.ListSecurityProfileAIAgents(ctx, in, opts...)
 }

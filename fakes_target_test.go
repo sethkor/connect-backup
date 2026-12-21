@@ -362,6 +362,16 @@ func (f *fakeTarget) DisassociateQueueQuickConnects(_ context.Context, in *conne
 	return &connect.DisassociateQueueQuickConnectsOutput{}, nil
 }
 
+func (f *fakeTarget) UpdatePhoneNumberMetadata(_ context.Context, in *connect.UpdatePhoneNumberMetadataInput, _ ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdatePhoneNumberMetadataOutput{}, nil
+}
+
+func (f *fakeTarget) AssociatePhoneNumberContactFlow(_ context.Context, in *connect.AssociatePhoneNumberContactFlowInput, _ ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociatePhoneNumberContactFlowOutput{}, nil
+}
+
 func (f *fakeTarget) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.CreateQuickConnectOutput{QuickConnectId: f.made()}, nil
@@ -415,6 +425,46 @@ func (f *fakeTarget) DisassociateHoursOfOperations(_ context.Context, in *connec
 func (f *fakeTarget) TagResource(_ context.Context, in *connect.TagResourceInput, _ ...func(*connect.Options)) (*connect.TagResourceOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.TagResourceOutput{}, nil
+}
+
+// DescribeSecurityProfile describes the profile id as one that allows nothing, as do the four lists below: restoring
+// a backed-up profile over it sends what the backup holds
+func (f *fakeTarget) DescribeSecurityProfile(_ context.Context, in *connect.DescribeSecurityProfileInput, _ ...func(*connect.Options)) (*connect.DescribeSecurityProfileOutput, error) {
+	name := ""
+	for _, r := range f.objects[SecurityProfiles] {
+		if r.id == aws.ToString(in.SecurityProfileId) {
+			name = r.name
+		}
+	}
+	return &connect.DescribeSecurityProfileOutput{SecurityProfile: &types.SecurityProfile{
+		Id: in.SecurityProfileId, SecurityProfileName: aws.String(name),
+	}}, nil
+}
+
+func (f *fakeTarget) ListSecurityProfilePermissions(context.Context, *connect.ListSecurityProfilePermissionsInput, ...func(*connect.Options)) (*connect.ListSecurityProfilePermissionsOutput, error) {
+	return &connect.ListSecurityProfilePermissionsOutput{}, nil
+}
+
+func (f *fakeTarget) ListSecurityProfileApplications(context.Context, *connect.ListSecurityProfileApplicationsInput, ...func(*connect.Options)) (*connect.ListSecurityProfileApplicationsOutput, error) {
+	return &connect.ListSecurityProfileApplicationsOutput{}, nil
+}
+
+func (f *fakeTarget) ListSecurityProfileFlowModules(context.Context, *connect.ListSecurityProfileFlowModulesInput, ...func(*connect.Options)) (*connect.ListSecurityProfileFlowModulesOutput, error) {
+	return &connect.ListSecurityProfileFlowModulesOutput{}, nil
+}
+
+func (f *fakeTarget) ListSecurityProfileAIAgents(context.Context, *connect.ListSecurityProfileAIAgentsInput, ...func(*connect.Options)) (*connect.ListSecurityProfileAIAgentsOutput, error) {
+	return &connect.ListSecurityProfileAIAgentsOutput{}, nil
+}
+
+func (f *fakeTarget) CreateSecurityProfile(_ context.Context, in *connect.CreateSecurityProfileInput, _ ...func(*connect.Options)) (*connect.CreateSecurityProfileOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateSecurityProfileOutput{SecurityProfileId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateSecurityProfile(_ context.Context, in *connect.UpdateSecurityProfileInput, _ ...func(*connect.Options)) (*connect.UpdateSecurityProfileOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateSecurityProfileOutput{}, nil
 }
 
 func (f *fakeTarget) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {

@@ -2,8 +2,13 @@ package connect_backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"maps"
+	"reflect"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -100,4 +105,188 @@ func (cb ConnectBackup) securityProfile(ctx context.Context, id *string) (*secur
 		return nil, wrapf(err, "list AI agents")
 	}
 	return b, nil
+}
+
+// restoreSecurityProfile restores a security profile file: its description, permissions, applications, flow modules, AI
+// agents, access control tags, hierarchy restriction and granular access control, then its tags. In place, the profile
+// is read first and only what differs from the backup is sent, so a profile that matches the backup isn't written at
+// all, and a list the instance doesn't use (applications, AI agents) isn't sent when both are empty. A profile AWS
+// manages (Type AWS_MANAGED) is left as it is, and isn't copied with --create: only AWS changes it. Connect can't
+// rename a profile, so its name stays the instance's. With --create, a new profile is made under the new name. In
+// another instance the profile restored over is the one of its name there, and its flow modules and hierarchy group are
+// matched by name (remap.go); AI agents are named by ARN, outside the instance, and are sent as backed up (into another
+// account or Region, Connect refuses one that isn't there).
+func (cr *ConnectRestore) restoreSecurityProfile(ctx context.Context) error {
+	var b securityProfileBackup
+	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
+		return err
+	}
+	// v0.6.0, which first backed security profiles up, writes every list, "[]" when empty
+	if b.SecurityProfile == nil || b.Permissions == nil || b.Applications == nil || b.AllowedFlowModules == nil ||
+		b.AllowedAIAgents == nil {
+		return fmt.Errorf("security profile source %s isn't a security profile backup ({SecurityProfile, Permissions, "+
+			"Applications, AllowedFlowModules, AllowedAIAgents})", cr.Source)
+	}
+	p := b.SecurityProfile
+	if p.Id == nil {
+		return errors.New("no Id in security profile source " + cr.Source)
+	}
+	name := aws.ToString(p.SecurityProfileName)
+
+	// Every reference is mapped before anything changes, and every one that can't be is reported
+	m := cr.mapper(p.Arn)
+	var errs []error
+	group, err := m.refID(ctx, UserHierarchyGroups, p.AllowedAccessControlHierarchyGroupId, "")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	modules := make([]types.FlowModule, 0, len(b.AllowedFlowModules))
+	// A stub (RestoreBackup's first pass, before flow modules are made) is made without its flow modules, which its
+	// restore in place adds
+	if !cr.stub {
+		for _, fm := range b.AllowedFlowModules {
+			id, err := m.refID(ctx, FlowModules, fm.FlowModuleId, "")
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			modules = append(modules, types.FlowModule{FlowModuleId: id, Type: fm.Type})
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("could not map security profile %q to instance %s: %w", name,
+			aws.ToString(cr.ConnectInstanceId), err)
+	}
+	b.AllowedFlowModules = modules
+	p.AllowedAccessControlHierarchyGroupId = group
+	svc := cr.connectAPI()
+	// Only AWS changes a profile it manages, and a copy of one would be a customer-managed profile it no longer updates
+	if p.Type == types.SecurityProfileTypeAwsManaged {
+		log.Printf("security profile %q is managed by AWS: left as it is", name)
+		return nil
+	}
+
+	if cr.NewName != "" {
+		created, err := svc.CreateSecurityProfile(ctx, &connect.CreateSecurityProfileInput{
+			InstanceId: cr.ConnectInstanceId, SecurityProfileName: aws.String(cr.NewName), Description: p.Description,
+			Permissions: nilIfEmpty(b.Permissions), Applications: nilIfEmpty(b.Applications),
+			AllowedFlowModules: nilIfEmpty(b.AllowedFlowModules), AllowedAIAgents: nilIfEmpty(b.AllowedAIAgents),
+			AllowedAccessControlTags:             p.AllowedAccessControlTags,
+			AllowedAccessControlHierarchyGroupId: p.AllowedAccessControlHierarchyGroupId,
+			TagRestrictedResources:               nilIfEmpty(p.TagRestrictedResources),
+			HierarchyRestrictedResources:         nilIfEmpty(p.HierarchyRestrictedResources),
+			GranularAccessControlConfiguration:   p.GranularAccessControlConfiguration,
+			Tags:                                 restoredTags(p.Tags),
+		})
+		if err != nil {
+			return fmt.Errorf("could not create security profile: %w", err)
+		}
+		m.made(SecurityProfiles, objectRef{id: *p.Id, name: cr.NewName, own: cr.NewName}, created.SecurityProfileId)
+		return nil
+	}
+
+	id, err := m.objectID(ctx, SecurityProfiles, p.Id, name)
+	if err != nil {
+		return err
+	}
+	current, err := ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: cr.ConnectInstanceId}}.securityProfile(ctx, id)
+	if err != nil {
+		return fmt.Errorf("could not read security profile %q to compare it with the backup: %w", name, err)
+	}
+	if update := cr.securityProfileUpdate(id, &b, current); update != nil {
+		if _, err := svc.UpdateSecurityProfile(ctx, update); err != nil {
+			return fmt.Errorf("could not update security profile: %w", err)
+		}
+	}
+	return cr.restoreTags(ctx, svc, p.Arn, id, p.Tags)
+}
+
+// securityProfileUpdate is the update that gives the profile id the backed-up settings b (its references already
+// mapped), holding only what differs from current, the profile as it is: nil when nothing does. Lists and maps are
+// compared as sets, and one that differs is sent whole, empty to clear it. The description, hierarchy group and
+// granular access control are sent when the backup holds one that differs: the backup having none leaves the
+// profile's.
+func (cr *ConnectRestore) securityProfileUpdate(id *string, b, current *securityProfileBackup) *connect.UpdateSecurityProfileInput {
+	p, c := b.SecurityProfile, current.SecurityProfile
+	if c == nil {
+		c = &types.SecurityProfile{}
+	}
+	in := &connect.UpdateSecurityProfileInput{InstanceId: cr.ConnectInstanceId, SecurityProfileId: id}
+	changed := false
+	if p.Description != nil && aws.ToString(p.Description) != aws.ToString(c.Description) {
+		in.Description, changed = p.Description, true
+	}
+	if p.AllowedAccessControlHierarchyGroupId != nil &&
+		aws.ToString(p.AllowedAccessControlHierarchyGroupId) != aws.ToString(c.AllowedAccessControlHierarchyGroupId) {
+		in.AllowedAccessControlHierarchyGroupId, changed = p.AllowedAccessControlHierarchyGroupId, true
+	}
+	if p.GranularAccessControlConfiguration != nil &&
+		!reflect.DeepEqual(p.GranularAccessControlConfiguration, c.GranularAccessControlConfiguration) {
+		in.GranularAccessControlConfiguration, changed = p.GranularAccessControlConfiguration, true
+	}
+	if !maps.Equal(p.AllowedAccessControlTags, c.AllowedAccessControlTags) {
+		in.AllowedAccessControlTags, changed = p.AllowedAccessControlTags, true
+		if in.AllowedAccessControlTags == nil {
+			in.AllowedAccessControlTags = map[string]string{}
+		}
+	}
+	if !sameSet(b.Permissions, current.Permissions) {
+		in.Permissions, changed = emptyIfNil(b.Permissions), true
+	}
+	if !sameSet(b.Applications, current.Applications) {
+		in.Applications, changed = emptyIfNil(b.Applications), true
+	}
+	if !sameSet(b.AllowedFlowModules, current.AllowedFlowModules) {
+		in.AllowedFlowModules, changed = emptyIfNil(b.AllowedFlowModules), true
+	}
+	if !sameSet(b.AllowedAIAgents, current.AllowedAIAgents) {
+		in.AllowedAIAgents, changed = emptyIfNil(b.AllowedAIAgents), true
+	}
+	if !sameSet(p.TagRestrictedResources, c.TagRestrictedResources) {
+		in.TagRestrictedResources, changed = emptyIfNil(p.TagRestrictedResources), true
+	}
+	if !sameSet(p.HierarchyRestrictedResources, c.HierarchyRestrictedResources) {
+		in.HierarchyRestrictedResources, changed = emptyIfNil(p.HierarchyRestrictedResources), true
+	}
+	if !changed {
+		return nil
+	}
+	return in
+}
+
+// sameSet reports whether a and b hold the same items, in any order: each item is compared by its JSON, so the SDK's
+// structs compare by their fields. nil and empty are the same.
+func sameSet[T any](a, b []T) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	key := func(s []T) []string {
+		out := make([]string, len(s))
+		for i, v := range s {
+			j, err := json.Marshal(v)
+			if err != nil {
+				j = []byte(fmt.Sprintf("%#v", v))
+			}
+			out[i] = string(j)
+		}
+		slices.Sort(out)
+		return out
+	}
+	return slices.Equal(key(a), key(b))
+}
+
+// nilIfEmpty is s, or nil when it's empty, so a create call leaves out a list the backup holds nothing in
+func nilIfEmpty[T any](s []T) []T {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
+}
+
+// emptyIfNil is s, or an empty list for nil, so an update sends "[]" (clearing the list) rather than leaving it out
+func emptyIfNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }

@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -186,10 +187,11 @@ func (m *mapper) refID(ctx context.Context, element ConnectElement, srcID *strin
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: no %s %q in instance %s", ErrUnmapped, elementLabel(element), name, m.target.id)
+		return nil, fmt.Errorf("%w: no %s %s in instance %s", ErrUnmapped, elementLabel(element),
+			refName(element, name, *srcID), m.target.id)
 	}
 	if r.id != *srcID {
-		m.logf("%s %q: backup %s → target %s", elementLabel(element), name, *srcID, r.id)
+		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, name, *srcID), *srcID, r.id)
 	}
 	return aws.String(r.id), nil
 }
@@ -254,7 +256,7 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 	}
 	if match.id != r.id {
 		m.created[element][r.id] = match.id
-		m.logf("%s %q: backup %s → target %s", elementLabel(element), r.name, r.id, match.id)
+		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, r.name, r.id), r.id, match.id)
 	}
 	return true, nil
 }
@@ -574,6 +576,8 @@ var arnTypes = map[string]ConnectElement{
 	"security-profile":     SecurityProfiles,
 	"agent-group":          UserHierarchyGroups,
 	"agent-state":          AgentStatuses,
+	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
+	"phone-number": PhoneNumbers,
 }
 
 const (
@@ -697,6 +701,15 @@ func (m *mapper) lambdaFunction(ctx context.Context, target instanceARN, name, q
 		return fn + qualifier, nil
 	}
 	return "", fmt.Errorf("%w: Lambda function %s isn't associated with instance %s", ErrUnmapped, name, m.target.id)
+}
+
+// refName is how messages name a backed-up object: its name, quoted, but a phone number by its backed-up ID, as the
+// backup names it, so the number stays out of logs
+func refName(element ConnectElement, name, id string) string {
+	if element == PhoneNumbers {
+		return "with backup ID " + id
+	}
+	return strconv.Quote(name)
 }
 
 // elementLabel is how messages name an element

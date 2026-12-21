@@ -30,6 +30,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			tagged(aws.String(testInstanceArn + "/prompt/" + testPromptID)),
 		}
 	},
+	PhoneNumbers: wantPhoneNumber,
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
 		if err != nil {
@@ -287,6 +288,83 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			HoursOfOperationId: h.HoursOfOperationId, InstanceId: id, ParentHoursOfOperationConfigs: parents,
 		}, tagged(h.HoursOfOperationArn))
 	},
+	SecurityProfiles: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
+		sp, id := src.secProfile(), aws.String(testInstanceID)
+		p := sp.profile
+		if newName != "" {
+			return []interface{}{&connect.CreateSecurityProfileInput{
+				InstanceId: id, SecurityProfileName: aws.String(newName), Description: p.Description,
+				Permissions: joinPages(sp.permissionPages), Applications: joinPages(sp.applicationPages),
+				AllowedFlowModules: joinPages(sp.flowModulePages), AllowedAIAgents: joinPages(sp.aiAgentPages),
+				AllowedAccessControlTags:             p.AllowedAccessControlTags,
+				AllowedAccessControlHierarchyGroupId: p.AllowedAccessControlHierarchyGroupId,
+				TagRestrictedResources:               p.TagRestrictedResources,
+				HierarchyRestrictedResources:         p.HierarchyRestrictedResources,
+				GranularAccessControlConfiguration:   p.GranularAccessControlConfiguration,
+				Tags:                                 testRestoredTags(),
+			}}
+		}
+		// The fresh instance's profile (the default) differs from the source's in every setting, so each is sent
+		return []interface{}{&connect.UpdateSecurityProfileInput{
+			InstanceId: id, SecurityProfileId: p.Id, Description: p.Description,
+			Permissions: joinPages(sp.permissionPages), Applications: joinPages(sp.applicationPages),
+			AllowedFlowModules: joinPages(sp.flowModulePages), AllowedAIAgents: joinPages(sp.aiAgentPages),
+			AllowedAccessControlTags:             p.AllowedAccessControlTags,
+			AllowedAccessControlHierarchyGroupId: p.AllowedAccessControlHierarchyGroupId,
+			TagRestrictedResources:               p.TagRestrictedResources,
+			HierarchyRestrictedResources:         p.HierarchyRestrictedResources,
+			GranularAccessControlConfiguration:   p.GranularAccessControlConfiguration,
+		}, tagged(p.Arn)}
+	},
+}
+
+// roundTripSecurityProfile is the source's security profile: every setting restore sends set, each different from
+// the default profile's
+func roundTripSecurityProfile() *fakeSecurityProfile {
+	return &fakeSecurityProfile{
+		profile: &types.SecurityProfile{
+			AllowedAccessControlHierarchyGroupId: aws.String(testGroupID),
+			AllowedAccessControlTags:             map[string]string{"team": "round-trip"},
+			Arn:                                  aws.String(testInstanceArn + "/security-profile/" + testSecProfileID),
+			Description:                          aws.String("round-trip security profile description"),
+			GranularAccessControlConfiguration: &types.GranularAccessControlConfiguration{
+				DataTableAccessControlConfiguration: &types.DataTableAccessControlConfiguration{
+					PrimaryAttributeAccessControlConfiguration: &types.PrimaryAttributeAccessControlConfigurationItem{
+						PrimaryAttributeValues: []types.PrimaryAttributeValue{{AccessType: types.AccessTypeAllow,
+							AttributeName: aws.String("example-attribute"), Values: []string{"example-value"}}},
+					},
+				},
+			},
+			HierarchyRestrictedResources: []string{"User"},
+			Id:                           aws.String(testSecProfileID),
+			SecurityProfileName:          aws.String("example-security-profile"),
+			TagRestrictedResources:       []string{"User", "Queue"},
+			Tags:                         testTags(),
+			Type:                         types.SecurityProfileTypeCustomerManaged,
+		},
+		permissionPages: [][]string{{"BasicAgentAccess"}, {"ContactSearch.View"}},
+		applicationPages: [][]types.Application{{{ApplicationPermissions: []string{"ACCESS"},
+			Namespace: aws.String("example-round-trip-app"), Type: types.ApplicationTypeMcp}}},
+		flowModulePages: [][]types.FlowModule{{{FlowModuleId: aws.String(testModuleID), Type: types.FlowModuleTypeMcp},
+			{FlowModuleId: aws.String(testSecModuleID), Type: types.FlowModuleTypeMcp}}},
+		aiAgentPages: [][]types.AIAgent{{{Arn: aws.String(testAIAgentArn + "-2"), Type: types.AIAgentTypeThirdParty}}},
+	}
+}
+
+// wantPhoneNumber is the calls restoring the source's phone number makes: its description, its flow and its tags (the
+// fake's number has its own, not testTags). A number can't be made, so it has no --create (noCreate).
+func wantPhoneNumber(t *testing.T, src *fakeConnect, _ string) []interface{} {
+	out, err := src.DescribePhoneNumber(context.Background(), &connect.DescribePhoneNumberInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := out.ClaimedPhoneNumberSummary
+	return []interface{}{
+		&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: n.PhoneNumberId, PhoneNumberDescription: n.PhoneNumberDescription},
+		&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(testInstanceID), PhoneNumberId: n.PhoneNumberId,
+			ContactFlowId: aws.String(testFlowID)},
+		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: n.Tags},
+	}
 }
 
 // wantRestoreByFile is wantRestore for a type whose fixture has several items: each function is given the restored
@@ -432,8 +510,9 @@ func roundTripSource() *fakeConnect {
 			State:                           types.ContactFlowModuleStateActive,
 			Tags:                            testTags(),
 		},
-		hoursFake:  roundTripHours(),
-		commonFake: roundTripCommon(),
+		hoursFake:       roundTripHours(),
+		securityProfile: roundTripSecurityProfile(),
+		commonFake:      roundTripCommon(),
 		// A second-level group, so --create has a parent to make it under
 		hierarchyGroup: &types.HierarchyGroup{
 			Arn: aws.String(testInstanceArn + "/agent-group/" + testGroupID), Tags: testTags(),
@@ -457,7 +536,7 @@ var restoreFiles = map[ConnectElement]string{
 
 // noCreate are the types restore --create doesn't apply to
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true, Prompts: true}
+	Attributes: true, Prompts: true, PhoneNumbers: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

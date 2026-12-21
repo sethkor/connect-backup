@@ -119,6 +119,8 @@ type ConnectAPI interface {
 	UpdateQueueStatus(context.Context, *connect.UpdateQueueStatusInput, ...func(*connect.Options)) (*connect.UpdateQueueStatusOutput, error)
 	AssociateQueueQuickConnects(context.Context, *connect.AssociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.AssociateQueueQuickConnectsOutput, error)
 	DisassociateQueueQuickConnects(context.Context, *connect.DisassociateQueueQuickConnectsInput, ...func(*connect.Options)) (*connect.DisassociateQueueQuickConnectsOutput, error)
+	UpdatePhoneNumberMetadata(context.Context, *connect.UpdatePhoneNumberMetadataInput, ...func(*connect.Options)) (*connect.UpdatePhoneNumberMetadataOutput, error)
+	AssociatePhoneNumberContactFlow(context.Context, *connect.AssociatePhoneNumberContactFlowInput, ...func(*connect.Options)) (*connect.AssociatePhoneNumberContactFlowOutput, error)
 	CreateQuickConnect(context.Context, *connect.CreateQuickConnectInput, ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error)
 	UpdateQuickConnectName(context.Context, *connect.UpdateQuickConnectNameInput, ...func(*connect.Options)) (*connect.UpdateQuickConnectNameOutput, error)
 	UpdateQuickConnectConfig(context.Context, *connect.UpdateQuickConnectConfigInput, ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error)
@@ -138,6 +140,8 @@ type ConnectAPI interface {
 	UpdateInstanceAttribute(context.Context, *connect.UpdateInstanceAttributeInput, ...func(*connect.Options)) (*connect.UpdateInstanceAttributeOutput, error)
 	CreatePrompt(context.Context, *connect.CreatePromptInput, ...func(*connect.Options)) (*connect.CreatePromptOutput, error)
 	UpdatePrompt(context.Context, *connect.UpdatePromptInput, ...func(*connect.Options)) (*connect.UpdatePromptOutput, error)
+	CreateSecurityProfile(context.Context, *connect.CreateSecurityProfileInput, ...func(*connect.Options)) (*connect.CreateSecurityProfileOutput, error)
+	UpdateSecurityProfile(context.Context, *connect.UpdateSecurityProfileInput, ...func(*connect.Options)) (*connect.UpdateSecurityProfileOutput, error)
 	CreateAgentStatus(context.Context, *connect.CreateAgentStatusInput, ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error)
 	UpdateAgentStatus(context.Context, *connect.UpdateAgentStatusInput, ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error)
 }
