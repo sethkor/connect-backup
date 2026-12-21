@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -219,32 +218,13 @@ func promptAudioSkippable(err error) bool {
 	return errors.Is(err, errAudioNotInS3) || errors.Is(err, errNoPromptAudio)
 }
 
-// promptAudioURLExpiry is how long the presigned URL a restore gives Connect for a prompt's audio lasts: Connect reads
-// it during the create or update call
-const promptAudioURLExpiry = 15 * time.Minute
-
-// S3PresignAPI presigns S3 requests: *s3.PresignClient is one, tests use a fake
-type S3PresignAPI interface {
-	PresignGetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
-}
-
-// s3Presigner returns the presigner for a prompt's audio: S3Presign when set, otherwise one over the S3 client
-func (cr *ConnectRestore) s3Presigner() S3PresignAPI {
-	if cr.S3Presign != nil {
-		return cr.S3Presign
-	}
-	if c, ok := cr.s3API().(*s3.Client); ok {
-		return s3.NewPresignClient(c)
-	}
-	return s3.NewPresignClient(s3.NewFromConfig(cr.Config))
-}
-
 // restorePrompt restores a prompt file and its audio, the file beside it with the same name (prompts/<name>.wav). In
 // place, the prompt and its audio are read first, and UpdatePrompt sends only what differs: the name, the description
 // (when the backup holds one) and the audio, so a prompt that matches the backup isn't written at all. With --create,
-// a new prompt is made with the backup's audio. Connect takes the audio from S3 (CreatePrompt and UpdatePrompt read
-// an S3 URI or a presigned URL), so the audio is given as a presigned URL of the backup's own object: audio that has
-// to be written can be restored only from a backup in S3, and from a local one the restore is refused, before any
+// a new prompt is made with the backup's audio. Connect takes the audio from S3: CreatePrompt and UpdatePrompt read an
+// S3 URI, or a presigned URL only when GetPromptFile gave it. So the audio is given as the S3 URI of the backup's own
+// object, which Connect reads itself: the backup's bucket must let the Connect service principal read it. Audio that
+// has to be written can be restored only from a backup in S3, and from a local one the restore is refused, before any
 // change, saying so. In another instance the prompt restored over is the one of its name there (remap.go).
 func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 	var p types.Prompt
@@ -263,7 +243,7 @@ func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 	svc := cr.connectAPI()
 
 	if cr.NewName != "" {
-		uri, err := cr.promptAudioURL(ctx, name, audioSource)
+		uri, err := cr.promptAudioURL(name, audioSource)
 		if err != nil {
 			return err
 		}
@@ -272,7 +252,7 @@ func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 			S3Uri: aws.String(uri), Tags: restoredTags(p.Tags),
 		})
 		if err != nil {
-			return fmt.Errorf("could not create prompt %q: %w", cr.NewName, redact(err, uri))
+			return fmt.Errorf("could not create prompt %q from %s: %w", cr.NewName, uri, err)
 		}
 		m.made(Prompts, objectRef{id: *p.PromptId, name: cr.NewName, own: cr.NewName}, created.PromptId)
 		return nil
@@ -303,16 +283,13 @@ func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 	}
 	var uri string
 	if !same {
-		if uri, err = cr.promptAudioURL(ctx, name, audioSource); err != nil {
+		if uri, err = cr.promptAudioURL(name, audioSource); err != nil {
 			return err
 		}
 		update.S3Uri, changed = aws.String(uri), true
 	}
 	if changed {
 		if _, err := svc.UpdatePrompt(ctx, update); err != nil {
-			if uri != "" {
-				err = redact(err, uri)
-			}
 			return fmt.Errorf("could not update prompt %q: %w", name, err)
 		}
 	}
@@ -411,8 +388,9 @@ func (cr *ConnectRestore) samePromptAudio(ctx context.Context, svc ConnectAPI, i
 	return bytes.Equal(current.data, backedUp), nil
 }
 
-// promptAudioURL is a presigned URL of the backup's audio object, for Connect to read: only an S3 backup has one
-func (cr *ConnectRestore) promptAudioURL(ctx context.Context, name, audioSource string) (string, error) {
+// promptAudioURL is the S3 URI of the backup's audio object (s3://bucket/key), for Connect to read: only an S3 backup
+// has one
+func (cr *ConnectRestore) promptAudioURL(name, audioSource string) (string, error) {
 	bucket, key, ok := s3Object(audioSource)
 	if !ok {
 		return "", fmt.Errorf("prompt %q: %w: restore it from the backup in S3 (or copy the backup there first)", name,
@@ -422,10 +400,5 @@ func (cr *ConnectRestore) promptAudioURL(ctx context.Context, name, audioSource 
 	if !ok {
 		return "", fmt.Errorf("prompt %q: no object key in %s", name, audioSource)
 	}
-	in := &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}
-	req, err := cr.s3Presigner().PresignGetObject(ctx, in, s3.WithPresignExpires(promptAudioURLExpiry))
-	if err != nil {
-		return "", fmt.Errorf("prompt %q: could not presign its audio %s: %w", name, audioSource, err)
-	}
-	return req.URL, nil
+	return "s3://" + bucket + "/" + key, nil
 }

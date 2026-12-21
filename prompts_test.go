@@ -289,15 +289,12 @@ func backUpPrompt(t *testing.T, s3Fake *fakeS3) string {
 	return "s3://" + testBucket + "/" + testPromptKey + ".json"
 }
 
-// restorePromptInto restores source into dst, with the fake bucket and presigner, and returns the error
-func restorePromptInto(dst *fakeConnect, source, newName string, s3Fake *fakeS3, presigner *fakePresigner, out io.Writer) error {
+// restorePromptInto restores source into dst, with the fake bucket, and returns the error
+func restorePromptInto(dst *fakeConnect, source, newName string, s3Fake *fakeS3, out io.Writer) error {
 	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Prompts,
 		NewName: newName, ConnectSvc: dst, DryRun: out != nil, Out: out}
 	if s3Fake != nil {
 		cr.S3Svc = s3Fake
-	}
-	if presigner != nil {
-		cr.S3Presign = presigner
 	}
 	return cr.Restore(context.Background())
 }
@@ -307,7 +304,7 @@ func TestRestorePromptUnchanged(t *testing.T) {
 	for _, s3Fake := range []*fakeS3{nil, newFakeS3()} {
 		source := backUpPrompt(t, s3Fake)
 		dst := &fakeConnect{}
-		if err := restorePromptInto(dst, source, "", s3Fake, &fakePresigner{}, nil); err != nil {
+		if err := restorePromptInto(dst, source, "", s3Fake, nil); err != nil {
 			t.Fatalf("%s: %v", source, err)
 		}
 		if len(dst.calls) != 0 {
@@ -316,23 +313,20 @@ func TestRestorePromptUnchanged(t *testing.T) {
 	}
 }
 
-// TestRestorePromptAudio restores a prompt whose audio has changed from an S3 backup: Connect is given a presigned URL
-// of the backed-up audio, and nothing else that matches is sent
+// TestRestorePromptAudio restores a prompt whose audio has changed from an S3 backup: Connect is given the S3 URI of
+// the backed-up audio, and nothing else that matches is sent
 func TestRestorePromptAudio(t *testing.T) {
-	s3Fake, presigner := newFakeS3(), &fakePresigner{}
+	s3Fake := newFakeS3()
 	source := backUpPrompt(t, s3Fake)
 	dst := &fakeConnect{promptAudioPath: testOtherAudioPath, promptDescription: aws.String("changed since")}
-	if err := restorePromptInto(dst, source, "", s3Fake, presigner, nil); err != nil {
+	if err := restorePromptInto(dst, source, "", s3Fake, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []any{&connect.UpdatePromptInput{InstanceId: aws.String(testInstanceID), PromptId: aws.String(testPromptID),
 		Description: aws.String("example prompt description"),
-		S3Uri:       aws.String(testPresignedAudioURL(testBucket, testPromptKey+".wav"))}}
+		S3Uri:       aws.String(testAudioS3URI(testBucket, testPromptKey+".wav"))}}
 	if !reflect.DeepEqual(dst.calls, want) {
 		t.Errorf("calls %s, want %s", describeCalls(dst.calls), describeCalls(want))
-	}
-	if wantObjects := []string{testBucket + "/" + testPromptKey + ".wav"}; !slices.Equal(presigner.objects, wantObjects) {
-		t.Errorf("presigned %q, want %q", presigner.objects, wantObjects)
 	}
 }
 
@@ -341,12 +335,12 @@ func TestRestorePromptCreate(t *testing.T) {
 	s3Fake := newFakeS3()
 	source := backUpPrompt(t, s3Fake)
 	dst := &fakeConnect{}
-	if err := restorePromptInto(dst, source, "example-copy", s3Fake, &fakePresigner{}, nil); err != nil {
+	if err := restorePromptInto(dst, source, "example-copy", s3Fake, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []any{&connect.CreatePromptInput{InstanceId: aws.String(testInstanceID), Name: aws.String("example-copy"),
 		Description: aws.String("example prompt description"),
-		S3Uri:       aws.String(testPresignedAudioURL(testBucket, testPromptKey+".wav"))}}
+		S3Uri:       aws.String(testAudioS3URI(testBucket, testPromptKey+".wav"))}}
 	if !reflect.DeepEqual(dst.calls, want) {
 		t.Errorf("calls %s, want %s", describeCalls(dst.calls), describeCalls(want))
 	}
@@ -358,7 +352,7 @@ func TestRestorePromptAudioNotInS3(t *testing.T) {
 	source := backUpPrompt(t, nil)
 	for _, newName := range []string{"", "example-copy"} {
 		dst := &fakeConnect{promptAudioPath: testOtherAudioPath}
-		err := restorePromptInto(dst, source, newName, nil, &fakePresigner{}, nil)
+		err := restorePromptInto(dst, source, newName, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "from the backup in S3") {
 			t.Errorf("--create %q: Restore() = %v, want it to ask for the backup in S3", newName, err)
 		}
@@ -375,7 +369,7 @@ func TestRestorePromptNoAudio(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := &fakeConnect{}
-	err := restorePromptInto(dst, source, "", nil, nil, nil)
+	err := restorePromptInto(dst, source, "", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "no audio beside") {
 		t.Errorf("Restore() = %v, want it to say there's no audio", err)
 	}
@@ -384,26 +378,19 @@ func TestRestorePromptNoAudio(t *testing.T) {
 	}
 }
 
-// TestRestorePromptKeepsURLOut checks the presigned URL, a credential, is in neither a failed update's error nor what
-// a dry run prints
-func TestRestorePromptKeepsURLOut(t *testing.T) {
+// TestRestorePromptDryRun prints the update a prompt's changed audio needs, with the backup's S3 URI, and writes
+// nothing
+func TestRestorePromptDryRun(t *testing.T) {
 	s3Fake := newFakeS3()
 	source := backUpPrompt(t, s3Fake)
-	presigned := testPresignedAudioURL(testBucket, testPromptKey+".wav")
-	dst := &fakeConnect{promptAudioPath: testOtherAudioPath,
-		errs: map[string]error{"UpdatePrompt": errors.New("could not read " + presigned)}}
-	err := restorePromptInto(dst, source, "", s3Fake, &fakePresigner{}, nil)
-	if err == nil || strings.Contains(err.Error(), testSignature) {
-		t.Errorf("Restore() = %v, want an error without the signature", err)
-	}
-
 	var out bytes.Buffer
-	dst = &fakeConnect{promptAudioPath: testOtherAudioPath}
-	if err := restorePromptInto(dst, source, "", s3Fake, &fakePresigner{}, &out); err != nil {
+	dst := &fakeConnect{promptAudioPath: testOtherAudioPath}
+	if err := restorePromptInto(dst, source, "", s3Fake, &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), testSignature) || !strings.Contains(out.String(), shownAudio) {
-		t.Errorf("dry run printed the URL, or not where it would go:\n%s", out.String())
+	if !strings.Contains(out.String(), "would call UpdatePrompt") ||
+		!strings.Contains(out.String(), testAudioS3URI(testBucket, testPromptKey+".wav")) {
+		t.Errorf("dry run doesn't show the update with the audio's S3 URI:\n%s", out.String())
 	}
 	if len(dst.calls) != 0 {
 		t.Errorf("a dry run wrote %s", describeCalls(dst.calls))

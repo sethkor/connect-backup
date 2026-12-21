@@ -255,24 +255,13 @@ func (d *dryRunConnect) TagResource(_ context.Context, in *connect.TagResourceIn
 	return dryRun(d, "TagResource", in, &connect.TagResourceOutput{})
 }
 
-// shownAudio stands in for a prompt's presigned audio URL in what a dry run prints: the URL is a credential
-const shownAudio = "(presigned URL of the backup's audio)"
-
 func (d *dryRunConnect) CreatePrompt(_ context.Context, in *connect.CreatePromptInput, _ ...func(*connect.Options)) (*connect.CreatePromptOutput, error) {
-	shown := *in
-	if shown.S3Uri != nil {
-		shown.S3Uri = aws.String(shownAudio)
-	}
 	id := d.madeID()
-	return dryRun(d, "CreatePrompt", &shown, &connect.CreatePromptOutput{PromptId: id, PromptARN: aws.String("arn:dry-run:" + *id)})
+	return dryRun(d, "CreatePrompt", in, &connect.CreatePromptOutput{PromptId: id, PromptARN: aws.String("arn:dry-run:" + *id)})
 }
 
 func (d *dryRunConnect) UpdatePrompt(_ context.Context, in *connect.UpdatePromptInput, _ ...func(*connect.Options)) (*connect.UpdatePromptOutput, error) {
-	shown := *in
-	if shown.S3Uri != nil {
-		shown.S3Uri = aws.String(shownAudio)
-	}
-	return dryRun(d, "UpdatePrompt", &shown, &connect.UpdatePromptOutput{})
+	return dryRun(d, "UpdatePrompt", in, &connect.UpdatePromptOutput{})
 }
 
 func (d *dryRunConnect) CreateAgentStatus(_ context.Context, in *connect.CreateAgentStatusInput, _ ...func(*connect.Options)) (*connect.CreateAgentStatusOutput, error) {

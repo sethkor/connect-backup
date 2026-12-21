@@ -9,10 +9,8 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 // Prompt audio fixtures. GetPromptFile's fake URL points at testAudioHost, which the fake transport below answers, so
@@ -154,16 +152,7 @@ func (f *fakeConnect) UpdatePrompt(_ context.Context, in *connect.UpdatePromptIn
 	return &connect.UpdatePromptOutput{}, nil
 }
 
-// fakePresigner presigns a GetObject as a URL naming the bucket and key, with testSignature for its signature, and
-// records the objects it presigned
-type fakePresigner struct{ objects []string }
-
-func (f *fakePresigner) PresignGetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
-	f.objects = append(f.objects, aws.ToString(in.Bucket)+"/"+aws.ToString(in.Key))
-	return &v4.PresignedHTTPRequest{URL: testPresignedAudioURL(aws.ToString(in.Bucket), aws.ToString(in.Key))}, nil
-}
-
-// testPresignedAudioURL is fakePresigner's URL for an object
-func testPresignedAudioURL(bucket, key string) string {
-	return "https://" + bucket + ".s3.example/" + key + "?X-Amz-Signature=" + testSignature
+// testAudioS3URI is the S3 URI a restore gives Connect for a backed-up audio object
+func testAudioS3URI(bucket, key string) string {
+	return "s3://" + bucket + "/" + key
 }

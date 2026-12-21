@@ -102,9 +102,10 @@ time: every run changes the same instances.
   another, then restore it in place and check the tag is back and the added one kept (this needs
   `connect:TagResource` and `connect:UntagResource` in the role: without them the test skips, saying so); restore the
   plain flow into the target under its own name, back the target up into `RUN/target/` and compare the two flows'
-  logic; restore one of the source's prompts over itself as a dry run (nothing to write) and as a copy (`--create`,
-  its audio given to Connect from the S3 backup), check the copy's audio is the backup's and delete it; and restore
-  the whole backup into the target (https://github.com/sethkor/connect-backup/issues/128). For that
+  logic; restore one of the source's prompts over itself as a dry run (nothing to write) and as a copy (`--create`, its
+  audio given to Connect by the S3 backup's URI, which the test bucket's policy lets Connect read), check the copy's
+  audio is the backup's and delete it; and restore the whole backup into the target
+  (https://github.com/sethkor/connect-backup/issues/128). For that
   the seeder converges the target too, with the same names and its own IDs; the test points the target queue's hours,
   the routing profile's default outbound queue and the user's hierarchy group elsewhere, changes the agent status's
   description, deletes the target's queue flow
