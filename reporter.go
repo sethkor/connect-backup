@@ -144,13 +144,14 @@ type terminalReporter struct {
 	counts *tally
 	kind   ConnectElement
 	title  string // "" when no type is being backed up
-	width  int    // of the line on the screen, 0 when there's none
+	titles map[ConnectElement]string
+	width  int // of the line on the screen, 0 when there's none
 }
 
 // TerminalReporter shows a backup's progress on w, a terminal, in a line it rewrites, then the summary. Skipped items and
 // messages get lines of their own; failures are counted, and are in the error the backup returns.
 func TerminalReporter(w io.Writer) Reporter {
-	return &terminalReporter{w: w, counts: newTally()}
+	return &terminalReporter{w: w, counts: newTally(), titles: map[ConnectElement]string{}}
 }
 
 // show rewrites the progress line; the caller holds mu
@@ -185,7 +186,7 @@ func (r *terminalReporter) print(lines ...string) {
 func (r *terminalReporter) start(kind ConnectElement, title string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.kind, r.title = kind, title
+	r.kind, r.title, r.titles[kind] = kind, title, title
 	r.show()
 }
 
@@ -193,6 +194,10 @@ func (r *terminalReporter) item(kind ConnectElement, o outcome, text string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.counts.count(kind, o)
+	// Types can take turns, as routing profiles do with their queues: the line is about the item's
+	if title := r.titles[kind]; title != "" {
+		r.kind, r.title = kind, title
+	}
 	if o == skipped {
 		r.print(text)
 	}
@@ -209,6 +214,7 @@ func (r *terminalReporter) message(_ slog.Level, text string) {
 func (r *terminalReporter) summary(t *tally) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.title = ""
+	// The next instance's backup counts from nothing
+	r.title, r.counts, r.titles = "", newTally(), map[ConnectElement]string{}
 	r.print(summaryLines(t)...)
 }

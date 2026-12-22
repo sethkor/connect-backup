@@ -178,6 +178,9 @@ func (cb ConnectBackup) PlanRenameFlows(ctx context.Context, prefix string, allF
 	if err != nil {
 		return nil, wrapf(err, "list flows")
 	}
+	if len(renames) == 0 {
+		cb.infof("No flows to rename")
+	}
 	return renames, nil
 }
 

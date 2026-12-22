@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
 	"log/slog"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 // captureLog sends the log package's output to the buffer it returns, for the test
@@ -270,6 +273,44 @@ func TestReportersNameNoOne(t *testing.T) {
 				t.Errorf("%T: %q is reported", w, private)
 			}
 		}
+	}
+}
+
+// TestWithoutPath checks an S3 write's error loses the object's name, on the way there or refused, and keeps what
+// PermissionHint and the like look for
+func TestWithoutPath(t *testing.T) {
+	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized on arn:aws:s3:::example-bucket/users/example.user.json"}
+	for _, tt := range []struct{ err, want error }{
+		{&url.Error{Op: "Put", URL: "https://example-bucket.s3.amazonaws.com/users/example.user.json", Err: errBoom}, errBoom},
+		{denied, denied},
+	} {
+		got := withoutPath(fmt.Errorf("operation error S3: PutObject, %w", tt.err))
+		if !errors.Is(got, tt.want) || strings.Contains(got.Error(), "example.user") {
+			t.Errorf("withoutPath(%v) = %v, want it to wrap %v without the object's name", tt.err, got, tt.want)
+		}
+	}
+	if got := withoutPath(denied).Error(); !strings.Contains(got, "AccessDenied") {
+		t.Errorf("%q doesn't give the code", got)
+	}
+}
+
+// TestTerminalReporterTurns checks the line follows types that take turns, and a second backup counts from nothing
+func TestTerminalReporterTurns(t *testing.T) {
+	var out bytes.Buffer
+	cb := ConnectBackup{Reporter: TerminalReporter(&out), tally: newTally()}
+	cb.start(RoutingProfiles, "Routing Profiles")
+	for range 2 {
+		cb.start(RoutingProfileQueues, "Routing Profile Queues")
+		_ = cb.item(RoutingProfiles, nil, "a profile")
+	}
+	if !strings.Contains(out.String(), "Backing up Routing Profiles: 2 written") {
+		t.Errorf("no count of the profiles in %q", out.String())
+	}
+	cb.finish()
+	out.Reset()
+	cb.start(RoutingProfiles, "Routing Profiles")
+	if !strings.Contains(out.String(), "Backing up Routing Profiles: 0 written") {
+		t.Errorf("the second backup starts at %q, want 0 written", out.String())
 	}
 }
 

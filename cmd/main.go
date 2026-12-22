@@ -283,14 +283,13 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 type renameMode struct {
 	dryRun, yes bool
 	confirm     func(question string) (bool, error)
-	// quiet leaves out that there was nothing to rename; reporter takes each rename made
-	quiet    bool
+	// reporter takes each rename made, or that there was none to make
 	reporter connect_backup.Reporter
 }
 
 // renameMode reads the mode from the flags: --dry-run renames nothing, and --yes doesn't ask
 func (c *cli) renameMode(d deps) renameMode {
-	m := renameMode{dryRun: *c.renameDryRun, yes: *c.yes, quiet: *c.quiet,
+	m := renameMode{dryRun: *c.renameDryRun, yes: *c.yes,
 		reporter: c.reporter(c.renameFlows.FullCommand(), d)}
 	if !*c.yes {
 		var in io.Reader = os.Stdin
@@ -342,9 +341,6 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 		return err
 	}
 	if len(renames) == 0 {
-		if !mode.quiet {
-			log.Println("No flows to rename")
-		}
 		return nil
 	}
 	if mode.dryRun || !mode.yes {
