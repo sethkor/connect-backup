@@ -184,19 +184,38 @@ tap's `tap_migrations.json` (which moves formula installs to the cask on their n
 trusts the cask) and deletes the formula, once. Then the Scoop manifest goes to the same repository as
 `bucket/connect-backup.json`.
 
-A run that fails after tagging leaves the tag (and perhaps an unpublished draft: delete the draft): release again
-with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
-`Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
-next release. If the Scoop step failed, copy the manifest from its log into `bucket/connect-backup.json` there; if it
-failed because the manifest lacks the amd64, 386 or arm64 build, add that build to it first. Two failures leave no
-manifest in the log: GoReleaser wrote none (the step says so), or the Homebrew step failed, so the Scoop step didn't
-run. Then the tap keeps the previous version's manifest, if it has one, and the next release replaces it (or write it
-by hand, with this version, its URLs and the hashes from `checksums.txt`).
+A run that fails after tagging leaves the tag. If it has no release yet, not even a draft, "Re-run failed jobs" goes
+on from there. Otherwise delete the draft and release again with the next version. If only the Homebrew step failed
+(the release is out), copy the cask from that step's log into `Casks/connect-backup.rb` in sethkor/homebrew-tap; a
+migration or formula delete that didn't happen is done by the next release. If the Scoop step failed, copy the
+manifest from its log into `bucket/connect-backup.json` there; if it failed because the manifest lacks the amd64, 386
+or arm64 build, add that build to it first. Two failures leave no manifest in the log: GoReleaser wrote none (the step
+says so), or the Homebrew step failed, so the Scoop step didn't run. Then the tap keeps the previous version's
+manifest, if it has one, and the next release replaces it (or write it by hand, with this version, its URLs and the
+hashes from `checksums.txt`).
 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
 isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
+
+The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key
+with write access to this repository alone. Without it the release stops before tagging. Two rulesets cover `v*` tags:
+`release tags` lets only administrators move or delete one, and `release tags: creation` lets only administrators and
+deploy keys make one. They're apart because a bypass covers its whole ruleset: in one, the key could move and delete
+tags too. It's a deploy key because GitHub Actions' own token can't be let past a ruleset in a personal account's
+repository. Only the `tag` job gets it. Someone who had it could push branches (one runs its code in
+`integration-aws.yml` with the AWS test role) and make version tags here, but not merge to `master`. If it may have
+leaked:
+
+1. Delete the deploy key.
+2. Look for branches, tags and releases that nobody meant to make, and remove them. Deleting a `v*` tag needs an
+   administrator. For a bad version tag, also release a higher version whose go.mod has a `retract` for the bad one,
+   since the Go module proxy can keep serving it.
+3. Check the runs of `integration-aws.yml` for branches nobody knows.
+4. Then make a new pair and replace the secret.
+
+Never add another deploy key with write access: the creation ruleset lets them all make tags.
 
 ## Licence of contributions
 
