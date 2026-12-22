@@ -2,7 +2,7 @@
 # version such as v0.3.0 (works from the GitHub mobile app too). Never on a pushed tag: the README's verify pins
 # --source-ref refs/heads/master, which a tag-push release's provenance (refs/tags/…) wouldn't match.
 # First it refuses a commit whose checks that don't run here aren't green: its zizmor and CodeQL runs on master, and
-# its Integration (AWS) run (or that of the master commit it differs from only in *.md files, which skip it), all
+# its Integration (AWS) run (or that of the master commit it differs from only in *.md files), all
 # finished successfully (.github/scripts/release-gate.sh; one still running fails too: release once it passes).
 # The CI checks run again on that commit, then the workflow tags it and GoReleaser builds the binaries, archives and
 # checksums, and makes a draft release with notes generated from the merged pull requests (.github/release.yml). A

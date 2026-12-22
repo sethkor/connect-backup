@@ -4,7 +4,7 @@
 #   - zizmor and CodeQL: their own run on master (push or Run workflow) for that exact commit; both run on every push
 #     to master, with no path filters.
 #   - Integration (AWS): its newest run on master (push or Run workflow) for that commit, or for an earlier master
-#     commit from which only *.md files changed (a docs-only push skips the workflow: paths-ignore "**.md").
+#     commit from which only *.md files changed (docs can't change its result).
 # A run still queued or running fails the gate too: release once it passes.
 # release.yml runs it in its version job with the job's token; it only reads, so it can also be run by hand with any
 # gh login that can read the repository: .github/scripts/release-gate.sh sethkor/connect-backup "$(git rev-parse HEAD)"

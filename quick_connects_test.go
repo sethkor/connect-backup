@@ -194,7 +194,7 @@ func TestRestoreQuickConnectStopsAtFirstError(t *testing.T) {
 func TestRestoreQuickConnectIntoAnotherInstance(t *testing.T) {
 	source := filepath.Join(goldenBackup, string(QuickConnects), "example-quick-connect.json")
 	target := targetFrom(t, QuickConnects, Users, Flows)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: QuickConnects,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: QuickConnects,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestRestoreQuickConnectIntoAnotherInstance(t *testing.T) {
 	}
 
 	target = targetFrom(t, QuickConnects, Flows)
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: QuickConnects,
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: QuickConnects,
 		ConnectSvc: target}
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `users "example.user"`) {
@@ -230,7 +230,7 @@ func TestRestoreQuickConnectIntoAnotherInstance(t *testing.T) {
 // flow, and a phone number's number, which is left as it is
 func TestMapQuickConnectConfig(t *testing.T) {
 	source := filepath.Join(goldenBackup, string(QuickConnects), "example-quick-connect.json")
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source,
 		ConnectSvc: targetFrom(t, Queues, Flows)}
 	m := cr.mapper(aws.String(testInstanceArn + "/transfer-destination/" + testQuickID))
 	flow, mappedFlow := aws.String(testFlowID), aws.String(targetID(testFlowID))

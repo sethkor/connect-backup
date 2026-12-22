@@ -72,11 +72,12 @@ func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesI
 	}}}, nil
 }
 
-func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+func (f *fakeConnect) DescribeInstance(_ context.Context, in *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
 	if err := f.call("DescribeInstance"); err != nil {
 		return nil, err
 	}
-	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(testInstanceID)}}, nil
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: in.InstanceId,
+		Arn: aws.String("arn:aws:connect:us-east-1:000000000000:instance/" + aws.ToString(in.InstanceId))}}, nil
 }
 
 func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListInstanceAttributesInput, _ ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error) {
@@ -131,6 +132,16 @@ func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickC
 	return &connect.ListQuickConnectsOutput{}, f.call("ListQuickConnects")
 }
 
+// The flows have no aliases and one version, which only a backup of every version lists
+func (f *fakeConnect) ListContactFlowAliases(_ context.Context, _ *connect.ListContactFlowAliasesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error) {
+	return &connect.ListContactFlowAliasesOutput{}, f.call("ListContactFlowAliases")
+}
+
+func (f *fakeConnect) ListContactFlowVersions(_ context.Context, _ *connect.ListContactFlowVersionsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error) {
+	return &connect.ListContactFlowVersionsOutput{ContactFlowVersionSummaryList: []types.ContactFlowVersionSummary{
+		{Version: aws.Int64(1)}}}, f.call("ListContactFlowVersions")
+}
+
 func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
 	return &connect.ListContactFlowModulesOutput{}, f.call("ListContactFlowModules")
 }
@@ -172,6 +183,10 @@ func (f *fakeConnect) ListTaskTemplates(_ context.Context, _ *connect.ListTaskTe
 	return &connect.ListTaskTemplatesOutput{}, f.call("ListTaskTemplates")
 }
 
+func (f *fakeConnect) SearchEmailAddresses(_ context.Context, _ *connect.SearchEmailAddressesInput, _ ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error) {
+	return &connect.SearchEmailAddressesOutput{}, f.call("SearchEmailAddresses")
+}
+
 func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
 	return &connect.ListViewsOutput{}, f.call("ListViews")
 }
@@ -182,6 +197,14 @@ func (f *fakeConnect) ListUserProficiencies(_ context.Context, _ *connect.ListUs
 
 func (f *fakeConnect) ListRoutingProfileManualAssignmentQueues(_ context.Context, _ *connect.ListRoutingProfileManualAssignmentQueuesInput, _ ...func(*connect.Options)) (*connect.ListRoutingProfileManualAssignmentQueuesOutput, error) {
 	return &connect.ListRoutingProfileManualAssignmentQueuesOutput{}, f.call("ListRoutingProfileManualAssignmentQueues")
+}
+
+func (f *fakeConnect) SearchVocabularies(_ context.Context, _ *connect.SearchVocabulariesInput, _ ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return &connect.SearchVocabulariesOutput{}, f.call("SearchVocabularies")
+}
+
+func (f *fakeConnect) ListDefaultVocabularies(_ context.Context, _ *connect.ListDefaultVocabulariesInput, _ ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error) {
+	return &connect.ListDefaultVocabulariesOutput{}, f.call("ListDefaultVocabularies")
 }
 
 func (f *fakeConnect) ListInstanceStorageConfigs(_ context.Context, _ *connect.ListInstanceStorageConfigsInput, _ ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
@@ -488,6 +511,23 @@ func TestRunBackupFlowsRaw(t *testing.T) {
 	wantFiles(t, filepath.Join(dir, testInstanceID), "flows/example-flow.json", "flows-raw/example-flow.json")
 }
 
+// TestRunBackupVersions checks --versions adds each flow's versions, which a flow with no alias otherwise has no file of
+func TestRunBackupVersions(t *testing.T) {
+	for _, versions := range []bool{false, true} {
+		dir := t.TempDir()
+		args := []string{"--instance", testInstanceID, "backup", "--file", dir}
+		if versions {
+			args = append(args, "--versions")
+		}
+		if code := newTestRun().run(args...); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if files := filesIn(t, filepath.Join(dir, testInstanceID, "flow-versions")); (len(files) > 0) != versions {
+			t.Errorf("--versions %v: flow-versions holds %q", versions, files)
+		}
+	}
+}
+
 // TestRunBackupToS3 checks backup --s3 puts every object under the URL's bucket and prefix, with the ACL only when
 // --bucket-owner-full-control asks for it, through a client made from the loaded configuration
 func TestRunBackupToS3(t *testing.T) {
@@ -617,17 +657,20 @@ func TestRunRestore(t *testing.T) {
 		{"integration-associations", "integration-associations", "", []string{"ListIntegrationAssociations"}},
 		{"authentication-profiles", "authentication-profiles", "", []string{"ListAuthenticationProfiles"}},
 		{"attached-files-configurations", "attached-files-configurations", "", []string{"ListAttachedFilesConfigurations"}},
+		// The instance has no default vocabularies, so the backed-up list is empty: nothing to set
+		{"default-vocabularies", "default-vocabularies", "", nil},
 	}
 	// The instance-wide types are one file each in common/
 	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
-		"attached-files-configurations"}
+		"attached-files-configurations", "default-vocabularies"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "quick-connects",
 		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
 		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
 		"agent-statuses", "predefined-attributes", "task-templates", "views", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
-		"attached-files-configurations", "evaluation-forms", "rules"}) {
+		"attached-files-configurations", "evaluation-forms", "rules", "vocabularies", "default-vocabularies",
+		"flow-versions", "flow-module-versions"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -656,6 +699,25 @@ func TestRunRestore(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestRunRestoreIntoAnotherInstance checks --into-another-instance reaches the restore: without it, one into another
+// instance is refused before Connect is called; with it, --create makes the flow there
+func TestRunRestoreIntoAnotherInstance(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "flow.json")
+	if err := os.WriteFile(source, []byte(`{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/`+testInstanceID+
+		`/contact-flow/`+testFlowID+`","Id":"`+testFlowID+`","Name":"example-flow","Type":"CONTACT_FLOW","Content":"{}"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--instance", "11111111-1111-1111-1111-111111111111", "restore", "--type", "flows", "--create", "copy"}
+	r := newTestRun()
+	if code := r.run(append(args, source)...); code != 1 || len(r.connect.calls) > 0 {
+		t.Errorf("without the flag: exit %d with calls %q, want 1 and none", code, r.connect.calls)
+	}
+	r = newTestRun()
+	if code := r.run(append(args, "--into-another-instance", source)...); code != 0 || len(r.connect.inputs) == 0 {
+		t.Errorf("with the flag: exit %d with calls %q, want 0 and the flow made", code, r.connect.calls)
 	}
 }
 
@@ -740,6 +802,8 @@ func TestRunUsageErrors(t *testing.T) {
 		{"restore --all with --create", []string{"restore", "--all", "--create", "x", "backup"}, "--create names one object"},
 		{"restore --type with --create-missing", []string{"restore", "--type", "flows", "--create-missing", "backup.json"},
 			"--create-missing applies to a whole backup"},
+		{"restore of a queue with --republish-versions", []string{"restore", "--type", "queues", "--republish-versions", "backup.json"},
+			"--republish-versions applies to flow versions"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
 		{"restore of a type it can't restore", []string{"restore", "--type", "routing-profile-queues", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},
