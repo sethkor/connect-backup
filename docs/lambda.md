@@ -1,0 +1,62 @@
+# Running backups as a Lambda
+[← README](../README.md)
+
+If you'd rather set up a lambda to periodically trigger a backup, clone the repo as it contains all the lambda bits and
+a template to use with [AWS SAM](https://aws.amazon.com/serverless/sam/) to deploy it.  Copy `env.mk.example` to
+`env-local.mk` and fill in the values for your environment (AWS profiles, region, SAM deployment bucket, backup bucket
+and the Connect instance ID, or none to back up every instance).  An existing deployment keeps its stack name
+(`STACK-NAME`).  `env-local.mk` is in `.gitignore`, so your values stay out of git; the SAM targets refuse to run
+without it, or with any value but `CONNECT-INSTANCE-ID` left empty.
+
+```
+cp env.mk.example env-local.mk
+```
+
+Then just simply:
+```
+make lambda
+make sam-deploy
+```
+
+`make lambda` builds the function for the `provided.al2023` runtime on arm64 (Graviton): a Linux arm64 binary named
+`bootstrap`, zipped into `connect-backup-lambda.zip`, which the template deploys.
+
+You can either set environment variables for the lambda or trigger the lambda with an event json that contains the connect instance id and S3 bucket URL like this:
+```
+{
+  "ConnectInstanceId": "your-AWS-connect-instance-id",
+  "S3DestURL": "s3://your-backup-bucket/whatever-prefix-you want-like-the-instance-id"
+  "FlowsRaw": true
+}
+```
+
+`FlowsRaw`, which is  boolean and doesn't need quotes, follows the same logic as `--flows-raw` on the command line (see [Backing up](backing-up.md)) where the contact flow is also written 
+to it's own file in S3 with pretty print json.  If the value is omitted it is treated as false.
+
+`Versions`, also a boolean, follows `--versions` on the command line: every published version of each flow and flow
+module is saved, not only those an alias points at.  If it's omitted, the environment variable `VERSIONS` is used, and
+if that isn't set either it's false.
+
+`BucketOwnerFullControl`, also a boolean, follows `--bucket-owner-full-control` on the command line (see
+[Writing to another account's bucket](backing-up.md#writing-to-another-accounts-bucket)).  If it's omitted, the environment variable
+`BUCKET_OWNER_FULL_CONTROL` is used, and if that isn't set either it's false.
+
+`ConnectInstanceId` is only required if you wish to backup a specific connect instance.  Omitting this will backup all 
+instances (IAM policy permitting).
+
+The sam template in `lambda/template.yaml` contains a single sample `AWS::Events::Rule` with an Input that constructs 
+this JSON.  You can add additional `AWS::Events::Rule` to back up other connect instances (or the same one to different 
+destinations).  The template's role can write only to the template's own bucket (`${s3Bucket.Arn}/*` in its S3
+statement): for a rule or `S3DestURL` that points at another bucket, add that bucket's `arn:aws:s3:::<bucket>/*` to the
+statement, or the backup fails with AccessDenied.  If you are using the same backup bucket to backup multiple connect instances, try adding the connect
+instance id as a prefix in the `S3DestURL` value of the json.
+
+You can also specify the connect instance is and s3 destination URL as environment vars and leave the event blank.  This
+provides some backward compatibility to early generations of this lambda that relied solely on environment vars.
+
+If you want to undeploy you can run:
+```
+make sam-remove
+```
+but remember to make sure your bucket is empty first (including all object versions) otherwise you won't be able to drop
+the stack.

@@ -26,8 +26,9 @@ Thanks for your interest in connect-backup.
   Connect calls to `ConnectAPI` (`aws-config.go`), its object types to `buildPrefix`/`buildPrefixList`'s switch
   (`writers.go`; a type missing there fails with "unexpected type passed to writer"), its folder, if it writes one
   file per item, to `FileWriter.init`'s `dirs` (`writers.go`; nothing else creates it), its expected calls to
-  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and README.md's
-  IAM Policy section.
+  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and
+  `docs/iam-policy.md`. What it backs up and how it restores go in `docs/backing-up.md` and `docs/restoring.md`, and
+  anything a user must change in `docs/upgrading.md`; the README stays short.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
   them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,
@@ -255,7 +256,7 @@ failed before it, leave it: the next release's pull request brings winget up to 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
-isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
+isn't part of a release: it's built and deployed with the Makefile's SAM targets (`docs/lambda.md`).
 
 The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key
 with write access to this repository alone. Without it the release stops before tagging. Two rulesets cover every tag:
