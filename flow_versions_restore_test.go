@@ -475,6 +475,180 @@ func TestRestoreFlowVersionsNamingOwn(t *testing.T) {
 	}
 }
 
+// naming is the golden backup with the flow's version 3 naming its own version or alias q, and other edits
+func naming(t *testing.T, q string, edits map[string][2]string) string {
+	t.Helper()
+	all := map[string][2]string{"flow-versions/example-flow.json": {`\"StartAction\":\"v3\"`,
+		`\"StartAction\":\"` + testInstanceArn + "/contact-flow/" + testFlowID + ":" + q + `\"`}}
+	for f, e := range edits {
+		all[f] = e
+	}
+	return goldenEdited(t, all)
+}
+
+// TestRestoreFlowVersionsNamingOwnSameInstance checks that in the flow the backup came from too, a version naming
+// another that was deleted and is made again names it as made, and one naming a version still there is unchanged
+func TestRestoreFlowVersionsNamingOwnSameInstance(t *testing.T) {
+	for _, tt := range []struct {
+		name, q  string
+		have     versionContent
+		version2 string // the number version 2 has after
+	}{
+		{"version made again", "2", versionContent{number: 4, content: aws.String(testVersionContent(4))}, "5"},
+		{"alias made again", testAliasID, versionContent{number: 4, content: aws.String(testVersionContent(4))}, "5"},
+		{"version kept", "2", versionContent{number: 2, content: aws.String(testVersionContent(2))}, "2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := targetFrom(t)
+			v := target.versionsOf(aws.String(testFlowID))
+			v.versions, v.aliases = []versionContent{tt.have}, nil
+			restore := func(republish bool) {
+				t.Helper()
+				target.writes = nil
+				cr := flowVersionsRestore(target, republish)
+				cr.ConnectInstanceId = aws.String(testInstanceID)
+				cr.Source = filepath.Join(naming(t, tt.q, nil), "flow-versions", "example-flow.json")
+				if err := cr.Restore(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore(true)
+			want := tt.version2
+			if tt.q == testAliasID {
+				want = v.aliases[0].id
+			}
+			want = testInstanceArn + "/contact-flow/" + testFlowID + ":" + want + `"`
+			if got := aws.ToString(v.versions[len(v.versions)-1].content); !strings.Contains(got, want) {
+				t.Errorf("version 3 made of %s, want it to name %s", got, want)
+			}
+			if got := aws.ToString(v.current.content); got != testFlowContent {
+				t.Errorf("the flow is left with %s, want its current content", got)
+			}
+			restore(false)
+			if len(target.writes) != 0 {
+				t.Errorf("restored again: changed the instance: %q", target.writeNames())
+			}
+		})
+	}
+}
+
+// staleAfterAlias gives the content before the current once, after each alias is made: between two rounds
+type staleAfterAlias struct{ *fakeTarget }
+
+func (f staleAfterAlias) CreateContactFlowAlias(ctx context.Context, in *connect.CreateContactFlowAliasInput, opts ...func(*connect.Options)) (*connect.CreateContactFlowAliasOutput, error) {
+	f.versionsOf(in.ContactFlowId).stale = 1
+	return f.fakeTarget.CreateContactFlowAlias(ctx, in, opts...)
+}
+
+// TestRestoreFlowVersionsStaleRound checks an old version's content, which Connect still gives as a second round
+// starts, isn't taken for the flow's current content and left on it
+func TestRestoreFlowVersionsStaleRound(t *testing.T) {
+	target := targetFrom(t, Flows)
+	v := emptyVersions(target)
+	cr := flowVersionsRestore(target, true)
+	cr.ConnectSvc = staleAfterAlias{target}
+	cr.Source = filepath.Join(naming(t, "2", nil), "flow-versions", "example-flow.json")
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(v.current.content); got != testFlowContent {
+		t.Errorf("the flow is left with %s, want its current content", got)
+	}
+	wantAliases(t, v, map[string]int64{"live": 1, "next": 2})
+}
+
+// TestRestoreFlowVersionsSecondRoundFails checks a restore cancelled in its second round puts the current content back,
+// and that one that can't put it back then says so
+func TestRestoreFlowVersionsSecondRoundFails(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		cancel   bool
+		wantErr  error
+		versions int
+	}{
+		{"cancelled", true, context.Canceled, 1},
+		{"not put back", false, errNotPutBack, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			target := targetFrom(t, Flows)
+			v := emptyVersions(target)
+			made := 0
+			target.versionErr = func(call any) error {
+				switch in := call.(type) {
+				case *connect.CreateContactFlowVersionInput:
+					if made++; made == 2 && tt.cancel {
+						cancel()
+						return ctx.Err()
+					}
+				case *connect.UpdateContactFlowContentInput:
+					if made == 2 && !tt.cancel && aws.ToString(in.Content) == testFlowContent {
+						return errBoom
+					}
+				}
+				return nil
+			}
+			cr := flowVersionsRestore(target, true)
+			cr.Source = filepath.Join(naming(t, "2", nil), "flow-versions", "example-flow.json")
+			if err := cr.Restore(ctx); !errors.Is(err, tt.wantErr) {
+				t.Errorf("Restore() = %v, want it to wrap %v", err, tt.wantErr)
+			}
+			if got := aws.ToString(v.current.content); (got == testFlowContent) != tt.cancel {
+				t.Errorf("the flow is left with %s", got)
+			}
+			if len(v.versions) != tt.versions {
+				t.Errorf("%d versions made, want %d", len(v.versions), tt.versions)
+			}
+			wantAliases(t, v, map[string]int64{"live": 1})
+		})
+	}
+}
+
+// unreadable fails to describe a flow's current content
+type unreadable struct{ *fakeTarget }
+
+func (f unreadable) DescribeContactFlow(ctx context.Context, in *connect.DescribeContactFlowInput, opts ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error) {
+	if !strings.Contains(aws.ToString(in.ContactFlowId), ":") {
+		return nil, errBoom
+	}
+	return f.fakeTarget.DescribeContactFlow(ctx, in, opts...)
+}
+
+// TestRestoreFlowVersionsUnreadable checks that where the current content can't be read, a version waiting for one that
+// so wasn't made fails for that, not as a loop
+func TestRestoreFlowVersionsUnreadable(t *testing.T) {
+	target := targetFrom(t, Flows)
+	emptyVersions(target)
+	cr := flowVersionsRestore(target, true)
+	cr.ConnectSvc = unreadable{target}
+	cr.Source = filepath.Join(naming(t, "2", nil), "flow-versions", "example-flow.json")
+	err := cr.Restore(context.Background())
+	if !errors.Is(err, errBoom) || errors.Is(err, errVersionCycle) {
+		t.Errorf("Restore() = %v, want it to wrap %v, and no loop", err, errBoom)
+	}
+	if len(target.writes) != 0 {
+		t.Errorf("changed the instance: %q", target.writeNames())
+	}
+}
+
+// TestRestoreBackupChainedVersion checks a queue naming an alias whose version names another that only needs
+// --republish-versions refuses the whole-backup restore, saying so, before anything changes
+func TestRestoreBackupChainedVersion(t *testing.T) {
+	root := naming(t, "2", map[string][2]string{"queues/example-queue.json": {aliasedQueue[0],
+		strings.Replace(aliasedQueue[1], testAliasID, testNextAliasID, 1)}})
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	emptyVersions(target)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	err := cr.RestoreBackup(context.Background())
+	if !errors.Is(err, ErrUnmapped) || errors.Is(err, errVersionCycle) || !strings.Contains(err.Error(), "--republish-versions") {
+		t.Errorf("RestoreBackup() = %v, want ErrUnmapped naming --republish-versions, and no loop", err)
+	}
+	if len(target.writes) != 0 {
+		t.Errorf("changed the instance: %q", target.writeNames())
+	}
+}
+
 // TestRestoreFlowVersionsMutual checks two versions that name each other fail, naming the loop, and the flow isn't
 // touched
 func TestRestoreFlowVersionsMutual(t *testing.T) {
@@ -538,4 +712,32 @@ func TestRestoreBackupCurrentNamesAlias(t *testing.T) {
 		t.Errorf("the version was made of %s, want %s", got, contents[1])
 	}
 	wantAliases(t, module, map[string]int64{"live": 1})
+}
+
+// TestRestoreBackupCurrentAgainRefused checks a module whose current content Connect refuses once it names the alias
+// made has no version made of it, and that the restore says why
+func TestRestoreBackupCurrentAgainRefused(t *testing.T) {
+	alias := testInstanceArn + "/contact-flow/" + testFlowID + ":" + testAliasID
+	root := goldenEdited(t, map[string][2]string{
+		"flows-module/example-module.json":         {`\"Actions\":[]`, `\"StartAction\":\"` + alias + `\",\"Actions\":[]`},
+		"flow-module-versions/example-module.json": {`\"StartAction\":\"v2\"`, `\"StartAction\":\"` + alias + `\"`},
+	})
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	target.versionsOf(aws.String(targetID(testFlowID))).aliases = nil
+	module := target.versionsOf(aws.String(targetID(testModuleID)))
+	module.versions, module.aliases = nil, nil
+	target.versionErr = func(call any) error {
+		in, ok := call.(*connect.UpdateContactFlowModuleContentInput)
+		if ok && strings.Contains(aws.ToString(in.Content), targetID(testFlowID)+":") {
+			return errBoom
+		}
+		return nil
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, errBoom) {
+		t.Errorf("RestoreBackup() = %v, want it to wrap %v", err, errBoom)
+	}
+	if len(module.versions) != 0 || len(module.aliases) != 0 {
+		t.Errorf("module versions %v and aliases %v made, want none", module.versions, module.aliases)
+	}
 }

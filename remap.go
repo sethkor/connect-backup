@@ -691,7 +691,7 @@ var (
 // function there to the function of the same name associated with the target. Any other ARN (another account's, a Lex
 // bot's) is left as it is. Every ARN that can't be mapped is reported, together.
 func (m *mapper) mapContent(ctx context.Context, content *string) (*string, error) {
-	if content == nil || (m.sameInstance() && len(m.created) == 0 && !m.versioned) {
+	if content == nil || (m.sameInstance() && len(m.created) == 0 && !m.versioned && !m.restoringVersions) {
 		return content, nil
 	}
 	var errs []error

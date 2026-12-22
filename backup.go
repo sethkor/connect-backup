@@ -33,7 +33,8 @@ type ConnectBackup struct {
 	tally *tally
 }
 
-// tally counts the files a backup wrote, failed to write and skipped, per resource type
+// tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module version left
+// out of its flow's file counts as skipped too.
 type tally struct {
 	order   []ConnectElement
 	written map[ConnectElement]int

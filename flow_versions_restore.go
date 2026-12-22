@@ -325,12 +325,14 @@ func (m *mapper) setVersions(srcID string, v *flowVersions) {
 }
 
 // qualifier maps the version number or alias ID q of the backed-up flow or module srcID to the target's, targetID
-// being its flow there. "$LATEST" and the like are the same everywhere. A whole-backup restore maps references before
-// it has restored versions: one whose version or alias the target doesn't have yet is mapped to "", the flow alone,
-// and deferred, for the object to be restored again after (redoStep).
+// being its flow there. "$LATEST" and the like are the same everywhere, and so is every number and ID in the flow it came
+// from, but for a restore that makes versions again: a version naming one of its own flow's names it as made. A
+// whole-backup restore maps references before it has restored versions: one whose version or alias the target doesn't
+// have yet is mapped to "", the flow alone, and deferred, for the object to be restored again after (redoStep).
 func (m *mapper) qualifier(ctx context.Context, element ConnectElement, srcID, targetID, q string) (string, error) {
 	same := m.sameInstance() && srcID == targetID
-	if strings.HasPrefix(q, "$") || (same && !m.versioned) {
+	own := m.flowVersions[srcID]
+	if strings.HasPrefix(q, "$") || (same && !m.versioned && (own == nil || !own.restoring)) {
 		return q, nil
 	}
 	v, err := m.versionsOf(ctx, element, srcID)
@@ -600,8 +602,14 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 	if len(missing) == 0 {
 		return waiting, errors.Join(errs...)
 	}
+	failMissing := func(err error) {
+		for _, c := range missing {
+			fail(c.number, fmt.Errorf("version %d of %s wasn't made: %w", c.number, v.label(), err))
+		}
+	}
 	if err := m.currentAgain(ctx, v, missing); err != nil {
-		return waiting, errors.Join(append(errs, err)...)
+		failMissing(err)
+		return waiting, errors.Join(errs...)
 	}
 	// Content this restore has just published may take a moment to be what Connect gives: anything older put back
 	// would undo it
@@ -612,7 +620,8 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		err = errors.New("no content in Connect's answer")
 	}
 	if err != nil {
-		return waiting, errors.Join(append(errs, fmt.Errorf("could not read %s's current content: %w", v.label(), err))...)
+		failMissing(fmt.Errorf("could not read the current content: %w", err))
+		return waiting, errors.Join(errs...)
 	}
 
 	// Unset settings leave a module's as they are, so where any version or the module has some, they're set in all

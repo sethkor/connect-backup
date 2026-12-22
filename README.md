@@ -1010,8 +1010,9 @@ routing: moving one changes what its callers reach**, with or without `--republi
 each alias's change (`alias "live" changed: version 7 → 5`). The numbers a dry run gives versions it would make are
 estimates.
 
-A version whose content names another version or alias of its own flow is made after it, with the flow's current content
-put back in between.
+A version whose content names another version or alias of its own flow is made after it, naming it by its new number or
+ID where it was made again. Versions are then made in rounds, with the flow's current content put back after each: each
+extra round publishes the current content twice more (over itself first, then after the old content).
 
 Versions and aliases the flow has and the backup doesn't are left alone.
 
