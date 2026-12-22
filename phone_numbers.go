@@ -127,7 +127,8 @@ func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phone
 var errPhoneNumberCreate = errors.New("a phone number can't be created: claim it to the instance in Connect, then restore it in place")
 
 // restorePhoneNumber restores a phone number file ({PhoneNumber, FlowAssociation}) in place, to the number claimed to
-// the instance: the same number's ID in the instance the backup came from, the same number in another. It puts back
+// the instance: in the instance the backup came from the one with its ID, or else (released and claimed again since)
+// the same number, in another the same number. It puts back
 // the number's description (UpdatePhoneNumberMetadata) and the flow it's routed to (AssociatePhoneNumberContactFlow),
 // the flow mapped by name into another instance (remap.go), and adds its tags (tags.go). It never claims or releases
 // a number, so a number the instance doesn't hold is refused, and --create too. A backup routed to no flow, or with no
@@ -148,17 +149,16 @@ func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
 	m := cr.mapper(n.TargetArn)
 	// Every reference is mapped before anything changes, and every one that can't be is reported
 	var errs []error
-	id, err := m.refID(ctx, PhoneNumbers, n.PhoneNumberId, aws.ToString(n.PhoneNumber))
+	var id *string
+	// In the same instance too: a number released, or moved to another instance, since the backup is refused before
+	// UpdatePhoneNumberMetadata, which names no instance, could change it there
+	found, err := m.find(ctx, PhoneNumbers, objectRef{id: *n.PhoneNumberId, name: *n.PhoneNumber})
+	if err == nil && !found {
+		err = fmt.Errorf("%w: instance %s hasn't claimed phone number %s", ErrUnmapped,
+			aws.ToString(cr.ConnectInstanceId), *n.PhoneNumberId)
+	}
 	if err == nil {
-		// In the same instance too: a number released, or moved to another instance, since the backup is refused
-		// before UpdatePhoneNumberMetadata, which names no instance, could change it there
-		var x *objectIndex
-		if x, err = m.targetIndex(ctx, PhoneNumbers); err == nil {
-			if _, ok := x.byID[aws.ToString(id)]; !ok {
-				err = fmt.Errorf("%w: instance %s hasn't claimed phone number %s", ErrUnmapped,
-					aws.ToString(cr.ConnectInstanceId), aws.ToString(id))
-			}
-		}
+		id, err = m.refID(ctx, PhoneNumbers, n.PhoneNumberId, *n.PhoneNumber)
 	}
 	if errors.Is(err, ErrUnmapped) {
 		err = fmt.Errorf("%w: restore doesn't claim numbers: claim it to the instance in Connect first", err)

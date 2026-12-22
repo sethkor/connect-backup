@@ -12,31 +12,39 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
-// queueBackup is one queue's backup file: the queue as DescribeQueue returns it, and the quick connects its agents
-// can transfer to, every page of ListQueueQuickConnects. QuickConnects is "[]" when the queue has none, and left out
+// queueBackup is one queue's backup file: the queue as DescribeQueue returns it, the quick connects its agents
+// can transfer to, every page of ListQueueQuickConnects, and the email addresses they can send from, every page of
+// ListQueueEmailAddresses. QuickConnects is "[]" when the queue has none, and left out
 // when they couldn't be listed, so a restore can tell a queue with no quick connects from one whose quick connects
 // aren't known. Each is named by ID, name and type, as in the quick-connects/ folder, so a restore into another
-// instance can match it by name.
+// instance can match it by name. EmailAddresses is the same: "[]" for none, left out when it isn't known.
 type queueBackup struct {
-	Queue         *types.Queue
-	QuickConnects []types.QuickConnectSummary
+	Queue          *types.Queue
+	QuickConnects  []types.QuickConnectSummary
+	EmailAddresses []queueEmailAddress
 }
 
-// backupQueues writes each standard queue, with its quick connects, to one file named for the queue. A queue whose
-// describe fails isn't written. One whose quick connect list fails is written without them, and counted as failed: a
-// restore of it leaves the queue's quick connects as they are.
+// backupQueues writes each standard queue, with its quick connects and email addresses, to one file named for the
+// queue. A queue whose describe fails isn't written. One whose quick connect or email address list fails is written
+// without that list, and counted as failed: a restore of it leaves the queue's as they are. If the instance's email
+// addresses can't be listed, every queue is written without its own, and the one failure is returned, counted against
+// no queue.
 func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 	log.Println("Backing up Queue")
 	var errs []error
+	addresses, err := cb.emailAddressIndex(ctx)
+	if err != nil {
+		errs = append(errs, wrapf(err, "queues written without their email addresses"))
+	}
 
-	err := eachPage(ctx, connect.NewListQueuesPaginator(cb.Svc, &connect.ListQueuesInput{
+	err = eachPage(ctx, connect.NewListQueuesPaginator(cb.Svc, &connect.ListQueuesInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}), func(output *connect.ListQueuesOutput) {
 
 		for _, v := range output.QueueSummaryList {
 			if v.QueueType != types.QueueTypeAgent {
 				name := aws.ToString(v.Name)
-				queue, err := cb.queue(ctx, v.Id)
+				queue, err := cb.queue(ctx, v.Id, addresses)
 				// Not found is a queue deleted since it was listed, whichever call says so: skipped
 				if queue == nil || expected(err) {
 					errs = append(errs, cb.describeFailed(Queues, err, "queue %q", name))
@@ -53,9 +61,10 @@ func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// queue describes the queue id and lists its quick connects. When the list fails, it returns the queue with no
-// QuickConnects, and the error.
-func (cb ConnectBackup) queue(ctx context.Context, id *string) (*queueBackup, error) {
+// queue describes the queue id and lists its quick connects and email addresses. When a list fails, it returns the queue
+// without that list, and the error. addresses are the instance's email addresses, nil when they aren't known: the
+// queue's are then left out, with no error.
+func (cb ConnectBackup) queue(ctx context.Context, id *string, addresses map[string]*string) (*queueBackup, error) {
 	in := cb.ConnectInstance.Id
 	described, err := cb.Svc.DescribeQueue(ctx, &connect.DescribeQueueInput{InstanceId: in, QueueId: id})
 	if err != nil {
@@ -72,9 +81,20 @@ func (cb ConnectBackup) queue(ctx context.Context, id *string) (*queueBackup, er
 	})
 	if err != nil {
 		b.QuickConnects = nil
-		return b, wrapf(err, "list quick connects")
+		err = wrapf(err, "list quick connects")
+		if expected(err) {
+			return b, err // the queue is gone
+		}
 	}
-	return b, nil
+	if addresses == nil {
+		return b, err
+	}
+	var emailErr error
+	b.EmailAddresses, emailErr = cb.queueEmailAddresses(ctx, id, addresses)
+	if expected(emailErr) {
+		return b, emailErr
+	}
+	return b, errors.Join(err, emailErr)
 }
 
 // maxQuickConnectIds is the most quick connects AssociateQueueQuickConnects and DisassociateQueueQuickConnects take in
