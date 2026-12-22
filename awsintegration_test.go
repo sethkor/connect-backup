@@ -2170,8 +2170,22 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// Whether Connect deletes a module or flow that has an alias isn't known: one it keeps is restored in place
 		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
-			t.Fatal(err)
+			if ts.unseeded[seedStepModuleVersions] != nil {
+				t.Fatal(err)
+			}
+			t.Logf("the target's flow module, which has a version and an alias, wasn't deleted: %v", err)
+		}
+		// The target's versioned flow is deleted, so the restore makes it, its version from content that isn't its
+		// current one, and its alias (issue 123)
+		flowVersions := s.unseeded[seedStepFlowVersions] == nil && !e.denied[string(FlowVersions)+"/"]
+		if flowVersions && ts.unseeded[seedStepFlowVersions] == nil {
+			if _, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{
+				InstanceId: in, ContactFlowId: aws.String(ts.flowIDs[seedVersionedFlow]),
+			}); err != nil {
+				t.Logf("the target's versioned flow wasn't deleted: %v", err)
+			}
 		}
 		// The target's custom agent status gets another description, which the restore puts back
 		if _, err := e.connect.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
@@ -2237,7 +2251,9 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		cr := ConnectRestore{
 			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
-			ConnectSvc: e.connect, S3Svc: e.s3,
+			// A second try finds the flows the first made, and may have to make their versions
+			RepublishVersions: true,
+			ConnectSvc:        e.connect, S3Svc: e.s3,
 		}
 		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
 		for try := 1; ; try++ {
@@ -2264,6 +2280,32 @@ func TestAWSIntegration(t *testing.T) {
 					t.Errorf("the target's default vocabulary is %q, %v; want its own %s", id, err, vocabulary)
 				}
 			}
+		}
+		if flowVersions && !e.denied[string(FlowVersions)+"/"] {
+			var b flowVersionsBackup
+			decode(t, e.get(t, dst+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
+			if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || len(b.Versions) != 1 ||
+				aws.ToInt64(b.Aliases[0].Version) != aws.ToInt64(b.Versions[0].Version) {
+				t.Fatalf("the target's versioned flow has %s, want the alias %s and its version", dump(reflect.ValueOf(b)), seedFlowAlias)
+			}
+			if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
+				t.Errorf("the target's version's logic: %v, want the source's %v", got, want)
+			}
+			// The current content was put back after the version was made of the older
+			if got, want := flowLogic(t, e.get(t, dst+"flows/"+safeFileName(seedVersionedFlow))), contentLogic(t, latestFlowContent); !reflect.DeepEqual(got, want) {
+				t.Errorf("the target's versioned flow is left with the logic %v, want the current %v", got, want)
+			}
+		} else {
+			t.Log("the role is denied seeding or backing up flow versions and aliases, so their restore isn't checked")
+		}
+		if s.unseeded[seedStepModuleVersions] == nil && !e.denied[string(FlowModuleVersions)+"/"] {
+			var b flowModuleVersionsBackup
+			decode(t, e.get(t, dst+"flow-module-versions/"+safeFileName(seedModule)), &b)
+			if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || len(b.Versions) != 1 {
+				t.Errorf("the target's module has %s, want the alias %s and its version", dump(reflect.ValueOf(b)), seedFlowAlias)
+			}
+		} else {
+			t.Log("the role is denied seeding or backing up flow module versions and aliases, so their restore isn't checked")
 		}
 		// The task template names the target's plain flow; the views have their seeded status and content
 		if s.unseeded[seedStepTaskTemplate] == nil && !e.denied[string(TaskTemplates)+"/"] {
