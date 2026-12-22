@@ -134,11 +134,13 @@ func TestRestoreEvaluationFormZeroScores(t *testing.T) {
 }
 
 // TestAddZeroScores checks the body rewrite on its own: options in a form's own items and in nested sections, of each
-// question kind, get a score of 0 when they have no score or points; the rest of the body is kept
+// question kind, get a score of 0 when they have no score or points; the rest of the body is kept, numbers as written
+// and text unescaped
 func TestAddZeroScores(t *testing.T) {
 	in := `{"Title":"t","Items":[{"Question":{"QuestionTypeProperties":{"MultiSelect":{"Options":[{"RefId":"a"}]}}}},` +
-		`{"Section":{"Items":[{"Section":{"Items":[{"Question":{"QuestionTypeProperties":{"SingleSelect":{` +
-		`"Options":[{"RefId":"b","Score":5},{"RefId":"c","PointsConfiguration":{"PointValue":1}},{"RefId":"d"}],` +
+		`{"Section":{"Weight":0.1234567890123,"Items":[{"Section":{"Items":[{"Question":{"QuestionTypeProperties":{` +
+		`"SingleSelect":{` +
+		`"Options":[{"RefId":"b","Score":5,"Text":"<a & b>"},{"RefId":"c","PointsConfiguration":{"PointValue":1}},{"RefId":"d"}],` +
 		`"Automation":{"Options":[{"RuleCategory":{"Category":"x"}}]}}}}}]}}]}}]}`
 	out, err := addZeroScores([]byte(in))
 	if err != nil {
@@ -146,8 +148,8 @@ func TestAddZeroScores(t *testing.T) {
 	}
 	want := `{"Items":[{"Question":{"QuestionTypeProperties":{"MultiSelect":{"Options":[{"RefId":"a","Score":0}]}}}},` +
 		`{"Section":{"Items":[{"Section":{"Items":[{"Question":{"QuestionTypeProperties":{"SingleSelect":{` +
-		`"Automation":{"Options":[{"RuleCategory":{"Category":"x"}}]},"Options":[{"RefId":"b","Score":5},` +
-		`{"PointsConfiguration":{"PointValue":1},"RefId":"c"},{"RefId":"d","Score":0}]}}}}]}}]}}],"Title":"t"}`
+		`"Automation":{"Options":[{"RuleCategory":{"Category":"x"}}]},"Options":[{"RefId":"b","Score":5,"Text":"<a & b>"},` +
+		`{"PointsConfiguration":{"PointValue":1},"RefId":"c"},{"RefId":"d","Score":0}]}}}}]}}],"Weight":0.1234567890123}}],"Title":"t"}`
 	if string(out) != want {
 		t.Errorf("got:  %s\nwant: %s", out, want)
 	}

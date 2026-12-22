@@ -18,7 +18,9 @@ import (
 // and leave a zero out of the request, so a form with an option scored 0 (a "No" answer, typically) can't be written
 // back as it was described. sendZeroScores puts the zeros back into the request body: the score of every answer
 // option the body has none for, in a form whose scoring is enabled and not points-based (where options carry a
-// PointsConfiguration instead). https://github.com/sethkor/connect-backup/issues/199
+// PointsConfiguration instead). Whether Connect takes a score on options in every other mode (SECTION_ONLY included)
+// isn't checked against a real instance: if it didn't, it would refuse the form, naming the field, rather than store
+// it wrong. https://github.com/sethkor/connect-backup/issues/199
 
 // scoresOptions reports whether the answer options of a form with scoring strategy s need a score each
 func scoresOptions(s *types.EvaluationFormScoringStrategy) bool {
@@ -59,12 +61,21 @@ func sendZeroScores(o *connect.Options) {
 // score or points: the options of every single-select, multi-select and numeric question in its items, sections
 // included
 func addZeroScores(body []byte) ([]byte, error) {
+	// Numbers pass through as they were written, and text isn't HTML-escaped
 	var form map[string]any
-	if err := json.Unmarshal(body, &form); err != nil {
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	if err := d.Decode(&form); err != nil {
 		return nil, fmt.Errorf("evaluation form request: %w", err)
 	}
 	addItemScores(form["Items"])
-	return json.Marshal(form)
+	var out bytes.Buffer
+	e := json.NewEncoder(&out)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(form); err != nil {
+		return nil, fmt.Errorf("evaluation form request: %w", err)
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
 // addItemScores is addZeroScores for items, a form's or a section's items
