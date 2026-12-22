@@ -137,8 +137,8 @@ time: every run changes the same instances.
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
   profile, deletes the target's queue flow and module and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
-  so), runs `restore --all --create-missing` (which tags what it
-  restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue; a role
+  so), runs `restore --all --create-missing` (which tags what it restores in the target, so it needs
+  `connect:TagResource`: the tags test leaves its tag on the source queue; a role
   denied writing rules can't restore any, so unless `CB_AWS_TEST_RULES=1` the restore is given a copy of the backup
   without `rules/`, in `RUN/source-no-rules/`, saying so, and rules aren't restored or checked), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
@@ -165,7 +165,9 @@ write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` 
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
-`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
+`connect:ActivateEvaluationForm`. It needs every one of them: the checks are skipped, saying so, where the seeder can't
+make the rule or form or the backup couldn't read it, but once it can, a role without `connect:UpdateRule` or
+`connect:UpdateEvaluationForm` fails the check that restores one in place.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

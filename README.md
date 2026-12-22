@@ -275,7 +275,9 @@ tags (`Tags`), so a backup needs no tagging permission. A security profile's acc
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
 the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a separate json in 
-the `flows-raw` directory of prefix.  This separate raw flow is for informational purposes only and is not involved in restoration.
+the `flows-raw` directory of prefix.  This separate raw flow is for informational purposes only and is not involved in restoration:
+restore reads the flow's own file in `flows/`, which a backup with `--flows-raw` writes too, and refuses a raw one, which doesn't
+say which flow or instance it came from.
 
 connect-backup use a directory/prefix (see what I did there?) structure so everything is neat and tidy.  If the structure
 is not there it will create it on the fly:
@@ -366,12 +368,12 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers, security profiles, task templates, views, evaluation forms and rules get their tags
-back. With `--create` the tags are passed to the create call (task templates: tagged once made, as Connect's create
-takes no tags); in place they're put on with `TagResource`, once the rest of the object is restored. Restore adds tags
-and changes their values to the backup's, but never removes one. A tag added since the backup, by a tag policy, a cost
-tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's tags alone. Tags AWS
-sets itself (`aws:` keys) are skipped. Prompts get their tags back the same way.
+agent statuses, phone numbers, security profiles, prompts, task templates, views, evaluation forms and rules get their
+tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
+new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
+Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
+tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's
+tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -428,13 +430,20 @@ published (Connect doesn't check saved content), so queues can name their outbou
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
-can't be matched; after that it stops at its first failure, like any restore. The one exception is prompts: a prompt
+can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't
+tell that the role lacks an action that makes one, such as `connect:TagResource`: that stops the restore at the first
+object needing it, with what was restored before it left changed. The one exception is prompts: a prompt
 whose audio can't be written (from a local folder, or with no audio file in the backup) is skipped with a warning,
 the rest is restored, and the restore exits non-zero listing the skipped prompts
 ([How are prompts restored?](#how-are-prompts-restored)).
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
+
+Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
+lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
+only. Names, email addresses and phone numbers in a user's details are shown as `(redacted)` in a dry run's calls.
+Treat the logs of a restore as holding personal data.
 
 ```
 connect-backup --instance <target-id> restore --all --dry-run s3://my-bucket/backups/<source-id>
@@ -468,8 +477,9 @@ By default objects are written with no ACL, so they belong to the bucket's owner
 (Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
 account that still uses ACLs, pass `--bucket-owner-full-control` with `--s3` (or set `BucketOwnerFullControl` for the
 Lambda) so every object is written with the `bucket-owner-full-control` ACL and the bucket's owner can read it (with `--file`
-or stdout output the flag is refused, since no ACL applies there).  Earlier
-versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
+or stdout output the flag is refused, since no ACL applies there).  Versions
+before v0.4.0 always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you
+upgrade from one.
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
@@ -594,6 +604,8 @@ them, and still counted as failed, where before it wasn't written at all.
   it or not.
 
 **Behaviour to know about.**
+- `restore --all` without `--create-missing` refuses a backup holding a custom agent status the target lacks, before
+  any change.  Before, `--all` didn't look at agent statuses.
 - `--instance` naming another instance than the backup's makes restore write by name into that instance.  Nothing
   else asks before it does: run with `--dry-run` first to see the mapping and every change.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
@@ -639,15 +651,17 @@ backup with v0.6.0 or later first.
 [IAM Policy](#iam-policy) section lists each with its resource):
 - Security profiles: `connect:ListSecurityProfiles`, `DescribeSecurityProfile`, `ListSecurityProfilePermissions`,
   `ListSecurityProfileApplications`, `ListSecurityProfileFlowModules`, `ListSecurityProfileAIAgents`.
-- Prompts: `connect:DescribePrompt`, `GetPromptFile`.
+- Prompts: `connect:DescribePrompt`, `GetPromptFile` (a file or S3 backup now holds each prompt's audio; one to stdout
+  doesn't).
 - Quick connects: `connect:DescribeQuickConnect`, `ListQueueQuickConnects`.
 - Hours of operation: `connect:ListHoursOfOperationOverrides`, `ListChildHoursOfOperations`.
 - Phone numbers: `connect:ListPhoneNumbersV2`, `DescribePhoneNumber`, `ListFlowAssociations`.
 - Agent statuses: `connect:ListAgentStatuses`, `DescribeAgentStatus`.
 
 Without them the backup still runs, but it reports the failures and exits non-zero.  Queues fail entirely without
-`ListQueueQuickConnects`, and hours of operation fail entirely if either of the two hours actions is missing; each new type
-(security profiles, prompts, quick connects, phone numbers, agent statuses) fails on its own and the rest backs up.
+`ListQueueQuickConnects`, and hours of operation fail entirely unless both `ListHoursOfOperationOverrides` and
+`ListChildHoursOfOperations` are allowed; each other type with new actions (security profiles, prompts, quick connects, phone
+numbers, agent statuses) fails on its own and the rest backs up.
 
 **IAM (optional).**  `s3:GetObject` on the backup bucket's objects (`bucket/*`) lets the S3 writer skip re-putting
 prompt audio that hasn't changed.  Without it the audio is put on every run (a new object version each time on a
@@ -836,15 +850,15 @@ Lambda): the template leaves it out, since its own bucket is in the same account
 
 Restore and rename-flows aren't in the Lambda's policy.  To run them, add the actions below; restoring a tagged object (a flow, flow
 module, queue, quick connect, routing profile, user, hours of operation, user hierarchy group, agent status, phone
-number, security profile, prompt, task template or view; predefined attributes, the instance-wide files in `common/` and the hierarchy
-structure have no tags) also needs `connect:TagResource` on that object, in place or with `--create` (Connect checks
+number, security profile, prompt, task template, view, evaluation form or rule; predefined attributes, the
+instance-wide files in `common/` and the hierarchy structure have no tags) also needs `connect:TagResource` on that object, in place or with `--create` (Connect checks
 it for tags passed to a create call too). Restore never calls `UntagResource`.
 
 | Command | Actions |
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
+| `restore --all` | the actions of the types it restores (`instance-storage-configs`, `approved-origins` and `security-keys`, these three into the same instance only, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
