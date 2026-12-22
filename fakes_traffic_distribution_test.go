@@ -121,6 +121,7 @@ func (f *fakeConnect) GetTrafficDistribution(_ context.Context, in *connect.GetT
 	return &connect.GetTrafficDistributionOutput{
 		AgentConfig:      &types.AgentConfig{Distributions: []types.Distribution{{Percentage: 60, Region: east}, {Percentage: 40, Region: west}}},
 		Arn:              g.Arn,
+		ChannelsConfig:   &types.ChannelsConfig{Distributions: []types.ChannelsDistribution{{Enabled: true, Region: east}, {Region: west}}},
 		Id:               g.Id,
 		LastFailoverTime: aws.Time(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
 		SignInConfig:     &types.SignInConfig{Distributions: []types.SignInDistribution{{Enabled: true, Region: east}, {Region: west}}},
@@ -149,9 +150,12 @@ func (f *fakeConnect) ListTrafficDistributionGroupUsers(_ context.Context, in *c
 	return &connect.ListTrafficDistributionGroupUsersOutput{TrafficDistributionGroupUserSummaryList: page, NextToken: next}, nil
 }
 
-func (f *fakeConnect) GetCrossRegionRouting(_ context.Context, _ *connect.GetCrossRegionRoutingInput, _ ...func(*connect.Options)) (*connect.GetCrossRegionRoutingOutput, error) {
+func (f *fakeConnect) GetCrossRegionRouting(_ context.Context, in *connect.GetCrossRegionRoutingInput, _ ...func(*connect.Options)) (*connect.GetCrossRegionRoutingOutput, error) {
 	if err := f.errs["GetCrossRegionRouting"]; err != nil {
 		return nil, err
+	}
+	if aws.ToString(in.InstanceId) != testInstanceID {
+		return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such instance")}
 	}
 	if f.traffic.noIsolatedRegions {
 		return &connect.GetCrossRegionRoutingOutput{}, nil

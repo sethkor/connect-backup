@@ -96,11 +96,12 @@
 - [X] **The default vocabulary of each language:** `common/default-vocabularies.json`, as `ListDefaultVocabularies` gives
   them, `[]` when none is set
 - [X] **Traffic distribution groups** (Connect Global Resiliency, for an instance with a replica in another Region): one
-  file each in `traffic-distribution-groups/`, named for the group's ID (AWS doesn't say whether names are unique), the
-  group under `TrafficDistributionGroup`, how it shares calls, agents and sign-ins between the Regions under
+  file each in `traffic-distribution-groups/`, named for the group's ID, the
+  group under `TrafficDistributionGroup`, how it shares calls, queued callbacks, agents and sign-ins between the Regions under
   `TrafficDistribution`, and its agents under `Users`, each by ID or ARN as Connect gives it (`[]` for none;
   left out when they couldn't be listed, the group then counted as failed). Only `ACTIVE` groups: Connect doesn't give
-  another's distribution, so one being made, updated or deleted is logged with its status and counted as skipped.
+  another's distribution, so one being made, updated or deleted, or that couldn't be made or deleted, is logged with its status and counted as
+  skipped.
 - [X] **Cross-region routing**, the Regions it's turned off for: `common/cross-region-routing.json`. Like the groups,
   only where the instance has it: any other instance backs up without them.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
