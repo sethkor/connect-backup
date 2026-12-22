@@ -974,10 +974,12 @@ func (s *seeded) optionalSeed(what string, err error) error {
 }
 
 // seedTaskTemplate makes the two task templates, or sets back their description, flow, fields and status
-// Connect refuses a task template without constraints and defaults, or with any of their lists missing
+// Connect refuses a task template without constraints and defaults, with any of their lists missing, or with no
+// required field: the Name field is required, as the console makes it
 var (
 	noConstraints = &types.TaskTemplateConstraints{InvisibleFields: []types.InvisibleFieldInfo{},
-		ReadOnlyFields: []types.ReadOnlyFieldInfo{}, RequiredFields: []types.RequiredFieldInfo{}}
+		ReadOnlyFields: []types.ReadOnlyFieldInfo{},
+		RequiredFields: []types.RequiredFieldInfo{{Id: &types.TaskTemplateFieldIdentifier{Name: aws.String("Name")}}}}
 	noDefaults = &types.TaskTemplateDefaults{DefaultFieldValues: []types.TaskTemplateDefaultFieldValue{}}
 )
 
