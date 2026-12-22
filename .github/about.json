@@ -1,0 +1,19 @@
+{
+  "description": "A tool to backup and restore AWS Connect, with some useful other utilities too",
+  "homepage": "https://github.com/sethkor/connect-backup/releases/latest",
+  "topics": [
+    "aws",
+    "backup",
+    "cd",
+    "ci",
+    "connect",
+    "export",
+    "flows",
+    "go",
+    "golang",
+    "import",
+    "lambda",
+    "sam",
+    "tools"
+  ]
+}
