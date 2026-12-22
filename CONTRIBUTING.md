@@ -55,6 +55,9 @@ A pull request that changes only documentation (Markdown files, `LICENSE`, the i
 CI jobs still run and pass, so the required checks report, but they build and test nothing (CodeQL still runs, so
 Scorecard's SAST check counts every pull request). Mixing docs with any other file runs everything.
 
+The `lint` job also checks, on every pull request, that each link within the docs leads to a file and heading that
+exist. After moving or renaming a heading, run `python3 .github/scripts/check-doc-links.py`.
+
 ### Integration tests against Connect
 
 The fakes can't show what Connect itself does (request shapes, pagination, permissions, what each Describe really

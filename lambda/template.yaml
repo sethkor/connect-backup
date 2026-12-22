@@ -70,7 +70,7 @@ Resources:
           S3_DEST_URL: !Sub "s3://${s3Bucket}" #The S3 destination for the backup as a URL e.g. s3://your-backup-bucket/prefix
       #if you are only backing up a single instance, the resource scope can be tightened as per the commented out examples
       # CloudWatch Logs only (AWSLambdaBasicExecutionRole); S3 access is the backup bucket's objects only, below. SAM adds
-      # the X-Ray write policy itself for Tracing: Active. README's "IAM Policy" shows these same statements.
+      # the X-Ray write policy itself for Tracing: Active. docs/iam-policy.md shows these same statements.
       Policies:
         - AWSLambdaBasicExecutionRole # Managed Policy
         - Version: '2012-10-17' # Policy Document

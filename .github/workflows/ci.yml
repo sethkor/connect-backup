@@ -4,8 +4,9 @@
 # calls. govulncheck reads the Go vulnerability database, so the workflow also runs weekly: a new advisory can turn an
 # unchanged tree red.
 # A pull request that changes only documentation (the changes job's list) skips the Go steps: its jobs still run and
-# pass, so the required checks report, but each says "docs only" and does nothing else. Every other event, and any
-# pull request touching anything else, runs everything; so does a pull request whose changes job fails.
+# pass, so the required checks report, but each says "docs only" and does nothing else, except that lint still checks
+# that the links within the docs resolve. Every other event, and any pull request touching anything else, runs
+# everything; so does a pull request whose changes job fails.
 # No secrets and a read-only token: pull requests from forks run here too, so nothing in this file may need more
 # (never pull_request_target). GitHub-hosted runners only: a public repository must have no self-hosted runner at
 # all, since a fork's pull request could name one itself. Self-contained: no reusable workflows from other
@@ -137,11 +138,12 @@ jobs:
     steps:
       - name: Docs only
         if: env.GO_CHECKS != 'true'
-        run: echo "Documentation-only pull request; lint skipped"
+        run: echo "Documentation-only pull request; Go lint skipped"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.GO_CHECKS == 'true'
         with:
           persist-credentials: false
+      - name: Links within the docs resolve   # always, a documentation-only pull request above all
+        run: python3 .github/scripts/check-doc-links.py
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.GO_CHECKS == 'true'
         with:
