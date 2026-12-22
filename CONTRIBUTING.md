@@ -196,7 +196,10 @@ write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` 
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
-`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
+`connect:ActivateEvaluationForm`. It needs every one of them: the checks are skipped, saying so, where the seeder can't
+make the rule or form or the backup couldn't read it, but once it can, a role without `connect:UpdateRule` or
+`connect:UpdateEvaluationForm` fails the check that restores one in place.
+Every run adds versions to the
 seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
 `connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so. The
 scored drafts the tests make are deleted with it too, so without it their checks fail.

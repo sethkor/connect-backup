@@ -125,7 +125,9 @@ tags (`Tags`), so a backup needs no tagging permission. A security profile's acc
 
 For contact flows, the actual flow is a json object encapsulated within the connect json flow object.  If you wish to export also just
 the flow as a json object, pass the `--flows-raw` flag and it will write the contact flow itself as a separate json in 
-the `flows-raw` directory of prefix.  This separate raw flow is for informational purposes only and is not involved in restoration.
+the `flows-raw` directory of prefix.  This separate raw flow is for informational purposes only and is not involved in restoration:
+restore reads the flow's own file in `flows/`, which a backup with `--flows-raw` writes too, and refuses a raw one, which doesn't
+say which flow or instance it came from.
 
 connect-backup use a directory/prefix (see what I did there?) structure so everything is neat and tidy.  If the structure
 is not there it will create it on the fly:
@@ -194,8 +196,9 @@ By default objects are written with no ACL, so they belong to the bucket's owner
 (Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
 account that still uses ACLs, pass `--bucket-owner-full-control` with `--s3` (or set `BucketOwnerFullControl` for the
 Lambda) so every object is written with the `bucket-owner-full-control` ACL and the bucket's owner can read it (with `--file`
-or stdout output the flag is refused, since no ACL applies there).  Earlier
-versions always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you upgrade.
+or stdout output the flag is refused, since no ACL applies there).  Versions
+before v0.4.0 always set that ACL: if you write cross-account into a bucket that uses ACLs, add the option when you
+upgrade from one.
 
 ## What is the Raw Flow?
 Contact flows are json objects stored within another json object.  This means they are escaped and can't be parsed or 
