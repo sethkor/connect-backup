@@ -144,3 +144,23 @@ func TestRestoreTags(t *testing.T) {
 		t.Errorf("restoreTags: %v, want TagResource's error, wrapped", err)
 	}
 }
+
+// undescribedTarget refuses DescribeInstance, as Connect does a role without the action
+type undescribedTarget struct{ *fakeTarget }
+
+func (undescribedTarget) DescribeInstance(context.Context, *connect.DescribeInstanceInput, ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+	return nil, errBoom
+}
+
+// TestTagTargetNotDescribed fails, rather than tag an ARN in the backup's account, when another instance's own can't be
+// read
+func TestTagTargetNotDescribed(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+		ConnectSvc: undescribedTarget{&fakeTarget{}}}
+	cr.mapper(aws.String(testInstanceArn))
+	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
+		aws.String(targetID(testQueueID)))
+	if !errors.Is(err, errBoom) || got != "" {
+		t.Errorf("tagTarget = %q, %v, want DescribeInstance's error", got, err)
+	}
+}

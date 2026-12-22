@@ -35,7 +35,7 @@ func readHours(t *testing.T, svc ConnectAPI) []byte {
 }
 
 // TestBackupHoursReadBack backs up the fake instance and reads back the hours file, which holds the hours, every page
-// of their overrides and their child hours
+// of their overrides and every page of their child hours
 func TestBackupHoursReadBack(t *testing.T) {
 	var got hoursBackup
 	if err := decodeBackup(readHours(t, &fakeConnect{}), &got); err != nil {
@@ -47,7 +47,7 @@ func TestBackupHoursReadBack(t *testing.T) {
 	if want := slices.Concat(testHoursOverridePages()...); !reflect.DeepEqual(got.Overrides, want) {
 		t.Errorf("overrides read back\ngot:  %s\nwant: %s", dump(reflect.ValueOf(got.Overrides)), dump(reflect.ValueOf(want)))
 	}
-	if want := testChildHours(); !reflect.DeepEqual(got.ChildHours, want) {
+	if want := slices.Concat(testChildHoursPages()...); !reflect.DeepEqual(got.ChildHours, want) {
 		t.Errorf("child hours read back\ngot:  %s\nwant: %s", dump(reflect.ValueOf(got.ChildHours)), dump(reflect.ValueOf(want)))
 	}
 }
@@ -110,7 +110,7 @@ func restoreHoursInto(t *testing.T, data []byte, dst *fakeConnect) error {
 }
 
 // TestRestoreHoursInPlace restores the fake instance's hours over hours that drifted from the backup: an override
-// changed, one deleted and one added, a parent added, and a child swapped for another. The restore must put back
+// changed, one deleted and one added, a parent added, and its children swapped for another. The restore must put back
 // exactly the backup's overrides, parents and children, and leave alone what already matches.
 func TestRestoreHoursInPlace(t *testing.T) {
 	data := readHours(t, &fakeConnect{})
@@ -129,7 +129,7 @@ func TestRestoreHoursInPlace(t *testing.T) {
 			ParentHoursOfOperations: []types.HoursOfOperationsIdentifier{{Id: aws.String(testParentHoursID)}},
 		},
 		overrides: [][]types.HoursOfOperationOverride{{extra}, {changed}},
-		children:  []types.HoursOfOperationsIdentifier{{Id: aws.String(testOtherChildID)}},
+		children:  [][]types.HoursOfOperationsIdentifier{{{Id: aws.String(testOtherChildID)}}},
 	}}
 	if err := restoreHoursInto(t, data, dst); err != nil {
 		t.Fatal(err)
@@ -158,6 +158,8 @@ func TestRestoreHoursInPlace(t *testing.T) {
 		&connect.DisassociateHoursOfOperationsInput{HoursOfOperationId: aws.String(testOtherChildID), InstanceId: in,
 			ParentHoursOfOperationIds: []string{testHoursID}},
 		&connect.AssociateHoursOfOperationsInput{HoursOfOperationId: aws.String(testChildHoursID), InstanceId: in,
+			ParentHoursOfOperationConfigs: []types.ParentHoursOfOperationConfig{{HoursOfOperationId: id}}},
+		&connect.AssociateHoursOfOperationsInput{HoursOfOperationId: aws.String(testChildHours2ID), InstanceId: in,
 			ParentHoursOfOperationConfigs: []types.ParentHoursOfOperationConfig{{HoursOfOperationId: id}}},
 	}
 	if !reflect.DeepEqual(dst.calls, want) {
@@ -275,5 +277,27 @@ func TestRestoreHoursEmptyRecurrence(t *testing.T) {
 	}
 	if len(dst.calls) != 1+len(listed) {
 		t.Errorf("restore calls %s, want the hours update and %d creates", describeCalls(dst.calls), len(listed))
+	}
+}
+
+// TestRestoreHoursCreateLeavesChildren makes new hours in an instance that lacks the backed-up hours' child: a copy has
+// no children, so the child isn't looked for
+func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
+	source := filepath.Join(backupWithReferences(t), string(HoursOfOperation), "example-hours.json")
+	target := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: HoursOfOperation,
+		NewName: "example-copy", ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := target.writeNames(); len(names) == 0 || names[0] != "CreateHoursOfOperation" {
+		t.Errorf("calls %q, want the hours made", names)
+	}
+	// In place the child is needed
+	target = targetFrom(t, HoursOfOperation)
+	target.objects[HoursOfOperation] = target.objects[HoursOfOperation][:1]
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: HoursOfOperation, ConnectSvc: target}
+	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) || len(target.writes) != 0 {
+		t.Errorf("Restore() = %v with calls %q, want the missing child refused before any", err, target.writeNames())
 	}
 }

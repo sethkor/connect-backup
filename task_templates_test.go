@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -150,5 +151,88 @@ func TestRestoreTaskTemplateFails(t *testing.T) {
 		Source:     filepath.Join(goldenBackup, string(TaskTemplates), "example-task-template.json")}
 	if err := cr.Restore(context.Background()); !errors.Is(err, errBoom) {
 		t.Errorf("Restore() = %v, want it to wrap %v", err, errBoom)
+	}
+}
+
+// quickConnectDefault is a QUICK_CONNECT field named name, and its default value
+func quickConnectDefault(name, value string) (types.TaskTemplateField, types.TaskTemplateDefaultFieldValue) {
+	id := &types.TaskTemplateFieldIdentifier{Name: aws.String(name)}
+	return types.TaskTemplateField{Id: id, Type: types.TaskTemplateFieldTypeQuickConnect},
+		types.TaskTemplateDefaultFieldValue{Id: id, DefaultValue: aws.String(value)}
+}
+
+// TestMapQuickConnectDefaults maps a QUICK_CONNECT field's default, an ID or an ARN, to the target's quick connect of
+// the same name, and keeps any other value or field's default as it is. A quick connect with no match is left out, with
+// a warning. A stub gets none of the QUICK_CONNECT fields' defaults, in the instance the backup came from too.
+func TestMapQuickConnectDefaults(t *testing.T) {
+	const unknown = "00000000-0000-0000-0000-0000000000ff"
+	var fields []types.TaskTemplateField
+	var values []types.TaskTemplateDefaultFieldValue
+	for _, d := range [][2]string{{"by ID", testQuickID}, {"by ARN", testInstanceArn + "/transfer-destination/" + testQuickID},
+		{"by name", "example-quick-connect"}, {"deleted", unknown}} {
+		f, v := quickConnectDefault(d[0], d[1])
+		fields, values = append(fields, f), append(values, v)
+	}
+	note := &types.TaskTemplateFieldIdentifier{Name: aws.String("note")}
+	fields = append(fields, types.TaskTemplateField{Id: note, Type: types.TaskTemplateFieldTypeText})
+	values = append(values, types.TaskTemplateDefaultFieldValue{Id: note, DefaultValue: aws.String(testQuickID)})
+
+	for _, stub := range []bool{false, true} {
+		var out bytes.Buffer
+		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: targetFrom(t, QuickConnects),
+			Source: filepath.Join(goldenBackup, string(TaskTemplates), "x.json"), DryRun: true, Out: &out}
+		got, err := cr.mapper(aws.String(testInstanceArn)).mapQuickConnectDefaults(context.Background(), "example", fields,
+			values, stub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapped := map[string]string{}
+		for _, v := range got {
+			mapped[aws.ToString(v.Id.Name)] = aws.ToString(v.DefaultValue)
+		}
+		want := map[string]string{"by ID": targetID(testQuickID),
+			"by ARN":  targetInstanceArn + "/transfer-destination/" + targetID(testQuickID),
+			"by name": "example-quick-connect", "note": testQuickID}
+		if stub {
+			want = map[string]string{"note": testQuickID}
+		}
+		if !reflect.DeepEqual(mapped, want) {
+			t.Errorf("stub %v: defaults %q, want %q", stub, mapped, want)
+		}
+		if warned := strings.Contains(out.String(), `warning: task template "example": field "deleted"'s default`); warned == stub {
+			t.Errorf("stub %v: warned %v, want %v:\n%s", stub, warned, !stub, out.String())
+		}
+	}
+	same := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: &fakeConnect{}}
+	got, err := same.mapper(aws.String(testInstanceArn)).mapQuickConnectDefaults(context.Background(), "example", fields,
+		values, true)
+	if err != nil || len(got) != 1 || aws.ToString(got[0].Id.Name) != "note" {
+		t.Errorf("stub in the same instance: %d defaults, %v; want the note's alone", len(got), err)
+	}
+	if aws.ToString(values[0].DefaultValue) != testQuickID {
+		t.Errorf("the backup's own value was changed to %s", aws.ToString(values[0].DefaultValue))
+	}
+}
+
+// TestRestoreTaskTemplateQuickConnectMadeAgain restores a task template whose field's default names a quick connect the
+// restore has made again: the default names the new one
+func TestRestoreTaskTemplateQuickConnectMadeAgain(t *testing.T) {
+	const madeID = "00000000-0000-0000-0000-0000000000fe"
+	source := copyBackupWith(t, TaskTemplates, "example-task-template", func(b *taskTemplateBackup) {
+		f, v := quickConnectDefault("assign", testQuickID)
+		b.Fields = append(b.Fields, f)
+		b.Defaults.DefaultFieldValues = append(b.Defaults.DefaultFieldValues, v)
+	})
+	dst := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: TaskTemplates,
+		ConnectSvc: dst}
+	cr.mapper(nil).created[QuickConnects] = map[string]string{testQuickID: madeID}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	in, ok := dst.calls[0].(*connect.UpdateTaskTemplateInput)
+	if !ok || len(in.Defaults.DefaultFieldValues) != 2 || aws.ToString(in.Defaults.DefaultFieldValues[0].DefaultValue) != "example" ||
+		aws.ToString(in.Defaults.DefaultFieldValues[1].DefaultValue) != madeID {
+		t.Errorf("restored as %s, want the note's default kept and the quick connect made, %s", describeCalls(dst.calls), madeID)
 	}
 }

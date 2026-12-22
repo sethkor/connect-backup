@@ -51,6 +51,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 )
 
@@ -260,16 +261,15 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 }
 
 // copyWithout copies the backup under prefix to dest, leaving out each of without (a backup folder ending in "/", or a
-// file), and returns dest
+// file), and returns dest. Each copy keeps the content type and the SHA-256 checksum the backup gave the object, which
+// a prompt's audio has: Connect reads the copy as it would the backup's own.
 func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...string) string {
 	t.Helper()
 	for _, k := range e.keys(t, prefix) {
 		if slices.ContainsFunc(without, func(w string) bool { return strings.HasPrefix(k, w) }) {
 			continue
 		}
-		if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{
-			Bucket: aws.String(e.bucket), Key: aws.String(dest + k), Body: bytes.NewReader(e.get(t, prefix+k)),
-		}); err != nil {
+		if err := e.copyObject(t.Context(), prefix+k, dest+k); err != nil {
 			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
 				// Named for the number, which the log never names
 				t.Fatalf("copy a phone number file to %s: %v", dest, err)
@@ -283,19 +283,51 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...strin
 	return dest
 }
 
+// copyObject copies the bucket's object from to the key to, with its content type and SHA-256 checksum, if it has one
+func (e *awsEnv) copyObject(ctx context.Context, from, to string) error {
+	out, err := e.s3.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(from),
+		ChecksumMode: s3types.ChecksumModeEnabled})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = out.Body.Close() }()
+	data, err := io.ReadAll(out.Body)
+	if err != nil {
+		return err
+	}
+	_, err = e.s3.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(to),
+		Body: bytes.NewReader(data), ContentType: out.ContentType, ChecksumSHA256: out.ChecksumSHA256})
+	return err
+}
+
+// skipDenied skips the test when err is Connect denying the role a call (AccessDeniedException) that what needs. It
+// doesn't log the error itself: its message holds the role's ARN, which stays out of the public log.
+func skipDenied(t *testing.T, what string, err error) {
+	t.Helper()
+	var denied *types.AccessDeniedException
+	if errors.As(err, &denied) {
+		t.Skipf("the test role is denied a call %s needs (AccessDeniedException)", what)
+	}
+}
+
 func (e *awsEnv) restore(t *testing.T, instance string, element ConnectElement, key, newName string) {
 	t.Helper()
-	cr := ConnectRestore{
-		ConnectInstanceId: aws.String(instance), Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
-		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
-	}
-	if err := cr.Restore(t.Context()); err != nil {
+	if err := e.tryRestore(t.Context(), instance, element, key, newName); err != nil {
 		if element == PhoneNumbers {
 			// The key is named for the number, which the log never names
 			t.Fatalf("restore %s: %v", element, err)
 		}
 		t.Fatalf("restore %s %s: %v", element, key, err)
 	}
+}
+
+// tryRestore restores the bucket's key as restore does, and returns the error
+func (e *awsEnv) tryRestore(ctx context.Context, instance string, element ConnectElement, key, newName string) error {
+	cr := ConnectRestore{
+		ConnectInstanceId: aws.String(instance), Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
+		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
+	}
+	return cr.Restore(ctx)
 }
 
 func TestAWSIntegration(t *testing.T) {
@@ -307,6 +339,7 @@ func TestAWSIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	vocabularyErr := s.seedVocabularyIn(ctx, e.connect, aws.String(e.source))
+	promptErr := s.seedPromptIn(ctx, e.connect, e.s3, aws.String(e.source), e.bucket, path.Join(e.run, "seed", "prompt.wav"))
 	src := e.backup(t, "source", e.source)
 
 	t.Run("backup holds every seeded object", func(t *testing.T) {
@@ -807,8 +840,8 @@ func TestAWSIntegration(t *testing.T) {
 			t.Skipf("the default can't be cleared, so its restore isn't checked: %s", skipped)
 		}
 		e.restore(t, e.source, DefaultVocabularies, src+"common/"+string(DefaultVocabularies)+".json", "")
-		if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != s.vocabularyID {
-			t.Errorf("%s's default after the restore: %q, %v; want %s", seedVocabularyLanguage, id, err, s.vocabularyID)
+		if err := waitDefaultVocabulary(ctx, e.connect, in, s.vocabularyID); err != nil {
+			t.Errorf("after the restore: %v", err)
 		}
 	})
 
@@ -1074,7 +1107,28 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Prompts aren't seeded yet: the instance's own (a new instance comes with Connect's default prompts) are checked
+	// The seeded prompt (https://github.com/sethkor/connect-backup/issues/140) is backed up with the description and the
+	// very audio the seeder uploaded
+	t.Run("seeded prompt backed up with its audio", func(t *testing.T) {
+		if promptErr != nil {
+			t.Fatal(promptErr)
+		}
+		if s.promptSkipped != "" {
+			t.Skipf("the prompt couldn't be seeded: %s", s.promptSkipped)
+		}
+		var p types.Prompt
+		if err := decodeBackup(e.get(t, src+"prompts/"+safeFileName(seedPrompt)), &p); err != nil {
+			t.Fatal(err)
+		}
+		if got := aws.ToString(p.Description); got != seedPromptDescription {
+			t.Errorf("description %q, want %q", got, seedPromptDescription)
+		}
+		if got, want := e.get(t, src+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
+			t.Errorf("the backed-up audio is %d bytes, not the %d uploaded", len(got), len(want))
+		}
+	})
+
+	// Every prompt of the instance, its own included (a new instance comes with Connect's default prompts)
 	t.Run("prompts backed up with their audio", func(t *testing.T) {
 		keys := e.keys(t, src)
 		var prompts []types.PromptSummary
@@ -1303,6 +1357,32 @@ func TestAWSIntegration(t *testing.T) {
 		if want.Queue.Status == status {
 			status = types.QueueStatusEnabled
 		}
+		// The seeder leaves a queue it finds as it is, so if the restore fails, the changes are put back here, each one
+		// tried whatever the others do (https://github.com/sethkor/connect-backup/issues/159)
+		t.Cleanup(func() {
+			if !t.Failed() {
+				return
+			}
+			w := want.Queue
+			callerConfig := w.OutboundCallerConfig
+			if callerConfig == nil {
+				callerConfig = &types.OutboundCallerConfig{}
+			}
+			_, nameErr := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
+				Name: w.Name, Description: w.Description})
+			_, hoursErr := e.connect.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{
+				InstanceId: in, QueueId: q, HoursOfOperationId: w.HoursOfOperationId})
+			_, callerErr := e.connect.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{
+				InstanceId: in, QueueId: q, OutboundCallerConfig: callerConfig})
+			_, maxErr := e.connect.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in,
+				QueueId: q, MaxContacts: w.MaxContacts})
+			// The seeder puts a missing quick connect back itself
+			_, statusErr := e.connect.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
+				Status: w.Status})
+			if err := errors.Join(nameErr, hoursErr, callerErr, maxErr, statusErr); err != nil {
+				t.Errorf("put the queue back: %v", err)
+			}
+		})
 		for _, change := range []func() error{
 			func() error {
 				_, err := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
@@ -1613,6 +1693,105 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// What the API reference leaves open: whether AsDraft gives an ordinary draft, one that can still be activated,
+	// and whether Connect takes a weight of 0 sent as such (evaluation_form_scores.go)
+	for _, mode := range []types.EvaluationFormScoringMode{
+		types.EvaluationFormScoringModeQuestionOnly, types.EvaluationFormScoringModeSectionOnly,
+	} {
+		t.Run("scored draft evaluation form restored, "+string(mode), func(t *testing.T) {
+			if s.formSkipped != "" || e.denied[string(EvaluationForms)+"/"] {
+				t.Skip("the evaluation form wasn't seeded or backed up (logged above)")
+			}
+			in := aws.String(e.source)
+			var form types.EvaluationForm
+			decode(t, e.get(t, src+string(EvaluationForms)+"/"+safeFileName(s.evaluationFormID)), &form)
+			form.Status, form.Items = types.EvaluationFormVersionStatusDraft, seedScoredItems(mode)
+			form.ScoringStrategy = &types.EvaluationFormScoringStrategy{
+				Mode: mode, Status: types.EvaluationFormScoringStatusEnabled,
+			}
+			key := path.Join(e.run, "scored-form-"+string(mode))
+			put := func() {
+				t.Helper()
+				body, err := encodeBackup(form)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := e.s3.PutObject(ctx, &s3.PutObjectInput{
+					Bucket: aws.String(e.bucket), Key: aws.String(key), Body: bytes.NewReader(body),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			title := seedFormCopy + string(mode) + " " + e.run
+			find := func() *types.EvaluationFormSummary {
+				t.Helper()
+				var found *types.EvaluationFormSummary
+				if err := eachPage(ctx, connect.NewListEvaluationFormsPaginator(e.connect,
+					&connect.ListEvaluationFormsInput{InstanceId: in}), func(o *connect.ListEvaluationFormsOutput) {
+					for _, f := range o.EvaluationFormSummaryList {
+						if aws.ToString(f.Title) == title {
+							found = &f
+						}
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return found
+			}
+			var id *string
+			// check is that version is an ordinary draft with the weights and scores sent, which Connect activates
+			check := func(version int32) {
+				t.Helper()
+				out, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+					InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: aws.Int32(version),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out.EvaluationForm.Status != types.EvaluationFormVersionStatusDraft {
+					t.Errorf("version %d is %s, want a draft", version, out.EvaluationForm.Status)
+				}
+				if got, want := formWeights(out.EvaluationForm.Items), formWeights(form.Items); !slices.Equal(got, want) {
+					t.Errorf("version %d's weights and scores are %v, want %v", version, got, want)
+				}
+				if _, err := e.connect.ActivateEvaluationForm(ctx, &connect.ActivateEvaluationFormInput{
+					InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: version,
+				}); err != nil {
+					t.Errorf("activate the restored draft, version %d: %v", version, err)
+				}
+			}
+
+			put()
+			e.restore(t, e.source, EvaluationForms, key, title)
+			made := find()
+			if made == nil {
+				t.Fatalf("no evaluation form %q after its restore with --create", title)
+			}
+			id = made.EvaluationFormId
+			t.Cleanup(func() {
+				if _, err := e.connect.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
+					InstanceId: in, EvaluationFormId: id,
+				}, func(o *connect.Options) { o.RetryMaxAttempts = 5 }); err != nil {
+					t.Errorf("delete %q: %v", title, err)
+				}
+			})
+			if made.ActiveVersion != nil {
+				t.Errorf("version %d is active after a draft's restore, want none", *made.ActiveVersion)
+			}
+			check(1)
+
+			// In place, over the version just activated: a new draft, which leaves that one active
+			form.EvaluationFormId, form.EvaluationFormArn, form.Title = id, made.EvaluationFormArn, aws.String(title)
+			form.Description = aws.String("a draft of run " + e.run)
+			put()
+			e.restore(t, e.source, EvaluationForms, key, "")
+			if now := find(); now == nil || now.LatestVersion != 2 || aws.ToInt32(now.ActiveVersion) != 1 {
+				t.Fatalf("the form after a draft's restore in place: %+v, want latest version 2 and version 1 active", now)
+			}
+			check(2)
+		})
+	}
+
 	t.Run("predefined attribute restored in place", func(t *testing.T) {
 		in := aws.String(e.source)
 		// A value is added rather than taken away: the seeded user's proficiency names English
@@ -1660,10 +1839,15 @@ func TestAWSIntegration(t *testing.T) {
 			ContactFlowId: seeded.ContactFlowId, Fields: seeded.Fields,
 			Constraints: templateConstraints(seeded.Constraints), Defaults: templateDefaults(seeded.Defaults),
 		}); err != nil {
+			skipDenied(t, "changing the task template", err)
 			t.Fatal(withProperties(err))
 		}
 
-		e.restore(t, e.source, TaskTemplates, src+"task-templates/"+safeFileName(seedTaskTemplate), "")
+		key := src + "task-templates/" + safeFileName(seedTaskTemplate)
+		if err := e.tryRestore(ctx, e.source, TaskTemplates, key, ""); err != nil {
+			skipDenied(t, "restoring the task template", err)
+			t.Fatalf("restore %s: %v", key, withProperties(err))
+		}
 
 		got, err := e.connect.GetTaskTemplate(ctx, &connect.GetTaskTemplateInput{InstanceId: in, TaskTemplateId: aws.String(id)})
 		if err != nil {
@@ -1687,10 +1871,15 @@ func TestAWSIntegration(t *testing.T) {
 		if _, err := e.connect.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
 			InstanceId: in, ViewId: id, Content: changed, Status: types.ViewStatusPublished,
 		}); err != nil {
+			skipDenied(t, "changing the view", err)
 			t.Fatal(err)
 		}
 
-		e.restore(t, e.source, Views, src+"views/"+safeFileName(seedEditedView), "")
+		key := src + "views/" + safeFileName(seedEditedView)
+		if err := e.tryRestore(ctx, e.source, Views, key, ""); err != nil {
+			skipDenied(t, "restoring the view", err)
+			t.Fatalf("restore %s: %v", key, err)
+		}
 
 		for qualifier, want := range map[string]*types.ViewInputContent{viewSaved: seedEditedContent, "": seedViewContent} {
 			got, err := e.connect.DescribeView(ctx, &connect.DescribeViewInput{InstanceId: in,
@@ -1994,7 +2183,8 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			var denied *types.AccessDeniedException
 			if errors.As(err, &denied) {
-				t.Skipf("the role may not associate approved origins: %v", err)
+				// Not the error itself: its message holds the role's ARN
+				t.Skip("the role may not associate approved origins (AccessDeniedException)")
 			}
 			t.Fatal(err)
 		}
@@ -2336,7 +2526,8 @@ func TestAWSIntegration(t *testing.T) {
 			var denied *types.AccessDeniedException
 			switch {
 			case errors.As(err, &denied):
-				t.Logf("the role may not delete the target's task template, so the restore updates it: %v", err)
+				// Not the error itself: its message holds the role's ARN
+				t.Log("the role may not delete the target's task template, so the restore updates it")
 			case err != nil:
 				t.Fatal(err)
 			default:
@@ -2393,8 +2584,8 @@ func TestAWSIntegration(t *testing.T) {
 				t.Errorf("target's vocabulary has content %q, want the source's", aws.ToString(v.Content))
 			}
 			if s.defaultVocabularySkipped == "" && !e.denied["common/"+string(DefaultVocabularies)+".json"] {
-				if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != vocabulary {
-					t.Errorf("the target's default vocabulary is %q, %v; want its own %s", id, err, vocabulary)
+				if err := waitDefaultVocabulary(ctx, e.connect, in, vocabulary); err != nil {
+					t.Errorf("the target's own vocabulary isn't its default: %v", err)
 				}
 			}
 		}
@@ -2423,6 +2614,11 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		} else {
 			t.Log("the role is denied seeding or backing up flow module versions and aliases, so their restore isn't checked")
+		}
+		if promptErr == nil && s.promptSkipped == "" {
+			if got, want := e.get(t, dst+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
+				t.Errorf("the target's seeded prompt has %d bytes of audio, not the source's %d", len(got), len(want))
+			}
 		}
 		// The task template names the target's plain flow; the views have their seeded status and content
 		if s.unseeded[seedStepTaskTemplate] == nil && !e.denied[string(TaskTemplates)+"/"] {
@@ -2597,19 +2793,10 @@ func clearDefaultVocabulary(t *testing.T, e *awsEnv, in *string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for try := 1; ; try++ {
-		id, err := defaultVocabulary(t.Context(), e.connect, in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if id == "" {
-			return ""
-		}
-		if try == 10 {
-			t.Fatalf("Connect still lists %s's default %d looks after it was cleared", seedVocabularyLanguage, try)
-		}
-		time.Sleep(2 * time.Second)
+	if err := waitDefaultVocabulary(t.Context(), e.connect, in, ""); err != nil {
+		t.Fatalf("after the default was cleared: %v", err)
 	}
+	return ""
 }
 
 // targetVocabulary is the ID of the target's vocabulary of the seeded one's name once it's ACTIVE, with its language's
@@ -2888,4 +3075,24 @@ func seededFormItems(items []types.EvaluationFormItem) bool {
 	}
 	props, ok := question.Value.QuestionTypeProperties.(*types.EvaluationFormQuestionTypePropertiesMemberSingleSelect)
 	return ok && len(props.Value.Options) == 2
+}
+
+// formWeights are the weights of a form's sections and questions, and the scores of their single-select options
+func formWeights(items []types.EvaluationFormItem) []string {
+	var out []string
+	for _, item := range items {
+		switch v := item.(type) {
+		case *types.EvaluationFormItemMemberSection:
+			out = append(out, fmt.Sprintf("%s: %v", aws.ToString(v.Value.RefId), v.Value.Weight))
+			out = append(out, formWeights(v.Value.Items)...)
+		case *types.EvaluationFormItemMemberQuestion:
+			out = append(out, fmt.Sprintf("%s: %v", aws.ToString(v.Value.RefId), v.Value.Weight))
+			if p, ok := v.Value.QuestionTypeProperties.(*types.EvaluationFormQuestionTypePropertiesMemberSingleSelect); ok {
+				for _, o := range p.Value.Options {
+					out = append(out, fmt.Sprintf("%s: %v", aws.ToString(o.RefId), o.Score))
+				}
+			}
+		}
+	}
+	return out
 }

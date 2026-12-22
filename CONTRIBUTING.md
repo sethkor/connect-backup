@@ -26,8 +26,9 @@ Thanks for your interest in connect-backup.
   Connect calls to `ConnectAPI` (`aws-config.go`), its object types to `buildPrefix`/`buildPrefixList`'s switch
   (`writers.go`; a type missing there fails with "unexpected type passed to writer"), its folder, if it writes one
   file per item, to `FileWriter.init`'s `dirs` (`writers.go`; nothing else creates it), its expected calls to
-  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and README.md's
-  IAM Policy section.
+  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and
+  `docs/iam-policy.md`. What it backs up and how it restores go in `docs/backing-up.md` and `docs/restoring.md`, and
+  anything a user must change in `docs/upgrading.md`; the README stays short.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
   them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,
@@ -115,8 +116,11 @@ pull request, a maintainer reads the code first, since the run gives it the test
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke
   the function; the function only logs a contact ID, and the test account owner accepts that. The test Lex V2 bot is
   made and associated with the source instance outside this repo: the role has no Lex permissions and can't associate
-  bots, so the bots are only restored over themselves, with no change to make. Not seeded: prompts (the tests use the
-  instance's own; the seeder only deletes a prompt copy a stopped run left) and instance attributes, but for
+  bots, so the bots are only restored over themselves, with no change to make. The source also gets a prompt
+  (`cbit prompt`) with half a second of tone the seeder generates, uploads to `RUN/seed/prompt.wav` and gives Connect by
+  its S3 URI, only when the prompt is missing or differs (where the upload or the prompt is refused its checks are
+  skipped, with the error's code alone, as its message can hold the account ID); a prompt copy a stopped run left is
+  deleted. Not seeded: instance attributes, but for
   `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
   claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
   claimed to the source instance outside this repo, for a while, when work needs one.
@@ -127,9 +131,10 @@ pull request, a maintainer reads the code first, since the run gives it the test
   up: their checks are then skipped), for the seeded flow's and module's alias and the version it points at (skipped,
   saying so, where the role is denied seeding or listing them), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), a file
-  for each email address the source has, as Connect lists it, and the plain queue's addresses (skipped, saying so, where
-  the role is denied the calls or the instance has no address), that `common/lambdas.json` names the test function, that
+  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), for
+  the seeded prompt's description and its audio, byte for byte, a file for each email address the source has, as
+  Connect lists it, and the plain queue's addresses (skipped, saying so, where the role is denied the calls or the
+  instance has no address), that `common/lambdas.json` names the test function, that
   `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
@@ -140,7 +145,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
   description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
   value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
-  back as a newer active version), each where it was seeded, the custom agent status (its description and state;
+  back as a newer active version; a scored draft with a weight of 0 is also made with `--create`, restored in place,
+  activated and deleted, once with weights on its questions and once on its sections), each where it was seeded, the custom agent status (its description and state;
   Available and Offline are left alone), the seeded security profile (its description and permissions), the active
   task template (its description and status), the edited view (its published content changed: the restore publishes
   the backup's and saves the edits over it) and the seeded hours of operation (their description, an override
@@ -194,9 +200,13 @@ write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` 
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
-`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
+`connect:ActivateEvaluationForm`. It needs every one of them: the checks are skipped, saying so, where the seeder can't
+make the rule or form or the backup couldn't read it, but once it can, a role without `connect:UpdateRule` or
+`connect:UpdateEvaluationForm` fails the check that restores one in place.
+Every run adds versions to the
 seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
-`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so.
+`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so. The
+scored drafts the tests make are deleted with it too, so without it their checks fail.
 For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded
@@ -207,12 +217,35 @@ at least one, with a description, in the source instance outside this repo, and 
 `connect:AssociateEmailAddressAlias` and `connect:TagResource` on `instance/*/email-address/*`, and
 `connect:ListQueueEmailAddresses` on `instance/*/queue/*` (with `connect:AssociateQueueEmailAddresses` and
 `connect:UpdateQueueOutboundEmailConfig` if a seeded queue is given an address).
+
+**The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
+check may need an action added to it. It needs:
+
+- the backup's actions, and those of each `restore` type the tests restore, with and without `--create`, and of
+  `restore --all`: both are listed in [IAM policy](docs/iam-policy.md);
+- for seeding agents' proficiency routing, `connect:CreatePredefinedAttribute`, `connect:UpdatePredefinedAttribute`,
+  `connect:AssociateUserProficiencies`, `connect:UpdateUserProficiencies`,
+  `connect:UpdateRoutingProfileAgentAvailabilityTimer` and `connect:AssociateRoutingProfileQueues` (with
+  `ManualAssignmentQueueConfigs`), and to read them back `connect:ListPredefinedAttributes`,
+  `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
+  `connect:ListRoutingProfileManualAssignmentQueues`;
+- what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeletePrompt`, `connect:DeleteTaskTemplate`,
+  `connect:DescribeInstanceAttribute`, `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
+
+Where the role is denied an optional one, the check is skipped, saying so, as above.
+
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on
 `phone-number/*` if the number is tagged.
 
 ## Releases
+
+Versions follow [semver](https://semver.org/): in 0.x a minor version may break something and a patch version never
+does; from 1.0 only a major version does. The version number is the breaking-change signal, so nobody writes a separate
+notice in the release notes, which only link to the upgrade notes. What a user has to do about a breaking change goes in
+`docs/upgrading.md`.
 
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
@@ -257,7 +290,7 @@ failed before it, leave it: the next release's pull request brings winget up to 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
-isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
+isn't part of a release: it's built and deployed with the Makefile's SAM targets (`docs/lambda.md`).
 
 The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key
 with write access to this repository alone. Without it the release stops before tagging. Two rulesets cover every tag:

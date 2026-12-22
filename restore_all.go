@@ -206,11 +206,29 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 		if err != nil {
 			return err
 		}
+		// In the instance the backup came from, an object that's still there is matched by its ID, whatever its name:
+		// two evaluation forms may share a title. The instance is listed only for a type the backup has something to match
+		// in: a backup with no vocabularies, say, needs no permission to list them.
+		target := newObjectIndex()
+		if m.sameInstance() && slices.ContainsFunc(x.list, func(r objectRef) bool { return !r.system }) {
+			if target, err = m.targetIndex(ctx, step.element); err != nil {
+				return err
+			}
+		}
 		for _, r := range x.list {
 			if r.system {
 				continue
 			}
-			if n := len(x.byName[r.name]); n > 1 {
+			if _, ok := target.byID[r.id]; ok {
+				continue
+			}
+			n := 0
+			for _, same := range x.byName[r.name] {
+				if _, ok := target.byID[same.id]; !ok {
+					n++
+				}
+			}
+			if n > 1 {
 				return fmt.Errorf("%w: the backup has %d of %s %s, so which one is meant isn't known", ErrUnmapped, n,
 					elementLabel(step.element), refName(step.element, r.name, r.id))
 			}
@@ -340,6 +358,12 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 					continue
 				}
 				return err
+			}
+			if id, ok := m.created[step.element][r.id]; ok {
+				if m.madeFrom == nil {
+					m.madeFrom = map[string]string{}
+				}
+				m.madeFrom[id] = r.source
 			}
 		}
 		if step.restore {
