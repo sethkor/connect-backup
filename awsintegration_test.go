@@ -515,8 +515,6 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
-	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
 	// Task templates and views (https://github.com/sethkor/connect-backup/issues/119)
 	t.Run("task templates and views backed up", func(t *testing.T) {
 		keys := e.keys(t, src)
@@ -600,6 +598,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
+	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
 	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
