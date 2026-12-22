@@ -59,13 +59,28 @@ Scorecard's SAST check counts every pull request). Mixing docs with any other fi
 The fakes can't show what Connect itself does (request shapes, pagination, permissions, what each Describe really
 returns), so `awsintegration_test.go` runs against two real Connect instances in a test account, behind the
 `awsintegration` build tag: `go test ./...` never builds it. CI runs it in
-[integration-aws.yml](.github/workflows/integration-aws.yml) on every push to a branch (Markdown-only pushes and
-Dependabot's excepted) and by hand, never on a pull request: it assumes a role, through GitHub's OIDC token for the
-`aws-integration` environment, that may use only Connect in ap-southeast-2 in that account, the test bucket, and the
-test function's permission for Connect (add or remove it, for `connect.amazonaws.com` only), and can't create or delete
-instances, claim numbers or start contacts. The environment's `CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the
-role (a secret because it holds the account ID, which only secrets are masked for in the public logs). One run at a
-time: every run changes the same instances.
+[integration-aws.yml](.github/workflows/integration-aws.yml) on a push to `master` or an `itest/` branch (below) and
+by hand, never on a pull request: it assumes a role, through GitHub's OIDC token for the `aws-integration`
+environment, that may use only Connect in ap-southeast-2 in that account, the test bucket, and the test function's
+permission for Connect (add or remove it, for `connect.amazonaws.com` only), and can't create or delete instances,
+claim numbers or start contacts. The environment's `CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the role (a
+secret because it holds the account ID, which only secrets are masked for in the public logs). One run at a time, the
+rest waiting their turn: every run changes the same instances.
+
+**On a pull request, run it once, last.** A push to the pull request's own branch doesn't start it. Once the review has
+passed, its findings are fixed and the branch is up to date with `master`, push that commit to `itest/<branch>`:
+
+```sh
+git push origin HEAD:refs/heads/itest/my-branch
+```
+
+The run's result shows on the pull request, whose head is the same commit. It isn't a required check, so look for it
+before merging. A later commit that changes more than `*.md` files needs a new run: push it to the same `itest/`
+branch (with `--force` if the pull request's branch was rebased). To run the same commit again, re-run the job from
+the Actions page, since pushing it again starts nothing. Delete the `itest/` branch once the pull request has merged.
+A pull request that uses a Connect API these tests haven't called before can have one early run too, before its
+review: what Connect really does is what a review can't see. Only someone with write access can push one: for a fork's
+pull request, a maintainer reads the code first, since the run gives it the test role.
 
 - **The instances** stay up between runs: `sethkor-connect-test-source` and `sethkor-connect-test-target`, with SAML
   identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed
@@ -169,7 +184,9 @@ write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` 
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
-`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
+`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
+seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
+`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so.
 For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so.
@@ -184,7 +201,7 @@ Releases come only from `master`, and only the repository owner makes one: **Act
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
 else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count). It also refuses a commit whose zizmor, CodeQL and
 Integration (AWS) runs on `master` haven't all finished successfully (for Integration (AWS), the run of that commit
-or of the `master` commit it differs from only in `*.md` files, since a docs-only push skips it); one still running
+or of the `master` commit it differs from only in `*.md` files, since docs can't change its result); one still running
 fails it too, so release once it passes. `.github/scripts/release-gate.sh sethkor/connect-backup <full SHA>` runs the
 same check by hand (it only reads). It runs the CI checks again on that commit, then the workflow tags it and
 GoReleaser builds the binaries, archives and `checksums.txt`, and writes the release notes from the merged pull
@@ -230,7 +247,7 @@ with write access to this repository alone. Without it the release stops before 
 `release tags` lets only administrators move or delete one, and `release tags: creation` lets only administrators and
 deploy keys make one. They're apart because a bypass covers its whole ruleset: in one, the key could move and delete
 tags too. It's a deploy key because GitHub Actions' own token can't be let past a ruleset in a personal account's
-repository. Only the `tag` job gets it. Someone who had it could push branches (one runs its code in
+repository. Only the `tag` job gets it. Someone who had it could push branches (one can run its code in
 `integration-aws.yml` with the AWS test role) and make tags here, but not merge to `master`. If it may have
 leaked:
 
@@ -248,8 +265,8 @@ and no expiry, of the maintainer's machine account, which owns the fork. It has 
 can't open a pull request on a repository its owner isn't a member of. That account has Write here and on other public
 repositories, so a leaked token, until someone revokes it, could:
 
-- push branches to any of them; one pushed here runs its code in `integration-aws.yml` with the AWS test role, which
-  reaches the test instances and the test bucket;
+- push branches to any of them; one pushed here (an `itest/` one, or one built on an older commit) can run its
+  code in `integration-aws.yml` with the AWS test role, which reaches the test instances and the test bucket;
 - publish a release outside this workflow, on a tag that already exists. Such a release has no attestation from this
   workflow on `master`, so README.md's "Verifying a download" fails it.
 
