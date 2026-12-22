@@ -466,14 +466,14 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			arn := tt.Arn
 			if newName != "" {
 				calls = append(calls, &connect.CreateTaskTemplateInput{InstanceId: id, Name: aws.String(newName),
-					Description: tt.Description, Fields: tt.Fields, Constraints: tt.Constraints, Defaults: tt.Defaults,
-					Status: tt.Status, ContactFlowId: tt.ContactFlowId, SelfAssignFlowId: tt.SelfAssignFlowId,
+					Description: tt.Description, Fields: tt.Fields, Constraints: templateConstraints(tt.Constraints),
+					Defaults: templateDefaults(tt.Defaults), Status: tt.Status, ContactFlowId: tt.ContactFlowId, SelfAssignFlowId: tt.SelfAssignFlowId,
 					ContactHooks: tt.ContactHooks})
 				arn = aws.String(testInstanceArn + "/task-template/" + testNewTaskTemplateID)
 			} else {
 				calls = append(calls, &connect.UpdateTaskTemplateInput{InstanceId: id, TaskTemplateId: tt.Id,
-					Name: tt.Name, Description: tt.Description, Fields: tt.Fields, Constraints: tt.Constraints,
-					Defaults: tt.Defaults, Status: tt.Status, ContactFlowId: tt.ContactFlowId,
+					Name: tt.Name, Description: tt.Description, Fields: tt.Fields,
+					Constraints: templateConstraints(tt.Constraints), Defaults: templateDefaults(tt.Defaults), Status: tt.Status, ContactFlowId: tt.ContactFlowId,
 					SelfAssignFlowId: tt.SelfAssignFlowId, ContactHooks: tt.ContactHooks})
 			}
 			if tags := restoredTags(tt.Tags); tags != nil {

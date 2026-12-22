@@ -91,11 +91,7 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	m := cr.mapper(b.Arn)
 	svc := cr.connectAPI()
 
-	// Connect refuses a template without constraints: a backup without them sends none set
-	constraints := b.Constraints
-	if constraints == nil {
-		constraints = &types.TaskTemplateConstraints{}
-	}
+	constraints, defaults := templateConstraints(b.Constraints), templateDefaults(b.Defaults)
 
 	var flow, selfAssign *string
 	var hooks *types.TaskTemplateContactHooks
@@ -123,7 +119,7 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	if cr.NewName != "" {
 		out, err := svc.CreateTaskTemplate(ctx, &connect.CreateTaskTemplateInput{
 			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), Description: b.Description,
-			Fields: b.Fields, Constraints: constraints, Defaults: b.Defaults, Status: b.Status,
+			Fields: b.Fields, Constraints: constraints, Defaults: defaults, Status: b.Status,
 			ContactFlowId: flow, SelfAssignFlowId: selfAssign, ContactHooks: hooks,
 		})
 		if err != nil {
@@ -143,10 +139,41 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	}
 	if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
 		InstanceId: cr.ConnectInstanceId, TaskTemplateId: id, Name: b.Name, Description: b.Description,
-		Fields: b.Fields, Constraints: constraints, Defaults: b.Defaults, Status: b.Status,
+		Fields: b.Fields, Constraints: constraints, Defaults: defaults, Status: b.Status,
 		ContactFlowId: flow, SelfAssignFlowId: selfAssign, ContactHooks: hooks,
 	}); err != nil {
 		return fmt.Errorf("could not update task template: %w", err)
 	}
 	return cr.restoreTags(ctx, svc, b.Arn, id, b.Tags)
+}
+
+// templateConstraints returns c with every list set: Connect refuses a template whose constraints, or any of their
+// lists, are missing (PropertyValidationException), as a backup's file may leave them out when empty
+func templateConstraints(c *types.TaskTemplateConstraints) *types.TaskTemplateConstraints {
+	out := types.TaskTemplateConstraints{}
+	if c != nil {
+		out = *c
+	}
+	if out.InvisibleFields == nil {
+		out.InvisibleFields = []types.InvisibleFieldInfo{}
+	}
+	if out.ReadOnlyFields == nil {
+		out.ReadOnlyFields = []types.ReadOnlyFieldInfo{}
+	}
+	if out.RequiredFields == nil {
+		out.RequiredFields = []types.RequiredFieldInfo{}
+	}
+	return &out
+}
+
+// templateDefaults returns d with its list set, as templateConstraints does for constraints
+func templateDefaults(d *types.TaskTemplateDefaults) *types.TaskTemplateDefaults {
+	out := types.TaskTemplateDefaults{}
+	if d != nil {
+		out = *d
+	}
+	if out.DefaultFieldValues == nil {
+		out.DefaultFieldValues = []types.TaskTemplateDefaultFieldValue{}
+	}
+	return &out
 }
