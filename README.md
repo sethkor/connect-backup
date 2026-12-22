@@ -93,8 +93,8 @@ Without `--instance`, `backup` backs up every instance in the account and Region
 AWS profile and Region. The other command, `rename-flows`, prefixes the names of Connect's
 demo flows so they sort last ([more](docs/faq.md#renaming-all-the-contact-flows)).
 
-`connect-backup --help` lists the commands, and `connect-backup backup --help` or `connect-backup restore --help` every
-option of one.
+`connect-backup --help` lists the commands, and `connect-backup backup --help` (or `restore --help`, or
+`rename-flows --help`) every option of one.
 
 ## What it backs up and restores
 | | Backed up | Restored |

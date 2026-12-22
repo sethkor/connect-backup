@@ -56,4 +56,4 @@ instance or any time after.  As the Name is really only metadata, renaming flows
 
 It prints each flow's name and new name, then asks before renaming anything, as a bulk rename can't easily be undone.
 `--dry-run` stops after printing them. `--yes` (`-y`) renames without asking (or printing them first): give it in a
-script, where a run with no answer exits non-zero and renames nothing. If the flows can't all be listed, none is renamed.
+script, which without it waits for an answer or, with nothing to read one from, exits non-zero and renames nothing. If the flows can't all be listed, none is renamed.
