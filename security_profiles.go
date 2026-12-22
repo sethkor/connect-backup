@@ -1,13 +1,13 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"maps"
-	"reflect"
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -107,6 +107,12 @@ func (cb ConnectBackup) securityProfile(ctx context.Context, id *string) (*secur
 	return b, nil
 }
 
+// systemSecurityProfile reports whether a security profile of type t is managed by AWS: only AWS changes it, and a copy
+// of one would be a customer-managed profile AWS no longer updates
+func systemSecurityProfile(t types.SecurityProfileType) bool {
+	return t == types.SecurityProfileTypeAwsManaged
+}
+
 // restoreSecurityProfile restores a security profile file: its description, permissions, applications, flow modules, AI
 // agents, access control tags, hierarchy restriction and granular access control, then its tags. In place, the profile
 // is read first and only what differs from the backup is sent, so a profile that matches the backup isn't written at
@@ -133,8 +139,14 @@ func (cr *ConnectRestore) restoreSecurityProfile(ctx context.Context) error {
 	}
 	name := aws.ToString(p.SecurityProfileName)
 
-	// Every reference is mapped before anything changes, and every one that can't be is reported
 	m := cr.mapper(p.Arn)
+	// Before its references are mapped: one that can't be is no matter to a profile that isn't restored
+	if systemSecurityProfile(p.Type) {
+		m.say("security profile %q is managed by AWS: left as it is", name)
+		return nil
+	}
+
+	// Every reference is mapped before anything changes, and every one that can't be is reported
 	var errs []error
 	group, err := m.refID(ctx, UserHierarchyGroups, p.AllowedAccessControlHierarchyGroupId, "")
 	if err != nil {
@@ -160,11 +172,6 @@ func (cr *ConnectRestore) restoreSecurityProfile(ctx context.Context) error {
 	b.AllowedFlowModules = modules
 	p.AllowedAccessControlHierarchyGroupId = group
 	svc := cr.connectAPI()
-	// Only AWS changes a profile it manages, and a copy of one would be a customer-managed profile it no longer updates
-	if p.Type == types.SecurityProfileTypeAwsManaged {
-		log.Printf("security profile %q is managed by AWS: left as it is", name)
-		return nil
-	}
 
 	if cr.NewName != "" {
 		created, err := svc.CreateSecurityProfile(ctx, &connect.CreateSecurityProfileInput{
@@ -221,7 +228,7 @@ func (cr *ConnectRestore) securityProfileUpdate(id *string, b, current *security
 		in.AllowedAccessControlHierarchyGroupId, changed = p.AllowedAccessControlHierarchyGroupId, true
 	}
 	if p.GranularAccessControlConfiguration != nil &&
-		!reflect.DeepEqual(p.GranularAccessControlConfiguration, c.GranularAccessControlConfiguration) {
+		canonicalJSON(p.GranularAccessControlConfiguration) != canonicalJSON(c.GranularAccessControlConfiguration) {
 		in.GranularAccessControlConfiguration, changed = p.GranularAccessControlConfiguration, true
 	}
 	if !maps.Equal(p.AllowedAccessControlTags, c.AllowedAccessControlTags) {
@@ -254,8 +261,8 @@ func (cr *ConnectRestore) securityProfileUpdate(id *string, b, current *security
 	return in
 }
 
-// sameSet reports whether a and b hold the same items, in any order: each item is compared by its JSON, so the SDK's
-// structs compare by their fields. nil and empty are the same.
+// sameSet reports whether a and b hold the same items, in any order, each item compared by its canonicalJSON. nil and
+// empty are the same.
 func sameSet[T any](a, b []T) bool {
 	if len(a) != len(b) {
 		return false
@@ -263,16 +270,53 @@ func sameSet[T any](a, b []T) bool {
 	key := func(s []T) []string {
 		out := make([]string, len(s))
 		for i, v := range s {
-			j, err := json.Marshal(v)
-			if err != nil {
-				j = []byte(fmt.Sprintf("%#v", v))
-			}
-			out[i] = string(j)
+			out[i] = canonicalJSON(v)
 		}
 		slices.Sort(out)
 		return out
 	}
 	return slices.Equal(key(a), key(b))
+}
+
+// canonicalJSON is v's JSON for comparing a security profile's settings, whose lists are all sets: every list sorted, and
+// what's null or empty left out, so neither the order Connect gives a list in nor nil for empty is a difference
+func canonicalJSON(v any) string {
+	j, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%#v", v)
+	}
+	var decoded any
+	if err := json.Unmarshal(j, &decoded); err != nil {
+		return string(j)
+	}
+	j, _ = json.Marshal(canonical(decoded)) // decoded JSON always encodes
+	return string(j)
+}
+
+// canonical is canonicalJSON's work on decoded JSON: nil for a list or object that holds nothing
+func canonical(v any) any {
+	switch v := v.(type) {
+	case []any:
+		if len(v) == 0 {
+			return nil
+		}
+		items := make([]json.RawMessage, len(v))
+		for i, item := range v {
+			items[i], _ = json.Marshal(canonical(item))
+		}
+		slices.SortFunc(items, func(a, b json.RawMessage) int { return bytes.Compare(a, b) })
+		return items
+	case map[string]any:
+		for k, item := range v {
+			if v[k] = canonical(item); v[k] == nil {
+				delete(v, k)
+			}
+		}
+		if len(v) == 0 {
+			return nil
+		}
+	}
+	return v
 }
 
 // nilIfEmpty is s, or nil when it's empty, so a create call leaves out a list the backup holds nothing in

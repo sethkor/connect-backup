@@ -125,7 +125,7 @@ func TestRestoreAgentStatusSkipsSystemStatuses(t *testing.T) {
 // and refuses, naming --create, when there's none there
 func TestRestoreAgentStatusIntoAnotherInstance(t *testing.T) {
 	target := targetFrom(t, AgentStatuses)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenAgentStatus("example-agent-status"),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenAgentStatus("example-agent-status"),
 		Element: AgentStatuses, ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestRestoreAgentStatusIntoAnotherInstance(t *testing.T) {
 	}
 
 	empty := targetFrom(t)
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenAgentStatus("example-agent-status"),
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenAgentStatus("example-agent-status"),
 		Element: AgentStatuses, ConnectSvc: empty}
 	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "--create") {
 		t.Errorf("Restore() = %v, want ErrUnmapped naming --create", err)

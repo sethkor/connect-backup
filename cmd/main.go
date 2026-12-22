@@ -8,7 +8,9 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -37,6 +39,7 @@ type cli struct {
 	s3          **url.URL
 	bucketOwner *bool
 	rawFlow     *bool
+	versions    *bool
 	flowName    *string
 
 	restore       *kingpin.CmdClause
@@ -45,7 +48,9 @@ type cli struct {
 	create        *string
 	createMissing *bool
 	removeExtras  *bool
+	intoAnother   *bool
 	dryRun        *bool
+	republish     *bool
 	source        *string
 
 	renameFlows *kingpin.CmdClause
@@ -69,6 +74,7 @@ func newCLI() *cli {
 	c.s3 = c.backup.Flag("s3", "Write file to S3 destination with path as a url").URL()
 	c.bucketOwner = c.backup.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
 	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
+	c.versions = c.backup.Flag("versions", "Back up every published version of each flow and flow module, not only the versions an alias points at").Default("false").Bool()
 	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
 
 	c.restore = app.Command("restore", "Restore a connect component, or with --all a whole backup, into --instance (the instance it came from or another)")
@@ -79,7 +85,9 @@ func newCLI() *cli {
 	c.create = c.restore.Flag("create", "Restore the object as a new one with this name instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
 	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys and integration associations (and use cases) the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
+	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
+	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
 	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
@@ -137,7 +145,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 	}
 	if command == c.restore.FullCommand() {
-		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing); err != nil {
+		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.republish); err != nil {
 			c.app.Errorf("%s", err)
 			return 1
 		}
@@ -177,9 +185,10 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			ConnectInstance: types.Instance{
 				Id: c.instance,
 			},
-			TheWriter: theWriter,
-			Svc:       d.connect(cfg),
-			RawFlow:   *c.rawFlow,
+			TheWriter:   theWriter,
+			Svc:         d.connect(cfg),
+			RawFlow:     *c.rawFlow,
+			AllVersions: *c.versions,
 		}
 
 		if *c.flowName == "" {
@@ -199,6 +208,15 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			DryRun:            *c.dryRun,
 			CreateMissing:     *c.createMissing,
 			RemoveExtras:      *c.removeExtras,
+			RepublishVersions: *c.republish,
+
+			IntoAnotherInstance: *c.intoAnother,
+		}
+		if *c.republish || *c.createMissing {
+			// Ctrl-C ends the restore once a flow with an old version's content has its current content back
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
 		}
 		if *c.all {
 			return cr.RestoreBackup(ctx)
@@ -236,8 +254,8 @@ func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl bool) err
 }
 
 // checkRestoreFlags takes either --type or --all, never both, and the flags that go with each: --create names one
-// object, --create-missing applies to a whole backup
-func checkRestoreFlags(typ string, all bool, create string, createMissing bool) error {
+// object, --create-missing applies to a whole backup, --republish-versions to flow and module versions
+func checkRestoreFlags(typ string, all bool, create string, createMissing, republish bool) error {
 	switch {
 	case typ == "" && !all:
 		return errors.New("required flag --type not provided: give --type, or --all for a whole backup")
@@ -247,6 +265,8 @@ func checkRestoreFlags(typ string, all bool, create string, createMissing bool) 
 		return errors.New("--create names one object: use it with --type, or --create-missing with --all")
 	case !all && createMissing:
 		return errors.New("--create-missing applies to a whole backup: use it with --all, or --create with --type")
+	case republish && !all && typ != string(connect_backup.FlowVersions) && typ != string(connect_backup.FlowModuleVersions):
+		return errors.New("--republish-versions applies to flow versions: use it with --all, or --type flow-versions or flow-module-versions")
 	}
 	return nil
 }
