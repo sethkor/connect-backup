@@ -92,7 +92,7 @@ func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
 	check := cr.fresh()
 	check.DryRun = true
 	if !cr.DryRun {
-		check.Out = io.Discard
+		check.Out, check.checking = io.Discard, true
 	}
 	// A prompt the check pass would skip is skipped by the real one too, which goes on without it
 	if err := check.restoreBackup(ctx); err != nil && (cr.DryRun || !errors.Is(err, ErrSkipped)) {
@@ -122,6 +122,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	}
 	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
 		m.source = i
+	}
+	if err := cr.checkOtherInstance(m.source.id); err != nil {
+		return err
 	}
 
 	if err := cr.checkMissing(ctx, m); err != nil {

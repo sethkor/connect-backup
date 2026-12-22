@@ -45,6 +45,7 @@ type cli struct {
 	create        *string
 	createMissing *bool
 	removeExtras  *bool
+	intoAnother   *bool
 	dryRun        *bool
 	source        *string
 
@@ -79,6 +80,7 @@ func newCLI() *cli {
 	c.create = c.restore.Flag("create", "Restore the object as a new one with this name instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
 	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys and integration associations (and use cases) the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
+	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
@@ -199,6 +201,8 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			DryRun:            *c.dryRun,
 			CreateMissing:     *c.createMissing,
 			RemoveExtras:      *c.removeExtras,
+
+			IntoAnotherInstance: *c.intoAnother,
 		}
 		if *c.all {
 			return cr.RestoreBackup(ctx)

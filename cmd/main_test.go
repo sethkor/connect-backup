@@ -737,6 +737,9 @@ func TestRunFailures(t *testing.T) {
 		{"flow by name fails", []string{"--instance", testInstanceID, "backup", "--flow-name", "example-flow"}, nil,
 			map[string]error{"DescribeContactFlow": errBoom}},
 		{"restore source missing", []string{"restore", "--type", "flows", missing}, nil, nil},
+		{"restore into another instance without --into-another-instance", []string{"--instance",
+			"11111111-1111-1111-1111-111111111111", "restore", "--type", "flows",
+			filepath.Join("..", "testdata", "golden", testInstanceID, "flows", "example-flow.json")}, nil, nil},
 		{"rename on an unknown instance", []string{"rename-flows"}, nil, map[string]error{"DescribeInstance": errBoom}},
 		{"a rename fails", []string{"rename-flows"}, nil, map[string]error{"UpdateContactFlowName": errBoom}},
 	}

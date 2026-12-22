@@ -396,6 +396,12 @@ user already exists the user will not be recreated or updated.
 Restore writes into `--instance`, the instance the backup came from or any other, in this account or another, in this
 Region or another (https://github.com/sethkor/connect-backup/issues/128). It tells which from the ARNs in the backup.
 
+A restore into another instance needs `--into-another-instance`, with `--type` and `--all` alike: objects of the same
+name there are overwritten, so without the flag a mistaken `--instance` is refused before anything changes. A
+`--dry-run` goes ahead without it, and says the restore will need it. A file that doesn't say which instance it came
+from (no ARN in it, and no `common/instance.json` beside its folder) is taken to be from `--instance`, and isn't
+refused.
+
 - **The same instance:** objects are named by their backed-up IDs, as they always were.
 - **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up
   object's name is read from the backup (so a single file is restored from its place in a whole backup, folder or S3
@@ -438,8 +444,8 @@ the rest is restored, and the restore exits non-zero listing the skipped prompts
 
 ```
 connect-backup --instance <target-id> restore --all --dry-run s3://my-bucket/backups/<source-id>
-connect-backup --instance <target-id> restore --all --create-missing s3://my-bucket/backups/<source-id>
-connect-backup --instance <target-id> restore --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
+connect-backup --instance <target-id> restore --into-another-instance --all --create-missing s3://my-bucket/backups/<source-id>
+connect-backup --instance <target-id> restore --into-another-instance --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
 ```
 
 Prompts are restored with their audio from a backup in S3: `--type prompts --create` makes one the target lacks, and
@@ -473,6 +479,12 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
+
+### To v0.10.0 (from v0.9.0)
+**Behaviour to know about (changed).** A restore into another instance than the one the backup came from is refused
+without the new `--into-another-instance` ([Restoring to another connect instance](#restoring-to-another-connect-instance)).
+Add it to any script that restores one instance's backup into another. Go callers set
+`ConnectRestore.IntoAnotherInstance`. Restores into the backup's own instance don't change.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,

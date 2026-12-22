@@ -554,7 +554,7 @@ func TestRestoreAuthenticationProfileOnlyWhatsHeld(t *testing.T) {
 func TestRestoreBackupGoesOnPastIntegrationFailure(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	target.authProfileErr = &types.AccessDeniedException{Message: aws.String("not allowed")}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "authentication profile") {
 		t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the authentication profile", err)

@@ -1987,7 +1987,7 @@ func TestAWSIntegration(t *testing.T) {
 		key := "flows/" + safeFileName(seedPlainFlow)
 		// Connect may take a moment to free a deleted flow's name
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
 			Element: Flows, NewName: seedPlainFlow, ConnectSvc: e.connect, S3Svc: e.s3,
 		}
 		for try := 1; ; try++ {
@@ -2101,8 +2101,9 @@ func TestAWSIntegration(t *testing.T) {
 			whole = e.copyWithout(t, src, path.Join(e.run, "source-no-rules", e.source)+"/", string(Rules)+"/")
 		}
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
-			ConnectSvc: e.connect, S3Svc: e.s3,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole,
+			CreateMissing: true,
+			ConnectSvc:    e.connect, S3Svc: e.s3,
 		}
 		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
 		for try := 1; ; try++ {

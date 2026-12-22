@@ -299,7 +299,7 @@ func TestRestorePhoneNumberStopsAtFirstError(t *testing.T) {
 // to claim it.
 func TestRestorePhoneNumberIntoAnotherInstance(t *testing.T) {
 	target := targetFrom(t, PhoneNumbers, Flows)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenPhoneNumber, Element: PhoneNumbers,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func TestRestorePhoneNumberIntoAnotherInstance(t *testing.T) {
 	}
 
 	target = targetFrom(t, Flows)
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenPhoneNumber, Element: PhoneNumbers,
 		ConnectSvc: target}
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "claim it") || strings.Contains(err.Error(), testPhoneNumber) {
@@ -348,7 +348,7 @@ func TestRestoreBackupSkipsUnclaimedNumber(t *testing.T) {
 		func(e ConnectElement) bool { return e == PhoneNumbers })
 	target := targetFrom(t, elements...)
 	var out strings.Builder
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target,
 		DryRun: true, Out: &out}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -361,7 +361,7 @@ func TestRestoreBackupSkipsUnclaimedNumber(t *testing.T) {
 		t.Errorf("a dry run would change the unclaimed number:\n%s", out.String())
 	}
 
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
