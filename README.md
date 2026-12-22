@@ -1118,7 +1118,7 @@ modules and the hierarchy group must exist in the instance: by ID in the instanc
 another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
 their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
 agent that isn't there, and the restore stops at that profile (`restore --all` by then has restored everything but
-that profile, any security profiles after it and the phone numbers).
+that profile, any security profiles after it, the phone numbers, the vocabularies and each language's default one).
 
 #### How are agent statuses restored?
 From a status's file in `agent-statuses/`. Only a custom status (type `CUSTOM`) is restored: the instance's own
