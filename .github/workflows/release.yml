@@ -237,7 +237,7 @@ jobs:
           echo "manifests=$(cat "$RUNNER_TEMP/winget.json")" >>"$GITHUB_OUTPUT"
 
   # A job of its own, so nothing the release job ran (GoReleaser, the actions) is on the machine that holds the winget
-  # token, which could push here (CONTRIBUTING.md, Releases). It checks nothing out, uses no action, and
+  # token, which could push and tag here (CONTRIBUTING.md, Releases). It checks nothing out, uses no action, and
   # GITHUB_TOKEN has no permission in it. If it fails, re-run it alone: the release is already out.
   winget:
     needs: [version, release]
@@ -249,8 +249,8 @@ jobs:
       - name: Open the winget pull request
         # Last, as it is the one that waits on Microsoft: pushes the manifest GoReleaser wrote to the fork of
         # microsoft/winget-pkgs owned by the account named in WINGET_FORK_OWNER (a variable of the release
-        # environment), as one commit on microsoft's master on a branch connect-backup-<version>, and opens its pull request
-        # to microsoft/winget-pkgs.
+        # environment), as one commit on microsoft's master on a branch connect-backup-<version>, and opens its pull
+        # request to microsoft/winget-pkgs.
         # Skipped, with a notice, until both WINGET_FORK_OWNER and WINGET_GITHUB_TOKEN are set.
         env:
           GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}

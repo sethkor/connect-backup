@@ -87,10 +87,12 @@ winget:
   - name: connect-backup
     publisher: sethkor
     package_identifier: sethkor.connect-backup
-    # From the Windows zips (amd64, 386 and arm64), as zip installers holding a portable connect-backup.exe: winget unpacks the zip
-    # and puts connect-backup.exe on PATH.
+    # From the Windows zips (amd64, 386 and arm64), as zip installers holding a portable connect-backup.exe: winget
+    # unpacks the zip and puts connect-backup.exe on PATH.
     short_description: "Back up and restore Amazon Connect instances"
-    description: "connect-backup backs up Amazon Connect instances to files or S3 (flows, queues, routing profiles, users and more), and restores them."
+    description: >-
+      connect-backup backs up Amazon Connect instances to files or S3 (flows, queues, routing profiles, users and
+      more), and restores them.
     license: MIT
     license_url: https://github.com/sethkor/connect-backup/blob/master/LICENSE
     homepage: https://github.com/sethkor/connect-backup

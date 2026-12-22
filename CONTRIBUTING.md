@@ -211,15 +211,31 @@ editing the release: with immutable releases on, a published release can't be ch
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
 isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
 
-The winget token, `WINGET_GITHUB_TOKEN`, is a secret of the same environment: a classic token with only `public_repo`,
-of the maintainer's machine account, which owns the fork. It has to be classic: a fine-grained token can't open a pull
-request on a repository its owner isn't a member of. That account has Write here and on other public repositories, so a
-leaked token could push branches to them, and make tags and releases here. Such a release has no attestation from this
-workflow on `master`, so README.md's "Verifying a download" fails it. It couldn't merge to `master`, whose ruleset wants
-the maintainer's approval as code owner. Only the winget job gets the token: it runs on its own machine, uses no action
-and checks nothing out, so nothing the release job ran can reach it. If it may have leaked, delete it in that account's
-settings, then follow the steps in [s3kor's CONTRIBUTING.md](https://github.com/sethkor/s3kor/blob/master/CONTRIBUTING.md#releases),
-which uses the same account.
+The winget token, `WINGET_GITHUB_TOKEN`, is a secret of the same environment: a classic token with only `public_repo`
+and no expiry, of the maintainer's machine account, which owns the fork. It has to be classic: a fine-grained token
+can't open a pull request on a repository its owner isn't a member of. That account has Write here and on other public
+repositories, so a leaked token, until someone revokes it, could:
+
+- push branches to any of them; one pushed here runs its code in `integration-aws.yml` with the AWS test role, which
+  reaches the test instances and the test bucket;
+- make a `v*` tag here, which the Go module proxy can keep serving after the tag is deleted. One above the last version
+  also blocks later releases until an administrator deletes it;
+- publish a release outside this workflow. Such a release has no attestation from this workflow on `master`, so
+  README.md's "Verifying a download" fails it.
+
+It couldn't merge to `master`, whose ruleset wants the maintainer's approval as code owner. Only the winget job gets the
+token: it runs on its own machine, uses no action and checks nothing out, so nothing the release job ran can reach it.
+
+If it may have leaked:
+
+1. Delete it in that account's settings.
+2. Look in every public repository where the account has Write for branches, tags and releases that nobody meant to
+   make, and remove them. Deleting a `v*` tag here needs an administrator.
+3. For a bad version tag here, also release a higher version whose go.mod has a `retract` for the bad one.
+4. Check the runs of `integration-aws.yml`, here and in [s3kor](https://github.com/sethkor/s3kor), for branches nobody
+   knows, which had the AWS test role.
+5. Then make a new token and replace the secret in every repository that holds it (s3kor's release uses the same
+   account).
 
 ## Licence of contributions
 
