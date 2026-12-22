@@ -2200,6 +2200,10 @@ func TestAWSIntegration(t *testing.T) {
 		if g := aws.ToString(described.HierarchyGroup.Name); g != aws.ToString(backedUp.Name) {
 			t.Errorf("group name %q after the restore, want the backup's %q", g, aws.ToString(backedUp.Name))
 		}
+		// Of two files of one group, restore takes the one that says it changed last (groupIndex)
+		if before, after := aws.ToTime(backedUp.LastModifiedTime), aws.ToTime(described.HierarchyGroup.LastModifiedTime); before.IsZero() || !after.After(before) {
+			t.Errorf("the group says it changed at %v before it was renamed and %v after, want a later time", before, after)
+		}
 	})
 
 	t.Run("tags backed up and restored in place", func(t *testing.T) {

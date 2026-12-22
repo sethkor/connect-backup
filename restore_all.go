@@ -354,6 +354,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 				m.madeFrom[id] = r.source
 			}
 		}
+		m.replace(step.element, x, r)
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
 				if skippable(ctx, step.element, err) {

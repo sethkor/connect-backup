@@ -74,12 +74,15 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 			listed[aws.ToString(v.Id)] = aws.ToString(result.HierarchyGroup.Name) // renamed since it was listed, perhaps
 		}
 	})
+	if err != nil {
+		// Which group has the file named for the name alone isn't known without every group: a group's last backup could be
+		// written over with another's. None is written, and the last backup's files stay as they are.
+		return errors.Join(append(errs, cb.done(UserHierarchyGroups,
+			wrapf(err, "list user hierarchy groups, so none is backed up")))...)
+	}
 	for i, file := range hierarchyGroupFiles(groups, listed) {
 		errs = append(errs, cb.done(UserHierarchyGroups,
 			wrapf(cb.TheWriter.write(file), "write user hierarchy group %q", aws.ToString(groups[i].Name))))
-	}
-	if err != nil {
-		errs = append(errs, cb.done(UserHierarchyGroups, wrapf(err, "list user hierarchy groups")))
 	}
 	return errors.Join(errs...)
 }

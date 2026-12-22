@@ -102,7 +102,8 @@ the flag. Any other failure to read it refuses the restore.
   A flow or module named with a version number or an alias (`<flow>:2`, `<flow>:<alias ID>`) is mapped to the target
   flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
 
-A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
+A name the target has no object for, or has more than one of (or that the backup has twice, but for a
+[hierarchy group's](#how-is-the-user-hierarchy-restored) out-of-date files), is refused before
 anything changes, and every one is named. Restore never claims a phone number, and a number can be claimed by only
 one instance, so a phone number, a queue with an outbound caller ID number, or a flow naming a number, can't be
 restored into another instance unless the number has moved there.
@@ -484,6 +485,17 @@ another parent); with `--create` it makes a new group of that name under the bac
 structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
 with `--create-missing` makes a group whose parent was deleted again, then the group under it). The parent is named by
 ID in the instance the backup came from and by its path of names in another. A user's group is restored with the user.
+
+Groups of one name under different parents have a file each, `Team.json` and `Team~<id>.json`: each file's
+`HierarchyPath` says which group it holds. A folder backed up into again can also hold files that are out of date, and
+a restore that reads the whole folder (`--all`, or into another instance) passes them over:
+- **Two files of one group** (it was renamed, or shared its name once): the one with the later `LastModifiedTime` is
+  used.
+- **Two groups with one path** (one was deleted and another made there): in the instance the backup came from, the one
+  still there is used, otherwise the one with the later `LastModifiedTime`. With `--all`, what was in the other goes to
+  it.
+
+Files that don't settle it, having no time or the same one, are refused as ambiguous where restore has to choose.
 
 ## Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently
