@@ -109,6 +109,9 @@ type fakeConnect struct {
 	// noTaskTemplate and noView make GetTaskTemplate and DescribeView answer without one (fakes_task_templates_test.go,
 	// fakes_views_test.go)
 	noTaskTemplate, noView bool
+	// noEmailAddresses makes SearchEmailAddresses answer with none, and noEmailAddressInAnswer DescribeEmailAddress
+	// answer without one (fakes_email_addresses_test.go)
+	noEmailAddresses, noEmailAddressInAnswer bool
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

@@ -76,4 +76,8 @@ const (
 	EvaluationForms ConnectElement = "evaluation-forms"
 )
 
+// The email channel's addresses (https://github.com/sethkor/connect-backup/issues/122), one file each; a queue's are in
+// its own file
+const EmailAddresses ConnectElement = "email-addresses"
+
 type lambdaStrings []string

@@ -126,6 +126,7 @@ Resources:
                 - connect:ListAttachedFilesConfigurations
                 - connect:ListRules
                 - connect:ListEvaluationForms
+                - connect:SearchEmailAddresses # needs the instance, and connect:DescribeEmailAddress below
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -191,6 +192,7 @@ Resources:
             - Effect: Allow
               Action:
                 - connect:ListQueueQuickConnects
+                - connect:ListQueueEmailAddresses
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
             - Effect: Allow
@@ -220,6 +222,11 @@ Resources:
                 - connect:DescribeEvaluationForm
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeEmailAddress
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/email-address/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/email-address/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

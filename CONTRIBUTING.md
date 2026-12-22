@@ -105,8 +105,9 @@ time: every run changes the same instances.
   flow and field and each view's status, content, published content and versions (the role may be denied backing them
   up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
-  Connect lists, at least one, that
+  or describe call), a file for each email address the source has, as Connect lists it, and the plain queue's addresses
+  (skipped, saying so, where the role is denied the calls or the instance has no address), that `common/lambdas.json`
+  names the test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
@@ -166,6 +167,10 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
+Email addresses aren't seeded: making one needs an email domain set up in the instance. For their checks to run, make
+at least one in the source instance outside this repo, and give the role `connect:SearchEmailAddresses` on the instances,
+`connect:DescribeEmailAddress` on `instance/*/email-address/*` and `connect:ListQueueEmailAddresses` on
+`instance/*/queue/*`.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

@@ -82,6 +82,9 @@ type awsEnv struct {
 	denied map[string]bool
 }
 
+// deniedQueueEmail is deniable's name for the queues' email addresses, which are in the queues' files
+const deniedQueueEmail = "the queues' EmailAddresses"
+
 // deniable are the calls the tests' role may be denied, and the common/ file or the folder (ending in "/") each
 // writes. The integration config can name buckets, streams, keys and integrations, which the role may be kept from
 // reading so the public logs can't show them; the role may not have been given the rules and evaluation forms calls
@@ -97,10 +100,14 @@ var deniable = map[string]string{
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
-	"connect:ListRules":                   string(Rules) + "/",
-	"connect:DescribeRule":                string(Rules) + "/",
-	"connect:ListEvaluationForms":         string(EvaluationForms) + "/",
-	"connect:DescribeEvaluationForm":      string(EvaluationForms) + "/",
+	// The email channel (issue 122): the role may not have been given it yet. A queue is written without its addresses
+	"connect:SearchEmailAddresses":    string(EmailAddresses) + "/",
+	"connect:DescribeEmailAddress":    string(EmailAddresses) + "/",
+	"connect:ListQueueEmailAddresses": deniedQueueEmail,
+	"connect:ListRules":               string(Rules) + "/",
+	"connect:DescribeRule":            string(Rules) + "/",
+	"connect:ListEvaluationForms":     string(EvaluationForms) + "/",
+	"connect:DescribeEvaluationForm":  string(EvaluationForms) + "/",
 }
 
 // leafErrors flattens err's joined errors, each leaf keeping the messages wrapped around it alone
@@ -227,6 +234,9 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 			// Named for the number, which the log never names
 			t.Fatalf("get a phone number file: %v", err)
 		}
+		if strings.Contains(key, string(EmailAddresses)+"/") {
+			t.Fatalf("get an email address file: %v", err) // named for the address, which the log never names
+		}
 		t.Fatalf("get %s: %v", key, err)
 	}
 	defer func() { _ = out.Body.Close() }()
@@ -251,6 +261,9 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest, folder string) string {
 			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
 				// Named for the number, which the log never names
 				t.Fatalf("copy a phone number file to %s: %v", dest, err)
+			}
+			if strings.HasPrefix(k, string(EmailAddresses)+"/") {
+				t.Fatalf("copy an email address file to %s: %v", dest, err)
 			}
 			t.Fatalf("copy %s to %s: %v", k, dest, err)
 		}
@@ -668,6 +681,45 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Skip("neither task templates nor views could be seeded and backed up")
+		}
+	})
+
+	// Email addresses aren't seeded: making one needs a domain set up in the instance, outside this repo. Any it has are
+	// checked against Connect. The log names an address by its ID only.
+	t.Run("email addresses backed up", func(t *testing.T) {
+		if e.denied[string(EmailAddresses)+"/"] {
+			t.Skip("the role is denied backing up email addresses")
+		}
+		addresses, err := searchEmailAddresses(ctx, e.connect, aws.String(e.source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := e.keys(t, src+string(EmailAddresses)+"/")
+		if len(files) != len(addresses) {
+			t.Errorf("%d email address files in the backup, want one for each of the %d in the instance", len(files),
+				len(addresses))
+		}
+		if len(addresses) == 0 {
+			t.Skip("the source instance has no email addresses: only that its backup has none is checked")
+		}
+		for _, a := range addresses {
+			var got emailAddressBackup
+			decode(t, e.get(t, src+string(EmailAddresses)+"/"+safeFileName(aws.ToString(a.EmailAddress))), &got)
+			if aws.ToString(got.EmailAddressId) != aws.ToString(a.EmailAddressId) ||
+				aws.ToString(got.EmailAddress) != aws.ToString(a.EmailAddress) ||
+				aws.ToString(got.DisplayName) != aws.ToString(a.DisplayName) ||
+				!reflect.DeepEqual(aliasIDs(got.AliasConfigurations), aliasIDs(a.AliasConfigurations)) {
+				t.Errorf("email address %s: the file doesn't hold it as Connect lists it", aws.ToString(a.EmailAddressId))
+			}
+		}
+
+		if e.denied[deniedQueueEmail] {
+			t.Skip("the addresses are backed up; the role is denied listing a queue's, so those aren't checked")
+		}
+		var q queueBackup
+		decode(t, e.get(t, src+"queues/"+safeFileName(seedQueue)), &q)
+		if q.EmailAddresses == nil {
+			t.Error("the queue's file has no EmailAddresses")
 		}
 	})
 
@@ -2276,6 +2328,11 @@ func TestAWSIntegration(t *testing.T) {
 				"error %v, the one it hadn't associated after: %v; want no error and associated", mixedErr, has)
 		}
 	})
+}
+
+// aliasIDs are the IDs of an email address's aliases
+func aliasIDs(aliases []types.AliasConfiguration) []string {
+	return mapSlice(aliases, func(a types.AliasConfiguration) string { return aws.ToString(a.EmailAddressId) })
 }
 
 // backupNames maps each ID in a backup's folder for element to the name restore matches it by
