@@ -93,15 +93,17 @@ jobs:
     permissions: {}
     steps:
       - name: Tag the commit the checks ran on
+        # "Re-run failed jobs" skips the version job, so its owner and highest version checks are made again here.
         env:
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
           GH_TOKEN: ${{ github.token }}   # only to read GitHub's host keys
           KEY: ${{ secrets.RELEASE_TAG_KEY }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::error::the release environment has no RELEASE_TAG_KEY (CONTRIBUTING.md, Releases)"
-            exit 1
-          fi
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          [ -n "$KEY" ] || fail "the release environment has no RELEASE_TAG_KEY (CONTRIBUTING.md, Releases)"
           umask 077
           printf '%s\n' "$KEY" >"$RUNNER_TEMP/key"
           # GitHub's own host keys, over HTTPS, so ssh can't be sent to another host.
@@ -110,6 +112,9 @@ jobs:
           git init -q "$RUNNER_TEMP/repo"
           cd "$RUNNER_TEMP/repo"
           git fetch -q --depth=1 "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          tags=$(git ls-remote --tags --refs "git@github.com:$GITHUB_REPOSITORY.git" 'v*')
+          last=$({ cut -d/ -f3 <<<"$tags"; echo "$TAG"; } | sort -V | tail -1)
+          [ "$last" = "$TAG" ] || fail "$TAG isn't above the last tag, $last: release again with the next version"
           git push "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/tags/$TAG"
 
   release:
