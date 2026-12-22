@@ -68,6 +68,21 @@ homebrew_casks:
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/connect-backup"]
           end
 
+scoops:
+  - name: connect-backup
+    # The bucket is the Homebrew tap's bucket/ folder (Scoop reads manifests from there), so one repository and one
+    # token serve both: `scoop bucket add sethkor https://github.com/sethkor/homebrew-tap`.
+    repository:
+      owner: sethkor
+      name: homebrew-tap
+    directory: bucket
+    # Written to dist/scoop/bucket/ only: release.yml pushes it to the tap after the release is published, like the
+    # cask, so the manifest never points at a draft's downloads.
+    skip_upload: true
+    homepage: https://github.com/sethkor/connect-backup
+    description: "Back up and restore Amazon Connect instances"
+    license: MIT
+
 # A draft on the commit the checks ran on (release.yml has already made its tag on GitHub): release.yml attaches the
 # attestation, then publishes it (immutable after).
 release:

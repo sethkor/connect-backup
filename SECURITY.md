@@ -25,8 +25,8 @@ account IDs, instance IDs, bucket names and any data from a backup.
 
 ## Scope
 
-In scope: the connect-backup code, the Lambda and its SAM template, the release binaries and the Homebrew cask,
-and this repository's workflows.
+In scope: the connect-backup code, the Lambda and its SAM template, the release binaries, the Homebrew cask and
+the Scoop manifest, and this repository's workflows.
 
 Out of scope: Amazon Connect, S3 and the AWS SDKs (report those to AWS), and the permissions of the credentials or
 role you run it with.
