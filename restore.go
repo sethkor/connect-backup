@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -38,6 +39,8 @@ type ConnectRestore struct {
 	// all is set for a whole-backup restore, whose Source is the backup's folder; stub has a create make the object
 	// with only what it needs to exist (RestoreBackup restores the rest in place after)
 	all, stub bool
+	// sleep, when set, replaces sleepContext as the wait between looks at a vocabulary Connect is making (tests)
+	sleep func(context.Context, time.Duration) error
 	// m maps the backup's IDs to the instance's (remap.go); svc is the Connect client, made once
 	m   *mapper
 	svc ConnectAPI
@@ -71,7 +74,8 @@ func (cr *ConnectRestore) s3API() S3API {
 var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, RoutingProfiles, Users, HoursOfOperation,
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
-	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules}
+	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
+	Vocabularies, DefaultVocabularies}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -144,6 +148,10 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreEvaluationForm(ctx)
 	case Rules:
 		return cr.restoreRule(ctx)
+	case Vocabularies:
+		return cr.restoreVocabulary(ctx)
+	case DefaultVocabularies:
+		return cr.restoreDefaultVocabularies(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

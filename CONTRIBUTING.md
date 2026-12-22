@@ -104,9 +104,12 @@ pull request, a maintainer reads the code first, since the run gives it the test
   real-time call analysis, the API reference's example conditions naming the plain queue, assigning its contact
   category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or one Connect
   refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below) says the
-  account has them, which makes a refusal a failure. The seeder finds what's already there by name and puts back
-  anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
-  this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
+  account has them, which makes a refusal a failure. In the source alone (the target's is made later, below) it makes a
+  custom vocabulary (`cbit-vocabulary`), optional in the same way, and its language's default: Connect takes minutes to
+  make one, so it's made once and kept, and the run that makes it skips its checks rather than wait. The seeder finds
+  what's already there by name and puts back anything the tests change. It also associates the test function
+  `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes from the
+  instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
   `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or remove that policy only for that
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke
@@ -124,8 +127,9 @@ pull request, a maintainer reads the code first, since the run gives it the test
   up: their checks are then skipped), for the seeded flow's and module's alias and the version it points at (skipped,
   saying so, where the role is denied seeding or listing them), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
-  Connect lists, at least one, that
+  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), that
+  `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least
+  one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
@@ -159,7 +163,9 @@ pull request, a maintainer reads the code first, since the run gives it the test
   so), runs `restore --all --create-missing` (which tags what it
   restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue; a role
   denied writing rules can't restore any, so unless `CB_AWS_TEST_RULES=1` the restore is given a copy of the backup
-  without `rules/`, in `RUN/source-no-rules/`, saying so, and rules aren't restored or checked), backs
+  without `rules/`, in `RUN/source-partial/`, saying so, and rules aren't restored or checked; vocabularies are left out
+  the same way until the target's own is `ACTIVE`: the first run to back one up starts making it there with the
+  restore's own create, without waiting, and later runs restore over it and set its language's default), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
   source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
   changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
@@ -177,8 +183,9 @@ in `phone-numbers/` holds the number and the flow it's routed to, and restore on
 description and routing it to another seeded flow. Unset, the phone number checks are skipped, except
 that an instance with no numbers must back up with an empty `phone-numbers/`. CI sets it from the `aws-integration`
 environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
-`CB_AWS_TEST_RULES=1` says the test account has rules and evaluation forms (Contact Lens on): the seeder then fails
-when Connect refuses to make the rule or the form, where unset it skips their checks, saying so (access denied is
+`CB_AWS_TEST_RULES=1` says the test account has rules, evaluation forms and vocabularies (Contact Lens on): the seeder
+then fails when Connect refuses to make the rule or the form (for the vocabulary, its own checks fail), where unset it
+skips their checks, saying so (access denied is
 skipped either way, but the whole-backup restore then keeps the backup's rules and fails on one the role can't
 write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
@@ -187,6 +194,10 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
 seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
 `connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so.
+For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
+instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
+`instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded
+vocabulary has no tags, so it needs no `connect:TagResource`.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on
