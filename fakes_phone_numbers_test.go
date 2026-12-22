@@ -56,7 +56,7 @@ func (f *fakeConnect) DescribePhoneNumber(_ context.Context, _ *connect.Describe
 		PhoneNumberId:          aws.String(testPhoneID),
 		PhoneNumberStatus:      &types.PhoneNumberStatus{Status: types.PhoneNumberWorkflowStatusClaimed},
 		PhoneNumberType:        types.PhoneNumberTypeDid,
-		Tags:                   map[string]string{"team": "example"},
+		Tags:                   map[string]string{"team": "example", "aws:cloudformation:stack-name": "example-stack"},
 		TargetArn:              aws.String(testInstanceArn),
 	}}, nil
 }

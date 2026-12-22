@@ -306,7 +306,7 @@ func TestRestoreBackupWaitsForVocabulariesLast(t *testing.T) {
 			v.State = types.VocabularyStateCreationInProgress
 		}
 	}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, CreateMissing: true,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, CreateMissing: true,
 		ConnectSvc: target, sleep: func(context.Context, time.Duration) error {
 			before = target.writeNames()
 			return nil
@@ -326,7 +326,7 @@ func TestRestoreBackupWaitsForVocabulariesLast(t *testing.T) {
 // TestRestoreVocabularyMissing refuses to restore in place a vocabulary the instance hasn't, saying how to make it
 func TestRestoreVocabularyMissing(t *testing.T) {
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Element: Vocabularies, Source: vocabularyFile,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Element: Vocabularies, Source: vocabularyFile,
 		ConnectSvc: target}
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `--create "example-vocabulary"`) {
@@ -341,7 +341,7 @@ func TestRestoreVocabularyMissing(t *testing.T) {
 // same name there, leaves the default of a language the backup hasn't, and changes nothing when a vocabulary is missing
 func TestRestoreDefaultVocabularies(t *testing.T) {
 	restore := func(target *fakeTarget) error {
-		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Element: DefaultVocabularies,
+		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Element: DefaultVocabularies,
 			Source: defaultVocabulariesFile, ConnectSvc: target}
 		return cr.Restore(context.Background())
 	}
@@ -404,7 +404,7 @@ func TestRestoreBackupSkipsVocabulary(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			sleeps := 0
-			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, CreateMissing: true,
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, CreateMissing: true,
 				ConnectSvc: tt.target, sleep: noSleep(&sleeps)}
 			err := cr.RestoreBackup(context.Background())
 			if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), tt.wantErr) {
@@ -426,7 +426,7 @@ func TestRestoreBackupSkipsVocabulary(t *testing.T) {
 	stopped := targetFrom(t, withoutVocabularies...)
 	stopped.editVocabulary = func(v *types.Vocabulary) { v.State = types.VocabularyStateCreationInProgress }
 	ctx, cancel := context.WithCancel(context.Background())
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, CreateMissing: true,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, CreateMissing: true,
 		ConnectSvc: stopped, sleep: func(ctx context.Context, _ time.Duration) error {
 			cancel()
 			return ctx.Err()

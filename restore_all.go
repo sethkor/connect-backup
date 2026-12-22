@@ -9,11 +9,13 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 )
@@ -28,6 +30,8 @@ type backupStep struct {
 	// skipMissing skips, naming it, an object the instance doesn't have and restore can't make (a phone number, which
 	// is claimed), where a restore in place would refuse it
 	skipMissing bool
+	// redo restores again what named a flow version or alias before it was restored
+	redo bool
 }
 
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
@@ -36,7 +40,8 @@ type backupStep struct {
 // its parents and children when restored. Agent statuses refer to nothing, so they go first, and so do predefined
 // attributes, which users' proficiencies name, and views, which flows can name. Prompts refer to nothing
 // either, and go before the queues that can name them. Security profiles are made without their flow modules before
-// anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
+// anything refers to them, and restored whole after all but the phone numbers: nothing waits for that, and Connect
+// can refuse one (an AI agent of another account or Region, say), which then leaves no flow made but not published. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
 // connects exist. Task templates name flows and a flow module, and flows can name them: a missing one is made once
 // the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
@@ -46,7 +51,9 @@ type backupStep struct {
 // claimed is skipped. Vocabularies refer to nothing, and only each language's default refers to them: Connect takes
 // minutes to make one, so the missing ones are made early, without waiting, and waited for at the very end, before the
 // defaults are set. One that can't be restored is passed over (skippable). The instance's integration config refers to
-// nothing restored here, so it goes first, each type from its file in common/ (integrationSteps).
+// nothing restored here, so it goes first, each type from its file in common/ (integrationSteps). Flow and module
+// versions and aliases go once every flow is published; what named one the instance didn't have yet (a queue's outbound
+// flow, another flow) names the flow alone until then, and is restored again after (redoStep).
 var backupSteps = []backupStep{
 	{element: StorageConfigs, restore: true},
 	{element: ApprovedOrigins, restore: true},
@@ -72,11 +79,14 @@ var backupSteps = []backupStep{
 	{element: QuickConnects, create: true, restore: true},
 	{element: Queues, restore: true},
 	{element: FlowModules, create: true, restore: true},
-	{element: SecurityProfiles, restore: true},
 	{element: Flows, restore: true},
+	{element: FlowModuleVersions, restore: true},
+	{element: FlowVersions, restore: true},
+	{redo: true},
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
+	{element: SecurityProfiles, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
 	{element: Vocabularies, restore: true},
 	{element: DefaultVocabularies, restore: true},
@@ -97,7 +107,7 @@ func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
 	check := cr.fresh()
 	check.DryRun = true
 	if !cr.DryRun {
-		check.Out = io.Discard
+		check.Out, check.checking = io.Discard, true
 	}
 	// A prompt the check pass would skip is skipped by the real one too, which goes on without it
 	if err := check.restoreBackup(ctx); err != nil && (cr.DryRun || !errors.Is(err, ErrSkipped)) {
@@ -128,6 +138,11 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
 		m.source = i
 	}
+	m.versioned = true
+	m.restoreAgain = func(ctx context.Context, r redo) error { return cr.restoreOne(ctx, m, r.element, r.source, "", false) }
+	if err := cr.checkOtherInstance(instanceID(instance)); err != nil {
+		return err
+	}
 
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
@@ -145,12 +160,16 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
-// a vocabulary, or an integration config or default vocabularies file whose restore failed (integrationStep)
+// a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), or a flow
+// version or alias (versionsStep)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
 // to the log (the silent check pass says nothing)
 func (m *mapper) skip(err error) {
+	if slices.Contains(m.skipped, err.Error()) {
+		return // several objects name the same missing flow version
+	}
 	m.skipped = append(m.skipped, err.Error())
 	if m.out != nil {
 		m.logf("skipped: %v", err)
@@ -159,7 +178,8 @@ func (m *mapper) skip(err error) {
 	}
 }
 
-// checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all
+// checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all,
+// but for those restore neither makes nor changes (objectRef.system)
 func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 	if cr.CreateMissing {
 		return nil
@@ -176,6 +196,9 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 			return err
 		}
 		for _, r := range x.list {
+			if r.system {
+				continue
+			}
 			if n := len(x.byName[r.name]); n > 1 {
 				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
 					elementLabel(step.element), r.name)
@@ -215,9 +238,9 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 	// m.source.id is empty where the backup doesn't say which instance it came from: these aren't restored then
 	// either, as it could be another
 	if sameInstanceOnly[element] && (m.source.id == "" || !m.sameInstance()) {
-		m.logf("%s: not restored into another instance by --all: restore them with --type %s", element, element)
+		m.logf("%s: not restored into another instance by --all: restore them with --type %s --into-another-instance", element, element)
 		if !cr.DryRun {
-			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s)",
+			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s --into-another-instance)",
 				element, element)
 		}
 		return nil
@@ -242,6 +265,12 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 
 // backupStep runs one step over every backed-up object of its type
 func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backupStep) error {
+	if step.redo {
+		return cr.redoStep(ctx, m)
+	}
+	if step.element == FlowVersions || step.element == FlowModuleVersions {
+		return cr.versionsStep(ctx, m, step.element)
+	}
 	if integrationSteps[step.element] {
 		return cr.integrationStep(ctx, m, step.element)
 	}
@@ -267,6 +296,15 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		})
 	}
 	for _, r := range refs {
+		if r.system {
+			// Left as it is, whether or not the instance has one of its name: the restore in place only says so
+			if step.restore {
+				if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		found, err := m.find(ctx, step.element, r)
 		if err != nil {
 			return err
@@ -317,7 +355,12 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 	c := *cr
 	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
 	c.svc = cr.connectAPI()
-	if err := c.Restore(ctx); err != nil {
+	m.deferred = false
+	err := c.Restore(ctx)
+	if r := (redo{element, source}); m.deferred && !slices.Contains(m.redo, r) {
+		m.redo = append(m.redo, r)
+	}
+	if err != nil {
 		if element == PhoneNumbers {
 			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
 			return fmt.Errorf("%s: %w", elementLabel(element), err)
@@ -337,6 +380,27 @@ func filepathOf(name string) []string {
 func isForbidden(err error) bool {
 	var apiErr smithy.APIError
 	return errors.As(err, &apiErr) && (apiErr.ErrorCode() == "AccessDenied" || apiErr.ErrorCode() == "Forbidden")
+}
+
+// sourceListed reports whether the backup's bucket lists source, an s3:// object that couldn't be read. It's false when
+// the list is forbidden too: whether the object is there can't be known then. Any other failure to list is an error.
+func (cr *ConnectRestore) sourceListed(ctx context.Context, source string) (bool, error) {
+	bucket, key, ok := s3Object(source)
+	if !ok {
+		return false, nil
+	}
+	key, _ = cleanS3Key(key)
+	list, err := cr.s3API().ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket: aws.String(bucket), Prefix: aws.String(key), MaxKeys: aws.Int32(1),
+	})
+	if isForbidden(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not list %s: %w", source, err)
+	}
+	// Keys are listed in order, so the key itself comes before any longer one it starts
+	return len(list.Contents) > 0 && aws.ToString(list.Contents[0].Key) == key, nil
 }
 
 // isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one

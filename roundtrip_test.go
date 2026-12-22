@@ -31,6 +31,9 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		}
 	},
 	PhoneNumbers: wantPhoneNumber,
+	// The fresh instance's flow and module have the backed-up versions and aliases already: nothing is made
+	FlowVersions:       func(*testing.T, *fakeConnect, string) []interface{} { return nil },
+	FlowModuleVersions: func(*testing.T, *fakeConnect, string) []interface{} { return nil },
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
 		if err != nil {
@@ -386,7 +389,7 @@ func wantPhoneNumber(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: n.PhoneNumberId, PhoneNumberDescription: n.PhoneNumberDescription},
 		&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(testInstanceID), PhoneNumberId: n.PhoneNumberId,
 			ContactFlowId: aws.String(testFlowID)},
-		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: n.Tags},
+		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: restoredTags(n.Tags)},
 	}
 }
 
@@ -738,7 +741,7 @@ func init() {
 // noCreate are the types restore --create doesn't apply to, and prompts, which a local round trip can't create (a
 // new prompt's audio has to be in S3: TestRestorePromptCreate covers it)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true, Prompts: true, PhoneNumbers: true}
+	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

@@ -31,6 +31,8 @@ func TestBuildPrefix(t *testing.T) {
 	}{
 		{types.ContactFlow{Name: name}, "flows/example.json"},
 		{types.ContactFlowModule{Name: name}, "flows-module/example.json"},
+		{flowVersionsBackup{Name: name}, "flow-versions/example.json"},
+		{flowModuleVersionsBackup{Name: name}, "flow-module-versions/example.json"},
 		{types.RoutingProfile{Name: name}, "routing-profiles/example.json"},
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
 		{userBackup{User: types.User{Username: name}}, "users/example.json"},
@@ -48,6 +50,7 @@ func TestBuildPrefix(t *testing.T) {
 		{viewBackup{View: types.View{Name: name}}, "views/example.json"},
 		{types.Vocabulary{Name: name}, "vocabularies/example.json"},
 		{types.Rule{Name: name}, "rules/example.json"},
+		{emailAddressBackup{EmailAddress: aws.String("support@example.com")}, "email-addresses/support@example.com.json"},
 		{types.EvaluationForm{EvaluationFormId: aws.String(testEvaluationFormID), Title: name},
 			"evaluation-forms/" + testEvaluationFormID + ".json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
@@ -120,7 +123,8 @@ func TestFileWriterInit(t *testing.T) {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), string(Vocabularies), common,
+		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
+		string(FlowModuleVersions), string(EmailAddresses), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -310,9 +314,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 22 child folders and the 3 files
-	if checked != 26 {
-		t.Errorf("checked %d paths, want 26", checked)
+	// The instance folder, its 25 child folders and the 3 files
+	if checked != 29 {
+		t.Errorf("checked %d paths, want 29", checked)
 	}
 }
 

@@ -82,6 +82,9 @@ type awsEnv struct {
 	denied map[string]bool
 }
 
+// deniedQueueEmail is deniable's name for the queues' email addresses, which are in the queues' files
+const deniedQueueEmail = "the queues' EmailAddresses"
+
 // deniable are the calls the tests' role may be denied, and the common/ file or the folder (ending in "/") each
 // writes. The integration config can name buckets, streams, keys and integrations, which the role may be kept from
 // reading so the public logs can't show them; the role may not have been given the rules and evaluation forms calls
@@ -95,16 +98,27 @@ var deniable = map[string]string{
 	"connect:DescribeView":      string(Views) + "/",
 	"connect:ListViewVersions":  string(Views) + "/",
 	// Vocabularies (issue 121): the role may not have been given them yet
-	"connect:SearchVocabularies":          string(Vocabularies) + "/",
-	"connect:DescribeVocabulary":          string(Vocabularies) + "/",
-	"connect:ListDefaultVocabularies":     "common/" + string(DefaultVocabularies) + ".json",
+	"connect:SearchVocabularies":      string(Vocabularies) + "/",
+	"connect:DescribeVocabulary":      string(Vocabularies) + "/",
+	"connect:ListDefaultVocabularies": "common/" + string(DefaultVocabularies) + ".json",
+
+	// Flow and module versions and aliases (issue 123): the role may not have been given them yet
+	"connect:ListContactFlowAliases":        string(FlowVersions) + "/",
+	"connect:ListContactFlowVersions":       string(FlowVersions) + "/",
+	"connect:ListContactFlowModuleAliases":  string(FlowModuleVersions) + "/",
+	"connect:ListContactFlowModuleVersions": string(FlowModuleVersions) + "/",
+
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
-	"connect:ListRules":                   string(Rules) + "/",
-	"connect:DescribeRule":                string(Rules) + "/",
-	"connect:ListEvaluationForms":         string(EvaluationForms) + "/",
-	"connect:DescribeEvaluationForm":      string(EvaluationForms) + "/",
+	// The email channel (issue 122): the role may not have been given it yet. A queue is written without its addresses
+	"connect:SearchEmailAddresses":    string(EmailAddresses) + "/",
+	"connect:DescribeEmailAddress":    string(EmailAddresses) + "/",
+	"connect:ListQueueEmailAddresses": deniedQueueEmail,
+	"connect:ListRules":               string(Rules) + "/",
+	"connect:DescribeRule":            string(Rules) + "/",
+	"connect:ListEvaluationForms":     string(EvaluationForms) + "/",
+	"connect:DescribeEvaluationForm":  string(EvaluationForms) + "/",
 }
 
 // leafErrors flattens err's joined errors, each leaf keeping the messages wrapped around it alone
@@ -231,6 +245,9 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 			// Named for the number, which the log never names
 			t.Fatalf("get a phone number file: %v", err)
 		}
+		if strings.Contains(key, string(EmailAddresses)+"/") {
+			t.Fatalf("get an email address file: %v", err) // named for the address, which the log never names
+		}
 		t.Fatalf("get %s: %v", key, err)
 	}
 	defer func() { _ = out.Body.Close() }()
@@ -255,6 +272,9 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...strin
 			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
 				// Named for the number, which the log never names
 				t.Fatalf("copy a phone number file to %s: %v", dest, err)
+			}
+			if strings.HasPrefix(k, string(EmailAddresses)+"/") {
+				t.Fatalf("copy an email address file to %s: %v", dest, err)
 			}
 			t.Fatalf("copy %s to %s: %v", k, dest, err)
 		}
@@ -594,6 +614,61 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Flow and flow module versions and aliases (https://github.com/sethkor/connect-backup/issues/123)
+	t.Run("flow versions and aliases backed up", func(t *testing.T) {
+		if err := s.unseeded[seedStepFlowVersions]; err != nil || e.denied[string(FlowVersions)+"/"] {
+			t.Skipf("the role is denied seeding or backing up flow versions and aliases (seeding: %v)", err)
+		}
+		var b flowVersionsBackup
+		decode(t, e.get(t, src+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
+		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias ||
+			aws.ToInt64(b.Aliases[0].Version) != 1 || aws.ToString(b.Aliases[0].AliasDescription) != seedDescription {
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
+		}
+		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
+		}
+		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("version 1's logic: %v, want %v", got, want)
+		}
+		// The flow's own file holds its current content, not the version's
+		if got, want := flowLogic(t, e.get(t, src+"flows/"+safeFileName(seedVersionedFlow))), contentLogic(t, latestFlowContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("the flow's current logic: %v, want %v", got, want)
+		}
+
+		// Every version, of this flow alone
+		dest := url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "versions")}
+		cb := ConnectBackup{Svc: e.connect, TheWriter: &S3Writer{Destination: dest, Config: e.cfg, S3Client: e.s3},
+			ConnectInstance: types.Instance{Id: aws.String(e.source)}, AllVersions: true}
+		if err := cb.BackupFlowByName(ctx, seedVersionedFlow); err != nil {
+			if isAccessDenied(err) {
+				t.Skip("the role is denied listing flow versions, so the backup of every version isn't checked")
+			}
+			t.Fatal(err)
+		}
+		var all flowVersionsBackup
+		decode(t, e.get(t, path.Join(e.run, "versions", e.source, "flow-versions", safeFileName(seedVersionedFlow))), &all)
+		if len(all.Versions) < 1 || aws.ToInt64(all.Versions[0].Version) != 1 {
+			t.Errorf("a backup of every version holds %d versions, want version 1 at least", len(all.Versions))
+		}
+	})
+	t.Run("flow module versions and aliases backed up", func(t *testing.T) {
+		if err := s.unseeded[seedStepModuleVersions]; err != nil || e.denied[string(FlowModuleVersions)+"/"] {
+			t.Skipf("the role is denied seeding or backing up flow module versions and aliases (seeding: %v)", err)
+		}
+		var b flowModuleVersionsBackup
+		decode(t, e.get(t, src+"flow-module-versions/"+safeFileName(seedModule)), &b)
+		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || aws.ToInt64(b.Aliases[0].Version) != 1 {
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
+		}
+		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
+		}
+		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, moduleContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("version 1's logic: %v, want %v", got, want)
+		}
+	})
+
 	// Task templates and views (https://github.com/sethkor/connect-backup/issues/119)
 	t.Run("task templates and views backed up", func(t *testing.T) {
 		keys := e.keys(t, src)
@@ -734,6 +809,45 @@ func TestAWSIntegration(t *testing.T) {
 		e.restore(t, e.source, DefaultVocabularies, src+"common/"+string(DefaultVocabularies)+".json", "")
 		if err := waitDefaultVocabulary(ctx, e.connect, in, s.vocabularyID); err != nil {
 			t.Errorf("after the restore: %v", err)
+		}
+	})
+
+	// Email addresses aren't seeded: making one needs a domain set up in the instance, outside this repo. Any it has are
+	// checked against Connect. The log names an address by its ID only.
+	t.Run("email addresses backed up", func(t *testing.T) {
+		if e.denied[string(EmailAddresses)+"/"] {
+			t.Skip("the role is denied backing up email addresses")
+		}
+		addresses, err := searchEmailAddresses(ctx, e.connect, aws.String(e.source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := e.keys(t, src+string(EmailAddresses)+"/")
+		if len(files) != len(addresses) {
+			t.Errorf("%d email address files in the backup, want one for each of the %d in the instance", len(files),
+				len(addresses))
+		}
+		if len(addresses) == 0 {
+			t.Skip("the source instance has no email addresses: only that its backup has none is checked")
+		}
+		for _, a := range addresses {
+			var got emailAddressBackup
+			decode(t, e.get(t, src+string(EmailAddresses)+"/"+safeFileName(aws.ToString(a.EmailAddress))), &got)
+			if aws.ToString(got.EmailAddressId) != aws.ToString(a.EmailAddressId) ||
+				aws.ToString(got.EmailAddress) != aws.ToString(a.EmailAddress) ||
+				aws.ToString(got.DisplayName) != aws.ToString(a.DisplayName) ||
+				!reflect.DeepEqual(aliasIDs(got.AliasConfigurations), aliasIDs(a.AliasConfigurations)) {
+				t.Errorf("email address %s: the file doesn't hold it as Connect lists it", aws.ToString(a.EmailAddressId))
+			}
+		}
+
+		if e.denied[deniedQueueEmail] {
+			t.Skip("the addresses are backed up; the role is denied listing a queue's, so those aren't checked")
+		}
+		var q queueBackup
+		decode(t, e.get(t, src+"queues/"+safeFileName(seedQueue)), &q)
+		if q.EmailAddresses == nil {
+			t.Error("the queue's file has no EmailAddresses")
 		}
 	})
 
@@ -2028,8 +2142,14 @@ func TestAWSIntegration(t *testing.T) {
 		if err := w.init(e.source); err != nil {
 			t.Fatal(err)
 		}
-		if err := (ConnectBackup{Svc: e.connect, TheWriter: w, ConnectInstance: types.Instance{Id: in}}).backupQueues(ctx); err != nil {
-			t.Fatal(err)
+		err = (ConnectBackup{Svc: e.connect, TheWriter: w, ConnectInstance: types.Instance{Id: in}}).backupQueues(ctx)
+		if err != nil {
+			for _, leaf := range leafErrors(err) {
+				// A role denied the email channel's calls still backs the queues up, without their addresses
+				if f := deniedFile(leaf); f != deniedQueueEmail && f != string(EmailAddresses)+"/" {
+					t.Fatal(leaf)
+				}
+			}
 		}
 		key := path.Join(e.run, "tags", e.source, string(Queues), safeFileName(seedQueue))
 		var b queueBackup
@@ -2074,7 +2194,7 @@ func TestAWSIntegration(t *testing.T) {
 		key := "flows/" + safeFileName(seedPlainFlow)
 		// Connect may take a moment to free a deleted flow's name
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
 			Element: Flows, NewName: seedPlainFlow, ConnectSvc: e.connect, S3Svc: e.s3,
 		}
 		for try := 1; ; try++ {
@@ -2130,8 +2250,22 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// Whether Connect deletes a module or flow that has an alias isn't known: one it keeps is restored in place
 		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
-			t.Fatal(err)
+			if ts.unseeded[seedStepModuleVersions] != nil {
+				t.Fatal(err)
+			}
+			t.Logf("the target's flow module, which has a version and an alias, wasn't deleted: %v", err)
+		}
+		// The target's versioned flow is deleted, so the restore makes it, its version from content that isn't its
+		// current one, and its alias (issue 123)
+		flowVersions := s.unseeded[seedStepFlowVersions] == nil && !e.denied[string(FlowVersions)+"/"]
+		if flowVersions && ts.unseeded[seedStepFlowVersions] == nil {
+			if _, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{
+				InstanceId: in, ContactFlowId: aws.String(ts.flowIDs[seedVersionedFlow]),
+			}); err != nil {
+				t.Logf("the target's versioned flow wasn't deleted: %v", err)
+			}
 		}
 		// The target's custom agent status gets another description, which the restore puts back
 		if _, err := e.connect.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
@@ -2196,8 +2330,11 @@ func TestAWSIntegration(t *testing.T) {
 			whole = e.copyWithout(t, src, path.Join(e.run, "source-partial", e.source)+"/", without...)
 		}
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
-			ConnectSvc: e.connect, S3Svc: e.s3,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole,
+			CreateMissing: true,
+			// A second try finds the flows the first made, and may have to make their versions
+			RepublishVersions: true,
+			ConnectSvc:        e.connect, S3Svc: e.s3,
 		}
 		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
 		for try := 1; ; try++ {
@@ -2224,6 +2361,32 @@ func TestAWSIntegration(t *testing.T) {
 					t.Errorf("the target's own vocabulary isn't its default: %v", err)
 				}
 			}
+		}
+		if flowVersions && !e.denied[string(FlowVersions)+"/"] {
+			var b flowVersionsBackup
+			decode(t, e.get(t, dst+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
+			if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || len(b.Versions) != 1 ||
+				aws.ToInt64(b.Aliases[0].Version) != aws.ToInt64(b.Versions[0].Version) {
+				t.Fatalf("the target's versioned flow has %s, want the alias %s and its version", dump(reflect.ValueOf(b)), seedFlowAlias)
+			}
+			if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
+				t.Errorf("the target's version's logic: %v, want the source's %v", got, want)
+			}
+			// The current content was put back after the version was made of the older
+			if got, want := flowLogic(t, e.get(t, dst+"flows/"+safeFileName(seedVersionedFlow))), contentLogic(t, latestFlowContent); !reflect.DeepEqual(got, want) {
+				t.Errorf("the target's versioned flow is left with the logic %v, want the current %v", got, want)
+			}
+		} else {
+			t.Log("the role is denied seeding or backing up flow versions and aliases, so their restore isn't checked")
+		}
+		if s.unseeded[seedStepModuleVersions] == nil && !e.denied[string(FlowModuleVersions)+"/"] {
+			var b flowModuleVersionsBackup
+			decode(t, e.get(t, dst+"flow-module-versions/"+safeFileName(seedModule)), &b)
+			if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || len(b.Versions) != 1 {
+				t.Errorf("the target's module has %s, want the alias %s and its version", dump(reflect.ValueOf(b)), seedFlowAlias)
+			}
+		} else {
+			t.Log("the role is denied seeding or backing up flow module versions and aliases, so their restore isn't checked")
 		}
 		if promptErr == nil && s.promptSkipped == "" {
 			if got, want := e.get(t, dst+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
@@ -2430,7 +2593,8 @@ func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
 	}
 	if found == nil {
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Element: Vocabularies, NewName: seedVocabulary, stub: true,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Element: Vocabularies, NewName: seedVocabulary,
+			stub:       true,
 			Source:     "s3://" + e.bucket + "/" + src + string(Vocabularies) + "/" + safeFileName(seedVocabulary),
 			ConnectSvc: e.connect, S3Svc: e.s3,
 		}
@@ -2459,6 +2623,11 @@ func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
 		}
 	}
 	return aws.ToString(found.Id)
+}
+
+// aliasIDs are the IDs of an email address's aliases
+func aliasIDs(aliases []types.AliasConfiguration) []string {
+	return mapSlice(aliases, func(a types.AliasConfiguration) string { return aws.ToString(a.EmailAddressId) })
 }
 
 // backupNames maps each ID in a backup's folder for element to the name restore matches it by
