@@ -3,6 +3,9 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,5 +118,53 @@ func TestRestoreUserHierarchyStructureLevels(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "a,b,c,d,e" {
 		t.Errorf("levels %q, want a to e", got)
+	}
+}
+
+// TestBackupHierarchyGroupsOfOneName backs up two groups of one name under different parents: each gets a file, the one
+// with the lower ID the name's own, whatever the order they're listed in, and restore reads both, by their paths. A
+// second file of a group, left from when its name was shared, is passed over.
+func TestBackupHierarchyGroupsOfOneName(t *testing.T) {
+	groups := []objectRef{{id: "d", own: "Team"}, {id: "a", own: "Sales"}, {id: "b", own: "Team"}, {id: "c", own: "Support"}}
+	base := t.TempDir()
+	w := &FileWriter{BasePath: base}
+	if err := w.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	cb := ConnectBackup{TheWriter: w, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+		Svc: &fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: groups},
+			parents: map[string]string{"b": "a", "d": "c"}}}
+	if err := cb.backupUserHierarchyGroups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(base, testInstanceID, string(UserHierarchyGroups))
+	want := []string{"Sales.json", "Support.json", "Team.json", "Team~d.json"}
+	if got := listFiles(t, folder); !slices.Equal(got, want) {
+		t.Fatalf("files %q, want %q", got, want)
+	}
+
+	old, err := os.ReadFile(filepath.Join(folder, "Team.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "Team~b.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: filepath.Join(base, testInstanceID), all: true,
+		ConnectSvc: &fakeTarget{}}
+	x, err := cr.mapper(nil).sourceIndex(context.Background(), UserHierarchyGroups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(x.list) != len(groups) {
+		t.Errorf("%d groups read, want %d", len(x.list), len(groups))
+	}
+	for id, path := range map[string]string{"b": "Sales / Team", "d": "Support / Team"} {
+		if got := shownName(x.byID[id].name); got != path {
+			t.Errorf("group %s read as %q, want %q", id, got, path)
+		}
+	}
+	if f := filepath.Base(x.byID["b"].source); f != "Team.json" {
+		t.Errorf("group b read from %s, want the file named for its name alone", f)
 	}
 }

@@ -173,14 +173,14 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 		for _, r := range x.list {
 			if n := len(x.byName[r.name]); n > 1 {
 				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
-					elementLabel(step.element), r.name)
+					elementLabel(step.element), shownName(r.name))
 			}
 			found, err := m.find(ctx, step.element, r)
 			if err != nil {
 				return err
 			}
 			if !found {
-				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), r.name))
+				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), shownName(r.name)))
 			}
 		}
 	}

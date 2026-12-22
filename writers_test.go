@@ -35,6 +35,7 @@ func TestBuildPrefix(t *testing.T) {
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
 		{userBackup{User: types.User{Username: name}}, "users/example.json"},
 		{types.HierarchyGroup{Name: name}, "user-hierarchy-groups/example.json"},
+		{sameNamedGroup{types.HierarchyGroup{Id: aws.String("id"), Name: name}}, "user-hierarchy-groups/example~id.json"},
 		{hoursBackup{HoursOfOperation: &types.HoursOfOperation{Name: name}}, "hours-of-operation/example.json"},
 		{types.QuickConnect{Name: name}, "quick-connects/example.json"},
 		{types.HierarchyStructure{}, "common/user-hierarchy-structures.json"},

@@ -195,7 +195,8 @@ non-zero.
   view never published); and its versions under `Versions`, as
   `ListViewVersions` gives them (`[]` when it has none; left out when they couldn't be listed, the view then counted
   as failed)
-- [X] User Hierarchy Groups
+- [X] User Hierarchy Groups: one file each, named for the group. Where groups under different parents share a name, one
+  keeps that file name and each other's has its ID too (`Team~<id>.json`)
 - [X] User Hierarchy
 - [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
   (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's
@@ -473,6 +474,12 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
+
+### To v0.10.0 (from v0.9.0)
+**Backup files.**
+- User hierarchy groups of one name under different parents (Sales / Team and Support / Team) each get a file: one keeps
+  `Team.json`, the others are `Team~<id>.json`.  Before, each overwrote the last, so the backup held only one of them.
+  Every other file name is unchanged, and older backups restore as before.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,

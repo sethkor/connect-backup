@@ -11,9 +11,38 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
+// sameNamedGroup is a hierarchy group whose name another group has too, under another parent: its file is named for its
+// name and ID (writers.go), as the other's has the name alone
+type sameNamedGroup struct{ types.HierarchyGroup }
+
+// hierarchyGroupFiles is each of groups as it's to be written. A file is named for its group, but Connect lets groups
+// under different parents share a name: the one with the lowest ID keeps the file named for the name alone, whatever
+// order Connect lists them in, and each of the others is a sameNamedGroup.
+func hierarchyGroupFiles(groups []types.HierarchyGroup) []any {
+	lowest := map[string]string{}
+	for _, g := range groups {
+		name, id := aws.ToString(g.Name), aws.ToString(g.Id)
+		if l, ok := lowest[name]; !ok || id < l {
+			lowest[name] = id
+		}
+	}
+	files := make([]any, len(groups))
+	for i, g := range groups {
+		if aws.ToString(g.Id) == lowest[aws.ToString(g.Name)] {
+			files[i] = g
+		} else {
+			files[i] = sameNamedGroup{g}
+		}
+	}
+	return files
+}
+
+// backupUserHierarchyGroups writes each hierarchy group to a file, once all are described: a file's name depends on
+// whether another group has the group's name (hierarchyGroupFiles)
 func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 	log.Println("Backing up user Hierarchy Groups")
 	var errs []error
+	var groups []types.HierarchyGroup
 	err := eachPage(ctx, connect.NewListUserHierarchyGroupsPaginator(cb.Svc, &connect.ListUserHierarchyGroupsInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}), func(output *connect.ListUserHierarchyGroupsOutput) {
@@ -30,11 +59,13 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 				errs = append(errs, cb.describeFailed(UserHierarchyGroups, err, "describe user hierarchy group %q", name))
 				continue
 			}
-			errs = append(errs, cb.done(UserHierarchyGroups,
-				wrapf(cb.TheWriter.write(*result.HierarchyGroup), "write user hierarchy group %q", name)))
-
+			groups = append(groups, *result.HierarchyGroup)
 		}
 	})
+	for i, file := range hierarchyGroupFiles(groups) {
+		errs = append(errs, cb.done(UserHierarchyGroups,
+			wrapf(cb.TheWriter.write(file), "write user hierarchy group %q", aws.ToString(groups[i].Name))))
+	}
 	if err != nil {
 		errs = append(errs, cb.done(UserHierarchyGroups, wrapf(err, "list user hierarchy groups")))
 	}

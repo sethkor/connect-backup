@@ -148,6 +148,9 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 		if theUser.Id, err = m.objectID(ctx, Users, theUser.Id, aws.ToString(theUser.Username)); err != nil {
 			return err
 		}
+		if m.madeNow[Users][aws.ToString(theUser.Id)] {
+			return nil // made by this restore's create pass (restore --all --create-missing), with everything
+		}
 		// The user's proficiencies are listed before anything changes, so a failed list leaves the user as it was
 		var has proficiencyKeys
 		if has, err = cr.userProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies); err != nil {

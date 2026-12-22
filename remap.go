@@ -56,8 +56,12 @@ func (x *objectIndex) add(r objectRef) {
 	x.list = append(x.list, r)
 }
 
-// groupPathSep separates the names in a hierarchy group's path
-const groupPathSep = " / "
+// groupPathSep separates the names in a hierarchy group's path: a character no name holds, so a group named "A / B"
+// isn't taken for "B" under "A". Messages show it as " / " (shownName).
+const groupPathSep = "\x00"
+
+// shownName is how messages show the name an object is matched by
+func shownName(name string) string { return strings.ReplaceAll(name, groupPathSep, " / ") }
 
 // instanceARN is an instance's ARN, split: the partition, Region and account its objects' ARNs share, and its ID
 type instanceARN struct {
@@ -98,6 +102,9 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// tagged holds the target IDs of the objects this restore has given their tags (restoreTags): made with them, or
+	// tagged since
+	tagged map[string]bool
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
@@ -167,10 +174,22 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 		m.madeNow[element] = map[string]bool{}
 	}
 	m.madeNow[element][*id] = true
+	// Every create call takes the tags but a task template's, which is tagged once made
+	if element != TaskTemplates {
+		m.setTagged(*id)
+	}
 	if x := m.targets[element]; x != nil {
 		x.add(objectRef{id: *id, name: r.name, own: r.own})
 	}
-	m.logf("%s %q: backup %s → made as %s", elementLabel(element), r.name, r.id, *id)
+	m.logf("%s %q: backup %s → made as %s", elementLabel(element), shownName(r.name), r.id, *id)
+}
+
+// setTagged records that the target object id has its tags
+func (m *mapper) setTagged(id string) {
+	if m.tagged == nil {
+		m.tagged = map[string]bool{}
+	}
+	m.tagged[id] = true
 }
 
 // refID is the target's ID for a backed-up reference srcID to an object of element. name is the backed-up object's
@@ -261,10 +280,10 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 	}
 	// Mapped from here on, as an object this restore made is: in the same instance, an object made again by hand
 	// has a new ID
-	if m.created[element] == nil {
-		m.created[element] = map[string]string{}
-	}
 	if match.id != r.id {
+		if m.created[element] == nil {
+			m.created[element] = map[string]string{}
+		}
 		m.created[element][r.id] = match.id
 		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, r.name, r.id), r.id, match.id)
 	}
@@ -284,7 +303,7 @@ func (m *mapper) targetByName(ctx context.Context, element ConnectElement, name 
 		return matches[0], true, nil
 	default:
 		return objectRef{}, false, fmt.Errorf("%w: %d of %s %q in instance %s, so which one is meant isn't known",
-			ErrUnmapped, len(matches), elementLabel(element), name, m.target.id)
+			ErrUnmapped, len(matches), elementLabel(element), shownName(name), m.target.id)
 	}
 }
 
@@ -301,7 +320,7 @@ func (m *mapper) sourceRef(ctx context.Context, element ConnectElement, id strin
 	}
 	if n := len(x.byName[r.name]); n > 1 {
 		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known",
-			ErrUnmapped, n, elementLabel(element), r.name)
+			ErrUnmapped, n, elementLabel(element), shownName(r.name))
 	}
 	return r, nil
 }
@@ -329,6 +348,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		r, err := backedUpRef(element, data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		// A group whose name was another's too, and no longer is, has two files in a folder backed up into again
+		// (hierarchyGroupFiles): the one named for its name alone, which comes first and is the newer, and the old one
+		if prev, ok := x.byID[r.id]; ok && element == UserHierarchyGroups && prev.name == r.name {
+			continue
 		}
 		r.source = f
 		x.add(r)
@@ -767,7 +791,7 @@ func refName(element ConnectElement, name, id string) string {
 	if element == PhoneNumbers {
 		return "with backup ID " + id
 	}
-	return strconv.Quote(name)
+	return strconv.Quote(shownName(name))
 }
 
 // elementLabel is how messages name an element
