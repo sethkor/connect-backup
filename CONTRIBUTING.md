@@ -213,6 +213,11 @@ number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations
 
 ## Releases
 
+Versions follow [semver](https://semver.org/): in 0.x a minor version may break something and a patch version never
+does; from 1.0 only a major version does. The version number is the breaking-change signal, so nobody writes a separate
+notice in the release notes, which only link to the upgrade notes. What a user has to do about a breaking change goes in
+`docs/upgrading.md`.
+
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
 else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count). It also refuses a commit whose zizmor, CodeQL and
