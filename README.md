@@ -13,35 +13,33 @@ A tool to back-up and restore AWS Connect.  You can back-up to file, S3 or just 
 **Upgrading?** A new version can need more IAM permissions, or change an option your scripts use: see
 [what to change for each version](#upgrading).
 
+**On this page:** [Install](#getting-connect-backup) · [Run it as a Lambda](#lambda) ·
+[What's backed up](#what-is-included-in-the-backup) · [Restore](#restoration) ·
+[Restore to another instance](#restoring-to-another-connect-instance) · [Upgrading](#upgrading) ·
+[IAM policy](#iam-policy) · [FAQ](#faq)
+
+## Quick start
+With AWS credentials set up as for the AWS CLI, and [a role that may read your instance](#iam-policy):
+
 ```
-usage: connect-backup [<flags>] <command> [<args> ...]
+# Back up an instance to a folder that exists, or to S3
+connect-backup --instance <instance-id> backup --file ./backups
+connect-backup --instance <instance-id> backup --s3 s3://my-bucket/backups
 
-A tool to backup and restore your AWS Connect instance
+# See what restoring one flow would change, then restore it
+connect-backup --instance <instance-id> restore --type flows --dry-run ./backups/<instance-id>/flows/Sales.json
+connect-backup --instance <instance-id> restore --type flows ./backups/<instance-id>/flows/Sales.json
 
-
-Flags:
-  -h, --[no-]help          Show context-sensitive help (also try --help-long and
-                           --help-man).
-      --profile=PROFILE    AWS credentials/config file profile to use
-      --region=REGION      AWS region
-      --instance=INSTANCE  The AWS Connect instance id to backup
-  -v, --[no-]version       Show application version.
-
-Commands:
-help [<command>...]
-    Show help.
-
-backup [<flags>]
-    Backup your instance
-
-restore [<flags>] <json>
-    Restore a connect component, or with --all a whole backup, into --instance
-    (the instance it came from or another)
-
-rename-flows [<flags>]
-    Rename all demo call flows with a prefix. Defaults to just the AWS Demo
-    flows
+# See what restoring a whole backup into another instance would change
+connect-backup --instance <other-id> restore --all --dry-run s3://my-bucket/backups/<instance-id>
 ```
+
+Without `--instance`, `backup` backs up every instance in the account and Region. `--profile` and `--region` choose the
+AWS profile and Region. The other command is `rename-flows` ([Renaming all the contact
+flows](#renaming-all-the-contact-flows)).
+
+`connect-backup --help` lists the commands, and `connect-backup backup --help` or `connect-backup restore --help` every
+option of one.
 
 ## Getting connect-backup
 Easiest way to install if you're on a Mac or Linux (amd64 or arm64)  is to use [Homebrew](https://brew.sh/)
