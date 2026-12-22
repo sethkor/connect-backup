@@ -37,6 +37,7 @@ type cli struct {
 	s3          **url.URL
 	bucketOwner *bool
 	rawFlow     *bool
+	versions    *bool
 	flowName    *string
 
 	restore       *kingpin.CmdClause
@@ -69,6 +70,7 @@ func newCLI() *cli {
 	c.s3 = c.backup.Flag("s3", "Write file to S3 destination with path as a url").URL()
 	c.bucketOwner = c.backup.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
 	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
+	c.versions = c.backup.Flag("versions", "Back up every published version of each flow and flow module, not only the versions an alias points at").Default("false").Bool()
 	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
 
 	c.restore = app.Command("restore", "Restore a connect component, or with --all a whole backup, into --instance (the instance it came from or another)")
@@ -177,9 +179,10 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			ConnectInstance: types.Instance{
 				Id: c.instance,
 			},
-			TheWriter: theWriter,
-			Svc:       d.connect(cfg),
-			RawFlow:   *c.rawFlow,
+			TheWriter:   theWriter,
+			Svc:         d.connect(cfg),
+			RawFlow:     *c.rawFlow,
+			AllVersions: *c.versions,
 		}
 
 		if *c.flowName == "" {

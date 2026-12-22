@@ -31,6 +31,8 @@ func TestBuildPrefix(t *testing.T) {
 	}{
 		{types.ContactFlow{Name: name}, "flows/example.json"},
 		{types.ContactFlowModule{Name: name}, "flows-module/example.json"},
+		{flowVersionsBackup{Name: name}, "flow-versions/example.json"},
+		{flowModuleVersionsBackup{Name: name}, "flow-module-versions/example.json"},
 		{types.RoutingProfile{Name: name}, "routing-profiles/example.json"},
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
 		{userBackup{User: types.User{Username: name}}, "users/example.json"},
@@ -118,7 +120,7 @@ func TestFileWriterInit(t *testing.T) {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), common,
+		string(Rules), string(EvaluationForms), string(FlowVersions), string(FlowModuleVersions), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {

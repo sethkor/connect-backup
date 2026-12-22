@@ -51,7 +51,11 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"GetPromptFile", []string{"prompts/example-prompt.wav"}},
 		{"DescribeContactFlow", []string{"flows/", "flows-raw/example-flow.json"}},
 		// The phone numbers' flow names come from the same list: they're written without them
-		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
+		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json", "flow-versions/"}},
+		{"ListContactFlowAliases", []string{"flow-versions/"}},
+		{"DescribeContactFlow version", []string{"flow-versions/"}},
+		{"ListContactFlowModuleAliases", []string{"flow-module-versions/"}},
+		{"DescribeContactFlowModule version", []string{"flow-module-versions/"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", []string{"users/"}},
 		// The user is written without its proficiencies (TestBackupUserProficienciesUnknown)
@@ -146,7 +150,8 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		t.Errorf("error %q has no failed evaluation form write: the backup stopped early", err)
 	}
 	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues,
-		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users} {
+		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users,
+		FlowVersions, FlowModuleVersions} {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
@@ -310,7 +315,8 @@ func TestBackupFlowByName(t *testing.T) {
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
 		t.Fatalf("BackupFlowByName(example-flow) = %v", err)
 	}
-	want := []string{testInstanceID + "/flows-raw/example-flow.json", testInstanceID + "/flows/example-flow.json"}
+	want := []string{testInstanceID + "/flow-versions/example-flow.json",
+		testInstanceID + "/flows-raw/example-flow.json", testInstanceID + "/flows/example-flow.json"}
 	if got := listFiles(t, out); !slices.Equal(got, want) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
 	}
@@ -355,7 +361,8 @@ func TestBackupFlowByNameS3(t *testing.T) {
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
 		t.Fatalf("BackupFlowByName(example-flow) = %v", err)
 	}
-	want := []string{"prefix/" + testInstanceID + "/flows/example-flow.json"}
+	want := []string{"prefix/" + testInstanceID + "/flows/example-flow.json",
+		"prefix/" + testInstanceID + "/flow-versions/example-flow.json"}
 	if got := fake.keys(); !slices.Equal(got, want) {
 		t.Errorf("keys = %q, want %q", got, want)
 	}
@@ -445,6 +452,9 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeContactFlow", notPublished, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlow", notFound, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", notFound, FlowModules, []string{"flows-module/", "flows-raw/example-module.json"}},
+		// Deleted between being listed and its aliases listed
+		{"ListContactFlowAliases", notFound, FlowVersions, []string{"flow-versions/"}},
+		{"ListContactFlowModuleAliases", notFound, FlowModuleVersions, []string{"flow-module-versions/"}},
 		{"DescribeUser", notFound, Users, []string{"users/"}},
 		// Deleted between being described and its proficiencies listed
 		{"ListUserProficiencies", notFound, Users, []string{"users/"}},

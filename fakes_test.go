@@ -84,6 +84,10 @@ type fakeConnect struct {
 	user           *types.User
 	// flowModule, when set, is DescribeContactFlowModule's answer in place of the default
 	flowModule *types.ContactFlowModule
+	// noFlowAliases leaves the flow and the module without aliases, and aliasLists counts the ListContactFlowAliases
+	// calls (fakes_flow_versions_test.go)
+	noFlowAliases bool
+	aliasLists    int
 	// hoursFake, when set, holds the hours of operation, overrides and child hours to answer with (fakes_hours_test.go)
 	hoursFake *fakeHours
 	// commonFake, when set, holds the Lambda functions, Lex bots and attributes to list (fakes_instance_test.go)

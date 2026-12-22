@@ -135,12 +135,16 @@ Resources:
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlow
+                - connect:DescribeContactFlow # a flow's versions too, as <flow ID>:<version>
+                - connect:ListContactFlowAliases
+                - connect:ListContactFlowVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlowModule
+                - connect:DescribeContactFlowModule # a module's versions too
+                - connect:ListContactFlowModuleAliases
+                - connect:ListContactFlowModuleVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
             - Effect: Allow

@@ -151,6 +151,12 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 			return s.deniableSeed(seedStepTaskTemplate, s.seedTaskTemplate(ctx, svc, in))
 		}},
 		{seedStepViews, func() error { return s.deniableSeed(seedStepViews, s.seedViews(ctx, svc, in)) }},
+		{seedStepFlowVersions, func() error {
+			return s.deniableSeed(seedStepFlowVersions, s.seedFlowVersions(ctx, svc, in))
+		}},
+		{seedStepModuleVersions, func() error {
+			return s.deniableSeed(seedStepModuleVersions, seedFlowModuleVersions(ctx, svc, in))
+		}},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
 		{"agent status", func() error { return s.seedAgentStatusIn(ctx, svc, in) }},
 		{"rule", func() error { return s.seedRuleIn(ctx, svc, in) }},
@@ -1268,4 +1274,132 @@ func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string)
 		InstanceId: in, ViewId: aws.String(s.viewIDs[seedView]), VersionDescription: aws.String(seedDescription),
 	})
 	return err
+}
+
+// Flow and flow module versions and aliases (https://github.com/sethkor/connect-backup/issues/123): a flow published,
+// made version 1, then published again with other content, and a version of the seeded module, each with an alias at
+// version 1. Their steps are optional: the role may be denied them.
+const (
+	seedVersionedFlow      = seedPrefix + "versioned flow"
+	seedFlowAlias          = "cbit-live"
+	seedStepFlowVersions   = "flow versions"
+	seedStepModuleVersions = "flow module versions"
+)
+
+// latestFlowContent is the versioned flow's current content, plainFlowContent its first version's
+var latestFlowContent = strings.ReplaceAll(plainFlowContent, `"disconnect"`, `"latest"`)
+
+// seedFlowVersions makes the versioned flow, its version and its alias, whichever is missing, and publishes its
+// current content
+func (s *seeded) seedFlowVersions(ctx context.Context, svc *connect.Client, in *string) error {
+	id, _, err := findFlow(ctx, svc, in, seedVersionedFlow)
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		out, err := svc.CreateContactFlow(ctx, &connect.CreateContactFlowInput{
+			InstanceId: in, Name: aws.String(seedVersionedFlow), Description: aws.String(seedDescription),
+			Type: types.ContactFlowTypeContactFlow, Content: aws.String(latestFlowContent),
+			Status: types.ContactFlowStatusPublished,
+		})
+		if err != nil {
+			return fmt.Errorf("make the flow: %w", err)
+		}
+		id = aws.ToString(out.ContactFlowId)
+	}
+	s.flowIDs[seedVersionedFlow] = id
+	flow := aws.String(id)
+	publish := func(content string) error {
+		_, err := svc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
+			InstanceId: in, ContactFlowId: flow, Content: aws.String(content),
+		})
+		return err
+	}
+	versions := 0
+	if err := eachPage(ctx, connect.NewListContactFlowVersionsPaginator(svc, &connect.ListContactFlowVersionsInput{
+		InstanceId: in, ContactFlowId: flow,
+	}), func(o *connect.ListContactFlowVersionsOutput) { versions += len(o.ContactFlowVersionSummaryList) }); err != nil {
+		return fmt.Errorf("list versions: %w", err)
+	}
+	if versions == 0 {
+		if err := publish(plainFlowContent); err != nil {
+			return fmt.Errorf("publish the first version's content: %w", err)
+		}
+		if _, err := svc.CreateContactFlowVersion(ctx, &connect.CreateContactFlowVersionInput{
+			InstanceId: in, ContactFlowId: flow, Description: aws.String(seedDescription),
+		}); err != nil {
+			return errors.Join(fmt.Errorf("make version 1: %w", err), publish(latestFlowContent))
+		}
+	}
+	if err := publish(latestFlowContent); err != nil {
+		return fmt.Errorf("publish the current content: %w", err)
+	}
+	found := false
+	if err := eachPage(ctx, connect.NewListContactFlowAliasesPaginator(svc, &connect.ListContactFlowAliasesInput{
+		InstanceId: in, ContactFlowId: flow,
+	}), func(o *connect.ListContactFlowAliasesOutput) {
+		for _, a := range o.ContactFlowAliasSummaryList {
+			found = found || aws.ToString(a.AliasName) == seedFlowAlias
+		}
+	}); err != nil {
+		return fmt.Errorf("list aliases: %w", err)
+	}
+	if found {
+		return nil
+	}
+	_, err = svc.CreateContactFlowAlias(ctx, &connect.CreateContactFlowAliasInput{
+		InstanceId: in, ContactFlowId: flow, AliasName: aws.String(seedFlowAlias), ContactFlowVersion: aws.Int64(1),
+		Description: aws.String(seedDescription),
+	})
+	if err != nil {
+		return fmt.Errorf("make the alias: %w", err)
+	}
+	return nil
+}
+
+// seedFlowModuleVersions makes a version of the seeded module and an alias at it, whichever is missing
+func seedFlowModuleVersions(ctx context.Context, svc *connect.Client, in *string) error {
+	var id *string
+	if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+		func(o *connect.ListContactFlowModulesOutput) {
+			for _, m := range o.ContactFlowModulesSummaryList {
+				if aws.ToString(m.Name) == seedModule {
+					id = m.Id
+				}
+			}
+		}); err != nil {
+		return err
+	}
+	versions, found := 0, false
+	if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(svc, &connect.ListContactFlowModuleVersionsInput{
+		InstanceId: in, ContactFlowModuleId: id,
+	}), func(o *connect.ListContactFlowModuleVersionsOutput) { versions += len(o.ContactFlowModuleVersionSummaryList) }); err != nil {
+		return fmt.Errorf("list versions: %w", err)
+	}
+	if versions == 0 {
+		if _, err := svc.CreateContactFlowModuleVersion(ctx, &connect.CreateContactFlowModuleVersionInput{
+			InstanceId: in, ContactFlowModuleId: id, Description: aws.String(seedDescription),
+		}); err != nil {
+			return fmt.Errorf("make version 1: %w", err)
+		}
+	}
+	if err := eachPage(ctx, connect.NewListContactFlowModuleAliasesPaginator(svc, &connect.ListContactFlowModuleAliasesInput{
+		InstanceId: in, ContactFlowModuleId: id,
+	}), func(o *connect.ListContactFlowModuleAliasesOutput) {
+		for _, a := range o.ContactFlowModuleAliasSummaryList {
+			found = found || aws.ToString(a.AliasName) == seedFlowAlias
+		}
+	}); err != nil {
+		return fmt.Errorf("list aliases: %w", err)
+	}
+	if found {
+		return nil
+	}
+	if _, err := svc.CreateContactFlowModuleAlias(ctx, &connect.CreateContactFlowModuleAliasInput{
+		InstanceId: in, ContactFlowModuleId: id, AliasName: aws.String(seedFlowAlias), ContactFlowModuleVersion: aws.Int64(1),
+		Description: aws.String(seedDescription),
+	}); err != nil {
+		return fmt.Errorf("make the alias: %w", err)
+	}
+	return nil
 }
