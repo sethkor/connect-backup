@@ -6,43 +6,43 @@ Detail on each type: [routing profile queues](#how-are-routing-profile-queues-re
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
 
-- [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
-- [X] Flow Modules: `--type flows-module`
-- [X] Flow and flow module versions and aliases, on a flow or module the instance has: `--type flow-versions` and
+- [X] **Published Call Flows** (The AWS API restricts this to published flows only): `--type flows`
+- [X] **Flow Modules:** `--type flows-module`
+- [X] **Flow and flow module versions and aliases**, on a flow or module the instance has: `--type flow-versions` and
   `--type flow-module-versions` ([How are flow versions and aliases
   restored?](#how-are-flow-versions-and-aliases-restored))
-- [X] Queues including their quick connects: `--type queues`
-- [X] Quick Connects, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
+- [X] **Queues** including their quick connects: `--type queues`
+- [X] **Quick Connects**, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
   `--type quick-connects`
-- [X] Routing Profiles including Routing Profile Queues, the agent availability timer and the manual assignment queues
+- [X] **Routing Profiles** including Routing Profile Queues, the agent availability timer and the manual assignment queues
   (associated where the profile lacks them; none removed): `--type routing-profiles`
-- [X] User Data (except Passwords), with the user's proficiencies (missing ones associated, the rest given the backup's
+- [X] **User Data** (except Passwords), with the user's proficiencies (missing ones associated, the rest given the backup's
   level; none removed): `--type users`
-- [X] Predefined Attributes, their values, purposes and configuration, matched by name in any instance (read-only ones
+- [X] **Predefined Attributes**, their values, purposes and configuration, matched by name in any instance (read-only ones
   left alone): `--type predefined-attributes`
-- [X] Task Templates, with their fields, defaults, constraints, status and the flows they name: `--type task-templates`
-- [X] Views (customer-managed), their name, description and content, saved or published as backed up (not their
+- [X] **Task Templates**, with their fields, defaults, constraints, status and the flows they name: `--type task-templates`
+- [X] **Views** (customer-managed), their name, description and content, saved or published as backed up (not their
   versions): `--type views`
-- [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
-- [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
-- [X] User Hierarchy Groups: `--type user-hierarchy-groups`
-- [X] Prompts, with their audio: `--type prompts` (new audio only from a backup in S3: see
+- [X] **Hours of Operation**, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
+- [X] **User Hierarchy Structure** (its level names): `--type user-hierarchy-structures`
+- [X] **User Hierarchy Groups:** `--type user-hierarchy-groups`
+- [X] **Prompts**, with their audio: `--type prompts` (new audio only from a backup in S3: see
   [How are prompts restored?](#how-are-prompts-restored))
-- [X] Security Profiles, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
-- [X] Phone Numbers, only into the instance that has claimed the number: their description, the flow they're routed to and their tags (restore never claims
+- [X] **Security Profiles**, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
+- [X] **Phone Numbers**, only into the instance that has claimed the number: their description, the flow they're routed to and their tags (restore never claims
   or releases a number): `--type phone-numbers`
-- [X] Agent Statuses, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
-- [X] Evaluation forms, as a new version, activated when the backed-up version was the active one: `--type
+- [X] **Agent Statuses**, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
+- [X] **Evaluation forms**, as a new version, activated when the backed-up version was the active one: `--type
   evaluation-forms`
-- [X] Rules, their conditions, actions and publish status (not their event source, which Connect can't change in
+- [X] **Rules**, their conditions, actions and publish status (not their event source, which Connect can't change in
   place): `--type rules` ([How are rules and evaluation forms restored?](#how-are-rules-and-evaluation-forms-restored))
-- [X] Custom vocabularies (Contact Lens): a missing one made with `--create`, one the instance has checked against the
+- [X] **Custom vocabularies** (Contact Lens): a missing one made with `--create`, one the instance has checked against the
   backup, as Connect can't change one: `--type vocabularies`; and each language's default: `--type default-vocabularies`
   (`common/default-vocabularies.json`) ([How are vocabularies restored?](#how-are-vocabularies-restored))
-- [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
+- [X] **The instance's Lambda functions, Lex bots and attributes**, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
-- [X] The instance's integration config, into the instance it came from or another, each from its file in `common/`:
+- [X] **The instance's integration config**, into the instance it came from or another, each from its file in `common/`:
   `--type instance-storage-configs`, `--type approved-origins`, `--type security-keys`, `--type
   integration-associations` (with their use cases), `--type authentication-profiles` and `--type
   attached-files-configurations` ([How is the instance's integration config

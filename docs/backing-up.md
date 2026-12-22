@@ -2,54 +2,56 @@
 [← README](../README.md)
 
 ## What is included in the backup
-- [X] Published Call Flows (The AWS API restricts this to published flows only)
-- [X] Raw Call flows as json objects without AWS Connect provisioning metadata
-- [X] Flow Modules
-- [X] Flow and flow module aliases and published versions: one file in `flow-versions/` for each flow, and in
+- [X] **Call flows:** one file each in `flows/`, as `DescribeContactFlow` gives it. Published ones only: the AWS API can't
+  describe a flow that was never published.
+- [X] **Raw call flows** (with `--flows-raw`): each flow's and module's content alone in `flows-raw/`, as readable JSON
+  without Connect's own metadata ([What is the Raw Flow?](#what-is-the-raw-flow)).
+- [X] **Flow modules:** one file each in `flows-module/`, as `DescribeContactFlowModule` gives it.
+- [X] **Flow and flow module aliases and published versions:** one file in `flow-versions/` for each flow, and in
   `flow-module-versions/` for each module, that has any, holding its aliases under `Aliases`, as
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
   each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). A flow
   with neither has no file, and the flows' and modules' own files hold their current content, as before.
-- [X] Routing Profiles including Routing Profile Queues, the profile's agent availability timer (in its file, as
+- [X] **Routing Profiles** including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as
   `ListRoutingProfileManualAssignmentQueues` gives them, `[]` when it has none
-- [X] User Data (except Passwords), with the user's proficiencies (proficiency routing) under `Proficiencies` in its
+- [X] **User Data** (except Passwords), with the user's proficiencies (proficiency routing) under `Proficiencies` in its
   file, as `ListUserProficiencies` gives them (`[]` when it has none; left out when they couldn't be listed, the user
   then counted as failed)
-- [X] Predefined Attributes (proficiency routing's attributes, which proficiencies name): one file each in
+- [X] **Predefined Attributes** (proficiency routing's attributes, which proficiencies name): one file each in
   `predefined-attributes/`, as `DescribePredefinedAttribute` gives it, its values under `Values.StringList`
-- [X] Task Templates, active and inactive: one file each in `task-templates/`, as `GetTaskTemplate` gives it, with its
+- [X] **Task Templates**, active and inactive: one file each in `task-templates/`, as `GetTaskTemplate` gives it, with its
   fields, their defaults and constraints, the flows it names (`ContactFlowId`, `SelfAssignFlowId`), the flow module
   its wrap-up hook runs (`ContactHooks.WrapUpFlowId`) and its tags
-- [X] Views (customer-managed ones, such as step-by-step guides; Connect's own are the same in every instance): one
+- [X] **Views** (customer-managed ones, such as step-by-step guides; Connect's own are the same in every instance): one
   file each in `views/`, with the view's newest content: when that's the content last published, as `DescribeView`
   gives it for the view's ID (its `Status` is `PUBLISHED`); when it's only saved, as `DescribeView` gives it for
   `<view ID>:$SAVED` (its `Status` is `SAVED`), with the content last published under `Published` (left out for a
   view never published); and its versions under `Versions`, as
   `ListViewVersions` gives them (`[]` when it has none; left out when they couldn't be listed, the view then counted
   as failed)
-- [X] User Hierarchy Groups
-- [X] User Hierarchy
-- [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
+- [X] **User hierarchy groups:** one file each in `user-hierarchy-groups/`, as `DescribeUserHierarchyGroup` gives it.
+- [X] **User hierarchy structure:** its level names, in `common/user-hierarchy-structures.json`.
+- [X] **Prompts:** each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
   (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's
   `GetPromptFile` gives, so a Lambda in a VPC needs a route to S3. A backup to stdout writes the prompts' JSON only, not their audio. Older
   versions wrote only the list of prompts, to `prompts/prompts.json`; a backup into the same folder leaves that file
   there. Upgrading with your own IAM policy? Add `connect:DescribePrompt` and `connect:GetPromptFile` ([IAM policy](iam-policy.md)): without
   them no prompt is backed up and the backup reports the failures. Restore puts a prompt back with its audio from
   a backup in S3; from a local folder it can't write new audio ([How are prompts restored?](restoring.md#how-are-prompts-restored)).
-- [X] Hours of Operation: one file each in `hours-of-operation/`, the hours under `HoursOfOperation` (with the hours
+- [X] **Hours of Operation:** one file each in `hours-of-operation/`, the hours under `HoursOfOperation` (with the hours
   they inherit from, if any), their overrides (holidays and other changes to the usual hours) under `Overrides` and
   the hours that inherit from them under `ChildHours` (older versions wrote the hours alone, at the top of the file).
   Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:ListHoursOfOperationOverrides` and
   `connect:ListChildHoursOfOperations` to your own policy ([IAM policy](iam-policy.md)): without them no hours of operation are backed up
   and the backup reports the failures. Restore them, overrides and parent and child hours included, with
   `restore --type hours-of-operation` ([Restoring](restoring.md)).
-- [X] Quick Connects: one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
+- [X] **Quick Connects:** one file each in `quick-connects/`, as `DescribeQuickConnect` gives it, with its destination
   (user, queue, phone number or flow) and the flow it uses. Older versions wrote only the list of quick connects, to
   `quick-connects/quick-connects.json`; a backup into the same folder leaves that file there. Restore them with
   `--type quick-connects` ([Restoring](restoring.md)).
-- [X] Queues (except the default AGENT queue): one file each in `queues/`, the queue under `Queue` and the quick
+- [X] **Queues** (except the default AGENT queue): one file each in `queues/`, the queue under `Queue` and the quick
   connects its agents can transfer to under `QuickConnects` (older versions wrote the queue alone, at the top of the
   file). Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:DescribeQuickConnect` and
   `connect:ListQueueQuickConnects` to your own policy ([IAM policy](iam-policy.md)): without the first no quick connect is backed up, and
@@ -57,12 +59,12 @@
   failures. A queue restores with its quick connects (`--type queues`); one written without them leaves the queue's
   quick connects as they are. The email addresses its agents can send from, its default outbound one included, are
   under `EmailAddresses`, each with its ID and the address; `[]` for none, and left out when they couldn't be listed.
-- [X] Email Addresses: one file each in `email-addresses/`, named for the address (as `support@example.com.json`), as
+- [X] **Email Addresses:** one file each in `email-addresses/`, named for the address (as `support@example.com.json`), as
   `DescribeEmailAddress` gives it: its display name, description, tags and alias (the ID of the address that forwards to
   it). The flow that handles mail sent to an address isn't backed up, nor the instance's email domains.
-- [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
+- [X] **Security Profiles:** one file each in `security-profiles/`, with the profile's permissions, applications, flow
   modules and AI agents. Restore them with `restore --type security-profiles` ([Restoring](restoring.md)).
-- [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
+- [X] **Phone Numbers:** one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
   claimed number as `DescribePhoneNumber` gives it and the flow it's routed to (`FlowAssociation`: the flow's ID, ARN
   and name, the ARN and name left out for a flow that isn't listed; left out when the number isn't routed to a flow).
   Restore puts back its description, the flow it's routed to and its tags, never claiming a number (`--type
@@ -70,42 +72,43 @@
   `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
   on the instance ([IAM policy](iam-policy.md)): without them the backup reports the failures. An instance with no claimed numbers needs only
   `connect:ListPhoneNumbersV2`.
-- [X] Agent Statuses: one file each in `agent-statuses/`, as `DescribeAgentStatus` gives it, the instance's own
+- [X] **Agent Statuses:** one file each in `agent-statuses/`, as `DescribeAgentStatus` gives it, the instance's own
   Available and Offline included: their `Type` (`ROUTABLE`, `OFFLINE`; custom ones are `CUSTOM`) tells a restore which
   it can't create. Restore the custom ones with `restore --type agent-statuses` ([Restoring](restoring.md)). Upgrading with
   your own IAM policy? Add `connect:ListAgentStatuses` and `connect:DescribeAgentStatus` on `instance/*/agent-state/*`
   ([IAM policy](iam-policy.md)): without them the backup reports the failures.
-- [X] Rules (Contact Lens rules and the other event sources' rules, drafts included): one file each in `rules/`, as
+- [X] **Rules** (Contact Lens rules and the other event sources' rules, drafts included): one file each in `rules/`, as
   `DescribeRule` gives it: its event source, its conditions (`Function`, as Connect holds it), its actions (the flow
   a task action starts, the users a notification goes to, by ID) and tags. Restore them with `--type rules` ([Restoring](restoring.md)).
-- [X] Evaluation forms: one file each in `evaluation-forms/`, named for the form's ID (titles needn't be unique), as
+- [X] **Evaluation forms:** one file each in `evaluation-forms/`, named for the form's ID (titles needn't be unique), as
   `DescribeEvaluationForm` gives its active version (its latest, a draft, if it was never activated): its sections and
   questions under `Items`, each an object named for its kind (`{"Section":{…}}`, `{"Question":{…}}`, and a question's
   `QuestionTypeProperties` as `{"Numeric":{…}}` and the like, as Connect's API sends them). A draft version newer than
   the active one isn't backed up. An item of a kind this version doesn't know fails that form rather than writing it
   without the item. Restore them with `--type evaluation-forms` ([Restoring](restoring.md)).
-- [X] Custom vocabularies (Contact Lens): one file each in `vocabularies/`, as `DescribeVocabulary` gives it, with its
+- [X] **Custom vocabularies** (Contact Lens): one file each in `vocabularies/`, as `DescribeVocabulary` gives it, with its
   content (the table of phrases, as plain text), language and tags. Only `ACTIVE` ones: one that's still being made (the
   next backup has it), that Connect couldn't make from its content, or that's being deleted is logged with its state and
   counted as skipped.
-- [X] The default vocabulary of each language: `common/default-vocabularies.json`, as `ListDefaultVocabularies` gives
+- [X] **The default vocabulary of each language:** `common/default-vocabularies.json`, as `ListDefaultVocabularies` gives
   them, `[]` when none is set
-- [X] Instance
-- [X] Instance Attributes: `common/attributes.json`
-- [X] Lambda Functions ARN: `common/lambdas.json`
-- [X] Lex Bots: V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
-- [X] Instance storage configs (where call recordings, chat transcripts, scheduled reports, contact trace records,
+- [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
+  reads it to tell which instance the backup came from.
+- [X] **Instance Attributes:** `common/attributes.json`
+- [X] **Lambda Functions ARN:** `common/lambdas.json`
+- [X] **Lex Bots:** V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
+- [X] **Instance storage configs** (where call recordings, chat transcripts, scheduled reports, contact trace records,
   agent events, media streams and the rest go): `common/instance-storage-configs.json`, one entry per resource type
   that has any, with its configs as `ListInstanceStorageConfigs` gives them. A resource type Connect refuses to list
   for the instance (one it doesn't offer there) is left out, logged; any other failure writes nothing, so the last
   backup's file stays.
-- [X] Approved origins: `common/approved-origins.json`
-- [X] Security keys (their public key, PEM): `common/security-keys.json`
-- [X] Integration associations, each with its use cases: `common/integration-associations.json`
-- [X] Authentication profiles, as `DescribeAuthenticationProfile` gives them: `common/authentication-profiles.json`.
+- [X] **Approved origins:** `common/approved-origins.json`
+- [X] **Security keys** (their public key, PEM): `common/security-keys.json`
+- [X] **Integration associations**, each with its use cases: `common/integration-associations.json`
+- [X] **Authentication profiles**, as `DescribeAuthenticationProfile` gives them: `common/authentication-profiles.json`.
   Connect turns them on per account: where it refuses them ("not allowed to use this feature") they're skipped, and
   no file is written. A profile that can't be described writes nothing, so the last backup's file stays.
-- [X] Attached files configurations (each attachment scope's allowed extensions and size limit, the defaults included):
+- [X] **Attached files configurations** (each attachment scope's allowed extensions and size limit, the defaults included):
   `common/attached-files-configurations.json`
 
 Upgrading with your own IAM policy? The instance's integration config needs `connect:ListInstanceStorageConfigs`,
