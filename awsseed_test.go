@@ -1049,6 +1049,11 @@ func seedFormItems() []types.EvaluationFormItem {
 	}
 }
 
+// maxFormVersions is when the seeded form is made again: every run adds versions to it, on both instances, and Connect
+// allows a form 50 (its feature specifications), then refuses with "Versions limit exceeded". It leaves room for the
+// versions one run adds.
+const maxFormVersions = 40
+
 // seedEvaluationFormIn makes the seeded evaluation form, or activates its latest version if none is active. A form
 // the role or account can't have is recorded in formSkipped and isn't an error.
 func (s *seeded) seedEvaluationFormIn(ctx context.Context, svc *connect.Client, in *string) error {
@@ -1073,6 +1078,15 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 	if err != nil {
 		return err
 	}
+	if found != nil && found.LatestVersion >= maxFormVersions {
+		// With no version named, the whole form goes, every version of it
+		if _, err := svc.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: found.EvaluationFormId,
+		}); err != nil {
+			return fmt.Errorf("delete the form at version %d: %w", found.LatestVersion, err)
+		}
+		found = nil
+	}
 	version := int32(1)
 	if found != nil {
 		s.evaluationFormID = aws.ToString(found.EvaluationFormId)
@@ -1081,10 +1095,19 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 		}
 		version = found.LatestVersion
 	} else {
-		made, err := svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
-			InstanceId: in, Title: aws.String(seedEvaluationForm), Description: aws.String(seedDescription),
-			Items: seedFormItems(),
-		})
+		var made *connect.CreateEvaluationFormOutput
+		// Connect may take a moment to free a deleted form's title
+		for try := 1; ; try++ {
+			made, err = svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
+				InstanceId: in, Title: aws.String(seedEvaluationForm), Description: aws.String(seedDescription),
+				Items: seedFormItems(),
+			})
+			var conflict *types.ResourceConflictException
+			if !errors.As(err, &conflict) || try == 6 {
+				break
+			}
+			time.Sleep(5 * time.Second)
+		}
 		if err != nil {
 			return err
 		}
