@@ -10,6 +10,9 @@
 
 A tool to back-up and restore AWS Connect.  You can back-up to file, S3 or just to stdout.
 
+**Upgrading?** A new version can need more IAM permissions, or change an option your scripts use: see
+[what to change for each version](#upgrading).
+
 ```
 usage: connect-backup [<flags>] <command> [<args> ...]
 
@@ -56,6 +59,8 @@ trust it, hence `brew trust` (for this cask only; `--tap sethkor/tap` trusts the
 formula? Trust the cask as above and the next `brew update` moves it to the cask; if it has already run without the
 trust, `brew uninstall connect-backup` and install the cask as above. The macOS binary isn't notarised, so the cask
 clears its quarantine flag on install.
+
+`brew upgrade --cask connect-backup` upgrades it. Check [what to change](#upgrading) for the new version first.
 
 On Windows (amd64, 386 or arm64), from the first release after v0.8.0, use [Scoop](https://scoop.sh/). Its bucket is
 in the same repository as the tap:
