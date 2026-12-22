@@ -28,9 +28,9 @@ func readViewFile(t *testing.T, out, name string) viewBackup {
 	return got
 }
 
-// TestBackupViewsReadBack reads back each view's file: the view's newest content as DescribeView gave it for $SAVED,
-// its members at the top of the file, its published content under Published when the newest is only saved and there
-// is one, and its versions
+// TestBackupViewsReadBack reads back each view's file: the view's newest content, its members at the top of the file
+// (the published view's from the ID alone, the others' from $SAVED), its published content under Published when the
+// newest is only saved and there is one, and its versions
 func TestBackupViewsReadBack(t *testing.T) {
 	out, cb, err := backupFake(t, &fakeConnect{})
 	if err != nil {
@@ -40,16 +40,11 @@ func TestBackupViewsReadBack(t *testing.T) {
 		t.Errorf("views written = %d, want %d", cb.tally.written[Views], n)
 	}
 	for _, fv := range testFakeViews() {
-		want := fv.saved
+		want, wantPublished := fv.file()
 		t.Run(aws.ToString(want.Name), func(t *testing.T) {
 			got := readViewFile(t, out, aws.ToString(want.Name))
 			if !reflect.DeepEqual(got.View, want) {
 				t.Errorf("view read back\ngot:  %s\nwant: %s", dump(reflect.ValueOf(got.View)), dump(reflect.ValueOf(want)))
-			}
-			// A published view's newest content is its published content: Published is left out for it
-			wantPublished := fv.published
-			if want.Status == types.ViewStatusPublished {
-				wantPublished = nil
 			}
 			if !reflect.DeepEqual(got.Published, wantPublished) {
 				t.Errorf("view's published content\ngot:  %s\nwant: %s", dump(reflect.ValueOf(got.Published)),
@@ -81,17 +76,19 @@ func TestBackupViewNoAnswer(t *testing.T) {
 }
 
 // TestBackupViewPublishedFails checks a view whose published content can't be described is counted as failed and
-// written nowhere, and the backup goes on: written without it, its restore would lose the published content
+// written nowhere, and the backup goes on: written without it, its restore would lose the published content. Both
+// published views fail; the one never published is written.
 func TestBackupViewPublishedFails(t *testing.T) {
 	out, cb, err := backupFake(t, &fakeConnect{errs: map[string]error{"DescribeView published": errBoom}})
 	if err == nil || !strings.Contains(err.Error(), `describe view "example-edited-view"'s published content`) {
 		t.Fatalf("Backup() = %v, want the failure, naming the view", err)
 	}
-	if cb.tally.failed[Views] != 1 || cb.tally.written[Views] != len(testViews())-1 {
-		t.Errorf("views: %d failed, %d written, want 1 and %d", cb.tally.failed[Views], cb.tally.written[Views],
-			len(testViews())-1)
+	if cb.tally.failed[Views] != 2 || cb.tally.written[Views] != len(testViews())-2 {
+		t.Errorf("views: %d failed, %d written, want 2 and %d", cb.tally.failed[Views], cb.tally.written[Views],
+			len(testViews())-2)
 	}
-	if got, want := listFiles(t, out), goldenWithout(t, "views/example-edited-view.json"); !slices.Equal(got, want) {
+	got, want := listFiles(t, out), goldenWithout(t, "views/example-edited-view.json", "views/example-view.json")
+	if !slices.Equal(got, want) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
 	}
 }

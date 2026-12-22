@@ -111,6 +111,13 @@ type fakeConnect struct {
 	noTaskTemplate, noView bool
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
+	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and
+	// evaluationFormItems, when set, are the items DescribeEvaluationForm gives every form; describedFormVersions
+	// records the version each DescribeEvaluationForm asked for, 0 for none (fakes_rules_test.go,
+	// fakes_evaluation_forms_test.go)
+	noRule, noEvaluationForm bool
+	evaluationFormItems      []types.EvaluationFormItem
+	describedFormVersions    []int32
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number

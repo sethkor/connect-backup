@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -26,6 +27,9 @@ import (
 //   - timestamps are epoch seconds, a JSON number with up to three decimals (milliseconds)
 //   - strings escape only '"', '\\' and control characters: "<", ">", "&" and non-ASCII are written as they are
 //   - map keys are sorted; []byte is base64
+//   - a union (an SDK interface whose members are its kinds, such as an evaluation form's items) is an object with
+//     one member, named for its kind, as Connect's API sends it: {"Section":{...}}. Only the unions listed in unions
+//     are written; any other interface is written as its value, which can't be read back.
 //
 // encoding/json can't be used: it writes timestamps as RFC 3339 strings and refuses epoch seconds when reading.
 
@@ -34,6 +38,83 @@ var (
 	millisPerSec  = new(big.Float).SetInt64(1e3)
 	errNotPointer = errors.New("decodeBackup needs a non-nil pointer")
 )
+
+// unionType is one SDK union: its interface type, and its member types (each a pointer to a struct with one member,
+// Value) by the name the backup format gives them, the member type's name less the interface's name and "Member"
+type unionType struct {
+	iface  reflect.Type
+	byName map[string]reflect.Type
+	byType map[reflect.Type]string
+}
+
+// unionOf lists union iface (a nil pointer to the interface) and its members (pointers to each member type)
+func unionOf(iface interface{}, members ...interface{}) unionType {
+	u := unionType{iface: reflect.TypeOf(iface).Elem(), byName: map[string]reflect.Type{},
+		byType: map[reflect.Type]string{}}
+	prefix := u.iface.Name() + "Member"
+	for _, m := range members {
+		t := reflect.TypeOf(m)
+		name := strings.TrimPrefix(t.Elem().Name(), prefix)
+		u.byName[name] = t
+		u.byType[t] = name
+	}
+	return u
+}
+
+// unions are the unions the backup format reads and writes, by interface type
+var unions = unionsByType(evaluationFormUnions)
+
+func unionsByType(lists ...[]unionType) map[reflect.Type]unionType {
+	m := map[reflect.Type]unionType{}
+	for _, list := range lists {
+		for _, u := range list {
+			m[u.iface] = u
+		}
+	}
+	return m
+}
+
+// encodeUnion writes v, a non-nil value of union u, as an object with one member, named for v's kind. A kind this
+// version doesn't know (types.UnknownUnionMember, a newer API's) is an error: written without it, the object would
+// restore wrong.
+func encodeUnion(buf *bytes.Buffer, v reflect.Value, u unionType) error {
+	member := v.Elem()
+	if member.Kind() == reflect.Pointer && member.IsNil() {
+		return fmt.Errorf("backup format: %s: a nil %s", u.iface, member.Type())
+	}
+	name, ok := u.byType[member.Type()]
+	if !ok {
+		return fmt.Errorf("backup format: %s: a kind this version can't back up (%s)", u.iface, member.Type())
+	}
+	buf.WriteByte('{')
+	writeJSONString(buf, name)
+	buf.WriteByte(':')
+	if err := encodeValue(buf, member.Elem().FieldByName("Value")); err != nil {
+		return err
+	}
+	buf.WriteByte('}')
+	return nil
+}
+
+// decodeUnion sets v, of union u, from data, an object with one member naming its kind
+func decodeUnion(v reflect.Value, data interface{}, u unionType) error {
+	obj, ok := data.(map[string]interface{})
+	if !ok || len(obj) != 1 {
+		return fmt.Errorf("backup format: %s: want an object with one member, got %v", u.iface, data)
+	}
+	for name, value := range obj {
+		t, ok := u.byName[name]
+		if !ok {
+			return fmt.Errorf("backup format: %s: a kind this version can't restore (%q)", u.iface, name)
+		}
+		member := reflect.New(t.Elem())
+		if err := decodeValue(member.Elem().FieldByName("Value"), value); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		v.Set(member)
+	}
+	return nil
+}
 
 // encodeBackup returns v as a backup file's content
 func encodeBackup(v interface{}) ([]byte, error) {
@@ -45,6 +126,11 @@ func encodeBackup(v interface{}) ([]byte, error) {
 // encodeValue writes v. A nil pointer writes nothing, as jsonutil did: a struct member that's nil is left out before
 // this is reached, so that only matters for a nil inside a list or map, which the SDKs don't return.
 func encodeValue(buf *bytes.Buffer, v reflect.Value) error {
+	if v.Kind() == reflect.Interface && !v.IsNil() {
+		if u, ok := unions[v.Type()]; ok {
+			return encodeUnion(buf, v, u)
+		}
+	}
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return nil
@@ -261,6 +347,11 @@ func decodeBackup(data []byte, v interface{}) error {
 func decodeValue(v reflect.Value, data interface{}) error {
 	if data == nil {
 		return nil
+	}
+	if v.Kind() == reflect.Interface {
+		if u, ok := unions[v.Type()]; ok {
+			return decodeUnion(v, data, u)
+		}
 	}
 	if v.Kind() == reflect.Pointer {
 		elem := reflect.New(v.Type().Elem())

@@ -82,8 +82,12 @@ time: every run changes the same instances.
   assignment queue (the plain queue, for chat), an active task template naming the plain flow, with a text field, an
   inactive one, and three views: one published (with a version), one only saved, and one published and then edited
   and saved (the role may be denied the task templates or the views: those steps are then left out and their checks
-  skipped, saying so). The seeder finds what's already there by name and puts back anything the tests change. It also
-  associates the test function `sethkor-connect-test-function`, made outside
+  skipped, saying so), and, where the role and the account allow (Contact Lens may be off), a rule (`cbit-rule`:
+  real-time call analysis, the API reference's example conditions naming the plain queue, assigning its contact
+  category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or one Connect
+  refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below) says the
+  account has them, which makes a refusal a failure. The seeder finds what's already there by name and puts back
+  anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
   `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or remove that policy only for that
@@ -99,8 +103,10 @@ time: every run changes the same instances.
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
   agent's proficiency and the routing profile's timer and manual assignment queue, for the task templates' status,
   flow and field and each view's status, content, published content and versions (the role may be denied backing them
-  up: their checks are then skipped), that `common/lambdas.json` names the test function, that
-  `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
+  up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
+  active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
+  or describe call), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
+  Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
@@ -109,10 +115,11 @@ time: every run changes the same instances.
   feature, so that file isn't required); restore a routing profile (a queue, its agent availability timer and its
   manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
   description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
-  value added), the custom agent status (its description and state; Available and Offline are left alone), the seeded
-  security profile (its description and permissions), the active task template (its description and status), the
-  edited view (its published content changed: the restore publishes the backup's and saves the edits over it) and the
-  seeded hours of operation (their description, an override
+  value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
+  back as a newer active version), each where it was seeded, the custom agent status (its description and state;
+  Available and Offline are left alone), the seeded security profile (its description and permissions), the active
+  task template (its description and status), the edited view (its published content changed: the restore publishes
+  the backup's and saves the edits over it) and the seeded hours of operation (their description, an override
   changed and one added, the child hours unlinked), the test function (unlinked) and `AUTO_RESOLVE_BEST_VOICES`
   (flipped: the role is denied the attributes that take or place calls, which the test leaves alone) in place after
   changing them, and the Lex bots and each integration config file the backup holds over themselves; add a `cbit`
@@ -148,6 +155,13 @@ in `phone-numbers/` holds the number and the flow it's routed to, and restore on
 description and routing it to another seeded flow. Unset, the phone number checks are skipped, except
 that an instance with no numbers must back up with an empty `phone-numbers/`. CI sets it from the `aws-integration`
 environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
+`CB_AWS_TEST_RULES=1` says the test account has rules and evaluation forms (Contact Lens on): the seeder then fails
+when Connect refuses to make the rule or the form, where unset it skips their checks, saying so (access denied is
+skipped either way); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
+the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
+`connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
+`connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
+`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on
@@ -169,17 +183,22 @@ attached as `connect-backup.sigstore.json` (README.md, "Verifying a download", s
 published, and only then is the Homebrew cask (`Casks/connect-backup.rb` in sethkor/homebrew-tap) updated. While the
 tap still has the old `Formula/connect-backup.rb`, that step then adds `"connect-backup": "connect-backup"` to the
 tap's `tap_migrations.json` (which moves formula installs to the cask on their next `brew update`, where the user
-trusts the cask) and deletes the formula, once.
+trusts the cask) and deletes the formula, once. Then the Scoop manifest goes to the same repository as
+`bucket/connect-backup.json`.
 
 A run that fails after tagging leaves the tag (and perhaps an unpublished draft: delete the draft): release again
 with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
 `Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
-next release.
+next release. If the Scoop step failed, copy the manifest from its log into `bucket/connect-backup.json` there; if it
+failed because the manifest lacks the amd64, 386 or arm64 build, add that build to it first. Two failures leave no
+manifest in the log: GoReleaser wrote none (the step says so), or the Homebrew step failed, so the Scoop step didn't
+run. Then the tap keeps the previous version's manifest, if it has one, and the next release replaces it (or write it
+by hand, with this version, its URLs and the hashes from `checksums.txt`).
 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
-editing the release: with immutable releases on, a published release can't be changed. The Homebrew token is a secret
-of the `release` environment, which only `master` can deploy to. The Lambda isn't part of a release: it's built and
-deployed with the Makefile's SAM targets (README.md, "Lambda").
+editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
+writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
+isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
 
 ## Licence of contributions
 

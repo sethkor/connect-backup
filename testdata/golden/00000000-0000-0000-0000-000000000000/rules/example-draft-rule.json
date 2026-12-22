@@ -1,0 +1,1 @@
+{"Function":"{\"Version\":\"1.0\",\"RuleFunction\":{}}","Name":"example-draft-rule","PublishStatus":"DRAFT","RuleArn":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/rule/00000000-0000-0000-0000-000000000122","RuleId":"00000000-0000-0000-0000-000000000122","TriggerEventSource":{"EventSourceName":"OnPostCallAnalysisAvailable"}}

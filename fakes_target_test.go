@@ -35,9 +35,8 @@ type fakeTarget struct {
 	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
 	// in place of the golden backup's audio
 	promptAudioPath string
-	// noSecurityKeys makes ListSecurityKeys answer with none, and securityKeyErr is AssociateSecurityKey's answer
-	noSecurityKeys bool
-	securityKeyErr error
+	// authProfileErr, when set, is UpdateAuthenticationProfile's answer
+	authProfileErr error
 }
 
 func (f *fakeTarget) made() *string {
@@ -543,9 +542,6 @@ func (f *fakeTarget) ListApprovedOrigins(context.Context, *connect.ListApprovedO
 }
 
 func (f *fakeTarget) ListSecurityKeys(context.Context, *connect.ListSecurityKeysInput, ...func(*connect.Options)) (*connect.ListSecurityKeysOutput, error) {
-	if f.noSecurityKeys {
-		return &connect.ListSecurityKeysOutput{}, nil
-	}
 	return &connect.ListSecurityKeysOutput{SecurityKeys: []types.SecurityKey{
 		{AssociationId: aws.String(targetID(testSecurityKeyID)), Key: aws.String(testSecurityKeyPEM)},
 	}}, nil
@@ -586,9 +582,6 @@ func (f *fakeTarget) AssociateApprovedOrigin(_ context.Context, in *connect.Asso
 }
 
 func (f *fakeTarget) AssociateSecurityKey(_ context.Context, in *connect.AssociateSecurityKeyInput, _ ...func(*connect.Options)) (*connect.AssociateSecurityKeyOutput, error) {
-	if f.securityKeyErr != nil {
-		return nil, f.securityKeyErr
-	}
 	f.writes = append(f.writes, in)
 	return &connect.AssociateSecurityKeyOutput{}, nil
 }
@@ -604,6 +597,9 @@ func (f *fakeTarget) CreateUseCase(_ context.Context, in *connect.CreateUseCaseI
 }
 
 func (f *fakeTarget) UpdateAuthenticationProfile(_ context.Context, in *connect.UpdateAuthenticationProfileInput, _ ...func(*connect.Options)) (*connect.UpdateAuthenticationProfileOutput, error) {
+	if f.authProfileErr != nil {
+		return nil, f.authProfileErr
+	}
 	f.writes = append(f.writes, in)
 	return &connect.UpdateAuthenticationProfileOutput{}, nil
 }
@@ -655,4 +651,51 @@ func (f *fakeTarget) UpdateViewContent(_ context.Context, in *connect.UpdateView
 func (f *fakeTarget) UpdateViewMetadata(_ context.Context, in *connect.UpdateViewMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateViewMetadataOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.UpdateViewMetadataOutput{}, nil
+}
+
+// The target's rules and evaluation forms, listed by name and title. Each form is described as at version 1, active
+// (so locked): restoring over it makes a new version.
+func (f *fakeTarget) ListRules(context.Context, *connect.ListRulesInput, ...func(*connect.Options)) (*connect.ListRulesOutput, error) {
+	return &connect.ListRulesOutput{RuleSummaryList: summaries(f, Rules, func(id, arn, name *string) types.RuleSummary {
+		return types.RuleSummary{RuleId: id, RuleArn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) CreateRule(_ context.Context, in *connect.CreateRuleInput, _ ...func(*connect.Options)) (*connect.CreateRuleOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateRuleOutput{RuleId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateRule(_ context.Context, in *connect.UpdateRuleInput, _ ...func(*connect.Options)) (*connect.UpdateRuleOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRuleOutput{}, nil
+}
+
+func (f *fakeTarget) ListEvaluationForms(context.Context, *connect.ListEvaluationFormsInput, ...func(*connect.Options)) (*connect.ListEvaluationFormsOutput, error) {
+	return &connect.ListEvaluationFormsOutput{EvaluationFormSummaryList: summaries(f, EvaluationForms,
+		func(id, arn, name *string) types.EvaluationFormSummary {
+			return types.EvaluationFormSummary{EvaluationFormId: id, EvaluationFormArn: arn, Title: name,
+				ActiveVersion: aws.Int32(1), LatestVersion: 1}
+		})}, nil
+}
+
+func (f *fakeTarget) DescribeEvaluationForm(_ context.Context, in *connect.DescribeEvaluationFormInput, _ ...func(*connect.Options)) (*connect.DescribeEvaluationFormOutput, error) {
+	return &connect.DescribeEvaluationFormOutput{EvaluationForm: &types.EvaluationForm{EvaluationFormId: in.EvaluationFormId,
+		EvaluationFormVersion: 1, Locked: true, Status: types.EvaluationFormVersionStatusActive}}, nil
+}
+
+func (f *fakeTarget) CreateEvaluationForm(_ context.Context, in *connect.CreateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.CreateEvaluationFormOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateEvaluationFormOutput{EvaluationFormId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateEvaluationForm(_ context.Context, in *connect.UpdateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.UpdateEvaluationFormOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateEvaluationFormOutput{EvaluationFormId: in.EvaluationFormId,
+		EvaluationFormVersion: in.EvaluationFormVersion + 1}, nil
+}
+
+func (f *fakeTarget) ActivateEvaluationForm(_ context.Context, in *connect.ActivateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.ActivateEvaluationFormOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.ActivateEvaluationFormOutput{}, nil
 }

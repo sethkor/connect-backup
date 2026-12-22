@@ -39,6 +39,9 @@ jobs:
       # "1" once the source instance has a claimed test number (claimed outside this repo, never by the tests): the
       # environment's variable, empty when it isn't set
       CB_AWS_TEST_PHONE_NUMBER: ${{ vars.CB_AWS_TEST_PHONE_NUMBER }}
+      # "1" once the test account is known to have rules and evaluation forms (Contact Lens): the seeder then fails when
+      # Connect refuses to make them, where empty it skips their checks
+      CB_AWS_TEST_RULES: ${{ vars.CB_AWS_TEST_RULES }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

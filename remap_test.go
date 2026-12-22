@@ -59,7 +59,8 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 // prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
-		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views}
+		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
+		EvaluationForms, Rules}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -93,7 +94,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
-		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent"} {
+		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent",
+		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -157,7 +159,47 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 				t.Errorf("queue's quick connects %q, want the target's %q", in.QuickConnectIds, want)
 			}
 		}
+		// The rule's task action starts the target's flow and its notification goes to the target's user
+		if in, ok := w.(*connect.UpdateRuleInput); ok && aws.ToString(in.Name) == "example-rule" {
+			if got := ruleRefs(in.Actions); !slices.Equal(got, []string{targetID(testFlowID), targetID(testUserID)}) {
+				t.Errorf("rule's flow and user %q, want the target's", got)
+			}
+		}
+		// The active form is restored as a new version (the target's is locked), which is activated
+		if in, ok := w.(*connect.UpdateEvaluationFormInput); ok && !aws.ToBool(in.CreateNewVersion) {
+			t.Errorf("evaluation form %s updated in place, want a new version of the target's locked one",
+				aws.ToString(in.EvaluationFormId))
+		}
+		if in, ok := w.(*connect.ActivateEvaluationFormInput); ok && (aws.ToString(in.EvaluationFormId) !=
+			targetID(testEvaluationFormID) || in.EvaluationFormVersion != 2) {
+			t.Errorf("activated evaluation form %s version %d, want the target's %s version 2",
+				aws.ToString(in.EvaluationFormId), in.EvaluationFormVersion, targetID(testEvaluationFormID))
+		}
 	}
+	// Only the backed-up form that was active is activated; the draft is left a draft
+	if n := strings.Count(strings.Join(names, " "), "ActivateEvaluationForm"); n != 1 {
+		t.Errorf("%d evaluation forms activated, want 1: %q", n, names)
+	}
+	// Rules after the forms an automated evaluation can name, and after the flows a task starts
+	for _, pair := range [][2]string{{"UpdateEvaluationForm", "UpdateRule"}, {"UpdateContactFlowContent", "UpdateRule"}} {
+		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
+			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
+		}
+	}
+}
+
+// ruleRefs lists the flow each task action of actions starts and the users each notification goes to, in order
+func ruleRefs(actions []types.RuleAction) []string {
+	var out []string
+	for _, a := range actions {
+		if a.TaskAction != nil {
+			out = append(out, aws.ToString(a.TaskAction.ContactFlowId))
+		}
+		if a.SendNotificationAction != nil && a.SendNotificationAction.Recipient != nil {
+			out = append(out, a.SendNotificationAction.Recipient.UserIds...)
+		}
+	}
+	return out
 }
 
 // TestRestoreBackupCreateMissing restores the golden backup into an instance holding only what restore can't make:
@@ -192,8 +234,9 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	// (the target has none at all; the instance's own two are skipped)
 	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
 		"CreateView", "CreateView", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
-		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
-		"CreateQuickConnect", "CreateContactFlowModule"}
+		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
+		"CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
+		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
@@ -265,6 +308,20 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			if got := aws.ToString(in.ContactFlowId); got != made["CreateContactFlowInput"] {
 				t.Errorf("flow content written to %s, want the flow made, %s", got, made["CreateContactFlowInput"])
 			}
+		case *connect.CreateRuleInput:
+			if aws.ToString(in.Name) == "example-rule" {
+				want := []string{made["CreateContactFlowInput"], made["CreateUserInput"]}
+				if got := ruleRefs(in.Actions); !slices.Equal(got, want) {
+					t.Errorf("rule made with flow and user %q, want the ones made, %q", got, want)
+				}
+			}
+		case *connect.UpdateRuleInput, *connect.UpdateEvaluationFormInput:
+			t.Errorf("%T: a rule or form this restore made was restored again", in)
+		case *connect.ActivateEvaluationFormInput:
+			// The first form made, the active one (the backup's files are read in name order)
+			if in.EvaluationFormVersion != 1 {
+				t.Errorf("activated version %d of the form made, want 1", in.EvaluationFormVersion)
+			}
 		case *connect.CreateQuickConnectInput:
 			c := in.QuickConnectConfig
 			if u := c.UserConfig; u != nil && aws.ToString(u.UserId) != made["CreateUserInput"] {
@@ -299,7 +356,8 @@ func TestRestoreBackupDryRun(t *testing.T) {
 		t.Errorf("a dry run changed the instance: %q", target.writeNames())
 	}
 	for _, want := range []string{"would call CreateQueue ", "would call UpdateContactFlowContent ",
-		"would call CreateQuickConnect ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
+		"would call CreateQuickConnect ", "would call CreateEvaluationForm ", "would call ActivateEvaluationForm ",
+		"would call CreateRule ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run output has no %q:\n%s", want, out.String())
 		}

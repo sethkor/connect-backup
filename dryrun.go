@@ -345,6 +345,36 @@ func (d *dryRunConnect) UpdateRoutingProfileAgentAvailabilityTimer(_ context.Con
 		&connect.UpdateRoutingProfileAgentAvailabilityTimerOutput{})
 }
 
+func (d *dryRunConnect) CreateRule(_ context.Context, in *connect.CreateRuleInput, _ ...func(*connect.Options)) (*connect.CreateRuleOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateRule", in, &connect.CreateRuleOutput{RuleId: id, RuleArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateRule(_ context.Context, in *connect.UpdateRuleInput, _ ...func(*connect.Options)) (*connect.UpdateRuleOutput, error) {
+	return dryRun(d, "UpdateRule", in, &connect.UpdateRuleOutput{})
+}
+
+func (d *dryRunConnect) CreateEvaluationForm(_ context.Context, in *connect.CreateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.CreateEvaluationFormOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateEvaluationForm", in, &connect.CreateEvaluationFormOutput{EvaluationFormId: id,
+		EvaluationFormArn: aws.String("arn:dry-run:" + *id)})
+}
+
+// UpdateEvaluationForm answers with the version the update would make: the next one when it makes a new version
+func (d *dryRunConnect) UpdateEvaluationForm(_ context.Context, in *connect.UpdateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.UpdateEvaluationFormOutput, error) {
+	version := in.EvaluationFormVersion
+	if aws.ToBool(in.CreateNewVersion) {
+		version++
+	}
+	return dryRun(d, "UpdateEvaluationForm", in, &connect.UpdateEvaluationFormOutput{EvaluationFormId: in.EvaluationFormId,
+		EvaluationFormVersion: version})
+}
+
+func (d *dryRunConnect) ActivateEvaluationForm(_ context.Context, in *connect.ActivateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.ActivateEvaluationFormOutput, error) {
+	return dryRun(d, "ActivateEvaluationForm", in, &connect.ActivateEvaluationFormOutput{EvaluationFormId: in.EvaluationFormId,
+		EvaluationFormVersion: in.EvaluationFormVersion})
+}
+
 func (d *dryRunConnect) UpdateAgentStatus(_ context.Context, in *connect.UpdateAgentStatusInput, _ ...func(*connect.Options)) (*connect.UpdateAgentStatusOutput, error) {
 	return dryRun(d, "UpdateAgentStatus", in, &connect.UpdateAgentStatusOutput{})
 }
