@@ -323,7 +323,8 @@ func (m *mapper) objectID(ctx context.Context, element ConnectElement, srcID *st
 }
 
 // find reports whether the target holds the backed-up object r: by ID in the instance the backup came from (or one
-// this restore made from it), else by name
+// this restore made from it), else by name, among those that aren't another backed-up object's (claimed): two evaluation
+// forms may share a title, and one mustn't be restored over the other
 func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) (bool, error) {
 	if _, ok := m.created[element][r.id]; ok {
 		return true, nil
@@ -337,10 +338,24 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 			return true, nil
 		}
 	}
-	match, ok, err := m.targetByName(ctx, element, r.name)
-	if err != nil || !ok {
+	sources, err := m.sourceIndex(ctx, element)
+	if err != nil {
 		return false, err
 	}
+	var free []objectRef
+	for _, o := range x.byName[r.name] {
+		if !m.claimed(sources, element, r, o.id) {
+			free = append(free, o)
+		}
+	}
+	if len(free) == 0 {
+		return false, nil
+	}
+	if len(free) > 1 {
+		_, _, err := m.targetByName(ctx, element, r.name) // says how many there are
+		return false, err
+	}
+	match := free[0]
 	// Mapped from here on, as an object this restore made is: in the same instance, an object made again by hand
 	// has a new ID
 	if match.id != r.id {
@@ -351,6 +366,18 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, r.name, r.id), r.id, match.id)
 	}
 	return true, nil
+}
+
+// claimed reports whether the target's object id, named as the backed-up object r is, is another backed-up object's: in
+// the instance the backup came from, one still there under its own ID; anywhere, one that another of r's name was
+// already matched to or made as
+func (m *mapper) claimed(sources *objectIndex, element ConnectElement, r objectRef, id string) bool {
+	if _, ok := sources.byID[id]; ok && id != r.id && m.sameInstance() {
+		return true
+	}
+	return slices.ContainsFunc(sources.byName[r.name], func(o objectRef) bool {
+		return o.id != r.id && m.created[element][o.id] == id
+	})
 }
 
 // targetByName is the target's one object of element named name: none (false), or an error when there are several
@@ -875,6 +902,16 @@ func (m *mapper) lambdaFunction(ctx context.Context, target instanceARN, name, q
 		return fn + qualifier, nil
 	}
 	return "", fmt.Errorf("%w: Lambda function %s isn't associated with instance %s", ErrUnmapped, name, m.target.id)
+}
+
+// warn reports something a restore did that its caller should look at: where a dry run prints, otherwise to the log. A
+// whole-backup restore's silent check pass says nothing, so it's said once.
+func (m *mapper) warn(format string, args ...any) {
+	if m.out != nil {
+		m.logf("warning: "+format, args...)
+	} else {
+		log.Printf("Warning: "+format, args...)
+	}
 }
 
 // refName is how messages name a backed-up object: its name, quoted, but a phone number by its backed-up ID, as the

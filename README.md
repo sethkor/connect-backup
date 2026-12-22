@@ -526,6 +526,15 @@ Newest first.  Each entry covers what you must change when you move up from the 
   the lowest ID keeps `Team.json`, the others are `Team~<id>.json`.  Before, each overwrote the last, so the backup held only one of them.
   Every other file name is unchanged, and older backups restore as before.
 
+**Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
+makes no new version of it. A task template restored into another instance names that instance's quick connects in its
+fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed when the view
+has versions but Connect won't describe its published content: it's written without that content, as before, but the
+backup now exits non-zero.
+
+**IAM.** An in-place restore of an evaluation form whose latest version isn't active also needs
+`connect:ListEvaluationForms`, to find the active one.
+
 ### To v0.10.0 (from v0.9.0)
 The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
 (`common/default-vocabularies.json`) (https://github.com/sethkor/connect-backup/issues/121).
@@ -993,7 +1002,7 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 | `restore --type task-templates` | `connect:UpdateTaskTemplate` on `task-template/*` and `connect:TagResource` for a tagged template; with `--create`, `connect:CreateTaskTemplate` (and `connect:TagResource` on the new template: Connect's create takes no tags) |
 | `restore --type views` | `connect:UpdateViewMetadata`, `connect:UpdateViewContent` on `view/*` and `connect:TagResource` for a tagged view; with `--create`, `connect:CreateView` (with `connect:TagResource` for a tagged view) and `connect:UpdateViewContent` for a view published and then edited |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
-| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
+| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:ListEvaluationForms` (to find the active version, when the latest isn't it), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
 | `restore --type rules` | `connect:UpdateRule` on `instance/*/rule/*`; with `--create`, `connect:CreateRule` |
 | `restore --type vocabularies` | `connect:SearchVocabularies`, `connect:DescribeVocabulary` on `instance/*/vocabulary/*`; with `--create`, `connect:CreateVocabulary` there too |
 | `restore --type default-vocabularies` | `connect:ListDefaultVocabularies`, `connect:AssociateDefaultVocabulary` (only for a language whose default differs) on the instance, and `connect:SearchVocabularies` on `instance/*/vocabulary/*` |
@@ -1182,11 +1191,16 @@ status, so one made by mistake can only be disabled.
 An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
 version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and activates
 it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it has one,
-active. A restore over a form whose latest version is locked makes a new version; an unlocked latest draft is
-overwritten. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
+active. A form whose active version has the backed-up active version's content already gets no new version, and a newer
+draft of it is left alone. Otherwise an unlocked latest draft is overwritten, with a warning (`--dry-run` prints it too)
+unless it's the backed-up version itself: the backup doesn't hold that draft. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
 form restored over is the one of the same title there, and the users its review notifications go to are mapped by name.
 An answer option scored 0 in a scored form is sent with its score of 0, which the AWS SDK would otherwise leave out
-(Connect then refuses the form: "Answer options must define a score").
+(Connect then refuses the form: "Answer options must define a score"), and so is a section's or question's weight of 0
+where those beside it have weights. Two forms may share a title. In the instance the backup came from, `restore --all`
+matches each by its ID, and never takes one for the other when one is gone. In another instance, where only the title
+could tell them apart, it refuses them, unless `--create-missing` is given: then a form there of that title is restored
+over with the first of them, and the others are made. If the instance has several of that title, it's refused.
 
 `--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
 Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
@@ -1198,8 +1212,8 @@ in the conditions that's no backed-up object's (a value that merely looks like a
 event source that's a third-party integration (with `--create`) can't be mapped, and refuses the restore before
 anything changes. In the instance the backup came from, everything is sent as it was backed up, but for the IDs of
 objects the restore has just made again (`--all --create-missing`), which become the new ones. `restore --all`
-restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a form
-or rule it has just made with `--create-missing`.
+restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a
+prompt, form or rule it has just made with `--create-missing`.
 
 #### How are vocabularies restored?
 Connect can make and delete a custom vocabulary, but not change one. So `--type vocabularies` looks for the
@@ -1250,8 +1264,9 @@ refused instead, before any change.
 A task template restores in place by its ID (in another instance, the template of its name there), or with
 `--create NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names
 (its flow and self-assign flow) and the flow module its wrap-up hook runs, each mapped to the flow or module of the same
-name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a field's
-default value is sent as it is, unmapped. Constraint and default lists the backup lacks are sent empty, as Connect
+name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a default
+quick connect (the ID or ARN in a `QUICK_CONNECT` field's default value) is mapped to the one of the same name, or left
+out with a warning when there's none, and any other default is sent as it is. Constraint and default lists the backup lacks are sent empty, as Connect
 refuses them missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
 right after the flows it names are made (saved), naming them but not its wrap-up module (Connect refuses a template
 naming no flow), so a flow can name the template, and restores it whole once those flows are published and the
