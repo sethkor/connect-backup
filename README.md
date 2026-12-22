@@ -337,6 +337,7 @@ and a trailing `/` is kept, so `s3://bucket/prefix/a.json/` asks for `prefix/a.j
 If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
 The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
 `--s3`), and so are its aliases and versions (`flow-versions/<name>.json`), when it has any.
+To stdout only the flow is printed, unless `--versions` is given.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
@@ -518,8 +519,8 @@ Restore puts them back: `restore --type vocabularies` and `--type default-vocabu
 
 The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
 `flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
-version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, so to
-stdout a flow with an alias is now followed by a second JSON document. A backup makes one more call for each flow and
+version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, but
+to stdout prints the flow alone, as before, unless `--versions` is given. A backup makes one more call for each flow and
 module, and one for each version saved: with hundreds of flows, check the Lambda still finishes within its `Timeout`
 (300 seconds in the template). A backup deletes nothing, so in a folder or prefix used again, the file of a flow whose
 last alias has since been deleted stays.
