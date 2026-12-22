@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 // withTransport answers prompt audio downloads with rt for the rest of the test
@@ -394,5 +395,64 @@ func TestRestorePromptDryRun(t *testing.T) {
 	}
 	if len(dst.calls) != 0 {
 		t.Errorf("a dry run wrote %s", describeCalls(dst.calls))
+	}
+}
+
+// listRecorder is the fake bucket store, recording the prefix of each list
+type listRecorder struct {
+	*fakeS3
+	prefixes []string
+}
+
+func (l *listRecorder) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	l.prefixes = append(l.prefixes, aws.ToString(in.Prefix))
+	return l.fakeS3.ListObjectsV2(ctx, in, opts...)
+}
+
+// TestRestorePromptListsItsOwnFiles checks a prompt's restore from S3 lists only the files named for the prompt, not
+// the whole folder, and takes no other prompt's audio
+func TestRestorePromptListsItsOwnFiles(t *testing.T) {
+	s3Fake := &listRecorder{fakeS3: newFakeS3()}
+	source := backUpPrompt(t, s3Fake.fakeS3)
+	s3Fake.objects[testBucket+"\x00"+testPromptKey+"-2.wav"] = []byte("RIFF another prompt")
+	dst := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Prompts,
+		NewName: "example-copy", ConnectSvc: dst, S3Svc: s3Fake}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{testPromptKey + "."}; !slices.Equal(s3Fake.prefixes, want) {
+		t.Errorf("listed %q, want %q", s3Fake.prefixes, want)
+	}
+	if in := dst.calls[0].(*connect.CreatePromptInput); aws.ToString(in.S3Uri) != testAudioS3URI(testBucket, testPromptKey+".wav") {
+		t.Errorf("made with audio %s, want the prompt's own", aws.ToString(in.S3Uri))
+	}
+}
+
+// TestRestorePromptMadeNow checks a prompt the restore has just made (restore --all --create-missing) isn't restored
+// again in place, in a dry run too
+func TestRestorePromptMadeNow(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		s3Fake := newFakeS3()
+		source := backUpPrompt(t, s3Fake)
+		dst := &fakeConnect{}
+		var out bytes.Buffer
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Prompts,
+			ConnectSvc: dst, S3Svc: s3Fake, DryRun: dryRun, Out: &out}
+		for _, newName := range []string{"example-prompt", ""} {
+			cr.NewName = newName // the create pass, then the restore in place, with one mapper
+			if err := cr.Restore(context.Background()); err != nil {
+				t.Fatalf("dry run %v, --create %q: %v", dryRun, newName, err)
+			}
+		}
+		if dryRun {
+			if n := strings.Count(out.String(), "would call "); n != 1 || !strings.Contains(out.String(), "would call CreatePrompt ") {
+				t.Errorf("dry run prints %d calls, want CreatePrompt alone:\n%s", n, out.String())
+			}
+			continue
+		}
+		if len(dst.calls) != 1 {
+			t.Errorf("calls %s, want CreatePrompt alone", describeCalls(dst.calls))
+		}
 	}
 }
