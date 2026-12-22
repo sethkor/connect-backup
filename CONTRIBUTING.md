@@ -224,7 +224,7 @@ at least one in the source instance outside this repo, and give the role `connec
 check may need an action added to it. It needs:
 
 - the backup's actions, and those of each `restore` type the tests restore, with and without `--create`, and of
-  `restore --all`: both are listed in the README's [IAM Policy](README.md#iam-policy);
+  `restore --all`: both are listed in the [IAM policy](docs/iam-policy.md);
 - for seeding agents' proficiency routing, `connect:CreatePredefinedAttribute`, `connect:UpdatePredefinedAttribute`,
   `connect:AssociateUserProficiencies`, `connect:UpdateUserProficiencies`,
   `connect:UpdateRoutingProfileAgentAvailabilityTimer` and `connect:AssociateRoutingProfileQueues` (with
