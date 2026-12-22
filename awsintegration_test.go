@@ -2481,6 +2481,17 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
+		// The target's seeded prompt is deleted, so each run's restore makes it; a role denied that leaves it in place
+		if promptErr == nil && s.promptSkipped == "" {
+			err := deletePrompts(ctx, e.connect, in, func(name string) bool { return name == seedPrompt })
+			var denied *types.AccessDeniedException
+			if errors.As(err, &denied) {
+				t.Log("the role may not delete the target's prompt, so the restore only finds or updates it")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+
 		// A role denied writing rules can't restore any (the instance's own included), so unless CB_AWS_TEST_RULES says
 		// it should, the restore is given a copy of the backup without its rules
 		whole := src
@@ -2558,6 +2569,11 @@ func TestAWSIntegration(t *testing.T) {
 		if promptErr == nil && s.promptSkipped == "" {
 			if got, want := e.get(t, dst+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
 				t.Errorf("the target's seeded prompt has %d bytes of audio, not the source's %d", len(got), len(want))
+			}
+			var p types.Prompt
+			decode(t, e.get(t, dst+"prompts/"+safeFileName(seedPrompt)), &p)
+			if aws.ToString(p.Description) != seedPromptDescription {
+				t.Errorf("the target's seeded prompt has the description %q, want %q", aws.ToString(p.Description), seedPromptDescription)
 			}
 		}
 		// The task template names the target's plain flow; the views have their seeded status and content
