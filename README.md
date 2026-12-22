@@ -486,6 +486,21 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+### To v0.10.0 (from v0.9.0)
+The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
+`flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
+version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, so to
+stdout a flow with an alias is now followed by a second JSON document. A backup makes one more call for each flow and
+module, and one for each version saved: with hundreds of flows, check the Lambda still finishes within its `Timeout`
+(300 seconds in the template). A backup deletes nothing, so in a folder or prefix used again, the file of a flow whose
+last alias has since been deleted stays.
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListContactFlowAliases` and
+`connect:ListContactFlowVersions` on `instance/*/contact-flow/*`, and `connect:ListContactFlowModuleAliases` and
+`connect:ListContactFlowModuleVersions` on `instance/*/flow-module/*` (the two version lists only for `--versions`).
+Without them everything else is backed up, no versions or aliases are written, and the backup reports one failure for
+flows and one for modules and exits non-zero (the Lambda's run errors) until the policy is updated.
+
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
 security keys, integration associations with their use cases, authentication profiles and attached files
@@ -558,20 +573,6 @@ after predefined attributes; task templates made naming the flows once those are
 flows are published). For the role that runs `restore`, the [restore IAM table](#iam-policy) lists the new actions
 in its `task-templates` and `views` rows; `restore --all` and a restore into another instance also need
 `connect:ListTaskTemplates` and `connect:ListViews` to match them by name, when the backup has them.
-
-The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
-`flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
-version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, so to
-stdout a flow with an alias is now followed by a second JSON document. A backup makes one more call for each flow and
-module, and one for each version saved: with hundreds of flows, check the Lambda still finishes within its `Timeout`
-(300 seconds in the template). A backup deletes nothing, so in a folder or prefix used again, the file of a flow whose
-last alias has since been deleted stays.
-
-**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListContactFlowAliases` and
-`connect:ListContactFlowVersions` on `instance/*/contact-flow/*`, and `connect:ListContactFlowModuleAliases` and
-`connect:ListContactFlowModuleVersions` on `instance/*/flow-module/*` (the two version lists only for `--versions`).
-Without them everything else is backed up, no versions or aliases are written, and the backup reports one failure for
-flows and one for modules and exits non-zero (the Lambda's run errors) until the policy is updated.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
