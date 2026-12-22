@@ -60,7 +60,7 @@ func (cb ConnectBackup) flowVersionCalls() versionCalls[types.ContactFlowAliasSu
 		},
 		version: func(a types.ContactFlowAliasSummary) *int64 { return a.Version },
 		versions: func(ctx context.Context, id *string) (list []*int64, err error) {
-			err = eachPage(ctx, connect.NewListContactFlowVersionsPaginator(cb.Svc, &connect.ListContactFlowVersionsInput{
+			err = eachPage(ctx, connect.NewListContactFlowVersionsPaginator(versionLister{cb.Svc}, &connect.ListContactFlowVersionsInput{
 				InstanceId: in, ContactFlowId: id,
 			}), func(o *connect.ListContactFlowVersionsOutput) {
 				for _, v := range o.ContactFlowVersionSummaryList {
@@ -96,7 +96,7 @@ func (cb ConnectBackup) flowModuleVersionCalls() versionCalls[types.ContactFlowM
 		},
 		version: func(a types.ContactFlowModuleAliasSummary) *int64 { return a.Version },
 		versions: func(ctx context.Context, id *string) (list []*int64, err error) {
-			err = eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(cb.Svc,
+			err = eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(versionLister{cb.Svc},
 				&connect.ListContactFlowModuleVersionsInput{InstanceId: in, ContactFlowModuleId: id}),
 				func(o *connect.ListContactFlowModuleVersionsOutput) {
 					for _, v := range o.ContactFlowModuleVersionSummaryList {
