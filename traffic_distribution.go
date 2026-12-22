@@ -18,7 +18,7 @@ import (
 // trafficDistributionGroupBackup is one traffic distribution group's backup file: the group as
 // DescribeTrafficDistributionGroup gives it, its distribution, and the agents associated with it, by user ID or ARN, every page
 // of ListTrafficDistributionGroupUsers. Users is "[]" when it has none, and left out when they couldn't be listed. The file
-// is named for the group's ID: AWS doesn't say whether two groups can have one name.
+// is named for the group's ID, so a rename or a shared name can't mix two groups up.
 type trafficDistributionGroupBackup struct {
 	TrafficDistributionGroup *types.TrafficDistributionGroup
 	TrafficDistribution      *trafficDistribution
@@ -29,6 +29,7 @@ type trafficDistributionGroupBackup struct {
 // gives it, whose answer has no struct of its own for it (the group's ID and ARN, which it repeats, are left out)
 type trafficDistribution struct {
 	AgentConfig      *types.AgentConfig
+	ChannelsConfig   *types.ChannelsConfig // moves queued callbacks too, which the others don't
 	LastFailoverTime *time.Time
 	SignInConfig     *types.SignInConfig
 	TelephonyConfig  *types.TelephonyConfig
@@ -109,8 +110,8 @@ func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g ty
 	if err != nil {
 		return cb.describeFailed(TrafficDistributionGroups, err, "traffic distribution group %q: get its distribution", name)
 	}
-	b.TrafficDistribution = &trafficDistribution{AgentConfig: d.AgentConfig, LastFailoverTime: d.LastFailoverTime,
-		SignInConfig: d.SignInConfig, TelephonyConfig: d.TelephonyConfig}
+	b.TrafficDistribution = &trafficDistribution{AgentConfig: d.AgentConfig, ChannelsConfig: d.ChannelsConfig,
+		LastFailoverTime: d.LastFailoverTime, SignInConfig: d.SignInConfig, TelephonyConfig: d.TelephonyConfig}
 
 	users := []types.TrafficDistributionGroupUserSummary{}
 	usersErr := eachPage(ctx, connect.NewListTrafficDistributionGroupUsersPaginator(cb.Svc,

@@ -73,7 +73,7 @@ func TestBackupTrafficDistributionReadBack(t *testing.T) {
 			t.Errorf("group %d's users = %q, want %q", i, users, wantUsers)
 		}
 		d := got.TrafficDistribution
-		if d == nil || d.AgentConfig == nil || d.SignInConfig == nil || d.TelephonyConfig == nil || d.LastFailoverTime == nil {
+		if d == nil || d.AgentConfig == nil || d.ChannelsConfig == nil || d.SignInConfig == nil || d.TelephonyConfig == nil || d.LastFailoverTime == nil {
 			t.Fatalf("group %d's distribution is incomplete: %+v", i, d)
 		}
 		if a := d.AgentConfig.Distributions; len(a) != 2 || a[0].Percentage != 60 || a[1].Percentage != 40 {
@@ -81,6 +81,9 @@ func TestBackupTrafficDistributionReadBack(t *testing.T) {
 		}
 		if c := d.TelephonyConfig.Distributions; len(c) != 2 || c[1].Percentage != 0 || aws.ToString(c[1].Region) != "us-west-2" {
 			t.Errorf("group %d's telephony distribution = %+v", i, c)
+		}
+		if c := d.ChannelsConfig.Distributions; len(c) != 2 || !c[0].Enabled || c[1].Enabled || aws.ToString(c[1].Region) != "us-west-2" {
+			t.Errorf("group %d's channels distribution = %+v", i, c)
 		}
 		if s := d.SignInConfig.Distributions; len(s) != 2 || !s[0].Enabled || s[1].Enabled {
 			t.Errorf("group %d's sign-in distribution = %+v", i, s)
@@ -138,6 +141,13 @@ func TestBackupTrafficDistributionDenied(t *testing.T) {
 				t.Fatalf("Backup() = %v, want the denied call", err)
 			}
 			checkTraffic(t, out, cb.tally, want.missing, want.failed, 0, 0)
+			routing := 0
+			if method == "GetCrossRegionRouting" {
+				routing = 1
+			}
+			if n := cb.tally.failed[CrossRegionRouting]; n != routing {
+				t.Errorf("cross-region routing: %d failed, want %d", n, routing)
+			}
 			if method == "ListTrafficDistributionGroupUsers" {
 				var got trafficDistributionGroupBackup
 				readTrafficFile(t, out, trafficFolder+testTDGID+jsonExtn, &got)

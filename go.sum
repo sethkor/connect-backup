@@ -20,8 +20,8 @@ github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 h1:FUzXHjsc4tzvrPRCoY
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19/go.mod h1:S94UR9WHx1p0gigea7Xh02I/0VLnCSNOnMqSJXtCOtM=
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.17 h1:inXfHgQeGiUnH15jXcMB5LSHM3FZpIfcm6LiUMYdjQk=
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.17/go.mod h1:JzZN0aie11KugBovlwgPnYGwifevSUdHy8gsCWgoEmU=
-github.com/aws/aws-sdk-go-v2/service/connect v1.223.0 h1:fZvPb7VawC0SgfaaX8bj2S4x8ERx8/9m5vqVpv8yot8=
-github.com/aws/aws-sdk-go-v2/service/connect v1.223.0/go.mod h1:GX3Xx8so7MMh5kZ8pWBtZwBPooRh2XTOSCdRJNNNhx4=
+github.com/aws/aws-sdk-go-v2/service/connect v1.224.1 h1:WSY4i6ah4gVDjXsMei3XLk0OuqIHsvqnbpuFo10kPJs=
+github.com/aws/aws-sdk-go-v2/service/connect v1.224.1/go.mod h1:kb0CUuFMmq4+d83aoHbf6Ya+RmHEp3cNVgyu/ulvgww=
 github.com/aws/aws-sdk-go-v2/service/firehose v1.54.2 h1:Zn+vc2Z7vhbTYWZGyYu8Phoz+u/v8/AJrYXlJD6cmVc=
 github.com/aws/aws-sdk-go-v2/service/firehose v1.54.2/go.mod h1:FmEKxLBCbCNdFHzFcTt1suPhYNP8QZBDUXC1KiCW/1k=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.29 h1:1FLpyiKvWlXXHT7nf0nTIClHeoomoeo0QZU+9fUL6Fw=
