@@ -184,6 +184,16 @@ tap's `tap_migrations.json` (which moves formula installs to the cask on their n
 trusts the cask) and deletes the formula, once. Then the Scoop manifest goes to the same repository as
 `bucket/connect-backup.json`.
 
+Last, a job of its own publishes to winget. It pushes the manifest GoReleaser wrote (three files) as one commit, on
+microsoft's `master`, to a branch `connect-backup-<version>` of the fork of microsoft/winget-pkgs that the account
+named in the `release` environment's variable `WINGET_FORK_OWNER` owns, and opens a pull request to
+microsoft/winget-pkgs ("New package" the first time, then "New version"). `winget install sethkor.connect-backup` gets
+the version once Microsoft merges it, hours to days later. Until Microsoft has accepted the package, a release opens no
+second "New package" pull request beside another version's still-open one (a notice says so); the first release after
+that brings winget up to date. Microsoft's CLA bot asks the account, once, to agree to its Contributor License
+Agreement, and the pull request waits until it has. Until the variable and the secret `WINGET_GITHUB_TOKEN` are both
+set, the job does nothing but say so in a notice.
+
 A run that fails after tagging leaves the tag (and perhaps an unpublished draft: delete the draft): release again
 with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
 `Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
@@ -191,12 +201,25 @@ next release. If the Scoop step failed, copy the manifest from its log into `buc
 failed because the manifest lacks the amd64, 386 or arm64 build, add that build to it first. Two failures leave no
 manifest in the log: GoReleaser wrote none (the step says so), or the Homebrew step failed, so the Scoop step didn't
 run. Then the tap keeps the previous version's manifest, if it has one, and the next release replaces it (or write it
-by hand, with this version, its URLs and the hashes from `checksums.txt`).
+by hand, with this version, its URLs and the hashes from `checksums.txt`). The winget job runs only once the release
+job has succeeded. If it failed, re-run that job alone ("Re-run failed jobs", within GitHub's 30 days): it still has
+this release's manifests, and moves on from whatever it had done. If it can't be made to work, or the release job
+failed before it, leave it: the next release's pull request brings winget up to date.
 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
 isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
+
+The winget token, `WINGET_GITHUB_TOKEN`, is a secret of the same environment: a classic token with only `public_repo`,
+of the maintainer's machine account, which owns the fork. It has to be classic: a fine-grained token can't open a pull
+request on a repository its owner isn't a member of. That account has Write here and on other public repositories, so a
+leaked token could push branches to them, and make tags and releases here. Such a release has no attestation from this
+workflow on `master`, so README.md's "Verifying a download" fails it. It couldn't merge to `master`, whose ruleset wants
+the maintainer's approval as code owner. Only the winget job gets the token: it runs on its own machine, uses no action
+and checks nothing out, so nothing the release job ran can reach it. If it may have leaked, delete it in that account's
+settings, then follow the steps in [s3kor's CONTRIBUTING.md](https://github.com/sethkor/s3kor/blob/master/CONTRIBUTING.md#releases),
+which uses the same account.
 
 ## Licence of contributions
 

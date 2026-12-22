@@ -12,11 +12,15 @@
 # draft is published, after which immutable releases keep it as it is, and only then is the Homebrew cask GoReleaser
 # wrote pushed to sethkor/homebrew-tap as Casks/connect-backup.rb (and the old Formula/connect-backup.rb deleted,
 # once the tap's tap_migrations.json moves its installs to the cask), then the Scoop manifest as
-# bucket/connect-backup.json in the same repository.
+# bucket/connect-backup.json in the same repository, and last the winget manifest, pushed to a fork of
+# microsoft/winget-pkgs with a pull request to microsoft/winget-pkgs.
 #
 # Needs HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, for
 # the cask and the Scoop manifest, as a secret of the `release` environment, which only master may deploy to: no
-# workflow on any other branch can read it.
+# workflow on any other branch can read it. For winget, the same environment holds WINGET_GITHUB_TOKEN, a classic
+# public_repo token of the maintainer's machine account, which owns the fork (CONTRIBUTING.md, Releases, says what the
+# token could do), and the variable WINGET_FORK_OWNER, that account's name; without both, the winget job does nothing
+# but say so in a notice.
 name: Release
 
 on:
@@ -89,6 +93,8 @@ jobs:
       contents: write      # create the tag and the release
       id-token: write      # sign the provenance attestation
       attestations: write
+    outputs:
+      winget-manifests: ${{ steps.winget.outputs.manifests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,6 +121,8 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Names the winget fork's owner in .goreleaser.yml; a variable, not a secret (it is only an account name).
+          WINGET_FORK_OWNER: ${{ vars.WINGET_FORK_OWNER }}
       - name: Run the built binary
         # Still a draft: a binary that doesn't start, or doesn't say it's this version, stops the release here.
         env:
@@ -209,3 +217,151 @@ jobs:
           fi
           gh api -X PUT "$path" -f branch=master -f message="connect-backup $TAG (Scoop)" \
             -f content="$(base64 -w0 "$f")" ${sha:+-f sha="$sha"} --jq '.commit.html_url'
+      - name: Hand the winget manifests to the winget job
+        # An output, not an artifact: the winget job then needs no action to fetch it, and re-running that job alone
+        # gets this run's files. One JSON object, file name to text. A missing one is a warning here, since the release
+        # is out by now and this job can't be re-run (the tag exists); the winget job then fails on it.
+        id: winget
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          dir=dist/winget/manifests/s/sethkor/connect-backup/${TAG#v}
+          files=(sethkor.connect-backup.yaml sethkor.connect-backup.installer.yaml sethkor.connect-backup.locale.en-US.yaml)
+          for f in "${files[@]}"; do
+            if [ ! -s "$dir/$f" ]; then
+              echo "::warning::GoReleaser wrote no $dir/$f" >&2
+              continue
+            fi
+            jq -n --arg name "$f" --rawfile text "$dir/$f" '{($name): $text}'
+          done | jq -sc 'add // {}' >"$RUNNER_TEMP/winget.json"
+          echo "manifests=$(cat "$RUNNER_TEMP/winget.json")" >>"$GITHUB_OUTPUT"
+
+  # A job of its own, so nothing the release job ran (GoReleaser, the actions) is on the machine that holds the winget
+  # token, which could push here (CONTRIBUTING.md, Releases). It checks nothing out, uses no action, and
+  # GITHUB_TOKEN has no permission in it. If it fails, re-run it alone: the release is already out.
+  winget:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    steps:
+      - name: Open the winget pull request
+        # Last, as it is the one that waits on Microsoft: pushes the manifest GoReleaser wrote to the fork of
+        # microsoft/winget-pkgs owned by the account named in WINGET_FORK_OWNER (a variable of the release
+        # environment), as one commit on microsoft's master on a branch connect-backup-<version>, and opens its pull request
+        # to microsoft/winget-pkgs.
+        # Skipped, with a notice, until both WINGET_FORK_OWNER and WINGET_GITHUB_TOKEN are set.
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          FORK_OWNER: ${{ vars.WINGET_FORK_OWNER }}
+          MANIFESTS: ${{ needs.release.outputs.winget-manifests }}
+          TAG: ${{ needs.version.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$GH_TOKEN" ] || [ -z "$FORK_OWNER" ]; then
+            echo "::notice::winget skipped: set the release environment's secret WINGET_GITHUB_TOKEN and variable WINGET_FORK_OWNER (CONTRIBUTING.md, Releases)"
+            exit 0
+          fi
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $FORK_OWNER =~ ^[A-Za-z0-9-]+$ ]] || fail "WINGET_FORK_OWNER '$FORK_OWNER' isn't a GitHub account name"
+          version=${TAG#v}
+          pkg=manifests/s/sethkor/connect-backup
+          dir=winget
+          mkdir -p "$dir"
+          files=(sethkor.connect-backup.yaml sethkor.connect-backup.installer.yaml sethkor.connect-backup.locale.en-US.yaml)
+          for f in "${files[@]}"; do
+            jq -ej --arg name "$f" '.[$name] // empty' <<<"$MANIFESTS" >"$dir/$f" || fail "the release job passed on no $f"
+            echo "::group::$dir/$f"; cat "$dir/$f"; echo "::endgroup::"
+          done
+          inst=$dir/sethkor.connect-backup.installer.yaml
+          for a in x64 x86 arm64; do
+            grep -q "Architecture: $a\$" "$inst" || fail "$inst lacks the $a build"
+          done
+          # The files come from the release job: only this release's own downloads go to Microsoft.
+          urls=$(sed -n 's/^[ -]*InstallerUrl: *//p' "$inst" | tr -d "\"'")
+          [ -n "$urls" ] || fail "$inst names no installer"
+          while read -r url; do
+            [[ $url == "https://github.com/sethkor/connect-backup/releases/download/$TAG/"* ]] ||
+              fail "$inst has an installer that isn't one of $TAG's downloads"
+          done <<<"$urls"
+          upstream=repos/microsoft/winget-pkgs
+          fork=repos/$FORK_OWNER/winget-pkgs
+          branch=connect-backup-$version
+          out=$(gh api "$fork" --jq '.parent.full_name // ""' 2>&1) || fail "reading $FORK_OWNER/winget-pkgs (is it there?): $out"
+          [ "$out" = microsoft/winget-pkgs ] || fail "$FORK_OWNER/winget-pkgs isn't a fork of microsoft/winget-pkgs"
+          # "New package" until microsoft/winget-pkgs has connect-backup, then "New version": the titles winget-pkgs uses.
+          if out=$(gh api "$upstream/contents/$pkg?ref=master" --jq length 2>&1); then kind="New version"
+          elif grep -q 'HTTP 404' <<<"$out"; then kind="New package"
+          else fail "reading $pkg from microsoft/winget-pkgs: $out"
+          fi
+          title="$kind: sethkor.connect-backup version $version"
+          # Until Microsoft accepts the package, one "New package" pull request at a time: if another version's is
+          # still open, this version waits (a release after acceptance brings winget up to date). Read from the
+          # fork's connect-backup-* branches and each one's open pull request, not the search API, whose index lags.
+          if [ "$kind" = "New package" ]; then
+            refs=$(gh api "$fork/git/matching-refs/heads/connect-backup-" --jq '.[].ref | ltrimstr("refs/heads/")')
+            for ref in $refs; do
+              [ "$ref" != "$branch" ] || continue
+              open=$(gh api "$upstream/pulls?state=open&head=$FORK_OWNER:$ref" --jq '.[0].html_url // empty')
+              if [ -n "$open" ]; then
+                echo "::notice::winget: not opening a second New package pull request while $open ($ref) is open; a release after Microsoft accepts it adds $version"
+                exit 0
+              fi
+            done
+          fi
+          # One commit with the three files on microsoft's master, made through the API (no clone of the very large
+          # winget-pkgs): a fork shares its parent's objects, so the fork's own master is never read or moved.
+          base=$(gh api "$upstream/git/ref/heads/master" --jq .object.sha)
+          base_tree=$(gh api "$upstream/git/commits/$base" --jq .tree.sha)
+          for f in "${files[@]}"; do
+            jq -n --arg path "$pkg/$version/$f" --rawfile content "$dir/$f" \
+              '{path: $path, mode: "100644", type: "blob", content: $content}'
+          done | jq -s --arg base_tree "$base_tree" '{base_tree: $base_tree, tree: .}' >winget-tree.json
+          tree=$(gh api -X POST "$fork/git/trees" --input winget-tree.json --jq .sha)
+          commit=$(gh api -X POST "$fork/git/commits" -f message="$title" -f tree="$tree" -f "parents[]=$base" --jq .sha)
+          # A branch left by an earlier attempt at this version is moved to the new commit.
+          if out=$(gh api "$fork/git/ref/heads/$branch" --jq .object.sha 2>&1); then
+            gh api -X PATCH "$fork/git/refs/heads/$branch" -f sha="$commit" -F force=true --jq .object.sha
+          elif grep -q 'HTTP 404' <<<"$out"; then
+            gh api -X POST "$fork/git/refs" -f ref="refs/heads/$branch" -f sha="$commit" --jq .object.sha
+          else fail "reading branch $branch of $FORK_OWNER/winget-pkgs: $out"
+          fi
+          pr=$(gh api "$upstream/pulls?state=open&head=$FORK_OWNER:$branch" --jq '.[0].html_url // empty')
+          if [ -n "$pr" ]; then
+            echo "Already open, now on this commit: $pr"
+          else
+            # winget-pkgs' pull request template (.github/PULL_REQUEST_TEMPLATE.md there), with only the boxes that are
+            # true ticked: this step checks only its own fork's pull requests, and runs no winget (it is Linux).
+            # The checklist's text, its "1.28 schema" box included, is the template's verbatim; it isn't derived from
+            # $schema (GoReleaser's ManifestVersion), so keep it in step when winget-pkgs' template changes.
+            schema=$(sed -n 's/^ManifestVersion: *//p' "$dir/sethkor.connect-backup.yaml")
+            [[ $schema =~ ^[0-9.]+$ ]] || schema=unknown
+            cat >winget-body.md <<EOF
+          ## 📖 Description
+
+          sethkor.connect-backup version $version: the manifest (schema $schema) was written by GoReleaser from the release's
+          Windows zips (x64, x86 and arm64), https://github.com/sethkor/connect-backup/releases/tag/$TAG, and this pull request was
+          opened by connect-backup's release workflow: $RUN_URL
+
+          It was not run through \`winget validate\` or \`winget install\`, so those boxes are left unticked. The
+          workflow checked only its own fork's pull requests for this package, not anyone else's.
+
+          ## ✅ Checklist
+
+          - [ ] Signed the [Contributor License Agreement](https://cla.opensource.microsoft.com)
+          - [ ] Linked to an issue (if applicable): none
+
+          ## 📦 Manifest Checklist
+
+          - [ ] Checked that there aren't other open [pull requests](https://github.com/microsoft/winget-pkgs/pulls) for the same manifest update/change
+          - [x] This PR only modifies one (1) manifest
+          - [ ] Validated manifest locally with \`winget validate --manifest <path>\` ([validation guide](https://github.com/microsoft/winget-pkgs/blob/master/doc/ValidationFailureGuide.md))
+          - [ ] Tested manifest locally with \`winget install --manifest <path>\`
+          - [ ] Manifest conforms to the [1.28 schema](https://github.com/microsoft/winget-pkgs/tree/master/doc/manifest/schema/1.28.0)
+          EOF
+            # In the log too, so it can be read there.
+            echo "::group::pull request description"; cat winget-body.md; echo "::endgroup::"
+            gh api -X POST "$upstream/pulls" -f title="$title" -f head="$FORK_OWNER:$branch" -f base=master \
+              -F body=@winget-body.md --jq .html_url
+          fi
