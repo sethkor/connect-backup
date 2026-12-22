@@ -1316,7 +1316,7 @@ func (s *seeded) seedFlowVersions(ctx context.Context, svc *connect.Client, in *
 		return err
 	}
 	versions := 0
-	if err := eachPage(ctx, connect.NewListContactFlowVersionsPaginator(svc, &connect.ListContactFlowVersionsInput{
+	if err := eachPage(ctx, connect.NewListContactFlowVersionsPaginator(versionLister{svc}, &connect.ListContactFlowVersionsInput{
 		InstanceId: in, ContactFlowId: flow,
 	}), func(o *connect.ListContactFlowVersionsOutput) { versions += len(o.ContactFlowVersionSummaryList) }); err != nil {
 		return fmt.Errorf("list versions: %w", err)
@@ -1371,7 +1371,7 @@ func seedFlowModuleVersions(ctx context.Context, svc *connect.Client, in *string
 		return err
 	}
 	versions, found := 0, false
-	if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(svc, &connect.ListContactFlowModuleVersionsInput{
+	if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(versionLister{svc}, &connect.ListContactFlowModuleVersionsInput{
 		InstanceId: in, ContactFlowModuleId: id,
 	}), func(o *connect.ListContactFlowModuleVersionsOutput) {
 		versions += len(o.ContactFlowModuleVersionSummaryList)
