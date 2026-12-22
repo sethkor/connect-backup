@@ -47,6 +47,7 @@ var (
 type versionContent struct {
 	number                              int64
 	content, settings, description, sha *string
+	arn                                 *string // of the flow or module
 }
 
 // flowAlias is an alias of a flow or module
@@ -223,12 +224,12 @@ func (m *mapper) versionAPI(element ConnectElement) versionAPI {
 
 func flowContentOf(c types.ContactFlow) versionContent {
 	return versionContent{number: aws.ToInt64(c.Version), content: c.Content, description: c.VersionDescription,
-		sha: c.FlowContentSha256}
+		sha: c.FlowContentSha256, arn: c.Arn}
 }
 
 func moduleContentOf(c types.ContactFlowModule) versionContent {
 	return versionContent{number: aws.ToInt64(c.Version), content: c.Content, settings: c.Settings,
-		description: c.VersionDescription, sha: c.FlowModuleContentSha256}
+		description: c.VersionDescription, sha: c.FlowModuleContentSha256, arn: c.Arn}
 }
 
 func flowAliasesOf(list []types.ContactFlowAliasSummary) []flowAlias {
@@ -524,6 +525,11 @@ func (cr *ConnectRestore) restoreFlowVersions(ctx context.Context, element Conne
 		}
 		m.setVersions(r.id, v)
 	}
+	// Which instance the backup came from decides how the flow is matched: where the list gave the flow no ARN, its
+	// versions have it
+	for _, c := range v.versions {
+		cr.mapper(c.arn)
+	}
 	id, err := m.objectID(ctx, element, &v.id, v.name)
 	if err != nil {
 		return err
@@ -579,7 +585,7 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 	if put, ok := m.published[targetID]; ok {
 		current, err = m.readBack(ctx, v, targetID, put)
 	} else if current, err = v.api.describe(ctx, targetID); err == nil && current.content == nil {
-		err = errors.New("Connect returned no content")
+		err = errors.New("no content in Connect's answer")
 	}
 	if err != nil {
 		return errors.Join(append(errs, fmt.Errorf("could not read %s's current content: %w", v.label(), err))...)
@@ -642,7 +648,7 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		}
 		n, err := v.api.makeVersion(ctx, targetID, live.sha, c.description)
 		if err == nil && aws.ToInt64(n) < 1 {
-			err = errors.New("Connect returned no version number")
+			err = errors.New("no version number in Connect's answer")
 		}
 		if err != nil {
 			fail(c.number, fmt.Errorf("could not make version %d of %s: %w", c.number, v.label(), err))
@@ -725,7 +731,7 @@ func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID s
 		case !ok:
 			id, err := v.api.makeAlias(ctx, targetID, want)
 			if err == nil && aws.ToString(id) == "" {
-				err = errors.New("Connect returned no alias ID")
+				err = errors.New("no alias ID in Connect's answer")
 			}
 			if err != nil {
 				v.failed[a.id] = fmt.Errorf("could not make alias %q of %s: %w", a.name, v.label(), err)
