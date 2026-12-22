@@ -221,6 +221,8 @@ at least one, with a description, in the source instance outside this repo, and 
 `connect:AssociateEmailAddressAlias` and `connect:TagResource` on `instance/*/email-address/*`, and
 `connect:ListQueueEmailAddresses` on `instance/*/queue/*` (with `connect:AssociateQueueEmailAddresses` and
 `connect:UpdateQueueOutboundEmailConfig` if a seeded queue is given an address).
+The check that Connect makes no address on a domain that isn't set up needs only `connect:CreateEmailAddress` (and, in
+case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAddress`).
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:
