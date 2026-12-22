@@ -132,11 +132,18 @@ jobs:
           cache: false     # a release is built from a clean module cache
       - name: The tag is this commit's, and has no release yet
         # A re-run after GoReleaser made a release, even a draft, stops here: release again with the next version.
+        # "Re-run failed jobs" skips the version job, so its owner and highest version checks are made again here:
+        # an older version's re-run would replace the newer one as latest, and in the cask and the Scoop manifest.
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          [ "$last" = "$TAG" ] || fail "$TAG isn't the highest version tag ($last is): release again with the next version"
           [ "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA" ] || fail "$TAG isn't on $GITHUB_SHA"
           # The list has drafts too, which reading one release by its tag leaves out.
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id") ||
