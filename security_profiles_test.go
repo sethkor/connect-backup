@@ -348,7 +348,7 @@ func (refusingTarget) UpdateSecurityProfile(context.Context, *connect.UpdateSecu
 // restore made unpublished
 func TestRestoreBackupSecurityProfileRefused(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, CreateMissing: true,
 		ConnectSvc: refusingTarget{target}}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, errBoom) {
