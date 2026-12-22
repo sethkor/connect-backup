@@ -392,11 +392,11 @@ func TestRestoreRoutingProfileProficiencySettings(t *testing.T) {
 	}
 }
 
-// forbiddenS3 answers GetObject for the key denied, and the bucket's list when noList, with S3's 403
+// forbiddenS3 answers GetObject for the key denied with S3's 403, and the bucket's list with listErr when it's set
 type forbiddenS3 struct {
 	*fakeS3
-	denied string
-	noList bool
+	denied  string
+	listErr error
 }
 
 func (f forbiddenS3) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
@@ -407,29 +407,32 @@ func (f forbiddenS3) GetObject(ctx context.Context, in *s3.GetObjectInput, opts 
 }
 
 func (f forbiddenS3) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
-	if f.noList {
-		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}
+	if f.listErr != nil {
+		return nil, f.listErr
 	}
 	return f.fakeS3.ListObjectsV2(ctx, in, opts...)
 }
 
 // TestRestoreRoutingProfileForbiddenManualQueues refuses, before any change, a manual assignment queues file in S3 that
 // the bucket lists but the restore may not read. One that isn't listed, or whose bucket can't be listed (S3 then answers
-// 403 for a missing object too), is taken as missing, and the rest is restored.
+// 403 for a missing object too), is taken as missing, and the rest is restored. A list that fails otherwise refuses too.
 func TestRestoreRoutingProfileForbiddenManualQueues(t *testing.T) {
 	const prefix = "backups/" + testInstanceID + "/"
 	manual := string(RoutingProfileManualQueues) + "/" + testProfileID + jsonExtn
+	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}
 	for _, tt := range []struct {
-		name          string
-		there, noList bool
-		refused       bool
+		name    string
+		there   bool
+		listErr error
+		refused error // nil when it's restored
 	}{
-		{"listed", true, false, true},
-		{"not listed", false, false, false},
-		{"no list", true, true, false},
+		{"listed", true, nil, denied},
+		{"not listed", false, nil, nil},
+		{"list forbidden", true, denied, nil},
+		{"list failed", true, errBoom, errBoom},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			bucket := forbiddenS3{newFakeS3(), prefix + manual, tt.noList}
+			bucket := forbiddenS3{newFakeS3(), prefix + manual, tt.listErr}
 			for _, f := range []string{"routing-profiles/example-routing-profile.json",
 				"routing-profile-queues/" + testProfileID + jsonExtn, manual} {
 				data, err := os.ReadFile(filepath.Join(goldenBackup, filepath.FromSlash(f)))
@@ -444,11 +447,14 @@ func TestRestoreRoutingProfileForbiddenManualQueues(t *testing.T) {
 			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: RoutingProfiles, ConnectSvc: dst,
 				Source: "s3://" + testBucket + "/" + prefix + "routing-profiles/example-routing-profile.json", S3Svc: bucket}
 			err := cr.Restore(context.Background())
-			if tt.refused != (err != nil) || tt.refused != (len(dst.calls) == 0) {
-				t.Errorf("Restore() = %v with calls %s, want it refused before any: %v", err, describeCalls(dst.calls), tt.refused)
+			if tt.refused == nil {
+				if err != nil || len(dst.calls) == 0 {
+					t.Errorf("Restore() = %v with calls %s, want the rest restored", err, describeCalls(dst.calls))
+				}
+				return
 			}
-			if tt.refused && !isForbidden(err) {
-				t.Errorf("Restore() = %v, want S3's refusal", err)
+			if err == nil || !strings.Contains(err.Error(), tt.refused.Error()) || len(dst.calls) != 0 {
+				t.Errorf("Restore() = %v with calls %s, want it refused before any: %v", err, describeCalls(dst.calls), tt.refused)
 			}
 		})
 	}

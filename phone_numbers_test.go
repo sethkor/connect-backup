@@ -421,14 +421,16 @@ func TestPhoneNumberFileErrorsHideTheNumber(t *testing.T) {
 		"missing file":          {restore(filepath.Join(folder, testPhoneNumber+jsonExtn), PhoneNumbers), true},
 		"missing object":        {restore("s3://"+testBucket+"/phone-numbers/"+testPhoneNumber+jsonExtn, PhoneNumbers), true},
 		"not JSON":              {restore(filepath.Join(backupWith("{"), string(PhoneNumbers), testPhoneNumber+jsonExtn), PhoneNumbers), false},
+		"copied elsewhere":      {restore(filepath.Join(t.TempDir(), testPhoneNumber+" copy"+jsonExtn), PhoneNumbers), true},
+		"no folder":             {restore(testPhoneNumber+jsonExtn, PhoneNumbers), true},
 		"no number in it --all": {restore(backupWith("{}"), ""), false},
 	} {
 		if tt.err == nil {
 			t.Errorf("%s: no error", name)
 			continue
 		}
-		if strings.Contains(tt.err.Error(), digits) || !strings.Contains(tt.err.Error(), string(PhoneNumbers)) {
-			t.Errorf("%s: error %q, want one naming the folder and not the number", name, tt.err)
+		if strings.Contains(tt.err.Error(), digits) || !strings.Contains(tt.err.Error(), "(number)") {
+			t.Errorf("%s: error %q, want one without the number", name, tt.err)
 		}
 		if isNotFound(tt.err) != tt.missing {
 			t.Errorf("%s: isNotFound(%v) = %v, want %v", name, tt.err, !tt.missing, tt.missing)

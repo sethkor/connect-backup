@@ -341,7 +341,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		}
 		r, err := backedUpRef(element, data)
 		if err != nil {
-			return nil, hideNumber(f, fmt.Errorf("%s: %w", f, err))
+			err = fmt.Errorf("%s: %w", f, err)
+			if element == PhoneNumbers {
+				err = hideNumber(f, err)
+			}
+			return nil, err
 		}
 		r.source = f
 		x.add(r)

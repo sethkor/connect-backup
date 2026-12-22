@@ -335,18 +335,24 @@ func isForbidden(err error) bool {
 }
 
 // sourceListed reports whether the backup's bucket lists source, an s3:// object that couldn't be read. It's false when
-// the list can't be read either: whether the object is there isn't known then.
-func (cr *ConnectRestore) sourceListed(ctx context.Context, source string) bool {
+// the list is forbidden too: whether the object is there can't be known then. Any other failure to list is an error.
+func (cr *ConnectRestore) sourceListed(ctx context.Context, source string) (bool, error) {
 	bucket, key, ok := s3Object(source)
 	if !ok {
-		return false
+		return false, nil
 	}
 	key, _ = cleanS3Key(key)
 	list, err := cr.s3API().ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket), Prefix: aws.String(key), MaxKeys: aws.Int32(1),
 	})
+	if isForbidden(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not list %s: %w", source, err)
+	}
 	// Keys are listed in order, so the key itself comes before any longer one it starts
-	return err == nil && len(list.Contents) > 0 && aws.ToString(list.Contents[0].Key) == key
+	return len(list.Contents) > 0 && aws.ToString(list.Contents[0].Key) == key, nil
 }
 
 // isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one

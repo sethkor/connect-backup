@@ -345,7 +345,7 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Prompts, with their audio: `--type prompts` (new audio only from a backup in S3: see
   [How are prompts restored?](#how-are-prompts-restored))
 - [X] Security Profiles, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
-- [X] Phone Numbers, in place only: their description, the flow they're routed to and their tags (restore never claims
+- [X] Phone Numbers, only into the instance that has claimed the number: their description, the flow they're routed to and their tags (restore never claims
   or releases a number): `--type phone-numbers`
 - [X] Agent Statuses, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
 - [X] Evaluation forms, as a new version, activated when the backed-up version was the active one: `--type
@@ -852,7 +852,7 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 
 | Command | Actions |
 |---|---|
-| `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
+| `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too. In place without `s3:ListBucket`, a routing profile's manual assignment queues file that can't be read is taken as missing, with a warning |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
 | `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
@@ -913,8 +913,9 @@ It's the right tool if you want an instance managed as a stack from here on. It 
 - **Restoring means deploying a stack.** connect-backup writes the [types it restores](#restoration) back into an
   instance as it is, one type or the whole backup, with a `--dry-run` first. Most go into the same instance or another,
   matching objects by name and rewriting the ARNs in flow content to the target's (see
-  [Restoring to another connect instance](#restoring-to-another-connect-instance)); phone numbers and the instance's
-  Lambda functions, Lex bots and attributes go back only into the instance they came from.
+  [Restoring to another connect instance](#restoring-to-another-connect-instance)); a phone number
+  goes back only into the instance that has claimed it, and the instance's Lambda functions, Lex bots and attributes
+  only into the one they came from.
 
 The two work together: a connect-backup backup to recover from, and the IaC generator if you later want the instance
 in CloudFormation.
@@ -996,7 +997,7 @@ modules and the hierarchy group must exist in the instance: by ID in the instanc
 another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
 their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
 agent that isn't there, and the restore stops at that profile (`restore --all` by then has restored everything but
-the phone numbers).
+that profile, any security profiles after it and the phone numbers).
 
 #### How are agent statuses restored?
 From a status's file in `agent-statuses/`. Only a custom status (type `CUSTOM`) is restored: the instance's own

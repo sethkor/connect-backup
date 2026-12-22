@@ -32,17 +32,36 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 				if expected(err) {
 					continue // deleted since it was listed: it has no queues to back up
 				}
-			} else {
+			}
+
+			// The profile's queues are listed by its ID, so they're backed up even when describing the profile failed
+			// otherwise. They're listed before anything is written: a profile deleted meanwhile is skipped whole, as
+			// restore refuses one without its queues file.
+			id := aws.ToString(v.Id)
+			queues, queuesErr := cb.routingProfileQueues(ctx, id)
+			manual, manualErr := cb.routingProfileManualQueues(ctx, id)
+			var gone error
+			for _, listErr := range []error{queuesErr, manualErr} {
+				if expected(listErr) {
+					gone = listErr
+				}
+			}
+			if gone != nil {
+				errs = append(errs, cb.describeFailed(RoutingProfiles, gone, "routing profile %q", name))
+				continue
+			}
+			if err == nil {
 				errs = append(errs, cb.done(RoutingProfiles,
 					wrapf(cb.TheWriter.write(*result.RoutingProfile), "write routing profile %q", name)))
 			}
-
-			// The profile's queues are listed by its ID, so they're backed up even when describing the profile failed otherwise
-			errs = append(errs, wrapf(cb.backupRoutingProfileQueues(ctx, aws.ToString(v.Id)),
-				"routing profile %q", name))
-			errs = append(errs, wrapf(cb.backupRoutingProfileManualQueues(ctx, aws.ToString(v.Id)),
-				"routing profile %q", name))
-
+			if queuesErr == nil {
+				queuesErr = wrapf(cb.TheWriter.writeList(id, queues), "write routing profile queues")
+			}
+			errs = append(errs, wrapf(cb.done(RoutingProfileQueues, queuesErr), "routing profile %q", name))
+			if manualErr == nil {
+				manualErr = wrapf(cb.TheWriter.writeList(id, manual), "write routing profile manual assignment queues")
+			}
+			errs = append(errs, wrapf(cb.done(RoutingProfileManualQueues, manualErr), "routing profile %q", name))
 		}
 	})
 
@@ -57,30 +76,25 @@ type backupRoutingProfileQueueSummary struct {
 	//routingProfileQueueConfigSummary connect.RoutingProfileQueueConfigSummary
 }
 
-// backupRoutingProfileQueues writes a routing profile's queues, every page of them, to one file named for the profile
-func (cb ConnectBackup) backupRoutingProfileQueues(ctx context.Context, routingProfileId string) error {
+// routingProfileQueues lists a routing profile's queues, every page of them, which go to one file named for the
+// profile's ID
+func (cb ConnectBackup) routingProfileQueues(ctx context.Context, routingProfileId string) ([]types.RoutingProfileQueueConfigSummary, error) {
 	log.Println("Backing up Routing Profile Queues")
-	var allOutputs []types.RoutingProfileQueueConfigSummary
+	var all []types.RoutingProfileQueueConfigSummary
 	err := eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(cb.Svc, &connect.ListRoutingProfileQueuesInput{
 		InstanceId:       cb.ConnectInstance.Id,
 		RoutingProfileId: aws.String(routingProfileId),
 	}), func(output *connect.ListRoutingProfileQueuesOutput) {
-		allOutputs = append(allOutputs, output.RoutingProfileQueueConfigSummaryList...)
+		all = append(all, output.RoutingProfileQueueConfigSummaryList...)
 	})
-
-	if err != nil {
-		// A profile deleted since it was described is skipped, not failed
-		return cb.describeFailed(RoutingProfileQueues, err, "list routing profile queues of %s", routingProfileId)
-	}
-	return cb.done(RoutingProfileQueues,
-		wrapf(cb.TheWriter.writeList(routingProfileId, allOutputs), "write routing profile queues"))
+	return all, wrapf(err, "list routing profile queues of %s", routingProfileId)
 }
 
-// backupRoutingProfileManualQueues writes a routing profile's manual assignment queues (proficiency routing's queues an
-// agent picks contacts from), every page, to one file named for the profile's ID in
+// routingProfileManualQueues lists a routing profile's manual assignment queues (proficiency routing's queues an agent
+// picks contacts from), every page, which go to one file named for the profile's ID in
 // routing-profile-manual-assignment-queues/, "[]" when it has none. The profile's own file holds their IDs
 // (AssociatedManualAssignmentQueueIds); this one has each queue's name and channel, which a restore needs.
-func (cb ConnectBackup) backupRoutingProfileManualQueues(ctx context.Context, routingProfileId string) error {
+func (cb ConnectBackup) routingProfileManualQueues(ctx context.Context, routingProfileId string) ([]types.RoutingProfileManualAssignmentQueueConfigSummary, error) {
 	all := []types.RoutingProfileManualAssignmentQueueConfigSummary{}
 	err := eachPage(ctx, connect.NewListRoutingProfileManualAssignmentQueuesPaginator(cb.Svc,
 		&connect.ListRoutingProfileManualAssignmentQueuesInput{
@@ -89,12 +103,7 @@ func (cb ConnectBackup) backupRoutingProfileManualQueues(ctx context.Context, ro
 		}), func(output *connect.ListRoutingProfileManualAssignmentQueuesOutput) {
 		all = append(all, output.RoutingProfileManualAssignmentQueueConfigSummaryList...)
 	})
-	if err != nil {
-		return cb.describeFailed(RoutingProfileManualQueues, err, "list routing profile manual assignment queues of %s",
-			routingProfileId)
-	}
-	return cb.done(RoutingProfileManualQueues,
-		wrapf(cb.TheWriter.writeList(routingProfileId, all), "write routing profile manual assignment queues"))
+	return all, wrapf(err, "list routing profile manual assignment queues of %s", routingProfileId)
 }
 
 // restoreRoutingProfile restores a routing profile and its queues (routing-profile-queues/, beside it) in place, by the
@@ -125,9 +134,16 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	// bucket, so a forbidden file is taken as missing too, unless the bucket's list shows it's there.
 	manualSource := cr.siblingSource(RoutingProfileManualQueues, safeFileName(*theProfile.RoutingProfileId))
 	manualConfigs, manualNames, err := cr.readManualQueueConfigs(ctx, manualSource)
-	if isForbidden(err) && cr.sourceListed(ctx, manualSource) {
-		return fmt.Errorf("the backup has routing profile %q's manual assignment queues, but they can't be read: %w",
-			aws.ToString(theProfile.Name), err)
+	if isForbidden(err) {
+		listed, listErr := cr.sourceListed(ctx, manualSource)
+		if listErr != nil {
+			return fmt.Errorf("could not tell whether the backup has routing profile %q's manual assignment queues: %w",
+				aws.ToString(theProfile.Name), listErr)
+		}
+		if listed {
+			return fmt.Errorf("the backup has routing profile %q's manual assignment queues, but they can't be read: %w",
+				aws.ToString(theProfile.Name), err)
+		}
 	}
 	if isNotFound(err) || isForbidden(err) {
 		log.Printf("routing profile %q: no manual assignment queues file %s in the backup, or it can't be read "+

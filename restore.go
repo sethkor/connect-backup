@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -196,26 +197,37 @@ type hiddenNumberError struct {
 func (e hiddenNumberError) Error() string { return e.text }
 func (e hiddenNumberError) Unwrap() error { return e.error }
 
-// hideNumber is err, from reading source, without the number in its text when source is a phone number's backup file,
-// which is named for it: the path, and S3's own messages, hold that name. Any other file's error is as it was.
+// phoneDigits is a run of digits long enough to be a phone number's
+var phoneDigits = regexp.MustCompile(`[0-9]{5,}`)
+
+// hideNumber is err, from reading a phone number's backup file, source, without the number in its text: the file is
+// named for it, so the path and S3's own messages hold it
 func hideNumber(source string, err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
 	// Either separator: a Windows path has both, and an s3:// source only "/"
-	i := strings.LastIndexAny(source, `/\`)
-	if err == nil || i < 0 || !strings.HasSuffix(source[:i], string(PhoneNumbers)) {
-		return err
+	for _, number := range phoneDigits.FindAllString(source[strings.LastIndexAny(source, `/\`)+1:], -1) {
+		text = strings.ReplaceAll(text, number, "(number)")
 	}
-	// Without its "+", which a URL escapes
-	number := strings.TrimPrefix(strings.TrimSuffix(source[i+1:], jsonExtn), "+")
-	if number == "" {
-		return err
+	return hiddenNumberError{err, text}
+}
+
+// sourceError is err, from reading source, with the number hidden (hideNumber) when source is a phone number's file: one
+// in phone-numbers/, or the one being restored, wherever it was copied to
+func (cr *ConnectRestore) sourceError(source string, err error) error {
+	i := max(strings.LastIndexAny(source, `/\`), 0)
+	if strings.HasSuffix(source[:i], string(PhoneNumbers)) || cr.Element == PhoneNumbers && source == cr.Source {
+		return hideNumber(source, err)
 	}
-	return hiddenNumberError{err, strings.ReplaceAll(err.Error(), number, "(number)")}
+	return err
 }
 
 // readSource reads a backup file: an s3:// object, its key cleaned (cleanS3Key), or otherwise a file
 func (cr *ConnectRestore) readSource(ctx context.Context, source string) ([]byte, error) {
 	data, err := cr.readFile(ctx, source)
-	return data, hideNumber(source, err)
+	return data, cr.sourceError(source, err)
 }
 
 func (cr *ConnectRestore) readFile(ctx context.Context, source string) ([]byte, error) {
@@ -254,7 +266,7 @@ func (cr *ConnectRestore) readJSON(ctx context.Context, source string, destinati
 		return err
 	}
 	if err := decodeBackup(data, destination); err != nil {
-		return hideNumber(source, fmt.Errorf("could not unmarshal json source %s: %w", source, err))
+		return cr.sourceError(source, fmt.Errorf("could not unmarshal json source %s: %w", source, err))
 	}
 	return nil
 }
