@@ -179,10 +179,11 @@ func (m *mapper) skip(err error) {
 }
 
 // checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all,
-// but for those restore neither makes nor changes (objectRef.system)
+// but for those restore neither makes nor changes (objectRef.system). With it, only hierarchy groups are checked
+// (checkGroupPaths).
 func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 	if cr.CreateMissing {
-		return nil
+		return m.checkGroupPaths(ctx)
 	}
 	var missing []string
 	seen := map[ConnectElement]bool{}
@@ -219,20 +220,47 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 			}
 			if n > 1 {
 				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
-					elementLabel(step.element), r.name)
+					elementLabel(step.element), shownName(r.name))
 			}
 			found, err := m.find(ctx, step.element, r)
 			if err != nil {
 				return err
 			}
 			if !found {
-				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), r.name))
+				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), shownName(r.name)))
 			}
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("%w: instance %s has no %s: make them with --create-missing", ErrUnmapped, m.target.id,
 			strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// checkGroupPaths refuses a backup with several hierarchy groups of one path that groupIndex couldn't choose from, unless
+// all are still in the instance: Connect allows one at a time, so making the second would stop the restore partway
+func (m *mapper) checkGroupPaths(ctx context.Context) error {
+	x, err := m.sourceIndex(ctx, UserHierarchyGroups)
+	if err != nil {
+		return err
+	}
+	for _, r := range x.list {
+		n := len(x.byName[r.name])
+		if n < 2 {
+			continue
+		}
+		if m.sameInstance() {
+			target, err := m.targetIndex(ctx, UserHierarchyGroups)
+			if err != nil {
+				return err
+			}
+			if _, ok := target.byID[r.id]; ok {
+				continue
+			}
+		}
+		return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
+			elementLabel(UserHierarchyGroups), shownName(r.name))
 	}
 	return nil
 }
@@ -354,6 +382,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 				m.madeFrom[id] = r.source
 			}
 		}
+		m.replace(step.element, x, r)
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
 				if skippable(ctx, step.element, err) {

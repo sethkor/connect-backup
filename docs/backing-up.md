@@ -31,7 +31,10 @@
   view never published); and its versions under `Versions`, as
   `ListViewVersions` gives them (`[]` when it has none; left out when they couldn't be listed, the view then counted
   as failed)
-- [X] **User hierarchy groups:** one file each in `user-hierarchy-groups/`, as `DescribeUserHierarchyGroup` gives it.
+- [X] **User hierarchy groups:** one file each in `user-hierarchy-groups/`, named for the group, as
+  `DescribeUserHierarchyGroup` gives it. Where groups under different parents share a name, the one with the lowest ID
+  has that file name and each other's has its ID too (`Team~<id>.json`), so a file can hold another of them once one is
+  added or deleted.
 - [X] **User hierarchy structure:** its level names, in `common/user-hierarchy-structures.json`.
 - [X] **Prompts:** each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
   (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's

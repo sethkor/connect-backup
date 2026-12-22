@@ -18,8 +18,10 @@ It's the right tool if you want an instance managed as a stack from here on. It 
 - **It only sees what exists now.** A flow changed or deleted yesterday, or an instance that's gone, can't be scanned.
   A connect-backup backup is a copy you can restore from after the change. Each run rewrites the files of the objects
   that still exist in the same folder or prefix, and leaves the files of deleted or renamed objects in place (so a
-  `restore --all` can bring them back); the [Lambda](lambda.md) template's bucket has versioning on, so earlier runs are
-  kept as object versions: copy the versions you want to an empty prefix and restore from there.
+  `restore --all` can bring them back, but for some of a [hierarchy group's](restoring.md#how-is-the-user-hierarchy-restored):
+  deleting one of several groups of one name can give its file to another, and a renamed group's old file, or a deleted
+  one's whose path another has, is passed over); the [Lambda](lambda.md) template's bucket has versioning on, so earlier
+  runs are kept as object versions: copy the versions you want to an empty prefix and restore from there.
 - **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
   (read December 2026) leave out, among others, the user hierarchy structure, Contact Lens rules, flow module versions
   and aliases, workspaces and notifications. connect-backup backs up and restores all of these but workspaces and
