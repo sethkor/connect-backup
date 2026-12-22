@@ -97,8 +97,11 @@ time: every run changes the same instances.
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke
   the function; the function only logs a contact ID, and the test account owner accepts that. The test Lex V2 bot is
   made and associated with the source instance outside this repo: the role has no Lex permissions and can't associate
-  bots, so the bots are only restored over themselves, with no change to make. Not seeded: prompts (the tests use the
-  instance's own; the seeder only deletes a prompt copy a stopped run left) and instance attributes, but for
+  bots, so the bots are only restored over themselves, with no change to make. The source also gets a prompt
+  (`cbit prompt`) with half a second of tone the seeder generates, uploads to `RUN/seed/prompt.wav` and gives Connect by
+  its S3 URI, only when the prompt is missing or differs (where the upload or the prompt is refused its checks are
+  skipped, with the error's code alone, as its message can hold the account ID); a prompt copy a stopped run left is
+  deleted. Not seeded: instance attributes, but for
   `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
   claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
   claimed to the source instance outside this repo, for a while, when work needs one.
@@ -108,7 +111,8 @@ time: every run changes the same instances.
   flow and field and each view's status, content, published content and versions (the role may be denied backing them
   up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), that
+  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), for
+  the seeded prompt's description and its audio, byte for byte, that
   `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least
   one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in

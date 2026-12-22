@@ -14,16 +14,18 @@ package connect_backup
 // made and associated with the source instance outside this repo too: the tests' role has no Lex permissions and can't
 // associate bots.
 //
-// Not seeded: prompts (the tests use the instance's own, a new instance coming with Connect's defaults, and the seeder
-// only deletes any copy the prompt restore test left) and the instance's attributes (the test instances' Terraform owns
-// them), but for seedAttribute, which the seeder sets back to the instances' own value in case a run that died left it
-// changed.
+// The source instance also gets a prompt with known audio (seedPromptIn); any copy the prompt restore test left is
+// deleted. Not seeded: the instance's attributes (the test instances' Terraform owns them), but for seedAttribute, which
+// the seeder sets back to the instances' own value in case a run that died left it changed.
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +34,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
 // seedPrefix starts the name of everything the seeder makes, so the tests can tell it from Connect's own defaults
@@ -108,6 +112,7 @@ type seeded struct {
 	vocabularyID                                string
 	vocabularyState                             types.VocabularyState
 	vocabularySkipped, defaultVocabularySkipped string
+	promptSkipped                               string // why seedPrompt couldn't be made or set back: "" when it was
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -1315,6 +1320,22 @@ func defaultVocabulary(ctx context.Context, svc *connect.Client, in *string) (st
 	return id, err
 }
 
+// waitDefaultVocabulary waits until Connect lists want ("" for none) as instance in's default vocabulary for
+// seedVocabularyLanguage: the list may lag behind a change
+func waitDefaultVocabulary(ctx context.Context, svc *connect.Client, in *string, want string) error {
+	for try := 1; ; try++ {
+		id, err := defaultVocabulary(ctx, svc, in)
+		if err != nil || id == want {
+			return err
+		}
+		if try == 10 {
+			return fmt.Errorf("after %d looks Connect lists %q as %s's default vocabulary, want %q", try, id,
+				seedVocabularyLanguage, want)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
 // seedVocabularyIn finds the seeded vocabulary, or starts making it, and once it's ACTIVE makes it its language's
 // default. What the role or account can't have is recorded (vocabularySkipped, defaultVocabularySkipped) and isn't an
 // error. An error fails the vocabulary's checks alone, not the run.
@@ -1334,6 +1355,9 @@ func (s *seeded) seedVocabularyIn(ctx context.Context, svc *connect.Client, in *
 		_, err = svc.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
 			InstanceId: in, LanguageCode: seedVocabularyLanguage, VocabularyId: aws.String(s.vocabularyID),
 		})
+		if err == nil {
+			err = waitDefaultVocabulary(ctx, svc, in, s.vocabularyID)
+		}
 	}
 	if s.defaultVocabularySkipped = optionalSeed(err); s.defaultVocabularySkipped != "" {
 		return nil
@@ -1364,4 +1388,110 @@ func (s *seeded) findOrMakeVocabulary(ctx context.Context, svc *connect.Client, 
 	}
 	s.vocabularyID, s.vocabularyState = aws.ToString(made.VocabularyId), made.State
 	return nil
+}
+
+// The seeded prompt (https://github.com/sethkor/connect-backup/issues/140), its audio known: seedPromptAudio
+const (
+	seedPrompt            = seedPrefix + "prompt"
+	seedPromptDescription = seedDescription + ": half a second of a tone"
+)
+
+// seedPromptAudio is a WAV file of half a second of a 400 Hz square wave: 8 kHz, mono, 8-bit mu-law (G.711), what
+// Connect plays, so it has nothing to convert
+func seedPromptAudio() []byte {
+	const rate, samples = 8000, 4000
+	var b bytes.Buffer
+	field := func(id string, v any) {
+		b.WriteString(id)
+		_ = binary.Write(&b, binary.LittleEndian, v) // a Buffer's writes don't fail
+	}
+	// After "RIFF" and its size: "WAVE" (4), fmt (8 + 18), fact (8 + 4), then data (8 and the samples)
+	field("RIFF", uint32(4+26+12+8+samples))
+	b.WriteString("WAVE")
+	field("fmt ", struct {
+		Size                             uint32
+		Format, Channels                 uint16
+		Rate, BytesPerSecond             uint32
+		BlockAlign, BitsPerSample, Extra uint16
+	}{18, 7, 1, rate, rate, 1, 8, 0})
+	field("fact", [2]uint32{4, samples})
+	field("data", uint32(samples))
+	for i := range samples {
+		if i/10%2 == 0 {
+			b.WriteByte(0xA0) // the same level, above and below zero
+		} else {
+			b.WriteByte(0x20)
+		}
+	}
+	return b.Bytes()
+}
+
+// accountID is an account ID in a message: a bucket's name or an ARN holds one
+var accountID = regexp.MustCompile(`[0-9]{12}`)
+
+// seedPromptIn makes the seeded prompt in instance in, or sets back its description and audio, from the audio it
+// uploads to key in bucket. Connect reads that with the role's own S3 access. A refused upload, read or call is recorded
+// in promptSkipped by its error code alone, as its message can name the role or the bucket, which hold the account ID,
+// and isn't an error. Connect's answer to an object it can't read isn't documented, so a request it calls invalid counts
+// as refused too.
+func (s *seeded) seedPromptIn(ctx context.Context, svc *connect.Client, objects *s3.Client, in *string, bucket, key string) error {
+	err := seedPromptFrom(ctx, svc, objects, in, bucket, key)
+	if err == nil {
+		return nil
+	}
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		switch code := api.ErrorCode(); code {
+		case "AccessDenied", (&types.AccessDeniedException{}).ErrorCode(), (&types.InvalidParameterException{}).ErrorCode(),
+			(&types.InvalidRequestException{}).ErrorCode():
+			s.promptSkipped = code + ": the role may not upload the audio or make prompts, or Connect can't read or use it"
+			return nil
+		}
+	}
+	return errors.New("seed prompt: " + accountID.ReplaceAllString(err.Error(), "ACCOUNT_ID"))
+}
+
+func seedPromptFrom(ctx context.Context, svc *connect.Client, objects *s3.Client, in *string, bucket, key string) error {
+	var id *string
+	err := eachPage(ctx, connect.NewListPromptsPaginator(svc, &connect.ListPromptsInput{InstanceId: in}),
+		func(o *connect.ListPromptsOutput) {
+			for _, p := range o.PromptSummaryList {
+				if aws.ToString(p.Name) == seedPrompt {
+					id = p.Id
+				}
+			}
+		})
+	if err != nil {
+		return err
+	}
+	audio := seedPromptAudio()
+	if id != nil {
+		have, err := svc.DescribePrompt(ctx, &connect.DescribePromptInput{InstanceId: in, PromptId: id})
+		if err != nil {
+			return err
+		}
+		file, err := svc.GetPromptFile(ctx, &connect.GetPromptFileInput{InstanceId: in, PromptId: id})
+		if err != nil {
+			return err
+		}
+		// Audio that can't be downloaded is put back, as audio that differs is
+		got, err := downloadPromptAudio(ctx, aws.ToString(file.PromptPresignedUrl))
+		if err == nil && bytes.Equal(got.data, audio) && have.Prompt != nil &&
+			aws.ToString(have.Prompt.Description) == seedPromptDescription {
+			return nil
+		}
+	}
+	if _, err := objects.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(key),
+		Body: bytes.NewReader(audio), ContentType: aws.String("audio/wav")}); err != nil {
+		return err
+	}
+	uri := aws.String("s3://" + bucket + "/" + key)
+	if id == nil {
+		_, err = svc.CreatePrompt(ctx, &connect.CreatePromptInput{InstanceId: in, Name: aws.String(seedPrompt),
+			Description: aws.String(seedPromptDescription), S3Uri: uri})
+		return err
+	}
+	_, err = svc.UpdatePrompt(ctx, &connect.UpdatePromptInput{InstanceId: in, PromptId: id,
+		Description: aws.String(seedPromptDescription), S3Uri: uri})
+	return err
 }
