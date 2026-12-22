@@ -1373,7 +1373,9 @@ func seedFlowModuleVersions(ctx context.Context, svc *connect.Client, in *string
 	versions, found := 0, false
 	if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(svc, &connect.ListContactFlowModuleVersionsInput{
 		InstanceId: in, ContactFlowModuleId: id,
-	}), func(o *connect.ListContactFlowModuleVersionsOutput) { versions += len(o.ContactFlowModuleVersionSummaryList) }); err != nil {
+	}), func(o *connect.ListContactFlowModuleVersionsOutput) {
+		versions += len(o.ContactFlowModuleVersionSummaryList)
+	}); err != nil {
 		return fmt.Errorf("list versions: %w", err)
 	}
 	if versions == 0 {

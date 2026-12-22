@@ -562,7 +562,10 @@ in its `task-templates` and `views` rows; `restore --all` and a restore into ano
 The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
 `flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
 version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, so to
-stdout a flow with an alias is now followed by a second JSON document.
+stdout a flow with an alias is now followed by a second JSON document. A backup makes one more call for each flow and
+module, and one for each version saved: with hundreds of flows, check the Lambda still finishes within its `Timeout`
+(300 seconds in the template). A backup deletes nothing, so in a folder or prefix used again, the file of a flow whose
+last alias has since been deleted stays.
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListContactFlowAliases` and
 `connect:ListContactFlowVersions` on `instance/*/contact-flow/*`, and `connect:ListContactFlowModuleAliases` and

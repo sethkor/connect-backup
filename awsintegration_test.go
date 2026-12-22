@@ -598,16 +598,16 @@ func TestAWSIntegration(t *testing.T) {
 	// Flow and flow module versions and aliases (https://github.com/sethkor/connect-backup/issues/123)
 	t.Run("flow versions and aliases backed up", func(t *testing.T) {
 		if err := s.unseeded[seedStepFlowVersions]; err != nil || e.denied[string(FlowVersions)+"/"] {
-			t.Skipf("the role is denied seeding or backing up flow versions and aliases: %v", err)
+			t.Skipf("the role is denied seeding or backing up flow versions and aliases (seeding: %v)", err)
 		}
 		var b flowVersionsBackup
 		decode(t, e.get(t, src+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
 		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias ||
 			aws.ToInt64(b.Aliases[0].Version) != 1 || aws.ToString(b.Aliases[0].AliasDescription) != seedDescription {
-			t.Errorf("aliases: %+v, want %s at version 1", b.Aliases, seedFlowAlias)
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
 		}
 		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
-			t.Fatalf("versions: %+v, want version 1", b.Versions)
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
 		}
 		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
 			t.Errorf("version 1's logic: %v, want %v", got, want)
@@ -635,15 +635,15 @@ func TestAWSIntegration(t *testing.T) {
 	})
 	t.Run("flow module versions and aliases backed up", func(t *testing.T) {
 		if err := s.unseeded[seedStepModuleVersions]; err != nil || e.denied[string(FlowModuleVersions)+"/"] {
-			t.Skipf("the role is denied seeding or backing up flow module versions and aliases: %v", err)
+			t.Skipf("the role is denied seeding or backing up flow module versions and aliases (seeding: %v)", err)
 		}
 		var b flowModuleVersionsBackup
 		decode(t, e.get(t, src+"flow-module-versions/"+safeFileName(seedModule)), &b)
 		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || aws.ToInt64(b.Aliases[0].Version) != 1 {
-			t.Errorf("aliases: %+v, want %s at version 1", b.Aliases, seedFlowAlias)
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
 		}
 		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
-			t.Fatalf("versions: %+v, want version 1", b.Versions)
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
 		}
 		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, moduleContent); !reflect.DeepEqual(got, want) {
 			t.Errorf("version 1's logic: %v, want %v", got, want)

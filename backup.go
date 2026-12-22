@@ -23,11 +23,10 @@ import (
 // can't describe it), or an item deleted between being listed and described, is logged, skipped and counted as
 // skipped. BackupFlowByName fails on them instead: the one flow asked for wasn't backed up.
 type ConnectBackup struct {
-	Svc       ConnectAPI
-	TheWriter Writer
-	RawFlow   bool
-	// AllVersions backs up every published version of each flow and flow module, not only those an alias points at
-	AllVersions     bool
+	Svc             ConnectAPI
+	TheWriter       Writer
+	RawFlow         bool
+	AllVersions     bool // back up every published version of each flow and flow module, not only those aliased
 	ConnectInstance types.Instance
 	// tally counts the files written and failed per resource type, for the summary Backup logs. Nil is fine: the
 	// backup functions then count nothing.

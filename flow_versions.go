@@ -141,7 +141,10 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 				return
 			}
 			err := backupVersionsOf(ctx, cb, calls, v.Id, v.Arn, v.Name)
-			denied = isAccessDenied(err)
+			if denied = isAccessDenied(err); denied {
+				log.Printf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
+					calls.label)
+			}
 			errs = append(errs, err)
 		}
 	})
@@ -165,7 +168,10 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 				return
 			}
 			err := backupVersionsOf(ctx, cb, calls, v.Id, v.Arn, v.Name)
-			denied = isAccessDenied(err)
+			if denied = isAccessDenied(err); denied {
+				log.Printf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
+					calls.label)
+			}
 			errs = append(errs, err)
 		}
 	})
