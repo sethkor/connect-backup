@@ -89,11 +89,15 @@ type awsEnv struct {
 // its file or folder are skipped, saying so.
 var deniable = map[string]string{
 	// Task templates and views (issue 119): the role may not have been given them yet
-	"connect:ListTaskTemplates":           string(TaskTemplates) + "/",
-	"connect:GetTaskTemplate":             string(TaskTemplates) + "/",
-	"connect:ListViews":                   string(Views) + "/",
-	"connect:DescribeView":                string(Views) + "/",
-	"connect:ListViewVersions":            string(Views) + "/",
+	"connect:ListTaskTemplates": string(TaskTemplates) + "/",
+	"connect:GetTaskTemplate":   string(TaskTemplates) + "/",
+	"connect:ListViews":         string(Views) + "/",
+	"connect:DescribeView":      string(Views) + "/",
+	"connect:ListViewVersions":  string(Views) + "/",
+	// Vocabularies (issue 121): the role may not have been given them yet
+	"connect:SearchVocabularies":          string(Vocabularies) + "/",
+	"connect:DescribeVocabulary":          string(Vocabularies) + "/",
+	"connect:ListDefaultVocabularies":     "common/" + string(DefaultVocabularies) + ".json",
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
@@ -279,6 +283,9 @@ func TestAWSIntegration(t *testing.T) {
 
 	s, err := seedInstance(ctx, e.connect, e.source)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.seedVocabularyIn(ctx, e.connect, aws.String(e.source)); err != nil {
 		t.Fatal(err)
 	}
 	src := e.backup(t, "source", e.source)
@@ -668,6 +675,46 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Skip("neither task templates nor views could be seeded and backed up")
+		}
+	})
+
+	// Vocabularies (https://github.com/sethkor/connect-backup/issues/121): the seeded one, with its content, and its
+	// language's default
+	t.Run("vocabulary backed up", func(t *testing.T) {
+		switch {
+		case s.vocabularySkipped != "":
+			t.Skipf("the vocabulary couldn't be seeded: %s", s.vocabularySkipped)
+		case s.vocabularyState == types.VocabularyStateCreationFailed:
+			t.Fatalf("Connect couldn't make the seeded vocabulary %q: delete it, so the next run makes it again", seedVocabulary)
+		case s.vocabularyState != types.VocabularyStateActive:
+			t.Skipf("the seeded vocabulary is %s, not ACTIVE yet: a later run checks it", s.vocabularyState)
+		case e.denied[string(Vocabularies)+"/"]:
+			t.Skip("the role is denied backing up vocabularies")
+		}
+		var v types.Vocabulary
+		if err := decodeBackup(e.get(t, src+"vocabularies/"+safeFileName(seedVocabulary)), &v); err != nil {
+			t.Fatal(err)
+		}
+		if aws.ToString(v.Id) != s.vocabularyID || v.LanguageCode != seedVocabularyLanguage ||
+			strings.TrimRight(aws.ToString(v.Content), "\n") != strings.TrimRight(seedVocabularyContent, "\n") {
+			t.Errorf("vocabulary %q: language %s, content %q; want the seeded one's ID, %s and %q", seedVocabulary,
+				v.LanguageCode, aws.ToString(v.Content), seedVocabularyLanguage, seedVocabularyContent)
+		}
+
+		if s.defaultVocabularySkipped != "" || e.denied["common/"+string(DefaultVocabularies)+".json"] {
+			t.Logf("the default vocabulary isn't checked: the role is denied backing it up, or it couldn't be seeded: %s",
+				s.defaultVocabularySkipped)
+			return
+		}
+		var defaults []types.DefaultVocabulary
+		if err := decodeBackup(e.get(t, src+"common/"+string(DefaultVocabularies)+".json"), &defaults); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(defaults, func(d types.DefaultVocabulary) bool {
+			return d.LanguageCode == seedVocabularyLanguage && aws.ToString(d.VocabularyId) == s.vocabularyID &&
+				aws.ToString(d.VocabularyName) == seedVocabulary
+		}) {
+			t.Errorf("%d default vocabularies, none of them %q for %s", len(defaults), seedVocabulary, seedVocabularyLanguage)
 		}
 	})
 

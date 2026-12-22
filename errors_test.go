@@ -85,6 +85,9 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeView", []string{"views/"}},
 		// The views are written without their versions (TestBackupViewVersionsUnknown)
 		{"ListViewVersions", nil},
+		{"SearchVocabularies", []string{"vocabularies/"}},
+		{"DescribeVocabulary", []string{"vocabularies/"}},
+		{"ListDefaultVocabularies", []string{"common/default-vocabularies.json"}},
 		{"ListRules", []string{"rules/"}},
 		{"DescribeRule", []string{"rules/"}},
 		{"ListEvaluationForms", []string{"evaluation-forms/"}},
@@ -165,6 +168,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[Views], len(testViews()); got != want {
 		t.Errorf("%s failed = %d, want %d", Views, got, want)
+	}
+	if got, want := cb.tally.failed[Vocabularies], len(testVocabularies()); got != want {
+		t.Errorf("%s failed = %d, want %d", Vocabularies, got, want)
 	}
 	if got, want := cb.tally.failed[Rules], len(testRules()); got != want {
 		t.Errorf("%s failed = %d, want %d", Rules, got, want)

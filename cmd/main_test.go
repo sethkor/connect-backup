@@ -184,6 +184,14 @@ func (f *fakeConnect) ListRoutingProfileManualAssignmentQueues(_ context.Context
 	return &connect.ListRoutingProfileManualAssignmentQueuesOutput{}, f.call("ListRoutingProfileManualAssignmentQueues")
 }
 
+func (f *fakeConnect) SearchVocabularies(_ context.Context, _ *connect.SearchVocabulariesInput, _ ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return &connect.SearchVocabulariesOutput{}, f.call("SearchVocabularies")
+}
+
+func (f *fakeConnect) ListDefaultVocabularies(_ context.Context, _ *connect.ListDefaultVocabulariesInput, _ ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error) {
+	return &connect.ListDefaultVocabulariesOutput{}, f.call("ListDefaultVocabularies")
+}
+
 func (f *fakeConnect) ListInstanceStorageConfigs(_ context.Context, _ *connect.ListInstanceStorageConfigsInput, _ ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
 	return &connect.ListInstanceStorageConfigsOutput{}, f.call("ListInstanceStorageConfigs")
 }

@@ -76,4 +76,11 @@ const (
 	EvaluationForms ConnectElement = "evaluation-forms"
 )
 
+// Custom vocabularies, one file each, and the default one of each language, in common/
+// (https://github.com/sethkor/connect-backup/issues/121)
+const (
+	Vocabularies        ConnectElement = "vocabularies"
+	DefaultVocabularies ConnectElement = "default-vocabularies"
+)
+
 type lambdaStrings []string
