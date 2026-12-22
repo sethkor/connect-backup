@@ -76,6 +76,20 @@ const (
 	EvaluationForms ConnectElement = "evaluation-forms"
 )
 
+// Custom vocabularies, one file each, and the default one of each language, in common/
+// (https://github.com/sethkor/connect-backup/issues/121)
+const (
+	Vocabularies        ConnectElement = "vocabularies"
+	DefaultVocabularies ConnectElement = "default-vocabularies"
+)
+
+// The published versions and aliases of flows and flow modules (https://github.com/sethkor/connect-backup/issues/123),
+// one file for each flow or module that has any
+const (
+	FlowVersions       ConnectElement = "flow-versions"
+	FlowModuleVersions ConnectElement = "flow-module-versions"
+)
+
 // The email channel's addresses (https://github.com/sethkor/connect-backup/issues/122), one file each; a queue's are in
 // its own file
 const EmailAddresses ConnectElement = "email-addresses"

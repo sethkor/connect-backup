@@ -103,6 +103,11 @@ type seeded struct {
 	viewIDs    map[string]string // by name
 	// unseeded holds the optional steps (deniableSeed) the role was denied, by the step's name, with the error
 	unseeded map[string]error
+	// vocabularyID is seedVocabulary's and vocabularyState its state, "" when it couldn't be found or made:
+	// vocabularySkipped then says why. defaultVocabularySkipped says why it isn't its language's default.
+	vocabularyID                                string
+	vocabularyState                             types.VocabularyState
+	vocabularySkipped, defaultVocabularySkipped string
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -151,6 +156,12 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 			return s.deniableSeed(seedStepTaskTemplate, s.seedTaskTemplate(ctx, svc, in))
 		}},
 		{seedStepViews, func() error { return s.deniableSeed(seedStepViews, s.seedViews(ctx, svc, in)) }},
+		{seedStepFlowVersions, func() error {
+			return s.deniableSeed(seedStepFlowVersions, s.seedFlowVersions(ctx, svc, in))
+		}},
+		{seedStepModuleVersions, func() error {
+			return s.deniableSeed(seedStepModuleVersions, seedFlowModuleVersions(ctx, svc, in))
+		}},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
 		{"agent status", func() error { return s.seedAgentStatusIn(ctx, svc, in) }},
 		{"rule", func() error { return s.seedRuleIn(ctx, svc, in) }},
@@ -952,11 +963,11 @@ func seedRuleFunction(queueID string) string {
 		`"ComparisonValue":"$.ContactLens.RealTimeCall.Queue.QueueId","Negate":false}]}}`
 }
 
-// optionalSeed reports whether err, from seeding a rule or an evaluation form, means the role or the account can't
-// have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
+// optionalSeed reports whether err, from seeding a rule, an evaluation form or a vocabulary, means the role or the
+// account can't have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
 // Connect refuses (a feature that's off, a quota) is too, unless CB_AWS_TEST_RULES is 1, which says the test account
-// has rules and evaluation forms: then a refused request is a failure, so a mistake in the seeder's own request
-// (its rule function, a form item) can't pass by skipping the checks.
+// has rules, evaluation forms and vocabularies (all Contact Lens): then a refused request is a failure, so a mistake in
+// the seeder's own request (its rule function, a form item) can't pass by skipping the checks.
 func optionalSeed(err error) string {
 	var denied *types.AccessDeniedException
 	if errors.As(err, &denied) {
@@ -1049,6 +1060,12 @@ func seedFormItems() []types.EvaluationFormItem {
 	}
 }
 
+// maxFormVersions is when the seeded form is made again: every run adds versions to it, on both instances, and Connect
+// allows a form 50 (its feature specifications), then refuses with "Versions limit exceeded". It leaves room for the
+// versions one run adds, and to spare: with all 50, deleting the form was retried for 14 minutes (run 51001520864), and
+// with 48 it worked at once.
+const maxFormVersions = 40
+
 // seedEvaluationFormIn makes the seeded evaluation form, or activates its latest version if none is active. A form
 // the role or account can't have is recorded in formSkipped and isn't an error.
 func (s *seeded) seedEvaluationFormIn(ctx context.Context, svc *connect.Client, in *string) error {
@@ -1073,6 +1090,16 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 	if err != nil {
 		return err
 	}
+	if found != nil && found.LatestVersion >= maxFormVersions {
+		// With no version named, the whole form goes, every version of it. A few tries only (LoadAWSConfig's 31, backing
+		// off to 5 minutes, outlast the tests), so a refusal is reported
+		if _, err := svc.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: found.EvaluationFormId,
+		}, func(o *connect.Options) { o.RetryMaxAttempts = 5 }); err != nil {
+			return fmt.Errorf("delete the form at version %d: %w", found.LatestVersion, err)
+		}
+		found = nil
+	}
 	version := int32(1)
 	if found != nil {
 		s.evaluationFormID = aws.ToString(found.EvaluationFormId)
@@ -1081,10 +1108,23 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 		}
 		version = found.LatestVersion
 	} else {
-		made, err := svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
-			InstanceId: in, Title: aws.String(seedEvaluationForm), Description: aws.String(seedDescription),
-			Items: seedFormItems(),
-		})
+		var made *connect.CreateEvaluationFormOutput
+		// Connect may take a moment to free a deleted form's title
+		for try := 1; ; try++ {
+			made, err = svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
+				InstanceId: in, Title: aws.String(seedEvaluationForm), Description: aws.String(seedDescription),
+				Items: seedFormItems(),
+			})
+			var conflict *types.ResourceConflictException
+			if !errors.As(err, &conflict) || try == 6 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -1268,4 +1308,225 @@ func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string)
 		InstanceId: in, ViewId: aws.String(s.viewIDs[seedView]), VersionDescription: aws.String(seedDescription),
 	})
 	return err
+}
+
+// Custom vocabularies (https://github.com/sethkor/connect-backup/issues/121): one vocabulary, its language's default.
+// Connect takes minutes to make one and has no call to change one, so it's made once and kept, and the run that makes
+// it doesn't wait: its checks start with the next run. Contact Lens may be off in the test account, and the role may be
+// denied the calls, so it isn't required.
+const (
+	seedVocabulary         = "cbit-vocabulary" // vocabulary names take letters, digits, ".", "_" and "-" only
+	seedVocabularyLanguage = types.VocabularyLanguageCodeEnAu
+	seedVocabularyContent  = "Phrase\tIPA\tSoundsLike\tDisplayAs\nExample-Corp\t\t\tExample Corp\n"
+)
+
+// findVocabulary is instance in's vocabulary named name, nil when there's none
+func findVocabulary(ctx context.Context, svc *connect.Client, in *string, name string) (*types.VocabularySummary, error) {
+	var found *types.VocabularySummary
+	err := eachPage(ctx, connect.NewSearchVocabulariesPaginator(svc, &connect.SearchVocabulariesInput{
+		InstanceId: in, NameStartsWith: aws.String(name),
+	}), func(o *connect.SearchVocabulariesOutput) {
+		for _, v := range o.VocabularySummaryList {
+			if aws.ToString(v.Name) == name {
+				found = &v
+			}
+		}
+	})
+	return found, err
+}
+
+// defaultVocabulary is the ID of instance in's default vocabulary for seedVocabularyLanguage, "" when none is set
+func defaultVocabulary(ctx context.Context, svc *connect.Client, in *string) (string, error) {
+	id := ""
+	err := eachPage(ctx, connect.NewListDefaultVocabulariesPaginator(svc, &connect.ListDefaultVocabulariesInput{
+		InstanceId: in, LanguageCode: seedVocabularyLanguage,
+	}), func(o *connect.ListDefaultVocabulariesOutput) {
+		for _, v := range o.DefaultVocabularyList {
+			if v.LanguageCode == seedVocabularyLanguage {
+				id = aws.ToString(v.VocabularyId)
+			}
+		}
+	})
+	return id, err
+}
+
+// seedVocabularyIn finds the seeded vocabulary, or starts making it, and once it's ACTIVE makes it its language's
+// default. What the role or account can't have is recorded (vocabularySkipped, defaultVocabularySkipped) and isn't an
+// error. An error fails the vocabulary's checks alone, not the run.
+func (s *seeded) seedVocabularyIn(ctx context.Context, svc *connect.Client, in *string) error {
+	err := s.findOrMakeVocabulary(ctx, svc, in)
+	if s.vocabularySkipped = optionalSeed(err); s.vocabularySkipped != "" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seed vocabulary: %w", err)
+	}
+	if s.vocabularyState != types.VocabularyStateActive {
+		return nil // still being made: the tests skip its checks
+	}
+	id, err := defaultVocabulary(ctx, svc, in)
+	if err == nil && id != s.vocabularyID {
+		_, err = svc.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
+			InstanceId: in, LanguageCode: seedVocabularyLanguage, VocabularyId: aws.String(s.vocabularyID),
+		})
+	}
+	if s.defaultVocabularySkipped = optionalSeed(err); s.defaultVocabularySkipped != "" {
+		return nil
+	}
+	return wrapf(err, "seed default vocabulary")
+}
+
+func (s *seeded) findOrMakeVocabulary(ctx context.Context, svc *connect.Client, in *string) error {
+	found, err := findVocabulary(ctx, svc, in, seedVocabulary)
+	if err != nil {
+		return err
+	}
+	if found != nil {
+		s.vocabularyID, s.vocabularyState = aws.ToString(found.Id), found.State
+		if found.State == types.VocabularyStateCreationFailed {
+			// As a refused request is: skipped, but a failure with CB_AWS_TEST_RULES=1
+			return &types.InvalidRequestException{Message: aws.String(fmt.Sprintf("Connect couldn't make %q (%s): "+
+				"delete it, so the next run makes it again", seedVocabulary, aws.ToString(found.FailureReason)))}
+		}
+		return nil
+	}
+	made, err := svc.CreateVocabulary(ctx, &connect.CreateVocabularyInput{
+		InstanceId: in, VocabularyName: aws.String(seedVocabulary), LanguageCode: seedVocabularyLanguage,
+		Content: aws.String(seedVocabularyContent),
+	})
+	if err != nil {
+		return err
+	}
+	s.vocabularyID, s.vocabularyState = aws.ToString(made.VocabularyId), made.State
+	return nil
+}
+
+// Flow and flow module versions and aliases (https://github.com/sethkor/connect-backup/issues/123): a flow published,
+// made version 1, then published again with other content, and a version of the seeded module, each with an alias at
+// version 1. Their steps are optional: the role may be denied them.
+const (
+	seedVersionedFlow      = seedPrefix + "versioned flow"
+	seedFlowAlias          = "cbit-live"
+	seedStepFlowVersions   = "flow versions"
+	seedStepModuleVersions = "flow module versions"
+)
+
+// latestFlowContent is the versioned flow's current content, plainFlowContent its first version's
+var latestFlowContent = strings.ReplaceAll(plainFlowContent, `"disconnect"`, `"latest"`)
+
+// seedFlowVersions makes the versioned flow, its version and its alias, whichever is missing, and publishes its
+// current content
+func (s *seeded) seedFlowVersions(ctx context.Context, svc *connect.Client, in *string) error {
+	id, _, err := findFlow(ctx, svc, in, seedVersionedFlow)
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		out, err := svc.CreateContactFlow(ctx, &connect.CreateContactFlowInput{
+			InstanceId: in, Name: aws.String(seedVersionedFlow), Description: aws.String(seedDescription),
+			Type: types.ContactFlowTypeContactFlow, Content: aws.String(latestFlowContent),
+			Status: types.ContactFlowStatusPublished,
+		})
+		if err != nil {
+			return fmt.Errorf("make the flow: %w", err)
+		}
+		id = aws.ToString(out.ContactFlowId)
+	}
+	s.flowIDs[seedVersionedFlow] = id
+	flow := aws.String(id)
+	publish := func(content string) error {
+		_, err := svc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
+			InstanceId: in, ContactFlowId: flow, Content: aws.String(content),
+		})
+		return err
+	}
+	versions := 0
+	if err := eachPage(ctx, connect.NewListContactFlowVersionsPaginator(versionLister{svc}, &connect.ListContactFlowVersionsInput{
+		InstanceId: in, ContactFlowId: flow,
+	}), func(o *connect.ListContactFlowVersionsOutput) { versions += len(o.ContactFlowVersionSummaryList) }); err != nil {
+		return fmt.Errorf("list versions: %w", err)
+	}
+	if versions == 0 {
+		if err := publish(plainFlowContent); err != nil {
+			return fmt.Errorf("publish the first version's content: %w", err)
+		}
+		if _, err := svc.CreateContactFlowVersion(ctx, &connect.CreateContactFlowVersionInput{
+			InstanceId: in, ContactFlowId: flow, Description: aws.String(seedDescription),
+		}); err != nil {
+			return errors.Join(fmt.Errorf("make version 1: %w", err), publish(latestFlowContent))
+		}
+	}
+	if err := publish(latestFlowContent); err != nil {
+		return fmt.Errorf("publish the current content: %w", err)
+	}
+	found := false
+	if err := eachPage(ctx, connect.NewListContactFlowAliasesPaginator(svc, &connect.ListContactFlowAliasesInput{
+		InstanceId: in, ContactFlowId: flow,
+	}), func(o *connect.ListContactFlowAliasesOutput) {
+		for _, a := range o.ContactFlowAliasSummaryList {
+			found = found || aws.ToString(a.AliasName) == seedFlowAlias
+		}
+	}); err != nil {
+		return fmt.Errorf("list aliases: %w", err)
+	}
+	if found {
+		return nil
+	}
+	_, err = svc.CreateContactFlowAlias(ctx, &connect.CreateContactFlowAliasInput{
+		InstanceId: in, ContactFlowId: flow, AliasName: aws.String(seedFlowAlias), ContactFlowVersion: aws.Int64(1),
+		Description: aws.String(seedDescription),
+	})
+	if err != nil {
+		return fmt.Errorf("make the alias: %w", err)
+	}
+	return nil
+}
+
+// seedFlowModuleVersions makes a version of the seeded module and an alias at it, whichever is missing
+func seedFlowModuleVersions(ctx context.Context, svc *connect.Client, in *string) error {
+	var id *string
+	if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+		func(o *connect.ListContactFlowModulesOutput) {
+			for _, m := range o.ContactFlowModulesSummaryList {
+				if aws.ToString(m.Name) == seedModule {
+					id = m.Id
+				}
+			}
+		}); err != nil {
+		return err
+	}
+	versions, found := 0, false
+	if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(versionLister{svc}, &connect.ListContactFlowModuleVersionsInput{
+		InstanceId: in, ContactFlowModuleId: id,
+	}), func(o *connect.ListContactFlowModuleVersionsOutput) {
+		versions += len(o.ContactFlowModuleVersionSummaryList)
+	}); err != nil {
+		return fmt.Errorf("list versions: %w", err)
+	}
+	if versions == 0 {
+		if _, err := svc.CreateContactFlowModuleVersion(ctx, &connect.CreateContactFlowModuleVersionInput{
+			InstanceId: in, ContactFlowModuleId: id, Description: aws.String(seedDescription),
+		}); err != nil {
+			return fmt.Errorf("make version 1: %w", err)
+		}
+	}
+	if err := eachPage(ctx, connect.NewListContactFlowModuleAliasesPaginator(svc, &connect.ListContactFlowModuleAliasesInput{
+		InstanceId: in, ContactFlowModuleId: id,
+	}), func(o *connect.ListContactFlowModuleAliasesOutput) {
+		for _, a := range o.ContactFlowModuleAliasSummaryList {
+			found = found || aws.ToString(a.AliasName) == seedFlowAlias
+		}
+	}); err != nil {
+		return fmt.Errorf("list aliases: %w", err)
+	}
+	if found {
+		return nil
+	}
+	if _, err := svc.CreateContactFlowModuleAlias(ctx, &connect.CreateContactFlowModuleAliasInput{
+		InstanceId: in, ContactFlowModuleId: id, AliasName: aws.String(seedFlowAlias), ContactFlowModuleVersion: aws.Int64(1),
+		Description: aws.String(seedDescription),
+	}); err != nil {
+		return fmt.Errorf("make the alias: %w", err)
+	}
+	return nil
 }

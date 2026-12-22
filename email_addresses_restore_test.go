@@ -17,7 +17,7 @@ import (
 
 // restoreGolden restores the golden backup's file name of type element into svc's instance, as newName when set
 func restoreGolden(instance string, svc ConnectAPI, element ConnectElement, name, newName string) error {
-	cr := ConnectRestore{ConnectInstanceId: aws.String(instance), ConnectSvc: svc, Element: element, NewName: newName,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(instance), IntoAnotherInstance: instance != testInstanceID, ConnectSvc: svc, Element: element, NewName: newName,
 		Source: filepath.Join(goldenBackup, string(element), name+jsonExtn)}
 	return cr.Restore(context.Background())
 }
@@ -128,7 +128,7 @@ func TestRestoreEmailAddressGone(t *testing.T) {
 func TestRestoreBackupWithoutEmailDomain(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	target.objects[EmailAddresses] = nil
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrUnmapped) ||
 		!strings.Contains(err.Error(), "email addresses with backup ID "+testEmailID) || strings.Contains(err.Error(), "@") {
 		t.Errorf("without --create-missing: RestoreBackup() = %v, want ErrUnmapped naming the address by its ID", err)
@@ -171,7 +171,7 @@ func TestRestoreBackupFlowNamesUnmadeAddress(t *testing.T) {
 	target.objects[EmailAddresses] = slices.DeleteFunc(target.objects[EmailAddresses],
 		func(r objectRef) bool { return r.name == "sales@example.com" })
 	target.emailErrs = map[string]error{"CreateEmailAddress": errBoom}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Dir(filepath.Dir(source)),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Dir(filepath.Dir(source)),
 		ConnectSvc: target, CreateMissing: true}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `flows "example-flow" names the one with backup ID `+
@@ -197,7 +197,7 @@ func TestRestoreBackupFlowNamesUnmadeAddress(t *testing.T) {
 // restoreEmailQueue restores the golden backup's queue, given the ARN that names its instance, into target
 func restoreEmailQueue(t *testing.T, target *fakeTarget) error {
 	t.Helper()
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: target, Element: Queues,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, ConnectSvc: target, Element: Queues,
 		Source: copyBackupWith(t, Queues, "example-queue", func(b *queueBackup) {
 			b.Queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
 		})}
@@ -266,7 +266,7 @@ func TestRestoreQueueEmailRefused(t *testing.T) {
 
 	target = targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	target.queueEmail = full
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) ||
 		!strings.Contains(err.Error(), "would have 51 email addresses") {
 		t.Errorf("full queue: RestoreBackup() = %v, want ErrSkipped naming the queue", err)

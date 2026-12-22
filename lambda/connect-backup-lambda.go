@@ -25,6 +25,9 @@ type Request struct {
 	ConnectInstanceId string `json:"ConnectInstanceId" yaml:"ConnectInstanceId"`
 	S3DestURL         string `json:"S3DestURL" yaml:"S3DestURL"`
 	FlowsRaw          *bool  `json:"FlowsRaw" yaml:"FlowsRaw"`
+	// Versions backs up every published version of each flow and flow module, not only those an alias points at
+	// (VERSIONS when omitted, false when neither is set)
+	Versions *bool `json:"Versions" yaml:"Versions"`
 	// BucketOwnerFullControl puts the objects with the bucket-owner-full-control ACL (BUCKET_OWNER_FULL_CONTROL when
 	// omitted, false when neither is set)
 	BucketOwnerFullControl *bool `json:"BucketOwnerFullControl" yaml:"BucketOwnerFullControl"`
@@ -91,9 +94,11 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 	log.Println("S3 URL: " + s3Url.String())
 
 	flowsRaw := boolSetting("FlowsRaw", backupRequest.FlowsRaw, "FLOWS_RAW")
+	versions := boolSetting("Versions", backupRequest.Versions, "VERSIONS")
 	bucketOwnerFullControl := boolSetting("BucketOwnerFullControl", backupRequest.BucketOwnerFullControl,
 		"BUCKET_OWNER_FULL_CONTROL")
 	log.Println("FlowsRaw : " + strconv.FormatBool(flowsRaw))
+	log.Println("Versions : " + strconv.FormatBool(versions))
 	log.Println("BucketOwnerFullControl : " + strconv.FormatBool(bucketOwnerFullControl))
 
 	//connectSvc := connect.New(sess)
@@ -116,7 +121,8 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 			BucketOwnerFullControl: bucketOwnerFullControl,
 			S3Client:               h.s3(cfg),
 		},
-		RawFlow: flowsRaw,
+		RawFlow:     flowsRaw,
+		AllVersions: versions,
 	}
 
 	return runBackup(ctx, cb)
