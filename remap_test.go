@@ -730,7 +730,7 @@ func flowNaming(instance, phone string, id func(string) string) string {
 // tags, into another instance: each reference, and each ARN tagged, is the target's
 func TestRestoreBackupMapsQueueAndFlowReferences(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: backupWithReferences(t), ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: backupWithReferences(t), ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +774,7 @@ func TestRestoreBackupMapsQueueAndFlowReferences(t *testing.T) {
 func TestRestoreBackupTagsMadeObjectsOnce(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
 	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: backupWithReferences(t), ConnectSvc: target,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: backupWithReferences(t), ConnectSvc: target,
 		CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -825,7 +825,7 @@ func TestRestoreBackupTagsFromEveryFile(t *testing.T) {
 	second(string(Users), "example.user", "example.user", "renamed.user")
 	target := targetFrom(t, notRestorable...)
 	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target, CreateMissing: true}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}

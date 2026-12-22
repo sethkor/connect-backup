@@ -283,7 +283,7 @@ func TestRestoreHoursEmptyRecurrence(t *testing.T) {
 func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
 	source := filepath.Join(backupWithReferences(t), string(HoursOfOperation), "example-hours.json")
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: HoursOfOperation,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: HoursOfOperation,
 		NewName: "example-copy", ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
 	// In place the child is needed
 	target = targetFrom(t, HoursOfOperation)
 	target.objects[HoursOfOperation] = target.objects[HoursOfOperation][:1]
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: HoursOfOperation, ConnectSvc: target}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: HoursOfOperation, ConnectSvc: target}
 	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) || len(target.writes) != 0 {
 		t.Errorf("Restore() = %v with calls %q, want the missing child refused before any", err, target.writeNames())
 	}
