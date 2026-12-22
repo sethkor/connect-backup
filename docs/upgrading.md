@@ -17,15 +17,16 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.12.0 (from v0.11.0)
+**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
+to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
+
 ## To v0.11.0 (from v0.10.1)
 **Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
 makes no new version of it. A task template restored into another instance names that instance's quick connects in its
 fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed when the view
 has versions but Connect won't describe its published content: it's written without that content, as before, but the
 backup now exits non-zero.
-
-**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
-to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
 
 **Backup files.** User hierarchy groups of one name under different parents (Sales / Team and Support / Team) each get
 a file: the one with the lowest ID keeps `Team.json`, the others are `Team~<id>.json`. Before, each overwrote the last,
