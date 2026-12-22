@@ -2120,8 +2120,14 @@ func TestAWSIntegration(t *testing.T) {
 		if err := w.init(e.source); err != nil {
 			t.Fatal(err)
 		}
-		if err := (ConnectBackup{Svc: e.connect, TheWriter: w, ConnectInstance: types.Instance{Id: in}}).backupQueues(ctx); err != nil {
-			t.Fatal(err)
+		err = (ConnectBackup{Svc: e.connect, TheWriter: w, ConnectInstance: types.Instance{Id: in}}).backupQueues(ctx)
+		if err != nil {
+			for _, leaf := range leafErrors(err) {
+				// A role denied the email channel's calls still backs the queues up, without their addresses
+				if f := deniedFile(leaf); f != deniedQueueEmail && f != string(EmailAddresses)+"/" {
+					t.Fatal(leaf)
+				}
+			}
 		}
 		key := path.Join(e.run, "tags", e.source, string(Queues), safeFileName(seedQueue))
 		var b queueBackup
