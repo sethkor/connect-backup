@@ -57,6 +57,17 @@ formula? Trust the cask as above and the next `brew update` moves it to the cask
 trust, `brew uninstall connect-backup` and install the cask as above. The macOS binary isn't notarised, so the cask
 clears its quarantine flag on install.
 
+On Windows (amd64, 386 or arm64), from the first release after v0.8.0, use [Scoop](https://scoop.sh/). Its bucket is
+in the same repository as the tap:
+
+```
+scoop bucket add sethkor https://github.com/sethkor/homebrew-tap
+scoop install sethkor/connect-backup
+```
+
+`scoop update connect-backup` upgrades it. The Windows binary isn't code-signed: installed by Scoop it runs without a
+SmartScreen prompt, while a zip downloaded in a browser may get one.
+
 For other platforms take a look at the releases in Github.  I build binaries for:
 
 |OS            | Architecture                           |

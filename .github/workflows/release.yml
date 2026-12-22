@@ -11,10 +11,12 @@
 # with --version (which must name the tag and the commit) and --help while the release is still a draft; then the
 # draft is published, after which immutable releases keep it as it is, and only then is the Homebrew cask GoReleaser
 # wrote pushed to sethkor/homebrew-tap as Casks/connect-backup.rb (and the old Formula/connect-backup.rb deleted,
-# once the tap's tap_migrations.json moves its installs to the cask).
+# once the tap's tap_migrations.json moves its installs to the cask), then the Scoop manifest as
+# bucket/connect-backup.json in the same repository.
 #
-# Needs HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, as a secret of the
-# `release` environment, which only master may deploy to: no workflow on any other branch can read it.
+# Needs HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, for
+# the cask and the Scoop manifest, as a secret of the `release` environment, which only master may deploy to: no
+# workflow on any other branch can read it.
 name: Release
 
 on:
@@ -186,3 +188,24 @@ jobs:
           fi
           gh api -X DELETE "$tap/Formula/connect-backup.rb" -f branch=master -f sha="$old" \
             -f message="connect-backup $TAG: the cask replaces the formula" --jq '.commit.html_url'
+      - name: Update the Scoop manifest
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          f=dist/scoop/bucket/connect-backup.json
+          [ -s "$f" ] || fail "GoReleaser wrote no Scoop manifest at $f"
+          # In the log before any check, so a failed step can be finished by hand (CONTRIBUTING.md, Releases).
+          echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          jq -e '.architecture | has("64bit") and has("32bit") and has("arm64")' "$f" >/dev/null ||
+            fail "$f lacks the amd64, 386 or arm64 build"
+          path=repos/sethkor/homebrew-tap/contents/bucket/connect-backup.json
+          # The blob sha, empty only if the file isn't there yet (the first release with a manifest); any other error
+          # fails the step.
+          if out=$(gh api "$path?ref=master" --jq .sha 2>&1); then sha=$out
+          elif grep -q 'HTTP 404' <<<"$out"; then sha=
+          else fail "reading bucket/connect-backup.json from the tap: $out"
+          fi
+          gh api -X PUT "$path" -f branch=master -f message="connect-backup $TAG (Scoop)" \
+            -f content="$(base64 -w0 "$f")" ${sha:+-f sha="$sha"} --jq '.commit.html_url'

@@ -176,17 +176,22 @@ attached as `connect-backup.sigstore.json` (README.md, "Verifying a download", s
 published, and only then is the Homebrew cask (`Casks/connect-backup.rb` in sethkor/homebrew-tap) updated. While the
 tap still has the old `Formula/connect-backup.rb`, that step then adds `"connect-backup": "connect-backup"` to the
 tap's `tap_migrations.json` (which moves formula installs to the cask on their next `brew update`, where the user
-trusts the cask) and deletes the formula, once.
+trusts the cask) and deletes the formula, once. Then the Scoop manifest goes to the same repository as
+`bucket/connect-backup.json`.
 
 A run that fails after tagging leaves the tag (and perhaps an unpublished draft: delete the draft): release again
 with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
 `Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
-next release.
+next release. If the Scoop step failed, copy the manifest from its log into `bucket/connect-backup.json` there; if it
+failed because the manifest lacks the amd64, 386 or arm64 build, add that build to it first. Two failures leave no
+manifest in the log: GoReleaser wrote none (the step says so), or the Homebrew step failed, so the Scoop step didn't
+run. Then the tap keeps the previous version's manifest, if it has one, and the next release replaces it (or write it
+by hand, with this version, its URLs and the hashes from `checksums.txt`).
 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
-editing the release: with immutable releases on, a published release can't be changed. The Homebrew token is a secret
-of the `release` environment, which only `master` can deploy to. The Lambda isn't part of a release: it's built and
-deployed with the Makefile's SAM targets (README.md, "Lambda").
+editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
+writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
+isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
 
 ## Licence of contributions
 
