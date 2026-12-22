@@ -279,8 +279,11 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 					made["CreateSecurityProfileInput"])
 			}
 		case *connect.CreateTaskTemplateInput:
-			if in.ContactFlowId != nil || in.SelfAssignFlowId != nil || in.ContactHooks != nil {
-				t.Errorf("task template %q made naming flows, before they're published", aws.ToString(in.Name))
+			// Made naming the flow made just before it (Connect refuses a template naming none), but not the wrap-up
+			// module, made later
+			if aws.ToString(in.Name) == "example-task-template" &&
+				(aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] || in.ContactHooks != nil) {
+				t.Errorf("task template made as %s, want the flow made and no wrap-up module", describeCalls([]any{in}))
 			}
 		case *connect.UpdateTaskTemplateInput:
 			if aws.ToString(in.Name) == "example-task-template" && (aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] ||

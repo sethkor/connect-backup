@@ -38,9 +38,9 @@ type backupStep struct {
 // either, and go before the queues that can name them. Security profiles are made without their flow modules before
 // anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
-// connects exist. Task templates name flows, and flows can name them: a missing one is made without its flows once
-// the flows are made, and restored in place, flows and all, once they're published, so a template never names a flow
-// that's only saved. Evaluation forms (whose review notifications name users) and then rules (whose actions name
+// connects exist. Task templates name flows and a flow module, and flows can name them: a missing one is made once
+// the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
+// restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
 // claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type

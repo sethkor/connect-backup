@@ -77,8 +77,9 @@ func (cb ConnectBackup) backupTaskTemplate(ctx context.Context, v types.TaskTemp
 // description, fields, their defaults and constraints, status, and the flows (its flow and self-assign flow) and flow
 // module (its wrap-up hook) it names, which are mapped to the instance restored into (remap.go), so they must exist
 // there. A field's default is copied as it is. Its tags are added last (tags.go). A whole-backup
-// restore makes a missing template first without its flows (a stub), so flows can name it, and restores it in place
-// once the flows are published.
+// restore makes a missing template first as a stub, naming the flows made (saved) just before it but not its wrap-up
+// module, which isn't made yet (Connect refuses a template naming no flow), so flows can name it, and restores it in
+// place once the flows are published and the modules made.
 func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	var b taskTemplateBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -93,27 +94,24 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 
 	constraints, defaults := templateConstraints(b.Constraints), templateDefaults(b.Defaults)
 
-	var flow, selfAssign *string
+	var errs []error
+	ref := func(element ConnectElement, id *string) *string {
+		if id == nil {
+			return nil
+		}
+		mapped, err := m.refID(ctx, element, id, "")
+		errs = append(errs, err)
+		return mapped
+	}
+	flow, selfAssign := ref(Flows, b.ContactFlowId), ref(Flows, b.SelfAssignFlowId)
 	var hooks *types.TaskTemplateContactHooks
-	if !cr.stub {
-		var errs []error
-		ref := func(element ConnectElement, id *string) *string {
-			if id == nil {
-				return nil
-			}
-			mapped, err := m.refID(ctx, element, id, "")
-			errs = append(errs, err)
-			return mapped
-		}
-		flow, selfAssign = ref(Flows, b.ContactFlowId), ref(Flows, b.SelfAssignFlowId)
-		if b.ContactHooks != nil {
-			// Connect's WrapUpFlowId names a flow module, despite its name
-			hooks = &types.TaskTemplateContactHooks{WrapUpFlowId: ref(FlowModules, b.ContactHooks.WrapUpFlowId)}
-		}
-		if err := errors.Join(errs...); err != nil {
-			return fmt.Errorf("could not map task template %q to instance %s: %w", name,
-				aws.ToString(cr.ConnectInstanceId), err)
-		}
+	if b.ContactHooks != nil && !cr.stub {
+		// Connect's WrapUpFlowId names a flow module, despite its name
+		hooks = &types.TaskTemplateContactHooks{WrapUpFlowId: ref(FlowModules, b.ContactHooks.WrapUpFlowId)}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("could not map task template %q to instance %s: %w", name,
+			aws.ToString(cr.ConnectInstanceId), err)
 	}
 
 	if cr.NewName != "" {

@@ -113,8 +113,8 @@ func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
 	}
 }
 
-// TestRestoreTaskTemplateStub checks a whole-backup restore's stub of a task template is made without the flows it
-// names, and tagged
+// TestRestoreTaskTemplateStub checks a whole-backup restore's stub of a task template is made naming its flows but not
+// its wrap-up module, and tagged
 func TestRestoreTaskTemplateStub(t *testing.T) {
 	fake := &fakeConnect{}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: fake, Element: TaskTemplates,
@@ -127,8 +127,9 @@ func TestRestoreTaskTemplateStub(t *testing.T) {
 		t.Fatalf("calls %s, want the template made and tagged", describeCalls(fake.calls))
 	}
 	in, ok := fake.calls[0].(*connect.CreateTaskTemplateInput)
-	if !ok || in.ContactFlowId != nil || in.SelfAssignFlowId != nil || in.ContactHooks != nil || len(in.Fields) == 0 {
-		t.Errorf("stub made as %s, want its fields and no flows", describeCalls(fake.calls[:1]))
+	if !ok || aws.ToString(in.ContactFlowId) != testFlowID || aws.ToString(in.SelfAssignFlowId) != testFlowID ||
+		in.ContactHooks != nil || len(in.Fields) == 0 {
+		t.Errorf("stub made as %s, want its fields and flows, no wrap-up module", describeCalls(fake.calls[:1]))
 	}
 }
 

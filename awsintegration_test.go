@@ -1396,11 +1396,18 @@ func TestAWSIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.connect.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
-			InstanceId: in, TaskTemplateId: aws.String(id), Description: aws.String("changed by run " + e.run),
-			Status: types.TaskTemplateStatusInactive,
-		}); err != nil {
+		// Connect refuses a partial update (PropertyValidationException): send the whole template, changed
+		seeded, err := e.connect.GetTaskTemplate(ctx, &connect.GetTaskTemplateInput{InstanceId: in, TaskTemplateId: aws.String(id)})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
+			InstanceId: in, TaskTemplateId: aws.String(id), Name: seeded.Name,
+			Description: aws.String("changed by run " + e.run), Status: types.TaskTemplateStatusInactive,
+			ContactFlowId: seeded.ContactFlowId, Fields: seeded.Fields,
+			Constraints: templateConstraints(seeded.Constraints), Defaults: templateDefaults(seeded.Defaults),
+		}); err != nil {
+			t.Fatal(withProperties(err))
 		}
 
 		e.restore(t, e.source, TaskTemplates, src+"task-templates/"+safeFileName(seedTaskTemplate), "")

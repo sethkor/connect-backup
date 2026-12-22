@@ -403,7 +403,7 @@ restored into another instance unless the number has moved there.
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
-templates made without their flows), the queues the target
+templates made naming those flows, without their wrap-up flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
 connects, flow modules, then the security profiles whole, flows, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
@@ -532,8 +532,8 @@ The backup now holds task templates (`task-templates/`) and customer-managed vie
 failures and exits non-zero (the Lambda's run errors) until the policy is updated: no task template or view is
 written, or, without `connect:ListViewVersions` alone, each view is written without its versions and counted as
 failed. Restore puts them back: `restore --type task-templates` and `--type views`, and in `restore --all` (views
-after predefined attributes; task templates made without their flows after the flows are made, and restored whole once
-the flows are published). For the role that runs `restore`, the [restore IAM table](#iam-policy) lists the new actions
+after predefined attributes; task templates made naming the flows once those are made, and restored whole once the
+flows are published). For the role that runs `restore`, the [restore IAM table](#iam-policy) lists the new actions
 in its `task-templates` and `views` rows; `restore --all` and a restore into another instance also need
 `connect:ListTaskTemplates` and `connect:ListViews` to match them by name, when the backup has them.
 
@@ -1031,8 +1031,9 @@ A task template restores in place by its ID (in another instance, the template o
 name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a field's
 default value is sent as it is, unmapped. Constraint and default lists the backup lacks are sent empty, as Connect
 refuses them missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
-without its flows right after the flows it names are made (saved), so a flow can name the template, and restores it
-whole once those flows are published.
+right after the flows it names are made (saved), naming them but not its wrap-up module (Connect refuses a template
+naming no flow), so a flow can name the template, and restores it whole once those flows are published and the
+modules made.
 
 A view restores its name, description and content (its template and actions; Connect works out the input schema),
 with its status, from the top of its file: a published view (`Status: PUBLISHED`, its newest content the published
