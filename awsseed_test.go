@@ -1008,7 +1008,7 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 			InstanceId: in, Name: aws.String(template), Description: aws.String(seedDescription),
 			ContactFlowId: flow, Fields: fields, Status: status,
 		}); err != nil {
-			return fmt.Errorf("%q: %w", template, err)
+			return fmt.Errorf("%q: %w", template, withProperties(err))
 		}
 	}
 	return nil
