@@ -1562,7 +1562,8 @@ func TestAWSIntegration(t *testing.T) {
 	})
 
 	// What the API reference leaves open: whether AsDraft gives an ordinary draft, one that can still be activated,
-	// and whether Connect takes a weight of 0 sent as such (evaluation_form_scores.go)
+	// and whether Connect takes a weight of 0 sent as such (evaluation_form_scores.go; that it's sent is the unit
+	// tests' to check, since the SDK reads a missing weight as 0 too)
 	for _, mode := range []types.EvaluationFormScoringMode{
 		types.EvaluationFormScoringModeQuestionOnly, types.EvaluationFormScoringModeSectionOnly,
 	} {
@@ -1607,7 +1608,7 @@ func TestAWSIntegration(t *testing.T) {
 				return found
 			}
 			var id *string
-			// check is that version is an ordinary draft with the weights and scores sent, which Connect activates
+			// check is that version is an ordinary draft, which Connect activates, with the form's weights and scores
 			check := func(version int32) {
 				t.Helper()
 				out, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
@@ -1629,20 +1630,31 @@ func TestAWSIntegration(t *testing.T) {
 				}
 			}
 
-			put()
-			e.restore(t, e.source, EvaluationForms, key, title)
-			made := find()
-			if made == nil {
-				t.Fatalf("no evaluation form %q after its restore with --create", title)
-			}
-			id = made.EvaluationFormId
 			t.Cleanup(func() {
+				if id == nil {
+					if f := find(); f != nil { // the test stopped before it had the ID
+						id = f.EvaluationFormId
+					} else {
+						return
+					}
+				}
 				if _, err := e.connect.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
 					InstanceId: in, EvaluationFormId: id,
 				}, func(o *connect.Options) { o.RetryMaxAttempts = 5 }); err != nil {
 					t.Errorf("delete %q: %v", title, err)
 				}
 			})
+			put()
+			e.restore(t, e.source, EvaluationForms, key, title)
+			made := find()
+			for try := 1; made == nil && try < 6; try++ { // the list may lag behind the create
+				time.Sleep(2 * time.Second)
+				made = find()
+			}
+			if made == nil {
+				t.Fatalf("no evaluation form %q after its restore with --create", title)
+			}
+			id = made.EvaluationFormId
 			if made.ActiveVersion != nil {
 				t.Errorf("version %d is active after a draft's restore, want none", *made.ActiveVersion)
 			}
@@ -1653,8 +1665,17 @@ func TestAWSIntegration(t *testing.T) {
 			form.Description = aws.String("a draft of run " + e.run)
 			put()
 			e.restore(t, e.source, EvaluationForms, key, "")
-			if now := find(); now == nil || now.LatestVersion != 2 || aws.ToInt32(now.ActiveVersion) != 1 {
-				t.Fatalf("the form after a draft's restore in place: %+v, want latest version 2 and version 1 active", now)
+			now := find()
+			for try := 1; (now == nil || now.LatestVersion != 2 || now.ActiveVersion == nil) && try < 6; try++ {
+				time.Sleep(2 * time.Second)
+				now = find()
+			}
+			if now == nil {
+				t.Fatalf("no evaluation form %q after its restore in place", title)
+			}
+			if active := aws.ToInt32(now.ActiveVersion); now.LatestVersion != 2 || active != 1 {
+				t.Fatalf("after a draft's restore in place the latest version is %d and the active one %d, want 2 and 1",
+					now.LatestVersion, active)
 			}
 			check(2)
 		})
@@ -2178,6 +2199,10 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if g := aws.ToString(described.HierarchyGroup.Name); g != aws.ToString(backedUp.Name) {
 			t.Errorf("group name %q after the restore, want the backup's %q", g, aws.ToString(backedUp.Name))
+		}
+		// Of two files of one group, restore takes the one that says it changed last (groupIndex)
+		if before, after := aws.ToTime(backedUp.LastModifiedTime), aws.ToTime(described.HierarchyGroup.LastModifiedTime); before.IsZero() || !after.After(before) {
+			t.Errorf("the group says it changed at %v before it was renamed and restored and %v after, want a later time", before, after)
 		}
 	})
 

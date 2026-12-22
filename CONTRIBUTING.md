@@ -55,6 +55,9 @@ A pull request that changes only documentation (Markdown files, `LICENSE`, the i
 CI jobs still run and pass, so the required checks report, but they build and test nothing (CodeQL still runs, so
 Scorecard's SAST check counts every pull request). Mixing docs with any other file runs everything.
 
+The `lint` job also checks, on every pull request, that each link within the docs leads to a file and heading that
+exist. After moving or renaming a heading, run `python3 .github/scripts/check-doc-links.py`.
+
 ### Integration tests against Connect
 
 The fakes can't show what Connect itself does (request shapes, pagination, permissions, what each Describe really
@@ -199,7 +202,8 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
 seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
 `connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so. The
-scored drafts the tests make are deleted with it too, so without it their checks fail.
+scored drafts the tests make are deleted with it too: without it their checks fail, and the next run, which can't delete
+the ones left, skips every evaluation form check.
 For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded

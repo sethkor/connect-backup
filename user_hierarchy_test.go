@@ -200,47 +200,195 @@ func TestHierarchyGroupFiles(t *testing.T) {
 	}
 }
 
-// TestSourceIndexStaleGroupFiles reads a folder holding files an earlier backup left: a group's own, from before its
-// parent was renamed, and a deleted group's whose path a new group has
-func TestSourceIndexStaleGroupFiles(t *testing.T) {
+// groupFile is a second-level group's backup file: its name, its parent's name, and the group's own name, ID and when it
+// was last changed, 0 for a file that doesn't say
+type groupFile struct {
+	file, parent, own, id string
+	modified              int
+}
+
+// groupFolder is a backup's folder holding files
+func groupFolder(t *testing.T, files ...groupFile) string {
+	t.Helper()
 	root := t.TempDir()
 	folder := filepath.Join(root, string(UserHierarchyGroups))
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	write := func(file, parent, id string, modified int) {
-		t.Helper()
-		body := fmt.Sprintf(`{"HierarchyPath":{"LevelOne":{"Id":"p","Name":%q},"LevelTwo":{"Id":%q,"Name":"Team"}},"Id":%q,`+
-			`"LastModifiedTime":%d,"LevelId":"2","Name":"Team"}`, parent, id, id, modified)
-		if err := os.WriteFile(filepath.Join(folder, file+jsonExtn), []byte(body), 0o600); err != nil {
+	for _, f := range files {
+		modified := ""
+		if f.modified != 0 {
+			modified = fmt.Sprintf(`"LastModifiedTime":%d,`, f.modified)
+		}
+		body := fmt.Sprintf(`{"HierarchyPath":{"LevelOne":{"Id":"p","Name":%q},"LevelTwo":{"Id":%q,"Name":%q}},"Id":%q,`+
+			`%s"LevelId":"2","Name":%q}`, f.parent, f.id, f.own, f.id, modified, f.own)
+		if err := os.WriteFile(filepath.Join(folder, f.file+jsonExtn), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("Team", "Renamed", "a", 1000)
-	write("Team~a", "Sales", "a", 1000)
-	write("Team~b", "Support", "b", 3000) // made after c was deleted, read before it
-	write("Team~c", "Support", "c", 2000)
-	write("Team~d", "Care", "d", 2000) // deleted, and e made after it
-	write("Team~e", "Care", "e", 3000)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: root, all: true, ConnectSvc: &fakeTarget{}}
-	x, err := cr.mapper(nil).sourceIndex(context.Background(), UserHierarchyGroups)
-	if err != nil {
+	return root
+}
+
+// TestSourceIndexStaleGroupFiles reads folders holding files an earlier backup left, each into the instance it came
+// from, which has the groups of IDs there
+func TestSourceIndexStaleGroupFiles(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		files []groupFile
+		there []string
+		want  []string // the groups restored
+		byID  map[string]string
+	}{
+		{"parent renamed", []groupFile{{"Team", "Renamed", "Team", "a", 1000}, {"Team~a", "Sales", "Team", "a", 1000}}, nil,
+			[]string{"a Renamed / Team"}, nil},
+		{"parent renamed, the current file the other", []groupFile{{"Team", "Sales", "Team", "a", 1000},
+			{"Team~a", "Renamed", "Team", "a", 2000}}, nil, []string{"a Renamed / Team"}, nil},
+		{"renamed", []groupFile{{"Alpha", "Support", "Alpha", "b", 2000}, {"Team~b", "Support", "Team", "b", 1000}}, nil,
+			[]string{"b Support / Alpha"}, map[string]string{"b": "Support / Alpha"}},
+		{"renamed, and another made at its path", []groupFile{{"Alpha", "Support", "Alpha", "b", 2000},
+			{"Team~b", "Support", "Team", "b", 1000}, {"Team~e", "Support", "Team", "e", 3000}}, nil,
+			[]string{"b Support / Alpha", "e Support / Team"}, map[string]string{"b": "Support / Alpha"}},
+		{"deleted, and another made at its path", []groupFile{{"Team~b", "Support", "Team", "b", 3000},
+			{"Team~c", "Support", "Team", "c", 2000}, {"Team~d", "Care", "Team", "d", 2000},
+			{"Team~e", "Care", "Team", "e", 3000}}, nil, []string{"b Support / Team", "e Care / Team"},
+			map[string]string{"c": "Support / Team", "d": "Care / Team"}},
+		// b was deleted, then d's parent renamed to b's parent's name, which doesn't change d
+		{"deleted, and an older one moved to its path", []groupFile{{"Team~b", "Support", "Team", "b", 3000},
+			{"Team~d", "Support", "Team", "d", 2000}}, []string{"d"}, []string{"d Support / Team"}, nil},
+		{"renamed, the old file without a time", []groupFile{{"Alpha", "Support", "Alpha", "b", 2000},
+			{"Team~b", "Support", "Team", "b", 0}}, nil, []string{"b Support / Alpha"}, map[string]string{"b": "Support / Alpha"}},
+		// b has e's path by one file and its own by another: it isn't taken for e
+		{"renamed, no times, and another at its path", []groupFile{{"Alpha", "Support", "Alpha", "b", 0},
+			{"Team~b", "Support", "Team", "b", 0}, {"Team~e", "Support", "Team", "e", 3000}}, []string{"e"},
+			[]string{"b Support / Alpha", "e Support / Team"}, map[string]string{"b": "Support / Alpha"}},
+		{"no times", []groupFile{{"Team~b", "Support", "Team", "b", 0}, {"Team~d", "Support", "Team", "d", 0}}, nil,
+			[]string{"b Support / Team", "d Support / Team"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
+			for _, id := range tt.there {
+				target.objects[UserHierarchyGroups] = append(target.objects[UserHierarchyGroups], objectRef{id: id, own: "Team"})
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: groupFolder(t, tt.files...), all: true,
+				ConnectSvc: target}
+			x, err := cr.mapper(nil).sourceIndex(context.Background(), UserHierarchyGroups)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			named := 0
+			for _, r := range x.list {
+				got = append(got, r.id+" "+shownName(r.name))
+			}
+			for _, refs := range x.byName {
+				named += len(refs)
+			}
+			if !slices.Equal(got, tt.want) || named != len(tt.want) {
+				t.Errorf("groups %q, %d of them by name, want %q", got, named, tt.want)
+			}
+			for by, ids := range x.replaced {
+				for _, id := range ids {
+					if slices.ContainsFunc(x.list, func(r objectRef) bool { return r.id == id }) {
+						t.Errorf("group %s is kept, and replaced by %s too", id, by)
+					}
+				}
+			}
+			for id, path := range tt.byID {
+				if r := x.byID[id]; shownName(r.name) != path {
+					t.Errorf("group %s read as %q, want %q", id, shownName(r.name), path)
+				}
+			}
+		})
+	}
+}
+
+// TestRestoreGroupsReplacedByPath restores, into the instance the backup came from, a group whose path a deleted one had:
+// what names the deleted one is given the group that has its path, whether that's still there or made again
+func TestRestoreGroupsReplacedByPath(t *testing.T) {
+	const made = "22222222-2222-2222-2222-000000000001"
+	for _, tt := range []struct {
+		name  string
+		there []objectRef
+		want  string
+	}{
+		{"still there", []objectRef{{id: "p", own: "Support"}, {id: "b", own: "Team"}}, "b"},
+		{"made again", []objectRef{{id: "p", own: "Support"}}, made},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := &fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: tt.there},
+				parents: map[string]string{"b": "p"}}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), all: true, ConnectSvc: target,
+				Source: groupFolder(t, groupFile{"Team", "Support", "Team", "b", 3000}, groupFile{"Team~c", "Support", "Team", "c", 2000})}
+			ctx, m := context.Background(), cr.mapper(nil)
+			if err := cr.backupStep(ctx, m, backupStep{element: UserHierarchyGroups, create: true, restore: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"b", "c"} {
+				got, err := m.refID(ctx, UserHierarchyGroups, aws.String(id), "")
+				if err != nil || aws.ToString(got) != tt.want {
+					t.Errorf("group %s mapped to %s, %v, want %s", id, aws.ToString(got), err, tt.want)
+				}
+			}
+			for _, w := range target.writes {
+				if in, ok := w.(*connect.UpdateUserHierarchyGroupNameInput); ok && aws.ToString(in.HierarchyGroupId) != tt.want {
+					t.Errorf("group %s renamed, want only %s", aws.ToString(in.HierarchyGroupId), tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestCreateMissingRefusesGroupsOfOnePath refuses, before anything is made, two groups of one path that nothing chooses
+// between
+func TestCreateMissingRefusesGroupsOfOnePath(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		modified int // the second's
+		want     error
+	}{
+		{"no times", 0, ErrUnmapped},
+		{"one time", 1000, ErrUnmapped},
+		{"changed later", 2000, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), all: true, CreateMissing: true, ConnectSvc: &fakeTarget{},
+				Source: groupFolder(t, groupFile{"Team", "Support", "Team", "b", 1000},
+					groupFile{"Team~d", "Support", "Team", "d", tt.modified})}
+			if err := cr.checkMissing(context.Background(), cr.mapper(nil)); !errors.Is(err, tt.want) {
+				t.Errorf("checkMissing() = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// secondPageFails lists a fakeTarget's groups, then fails on the next page
+type secondPageFails struct{ *fakeTarget }
+
+func (f secondPageFails) ListUserHierarchyGroups(ctx context.Context, in *connect.ListUserHierarchyGroupsInput, opts ...func(*connect.Options)) (*connect.ListUserHierarchyGroupsOutput, error) {
+	if in.NextToken != nil {
+		return nil, errors.New("throttled")
+	}
+	out, err := f.fakeTarget.ListUserHierarchyGroups(ctx, in, opts...)
+	if err == nil {
+		out.NextToken = aws.String("next")
+	}
+	return out, err
+}
+
+// TestBackupHierarchyGroupsPartlyListed writes no group when not all could be listed: the one listed may not be the one
+// Team.json is for
+func TestBackupHierarchyGroupsPartlyListed(t *testing.T) {
+	base := t.TempDir()
+	w := &FileWriter{BasePath: base}
+	if err := w.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, r := range x.list {
-		got = append(got, r.id+" "+shownName(r.name))
+	cb := ConnectBackup{TheWriter: w, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+		Svc: secondPageFails{&fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: {{id: "b", own: "Team"}}}}}}
+	if err := cb.backupUserHierarchyGroups(context.Background()); err == nil || !strings.Contains(err.Error(), "throttled") {
+		t.Errorf("backupUserHierarchyGroups() = %v, want the list's error", err)
 	}
-	if want := []string{"a Renamed / Team", "b Support / Team", "e Care / Team"}; !slices.Equal(got, want) {
-		t.Errorf("groups %q, want %q", got, want)
-	}
-	for _, r := range x.list {
-		if len(x.byName[r.name]) != 1 || x.byName[r.name][0].id != r.id {
-			t.Errorf("%q names %v, want %s alone", shownName(r.name), x.byName[r.name], r.id)
-		}
-	}
-	// What names a deleted group is matched to the group of its path
-	if r := x.byID["d"]; shownName(r.name) != "Care / Team" {
-		t.Errorf("deleted group d read as %q, want its path", shownName(r.name))
+	if got := listFiles(t, base); len(got) != 0 {
+		t.Errorf("files %q, want none", got)
 	}
 }
