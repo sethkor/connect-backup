@@ -1,6 +1,8 @@
 package connect_backup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -73,5 +76,75 @@ func TestBackupTaskTemplateDeleted(t *testing.T) {
 	}
 	if got, want := listFiles(t, out), goldenWithout(t, "task-templates/"); !slices.Equal(got, want) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+// TestRestoreTaskTemplateIntoAnotherInstance restores the golden task template into an instance holding a template and
+// a flow of the same names: it's updated there, naming the target's flow. Without the flow there, it's refused before
+// any change, naming the flow.
+func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
+	source := filepath.Join(goldenBackup, string(TaskTemplates), "example-task-template.json")
+	target := targetFrom(t, TaskTemplates, Flows)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: TaskTemplates,
+		ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := target.writeNames(); !slices.Equal(names, []string{"UpdateTaskTemplate", "TagResource"}) {
+		t.Fatalf("calls %q, want the template updated and tagged", names)
+	}
+	in := target.writes[0].(*connect.UpdateTaskTemplateInput)
+	if aws.ToString(in.TaskTemplateId) != targetID(testTaskTemplateID) || aws.ToString(in.ContactFlowId) != targetID(testFlowID) {
+		t.Errorf("updated template %s naming flow %s, want the target's %s and %s", aws.ToString(in.TaskTemplateId),
+			aws.ToString(in.ContactFlowId), targetID(testTaskTemplateID), targetID(testFlowID))
+	}
+
+	noFlow := targetFrom(t, TaskTemplates)
+	cr.ConnectSvc = noFlow
+	err := cr.Restore(context.Background())
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "example-flow") {
+		t.Errorf("Restore() = %v, want ErrUnmapped naming the flow", err)
+	}
+	if len(noFlow.writes) != 0 {
+		t.Errorf("changed the instance: %q", noFlow.writeNames())
+	}
+}
+
+// TestRestoreTaskTemplateStub checks a whole-backup restore's stub of a task template is made without the flows it
+// names, and tagged
+func TestRestoreTaskTemplateStub(t *testing.T) {
+	fake := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: fake, Element: TaskTemplates,
+		Source:  filepath.Join(goldenBackup, string(TaskTemplates), "example-task-template.json"),
+		NewName: "example-task-template", stub: true}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 2 {
+		t.Fatalf("calls %s, want the template made and tagged", describeCalls(fake.calls))
+	}
+	in, ok := fake.calls[0].(*connect.CreateTaskTemplateInput)
+	if !ok || in.ContactFlowId != nil || in.SelfAssignFlowId != nil || in.ContactHooks != nil || len(in.Fields) == 0 {
+		t.Errorf("stub made as %s, want its fields and no flows", describeCalls(fake.calls[:1]))
+	}
+}
+
+// TestRestoreTaskTemplateFails checks a file without an ID or name is refused, and a failed update is returned
+func TestRestoreTaskTemplateFails(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"Name":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: &fakeConnect{}, Element: TaskTemplates,
+		Source: bad}
+	if err := cr.Restore(context.Background()); err == nil || !strings.Contains(err.Error(), "no Id and Name") {
+		t.Errorf("Restore() = %v, want a refusal naming the missing Id", err)
+	}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: TaskTemplates,
+		ConnectSvc: failing("UpdateTaskTemplate", errBoom),
+		Source:     filepath.Join(goldenBackup, string(TaskTemplates), "example-task-template.json")}
+	if err := cr.Restore(context.Background()); !errors.Is(err, errBoom) {
+		t.Errorf("Restore() = %v, want it to wrap %v", err, errBoom)
 	}
 }

@@ -106,3 +106,84 @@ func (cb ConnectBackup) viewVersions(ctx context.Context, viewID *string, b *vie
 	b.Versions = list
 	return nil
 }
+
+// restoreView restores a view file (as backupView writes it) in place, by the view's ID (in another instance, the view
+// of its name there), or with --create as a new view of that name: its name and description, then its content
+// (template and actions). A file with Published (a view published and then edited and saved) has its published content
+// published first and its newest content saved over it, so the view gets both back; otherwise the newest content goes
+// back with its status, PUBLISHED or SAVED. Its tags are added last (tags.go). A view refers to nothing restore maps.
+// Its versions aren't restored: Connect numbers a view's versions itself, as each is made.
+func (cr *ConnectRestore) restoreView(ctx context.Context) error {
+	var b viewBackup
+	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
+		return err
+	}
+	if b.Id == nil || b.Name == nil || b.Content == nil {
+		return errors.New("no Id, Name and Content in view source " + cr.Source)
+	}
+	if b.Type != "" && b.Type != types.ViewTypeCustomerManaged {
+		log.Printf("view %q is of type %q, not CUSTOMER_MANAGED: restore can't make or change it, so it's left as it is",
+			aws.ToString(b.Name), b.Type)
+		return nil
+	}
+	// contents are what the view's content calls send, in order: the published content, if the file has it apart
+	// from the newest, then the newest
+	type viewContent struct {
+		content *types.ViewInputContent
+		status  types.ViewStatus
+	}
+	var contents []viewContent
+	if b.Status != types.ViewStatusPublished && b.Published != nil && b.Published.Content != nil {
+		contents = append(contents, viewContent{inputContent(b.Published.Content), types.ViewStatusPublished})
+	}
+	status := b.Status
+	if status == "" {
+		status = types.ViewStatusSaved
+	}
+	contents = append(contents, viewContent{inputContent(b.Content), status})
+	m := cr.mapper(b.Arn)
+	svc := cr.connectAPI()
+
+	var id *string
+	if cr.NewName != "" {
+		out, err := svc.CreateView(ctx, &connect.CreateViewInput{
+			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), Description: b.Description,
+			Content: contents[0].content, Status: contents[0].status, Tags: restoredTags(b.Tags),
+		})
+		if err != nil {
+			return fmt.Errorf("could not create view: %w", err)
+		}
+		if out.View == nil || out.View.Id == nil {
+			return errors.New("could not create view: Connect returned no view")
+		}
+		id = out.View.Id
+		m.made(Views, objectRef{id: *b.Id, name: cr.NewName, own: cr.NewName}, id)
+		contents = contents[1:]
+	} else {
+		var err error
+		if id, err = m.objectID(ctx, Views, b.Id, aws.ToString(b.Name)); err != nil {
+			return err
+		}
+		if _, err := svc.UpdateViewMetadata(ctx, &connect.UpdateViewMetadataInput{
+			InstanceId: cr.ConnectInstanceId, ViewId: id, Name: b.Name, Description: b.Description,
+		}); err != nil {
+			return fmt.Errorf("could not update view metadata: %w", err)
+		}
+	}
+	for _, c := range contents {
+		if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
+			InstanceId: cr.ConnectInstanceId, ViewId: id, Content: c.content, Status: c.status,
+		}); err != nil {
+			return fmt.Errorf("could not update view content (%s): %w", c.status, err)
+		}
+	}
+	if cr.NewName != "" {
+		return nil // made with its tags
+	}
+	return cr.restoreTags(ctx, svc, b.Arn, id, b.Tags)
+}
+
+// inputContent is a view's content as CreateView and UpdateViewContent take it: Connect makes the input schema itself
+func inputContent(c *types.ViewContent) *types.ViewInputContent {
+	return &types.ViewInputContent{Template: c.Template, Actions: c.Actions}
+}

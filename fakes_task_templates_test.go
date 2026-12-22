@@ -88,3 +88,20 @@ func (f *fakeConnect) GetTaskTemplate(_ context.Context, in *connect.GetTaskTemp
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such task template")}
 }
+
+// testNewTaskTemplateID is the ID CreateTaskTemplate gives the template it makes
+const testNewTaskTemplateID = "00000000-0000-0000-0000-0000000000c8"
+
+func (f *fakeConnect) CreateTaskTemplate(_ context.Context, in *connect.CreateTaskTemplateInput, _ ...func(*connect.Options)) (*connect.CreateTaskTemplateOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateTaskTemplate"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateTaskTemplateOutput{Id: aws.String(testNewTaskTemplateID),
+		Arn: aws.String(testInstanceArn + "/task-template/" + testNewTaskTemplateID)}, nil
+}
+
+func (f *fakeConnect) UpdateTaskTemplate(_ context.Context, in *connect.UpdateTaskTemplateInput, _ ...func(*connect.Options)) (*connect.UpdateTaskTemplateOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateTaskTemplateOutput{}, f.errs["UpdateTaskTemplate"]
+}

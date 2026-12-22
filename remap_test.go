@@ -59,7 +59,7 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 // prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
-		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes}
+		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -93,7 +93,7 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
-		"UpdatePrompt", "UpdateAuthenticationProfile"} {
+		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -106,6 +106,10 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
 			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
 		}
+	}
+	// Task templates are restored once the flows they name are published
+	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdateTaskTemplate"); i > j {
+		t.Errorf("task template restored before the flows: %q", names)
 	}
 	// Flows are published last, but for the phone numbers routed to them
 	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdatePhoneNumberMetadata"); i > j {
@@ -141,6 +145,10 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 				aws.ToString(in.ManualAssignmentQueueConfigs[0].QueueReference.QueueId) != targetID(testQueueID)) {
 			t.Errorf("routing profile's manual assignment queues %s, want the target's %s",
 				dump(reflect.ValueOf(in.ManualAssignmentQueueConfigs)), targetID(testQueueID))
+		}
+		if in, ok := w.(*connect.UpdateTaskTemplateInput); ok && in.ContactFlowId != nil &&
+			aws.ToString(in.ContactFlowId) != targetID(testFlowID) {
+			t.Errorf("task template's flow %s, want the target's %s", aws.ToString(in.ContactFlowId), targetID(testFlowID))
 		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
@@ -181,8 +189,9 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
-	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
-		"CreateContactFlow", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
+	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
+		"CreateView", "CreateView", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateQuickConnect", "CreateContactFlowModule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
@@ -224,6 +233,15 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			if !slices.Equal(in.SecurityProfileIds, []string{made["CreateSecurityProfileInput"]}) {
 				t.Errorf("user made with security profiles %q, want the one made, %s", in.SecurityProfileIds,
 					made["CreateSecurityProfileInput"])
+			}
+		case *connect.CreateTaskTemplateInput:
+			if in.ContactFlowId != nil || in.SelfAssignFlowId != nil || in.ContactHooks != nil {
+				t.Errorf("task template %q made naming flows, before they're published", aws.ToString(in.Name))
+			}
+		case *connect.UpdateTaskTemplateInput:
+			if in.ContactFlowId != nil && aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] {
+				t.Errorf("task template restored with flow %s, want the one made, %s", aws.ToString(in.ContactFlowId),
+					made["CreateContactFlowInput"])
 			}
 		case *connect.CreateSecurityProfileInput:
 			if len(in.AllowedFlowModules) != 0 {

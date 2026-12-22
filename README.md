@@ -303,6 +303,9 @@ You can restore AWS Connect elements you have previously backed up:
   level; none removed): `--type users`
 - [X] Predefined Attributes, their values, purposes and configuration, matched by name in any instance (read-only ones
   left alone): `--type predefined-attributes`
+- [X] Task Templates, with their fields, defaults, constraints, status and the flows they name: `--type task-templates`
+- [X] Views (customer-managed), their name, description and content, saved or published as backed up (not their
+  versions): `--type views`
 - [X] Hours of Operation, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
 - [X] User Hierarchy Structure (its level names): `--type user-hierarchy-structures`
 - [X] User Hierarchy Groups: `--type user-hierarchy-groups`
@@ -326,7 +329,7 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers and security profiles get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+agent statuses, phone numbers, security profiles, task templates and views get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 Prompts get their tags back the same way.
@@ -369,10 +372,11 @@ one instance, so a phone number, a queue with an outbound caller ID number, or a
 restored into another instance unless the number has moved there.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: agent statuses (the custom ones), predefined attributes, hours of operation, prompts, the user hierarchy
-(structure, then groups top level first), security profiles (made without their flow modules), the queues the target
+it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
+(structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
+templates made without their flows), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
-connects, flow modules, then the security profiles whole, flows, and last phone
+connects, flow modules, then the security profiles whole, flows, the task templates whole (once the flows they name are published), and last phone
 numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
 its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs when the target is another instance, or the backup doesn't say which it came from: those would point it at the backed-up instance's buckets
@@ -478,7 +482,11 @@ The backup now holds task templates (`task-templates/`) and customer-managed vie
 `connect:DescribeView` and `connect:ListViewVersions` on `instance/*/view/*`. Without them the backup reports the
 failures and exits non-zero (the Lambda's run errors) until the policy is updated: no task template or view is
 written, or, without `connect:ListViewVersions` alone, each view is written without its versions and counted as
-failed.
+failed. Restore puts them back: `restore --type task-templates` and `--type views`, and in `restore --all` (views
+after predefined attributes; task templates made without their flows after the flows are made, and restored whole once
+the flows are published). For the role that runs `restore`, the [restore IAM table](#iam-policy) lists the new actions
+in its `task-templates` and `views` rows; `restore --all` and a restore into another instance also need
+`connect:ListTaskTemplates` and `connect:ListViews` to match them by name, when the backup has them.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
@@ -755,15 +763,17 @@ Lambda): the template leaves it out, since its own bucket is in the same account
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:phone-number/*"
 ```
 
-Restore and rename-flows aren't in the Lambda's policy.  To run them, add the actions below; restoring any type but
-`user-hierarchy-structures` from a backup of a tagged object also needs `connect:TagResource` on that object, in place
-or with `--create` (Connect checks it for tags passed to a create call too). Restore never calls `UntagResource`.
+Restore and rename-flows aren't in the Lambda's policy.  To run them, add the actions below; restoring a tagged object (a flow, flow
+module, queue, quick connect, routing profile, user, hours of operation, user hierarchy group, agent status, phone
+number, security profile, prompt, task template or view; predefined attributes, the instance-wide files in `common/` and the hierarchy
+structure have no tags) also needs `connect:TagResource` on that object, in place or with `--create` (Connect checks
+it for tags passed to a create call too). Restore never calls `UntagResource`.
 
 | Command | Actions |
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
-| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
+| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
+| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
@@ -777,6 +787,8 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type security-profiles` | `connect:DescribeSecurityProfile`, `connect:ListSecurityProfilePermissions`, `connect:ListSecurityProfileApplications`, `connect:ListSecurityProfileFlowModules`, `connect:ListSecurityProfileAIAgents` (to compare the profile with the backup), `connect:UpdateSecurityProfile` (only when they differ); with `--create`, `connect:CreateSecurityProfile` |
 | `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
 | `restore --type predefined-attributes` | `connect:ListPredefinedAttributes` (to find the attribute by name), `connect:UpdatePredefinedAttribute`; with `--create`, `connect:CreatePredefinedAttribute` |
+| `restore --type task-templates` | `connect:UpdateTaskTemplate` on `task-template/*` and `connect:TagResource` for a tagged template; with `--create`, `connect:CreateTaskTemplate` (and `connect:TagResource` on the new template: Connect's create takes no tags) |
+| `restore --type views` | `connect:UpdateViewMetadata`, `connect:UpdateViewContent` on `view/*` and `connect:TagResource` for a tagged view; with `--create`, `connect:CreateView` (with `connect:TagResource` for a tagged view) and `connect:UpdateViewContent` for a view published and then edited |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the associate only when the backup holds a function the instance lacks, the disassociate only with `--remove-extras`), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -926,6 +938,21 @@ A routing profile's agent availability timer is set from its file, when the file
 and none are removed. A backup without that file (one older than v0.9.0, or one whose list of them failed) leaves them
 as they are, with a warning. From S3, a restore that may not list the bucket gets
 403 for a missing file, so a file it can't read is taken as missing too.
+
+#### How are task templates and views restored?
+A task template restores in place by its ID (in another instance, the template of its name there), or with
+`--create NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names
+(its flow, self-assign flow and wrap-up flow), each mapped to the flow of the same name in the instance restored into,
+which must exist there. The backup's fields are sent as the whole list. Connect's
+create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
+without its flows right after the flows it names are made (saved), so a flow can name the template, and restores it
+whole once those flows are published.
+
+A view restores its name, description and content (its template and actions; Connect works out the input schema),
+with its status: a published view is published, a saved one saved. A view published and then edited and saved has its
+published content (`Published` in its file) published first and the edits saved over it, so it gets both back. Its
+versions aren't restored: Connect numbers each version as it's made. A view refers to nothing restore maps, but a flow
+can name a view or a task template by ARN: in another instance those ARNs are mapped to the objects of the same name.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

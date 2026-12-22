@@ -454,6 +454,74 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		t.Fatalf("no predefined attribute in the source for %s", file)
 		return nil
 	},
+	// The flow each names is the same instance's, so its ID is kept; CreateTaskTemplate takes no tags, so a new
+	// template is tagged once it's made
+	TaskTemplates: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, tt := range testTaskTemplates() {
+			if aws.ToString(tt.Name)+jsonExtn != file {
+				continue
+			}
+			id := aws.String(testInstanceID)
+			var calls []interface{}
+			arn := tt.Arn
+			if newName != "" {
+				calls = append(calls, &connect.CreateTaskTemplateInput{InstanceId: id, Name: aws.String(newName),
+					Description: tt.Description, Fields: tt.Fields, Constraints: tt.Constraints, Defaults: tt.Defaults,
+					Status: tt.Status, ContactFlowId: tt.ContactFlowId})
+				arn = aws.String(testInstanceArn + "/task-template/" + testNewTaskTemplateID)
+			} else {
+				calls = append(calls, &connect.UpdateTaskTemplateInput{InstanceId: id, TaskTemplateId: tt.Id,
+					Name: tt.Name, Description: tt.Description, Fields: tt.Fields, Constraints: tt.Constraints,
+					Defaults: tt.Defaults, Status: tt.Status, ContactFlowId: tt.ContactFlowId})
+			}
+			if tags := restoredTags(tt.Tags); tags != nil {
+				calls = append(calls, &connect.TagResourceInput{ResourceArn: arn, Tags: tags})
+			}
+			return calls
+		}
+		t.Fatalf("no task template in the source for %s", file)
+		return nil
+	},
+	// An edited view's published content is published first, and its newest saved over it
+	Views: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, fv := range testFakeViews() {
+			v := fv.saved
+			if aws.ToString(v.Name)+jsonExtn != file {
+				continue
+			}
+			in := aws.String(testInstanceID)
+			type content struct {
+				c      *types.ViewInputContent
+				status types.ViewStatus
+			}
+			var contents []content
+			if v.Status != types.ViewStatusPublished && fv.published != nil {
+				contents = append(contents, content{inputContent(fv.published.Content), types.ViewStatusPublished})
+			}
+			contents = append(contents, content{inputContent(v.Content), v.Status})
+			var calls []interface{}
+			id := v.Id
+			if newName != "" {
+				calls = append(calls, &connect.CreateViewInput{InstanceId: in, Name: aws.String(newName),
+					Description: v.Description, Content: contents[0].c, Status: contents[0].status,
+					Tags: restoredTags(v.Tags)})
+				contents, id = contents[1:], aws.String(testNewViewID)
+			} else {
+				calls = append(calls, &connect.UpdateViewMetadataInput{InstanceId: in, ViewId: id, Name: v.Name,
+					Description: v.Description})
+			}
+			for _, c := range contents {
+				calls = append(calls, &connect.UpdateViewContentInput{InstanceId: in, ViewId: id, Content: c.c,
+					Status: c.status})
+			}
+			if tags := restoredTags(v.Tags); tags != nil && newName == "" {
+				calls = append(calls, &connect.TagResourceInput{ResourceArn: v.Arn, Tags: tags})
+			}
+			return calls
+		}
+		t.Fatalf("no view in the source for %s", file)
+		return nil
+	},
 }
 
 // tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own

@@ -71,3 +71,74 @@ func (cb ConnectBackup) backupTaskTemplate(ctx context.Context, v types.TaskTemp
 	}
 	return cb.done(TaskTemplates, wrapf(cb.TheWriter.write(b), "write task template %q", name))
 }
+
+// restoreTaskTemplate restores a task template file (as GetTaskTemplate gives it) in place, by the template's ID (in
+// another instance, the template of its name there), or with --create as a new template of that name: its
+// description, fields, their defaults and constraints, status and the flows it names, which are mapped to the
+// instance restored into (remap.go), so they must exist there. Its tags are added last (tags.go). A whole-backup
+// restore makes a missing template first without its flows (a stub), so flows can name it, and restores it in place
+// once the flows are published.
+func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
+	var b taskTemplateBackup
+	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
+		return err
+	}
+	if b.Id == nil || b.Name == nil {
+		return errors.New("no Id and Name in task template source " + cr.Source)
+	}
+	name := aws.ToString(b.Name)
+	m := cr.mapper(b.Arn)
+	svc := cr.connectAPI()
+
+	var flow, selfAssign *string
+	var hooks *types.TaskTemplateContactHooks
+	if !cr.stub {
+		var errs []error
+		ref := func(id *string) *string {
+			if id == nil {
+				return nil
+			}
+			mapped, err := m.refID(ctx, Flows, id, "")
+			errs = append(errs, err)
+			return mapped
+		}
+		flow, selfAssign = ref(b.ContactFlowId), ref(b.SelfAssignFlowId)
+		if b.ContactHooks != nil {
+			hooks = &types.TaskTemplateContactHooks{WrapUpFlowId: ref(b.ContactHooks.WrapUpFlowId)}
+		}
+		if err := errors.Join(errs...); err != nil {
+			return fmt.Errorf("could not map task template %q to instance %s: %w", name,
+				aws.ToString(cr.ConnectInstanceId), err)
+		}
+	}
+
+	if cr.NewName != "" {
+		out, err := svc.CreateTaskTemplate(ctx, &connect.CreateTaskTemplateInput{
+			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), Description: b.Description,
+			Fields: b.Fields, Constraints: b.Constraints, Defaults: b.Defaults, Status: b.Status,
+			ContactFlowId: flow, SelfAssignFlowId: selfAssign, ContactHooks: hooks,
+		})
+		if err != nil {
+			return fmt.Errorf("could not create task template: %w", err)
+		}
+		m.made(TaskTemplates, objectRef{id: *b.Id, name: cr.NewName, own: cr.NewName}, out.Id)
+		// CreateTaskTemplate takes no tags
+		if err := cr.restoreTags(ctx, svc, b.Arn, out.Id, b.Tags); err != nil {
+			return fmt.Errorf("task template %q made: %w", cr.NewName, err)
+		}
+		return nil
+	}
+
+	id, err := m.objectID(ctx, TaskTemplates, b.Id, name)
+	if err != nil {
+		return err
+	}
+	if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
+		InstanceId: cr.ConnectInstanceId, TaskTemplateId: id, Name: b.Name, Description: b.Description,
+		Fields: b.Fields, Constraints: b.Constraints, Defaults: b.Defaults, Status: b.Status,
+		ContactFlowId: flow, SelfAssignFlowId: selfAssign, ContactHooks: hooks,
+	}); err != nil {
+		return fmt.Errorf("could not update task template: %w", err)
+	}
+	return cr.restoreTags(ctx, svc, b.Arn, id, b.Tags)
+}

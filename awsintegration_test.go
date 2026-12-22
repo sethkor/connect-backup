@@ -36,6 +36,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -1248,6 +1249,64 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Task templates and views (https://github.com/sethkor/connect-backup/issues/119)
+	t.Run("task template restored in place", func(t *testing.T) {
+		if err := s.unseeded[seedStepTaskTemplate]; err != nil || e.denied[string(TaskTemplates)+"/"] {
+			t.Skipf("the role is denied seeding or backing up task templates: %v", err)
+		}
+		in := aws.String(e.source)
+		id, err := findTaskTemplate(ctx, e.connect, in, seedTaskTemplate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
+			InstanceId: in, TaskTemplateId: aws.String(id), Description: aws.String("changed by run " + e.run),
+			Status: types.TaskTemplateStatusInactive,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, TaskTemplates, src+"task-templates/"+safeFileName(seedTaskTemplate), "")
+
+		got, err := e.connect.GetTaskTemplate(ctx, &connect.GetTaskTemplateInput{InstanceId: in, TaskTemplateId: aws.String(id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if aws.ToString(got.Description) != seedDescription || got.Status != types.TaskTemplateStatusActive ||
+			aws.ToString(got.ContactFlowId) != s.flowIDs[seedPlainFlow] {
+			t.Errorf("after the restore: description %q, status %s, flow %s; want the seeded ones",
+				aws.ToString(got.Description), got.Status, aws.ToString(got.ContactFlowId))
+		}
+	})
+
+	t.Run("edited view restored in place", func(t *testing.T) {
+		if err := s.unseeded[seedStepViews]; err != nil || e.denied[string(Views)+"/"] {
+			t.Skipf("the role is denied seeding or backing up views: %v", err)
+		}
+		in := aws.String(e.source)
+		id := aws.String(s.viewIDs[seedEditedView])
+		// The published content changes too: the restore must publish the backup's, then save its edits over it
+		changed := seedViewTemplate("cbit view changed by the test")
+		if _, err := e.connect.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
+			InstanceId: in, ViewId: id, Content: changed, Status: types.ViewStatusPublished,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, Views, src+"views/"+safeFileName(seedEditedView), "")
+
+		for qualifier, want := range map[string]*types.ViewInputContent{viewSaved: seedEditedContent, "": seedViewContent} {
+			got, err := e.connect.DescribeView(ctx, &connect.DescribeViewInput{InstanceId: in,
+				ViewId: aws.String(aws.ToString(id) + qualifier)})
+			if err != nil {
+				t.Fatalf("describe the view%s: %v", qualifier, err)
+			}
+			if got.View == nil || !sameViewContent(got.View.Content, want) {
+				t.Errorf("view%s after the restore: %+v, want the seeded content", qualifier, got.View)
+			}
+		}
+	})
+
 	t.Run("agent status restored in place", func(t *testing.T) {
 		key := src + "agent-statuses/" + safeFileName(seedAgentStatus)
 		var want types.AgentStatus
@@ -1846,6 +1905,28 @@ func TestAWSIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// The target's task template is deleted, so the restore makes it without its flow first and then restores it
+		// whole (issue 119); a role denied that leaves the target's in place
+		madeTemplate := false
+		if s.unseeded[seedStepTaskTemplate] == nil && ts.unseeded[seedStepTaskTemplate] == nil &&
+			!e.denied[string(TaskTemplates)+"/"] {
+			id, err := findTaskTemplate(ctx, e.connect, in, seedTaskTemplate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = e.connect.DeleteTaskTemplate(ctx, &connect.DeleteTaskTemplateInput{InstanceId: in,
+				TaskTemplateId: aws.String(id)})
+			var denied *types.AccessDeniedException
+			switch {
+			case errors.As(err, &denied):
+				t.Logf("the role may not delete the target's task template, so the restore updates it: %v", err)
+			case err != nil:
+				t.Fatal(err)
+			default:
+				madeTemplate = true
+			}
+		}
+
 		cr := ConnectRestore{
 			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src, CreateMissing: true,
 			ConnectSvc: e.connect, S3Svc: e.s3,
@@ -1864,6 +1945,24 @@ func TestAWSIntegration(t *testing.T) {
 		}
 
 		dst := e.backup(t, "target-all", e.target)
+		// The task template names the target's plain flow; the views have their seeded status and content
+		if s.unseeded[seedStepTaskTemplate] == nil && !e.denied[string(TaskTemplates)+"/"] {
+			var tt taskTemplateBackup
+			decode(t, e.get(t, dst+"task-templates/"+safeFileName(seedTaskTemplate)), &tt)
+			if aws.ToString(tt.ContactFlowId) != ts.flowIDs[seedPlainFlow] || tt.Status != types.TaskTemplateStatusActive {
+				t.Errorf("target's task template (made by the restore: %v): flow %s, status %s; want the target's plain "+
+					"flow %s, ACTIVE", madeTemplate, aws.ToString(tt.ContactFlowId), tt.Status, ts.flowIDs[seedPlainFlow])
+			}
+		}
+		if s.unseeded[seedStepViews] == nil && !e.denied[string(Views)+"/"] {
+			var v viewBackup
+			decode(t, e.get(t, dst+"views/"+safeFileName(seedEditedView)), &v)
+			if v.Status != types.ViewStatusSaved || !sameViewContent(v.Content, seedEditedContent) ||
+				v.Published == nil || !sameViewContent(v.Published.Content, seedViewContent) {
+				t.Errorf("target's edited view: status %s, content %+v, published %+v; want the source's", v.Status,
+					v.Content, v.Published)
+			}
+		}
 		srcNames, dstNames := map[ConnectElement]map[string]string{}, map[ConnectElement]map[string]string{}
 		for _, el := range []ConnectElement{HoursOfOperation, Queues, QuickConnects, RoutingProfiles, SecurityProfiles,
 			UserHierarchyGroups, Users} {
@@ -2189,4 +2288,21 @@ func sameViewContent(got *types.ViewContent, want *types.ViewInputContent) bool 
 	var g, w any
 	return json.Unmarshal([]byte(aws.ToString(got.Template)), &g) == nil &&
 		json.Unmarshal([]byte(aws.ToString(want.Template)), &w) == nil && reflect.DeepEqual(g, w)
+}
+
+// findTaskTemplate is the ID of the instance's task template of that name
+func findTaskTemplate(ctx context.Context, svc *connect.Client, in *string, name string) (string, error) {
+	id := ""
+	err := eachPage(ctx, connect.NewListTaskTemplatesPaginator(svc, &connect.ListTaskTemplatesInput{InstanceId: in}),
+		func(o *connect.ListTaskTemplatesOutput) {
+			for _, t := range o.TaskTemplates {
+				if aws.ToString(t.Name) == name {
+					id = aws.ToString(t.Id)
+				}
+			}
+		})
+	if err == nil && id == "" {
+		err = fmt.Errorf("no task template %q", name)
+	}
+	return id, err
 }

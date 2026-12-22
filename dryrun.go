@@ -502,3 +502,25 @@ func (d *dryRunConnect) AssociateInstanceStorageConfig(_ context.Context, in *co
 func (d *dryRunConnect) UpdateInstanceStorageConfig(_ context.Context, in *connect.UpdateInstanceStorageConfigInput, _ ...func(*connect.Options)) (*connect.UpdateInstanceStorageConfigOutput, error) {
 	return dryRun(d, "UpdateInstanceStorageConfig", in, &connect.UpdateInstanceStorageConfigOutput{})
 }
+
+func (d *dryRunConnect) CreateTaskTemplate(_ context.Context, in *connect.CreateTaskTemplateInput, _ ...func(*connect.Options)) (*connect.CreateTaskTemplateOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateTaskTemplate", in, &connect.CreateTaskTemplateOutput{Id: id, Arn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateTaskTemplate(_ context.Context, in *connect.UpdateTaskTemplateInput, _ ...func(*connect.Options)) (*connect.UpdateTaskTemplateOutput, error) {
+	return dryRun(d, "UpdateTaskTemplate", in, &connect.UpdateTaskTemplateOutput{})
+}
+
+func (d *dryRunConnect) CreateView(_ context.Context, in *connect.CreateViewInput, _ ...func(*connect.Options)) (*connect.CreateViewOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateView", in, &connect.CreateViewOutput{View: &types.View{Id: id, Arn: aws.String("arn:dry-run:" + *id)}})
+}
+
+func (d *dryRunConnect) UpdateViewContent(_ context.Context, in *connect.UpdateViewContentInput, _ ...func(*connect.Options)) (*connect.UpdateViewContentOutput, error) {
+	return dryRun(d, "UpdateViewContent", in, &connect.UpdateViewContentOutput{})
+}
+
+func (d *dryRunConnect) UpdateViewMetadata(_ context.Context, in *connect.UpdateViewMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateViewMetadataOutput, error) {
+	return dryRun(d, "UpdateViewMetadata", in, &connect.UpdateViewMetadataOutput{})
+}

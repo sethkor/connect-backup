@@ -612,3 +612,47 @@ func (f *fakeTarget) UpdateAttachedFilesConfiguration(_ context.Context, in *con
 	f.writes = append(f.writes, in)
 	return &connect.UpdateAttachedFilesConfigurationOutput{}, nil
 }
+
+func (f *fakeTarget) ListTaskTemplates(context.Context, *connect.ListTaskTemplatesInput, ...func(*connect.Options)) (*connect.ListTaskTemplatesOutput, error) {
+	return &connect.ListTaskTemplatesOutput{TaskTemplates: summaries(f, TaskTemplates, func(id, arn, name *string) types.TaskTemplateMetadata {
+		return types.TaskTemplateMetadata{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) CreateTaskTemplate(_ context.Context, in *connect.CreateTaskTemplateInput, _ ...func(*connect.Options)) (*connect.CreateTaskTemplateOutput, error) {
+	f.writes = append(f.writes, in)
+	id := f.made()
+	return &connect.CreateTaskTemplateOutput{Id: id, Arn: aws.String(targetInstanceArn + "/task-template/" + *id)}, nil
+}
+
+func (f *fakeTarget) UpdateTaskTemplate(_ context.Context, in *connect.UpdateTaskTemplateInput, _ ...func(*connect.Options)) (*connect.UpdateTaskTemplateOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateTaskTemplateOutput{}, nil
+}
+
+// The target's views are customer-managed: restore asks for no others
+func (f *fakeTarget) ListViews(_ context.Context, in *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
+	if in.Type != types.ViewTypeCustomerManaged {
+		return nil, fmt.Errorf("fake: ListViews asked for type %q, want CUSTOMER_MANAGED", in.Type)
+	}
+	return &connect.ListViewsOutput{ViewsSummaryList: summaries(f, Views, func(id, arn, name *string) types.ViewSummary {
+		return types.ViewSummary{Id: id, Arn: arn, Name: name, Type: types.ViewTypeCustomerManaged}
+	})}, nil
+}
+
+func (f *fakeTarget) CreateView(_ context.Context, in *connect.CreateViewInput, _ ...func(*connect.Options)) (*connect.CreateViewOutput, error) {
+	f.writes = append(f.writes, in)
+	id := f.made()
+	return &connect.CreateViewOutput{View: &types.View{Id: id, Arn: aws.String(targetInstanceArn + "/view/" + *id),
+		Name: in.Name}}, nil
+}
+
+func (f *fakeTarget) UpdateViewContent(_ context.Context, in *connect.UpdateViewContentInput, _ ...func(*connect.Options)) (*connect.UpdateViewContentOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateViewContentOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateViewMetadata(_ context.Context, in *connect.UpdateViewMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateViewMetadataOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateViewMetadataOutput{}, nil
+}
