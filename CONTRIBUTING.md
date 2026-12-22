@@ -87,10 +87,11 @@ time: every run changes the same instances.
   category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or one Connect
   refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below) says the
   account has them, which makes a refusal a failure. In the source alone (the target's is made later, below) it makes a
-  custom vocabulary (`cbit-vocabulary`), optional in the same way, and its language's default: Connect takes minutes to make one, so it's
-  made once and kept, and the run that makes it skips its checks rather than wait. The seeder finds what's already
-  there by name and puts back anything the tests change. It also associates the test function
-  `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
+  custom vocabulary (`cbit-vocabulary`), optional in the same way, and its language's default: Connect takes minutes to
+  make one, so it's made once and kept, and the run that makes it skips its checks rather than wait. The seeder finds
+  what's already there by name and puts back anything the tests change. It also associates the test function
+  `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes from the
+  instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
   `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or remove that policy only for that
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke

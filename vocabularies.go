@@ -217,7 +217,7 @@ func vocabularyUnusable(v *types.Vocabulary, name string) error {
 		if reason == "" {
 			reason = "Connect gives no reason"
 		}
-		return fmt.Errorf("Connect couldn't make vocabulary %q (%s): %s; delete it in the instance before restoring "+
+		return fmt.Errorf("vocabulary %q couldn't be made (%s): %s; delete it in the instance before restoring "+
 			"it again", name, v.State, reason)
 	case types.VocabularyStateDeleteInProgress:
 		return fmt.Errorf("vocabulary %q is being deleted (%s): restore it again once it's gone", name, v.State)
