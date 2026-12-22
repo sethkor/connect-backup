@@ -32,11 +32,30 @@ type fakeTarget struct {
 	lambdas []string
 	writes  []any
 	n       int
+	// flows is each flow's and module's content, versions and aliases, by ID (fakes_flow_versions_test.go)
+	flows map[string]*fakeVersions
+	// versionErr, when set, is asked for each call that publishes a flow or module or makes a version of one
+	versionErr func(call any) error
+	// staleReads is how many reads after each publish still give the content before it
+	staleReads int
 	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
 	// in place of the golden backup's audio
 	promptAudioPath string
 	// authProfileErr, when set, is UpdateAuthenticationProfile's answer
 	authProfileErr error
+	// editVocabulary, when set, changes each answer DescribeVocabulary gives; createVocabularyErr, when set, is
+	// CreateVocabulary's answer; defaultVocabularies are the target's defaults; madeVocabularies those it was asked to make
+	editVocabulary      func(*types.Vocabulary)
+	createVocabularyErr error
+	defaultVocabularies []types.DefaultVocabulary
+	madeVocabularies    []objectRef
+	// aliases is each email address's alias and queueEmail every queue's email addresses, by ID; emailErrs makes an
+	// email address call fail, by the method's name (fakes_email_addresses_test.go)
+	aliases    map[string]string
+	queueEmail []string
+	// queueDefault, when set, is every queue's default outbound address, which leaves queueEmail when another replaces it
+	queueDefault string
+	emailErrs    map[string]error
 }
 
 func (f *fakeTarget) made() *string {
@@ -226,17 +245,19 @@ func (f *fakeTarget) UpdateContactFlowName(_ context.Context, in *connect.Update
 
 func (f *fakeTarget) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.UpdateContactFlowContentOutput{}, nil
+	return &connect.UpdateContactFlowContentOutput{}, f.publish(in, in.ContactFlowId, versionContent{content: in.Content})
 }
 
 func (f *fakeTarget) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.CreateContactFlowOutput{ContactFlowId: f.made()}, nil
+	id := f.made()
+	return &connect.CreateContactFlowOutput{ContactFlowId: id}, f.publish(in, id, versionContent{content: in.Content})
 }
 
 func (f *fakeTarget) UpdateContactFlowModuleContent(_ context.Context, in *connect.UpdateContactFlowModuleContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.UpdateContactFlowModuleContentOutput{}, nil
+	return &connect.UpdateContactFlowModuleContentOutput{}, f.publish(in, in.ContactFlowModuleId,
+		versionContent{content: in.Content, settings: in.Settings})
 }
 
 func (f *fakeTarget) UpdateContactFlowModuleMetadata(_ context.Context, in *connect.UpdateContactFlowModuleMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error) {
@@ -246,7 +267,9 @@ func (f *fakeTarget) UpdateContactFlowModuleMetadata(_ context.Context, in *conn
 
 func (f *fakeTarget) CreateContactFlowModule(_ context.Context, in *connect.CreateContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.CreateContactFlowModuleOutput{Id: f.made()}, nil
+	id := f.made()
+	return &connect.CreateContactFlowModuleOutput{Id: id}, f.publish(in, id,
+		versionContent{content: in.Content, settings: in.Settings})
 }
 
 func (f *fakeTarget) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
@@ -698,4 +721,49 @@ func (f *fakeTarget) UpdateEvaluationForm(_ context.Context, in *connect.UpdateE
 func (f *fakeTarget) ActivateEvaluationForm(_ context.Context, in *connect.ActivateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.ActivateEvaluationFormOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.ActivateEvaluationFormOutput{}, nil
+}
+
+func (f *fakeTarget) SearchVocabularies(context.Context, *connect.SearchVocabulariesInput, ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return &connect.SearchVocabulariesOutput{VocabularySummaryList: summaries(f, Vocabularies, func(id, arn, name *string) types.VocabularySummary {
+		return types.VocabularySummary{Id: id, Arn: arn, Name: name, State: types.VocabularyStateActive}
+	})}, nil
+}
+
+// DescribeVocabulary gives each of the target's vocabularies, and each it made, the language and content of the
+// fixtures' one of its name, ACTIVE, as editVocabulary changes it
+func (f *fakeTarget) DescribeVocabulary(_ context.Context, in *connect.DescribeVocabularyInput, _ ...func(*connect.Options)) (*connect.DescribeVocabularyOutput, error) {
+	for _, r := range append(append([]objectRef(nil), f.objects[Vocabularies]...), f.madeVocabularies...) {
+		if r.id != aws.ToString(in.VocabularyId) {
+			continue
+		}
+		for _, v := range testVocabularies() {
+			if aws.ToString(v.Name) == r.own {
+				v.Id, v.Arn, v.Tags = aws.String(r.id), aws.String(targetInstanceArn+"/vocabulary/"+r.id), nil
+				if f.editVocabulary != nil {
+					f.editVocabulary(&v)
+				}
+				return &connect.DescribeVocabularyOutput{Vocabulary: &v}, nil
+			}
+		}
+	}
+	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such vocabulary")}
+}
+
+func (f *fakeTarget) CreateVocabulary(_ context.Context, in *connect.CreateVocabularyInput, _ ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error) {
+	if f.createVocabularyErr != nil {
+		return nil, f.createVocabularyErr
+	}
+	f.writes = append(f.writes, in)
+	id := f.made()
+	f.madeVocabularies = append(f.madeVocabularies, objectRef{id: *id, own: aws.ToString(in.VocabularyName)})
+	return &connect.CreateVocabularyOutput{VocabularyId: id, State: types.VocabularyStateCreationInProgress}, nil
+}
+
+func (f *fakeTarget) ListDefaultVocabularies(context.Context, *connect.ListDefaultVocabulariesInput, ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error) {
+	return &connect.ListDefaultVocabulariesOutput{DefaultVocabularyList: f.defaultVocabularies}, nil
+}
+
+func (f *fakeTarget) AssociateDefaultVocabulary(_ context.Context, in *connect.AssociateDefaultVocabularyInput, _ ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateDefaultVocabularyOutput{}, nil
 }

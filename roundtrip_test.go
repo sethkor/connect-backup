@@ -31,6 +31,9 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		}
 	},
 	PhoneNumbers: wantPhoneNumber,
+	// The fresh instance's flow and module have the backed-up versions and aliases already: nothing is made
+	FlowVersions:       func(*testing.T, *fakeConnect, string) []interface{} { return nil },
+	FlowModuleVersions: func(*testing.T, *fakeConnect, string) []interface{} { return nil },
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
 		if err != nil {
@@ -121,9 +124,11 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 				// A new queue is enabled, and the source's is disabled
 				&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: newID, Status: q.Status},
 				&connect.AssociateQueueQuickConnectsInput{InstanceId: id, QueueId: newID, QuickConnectIds: ids},
+				&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: id, QueueId: newID,
+					OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(testEmailID)}},
 			}
 		}
-		// The fresh instance's queue has the source's quick connects already, so they aren't changed
+		// The fresh instance's queue has the source's quick connects and email addresses already, so they aren't changed
 		return []interface{}{
 			&connect.UpdateQueueNameInput{InstanceId: id, QueueId: q.QueueId, Name: q.Name, Description: q.Description},
 			&connect.UpdateQueueHoursOfOperationInput{InstanceId: id, QueueId: q.QueueId,
@@ -132,6 +137,8 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			&connect.UpdateQueueOutboundCallerConfigInput{InstanceId: id, QueueId: q.QueueId,
 				OutboundCallerConfig: q.OutboundCallerConfig},
 			&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: q.QueueId, Status: q.Status},
+			&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: id, QueueId: q.QueueId,
+				OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(testEmailID)}},
 			tagged(q.QueueArn),
 		}
 	},
@@ -386,7 +393,7 @@ func wantPhoneNumber(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: n.PhoneNumberId, PhoneNumberDescription: n.PhoneNumberDescription},
 		&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(testInstanceID), PhoneNumberId: n.PhoneNumberId,
 			ContactFlowId: aws.String(testFlowID)},
-		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: n.Tags},
+		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: restoredTags(n.Tags)},
 	}
 }
 
@@ -416,6 +423,19 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			tagged(q.QuickConnectARN),
 		}
 	},
+	// In place only: a new one takes an address, not a name (TestRestoreEmailAddressCreate). The fresh instance's has the
+	// source's alias already, so that isn't changed, and an address with only itself has nothing to restore.
+	EmailAddresses: func(_ *testing.T, _ *fakeConnect, _, file string) []interface{} {
+		a := testEmailAddresses()[0]
+		if file != aws.ToString(a.EmailAddress)+jsonExtn {
+			return nil
+		}
+		return []interface{}{
+			&connect.UpdateEmailAddressMetadataInput{InstanceId: aws.String(testInstanceID), EmailAddressId: a.EmailAddressId,
+				Description: a.Description, DisplayName: a.DisplayName},
+			&connect.TagResourceInput{ResourceArn: a.EmailAddressArn, Tags: a.Tags},
+		}
+	},
 	// Only the custom status is restored; the instance's own Available and Offline are left alone
 	AgentStatuses: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
 		for _, s := range testAgentStatuses() {
@@ -431,6 +451,24 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 				Name: s.Name, Description: s.Description, DisplayOrder: s.DisplayOrder, State: s.State},
 				&connect.TagResourceInput{ResourceArn: s.AgentStatusARN, Tags: restoredTags(s.Tags)}}
 		}
+		return nil
+	},
+	// The fresh instance holds each vocabulary with the same content: in place, only its tags are put back
+	Vocabularies: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, v := range testVocabularies() {
+			if aws.ToString(v.Name)+jsonExtn != file {
+				continue
+			}
+			if newName != "" {
+				return []interface{}{&connect.CreateVocabularyInput{InstanceId: aws.String(testInstanceID),
+					VocabularyName: aws.String(newName), LanguageCode: v.LanguageCode, Content: v.Content, Tags: v.Tags}}
+			}
+			if v.Tags == nil {
+				return nil
+			}
+			return []interface{}{&connect.TagResourceInput{ResourceArn: v.Arn, Tags: v.Tags}}
+		}
+		t.Fatalf("no vocabulary in the source for %s", file)
 		return nil
 	},
 	PredefinedAttributes: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
@@ -546,8 +584,8 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		t.Fatalf("no rule in the source for %s", file)
 		return nil
 	},
-	// The active form is restored over the source's latest version, a draft (version 2, which isn't locked), and that
-	// version activated; the form never activated is restored over its one draft version and stays a draft
+	// Both forms already are as backed up in the source, the active one under a newer draft (version 2), so in place
+	// only the tags are put back: TestRestoreEvaluationFormVersions restores over changed ones
 	EvaluationForms: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
 		for _, f := range []types.EvaluationForm{testEvaluationForm(1), testDraftEvaluationForm()} {
 			if aws.ToString(f.EvaluationFormId)+jsonExtn != file {
@@ -557,24 +595,15 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			active := f.Status == types.EvaluationFormVersionStatusActive
 			if newName != "" {
 				calls := []interface{}{&connect.CreateEvaluationFormInput{InstanceId: id, Title: aws.String(newName),
-					Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy, Tags: restoredTags(f.Tags)}}
+					Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy, Tags: restoredTags(f.Tags),
+					AsDraft: !active}}
 				if active {
 					calls = append(calls, &connect.ActivateEvaluationFormInput{InstanceId: id,
 						EvaluationFormId: aws.String(testNewEvaluationFormID), EvaluationFormVersion: 1})
 				}
 				return calls
 			}
-			latest := int32(1)
-			if active {
-				latest = 2
-			}
-			calls := []interface{}{&connect.UpdateEvaluationFormInput{InstanceId: id, EvaluationFormId: f.EvaluationFormId,
-				EvaluationFormVersion: latest, CreateNewVersion: aws.Bool(false), Title: f.Title,
-				Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy}}
-			if active {
-				calls = append(calls, &connect.ActivateEvaluationFormInput{InstanceId: id,
-					EvaluationFormId: f.EvaluationFormId, EvaluationFormVersion: latest})
-			}
+			var calls []interface{}
 			if f.Tags != nil {
 				calls = append(calls, &connect.TagResourceInput{ResourceArn: f.EvaluationFormArn, Tags: restoredTags(f.Tags)})
 			}
@@ -711,16 +740,17 @@ var restoreFiles = map[ConnectElement]string{
 
 func init() {
 	for _, e := range []ConnectElement{StorageConfigs, ApprovedOrigins, SecurityKeys, IntegrationAssociations,
-		AuthenticationProfiles, AttachedFilesConfigurations} {
+		AuthenticationProfiles, AttachedFilesConfigurations, DefaultVocabularies} {
 		restoreFiles[e] = filepath.Join("common", string(e)+".json")
 		noCreate[e] = true
 	}
 }
 
-// noCreate are the types restore --create doesn't apply to, and prompts, which a local round trip can't create (a
-// new prompt's audio has to be in S3: TestRestorePromptCreate covers it)
+// noCreate are the types restore --create doesn't apply to, and those a round trip can't create under a new name: prompts
+// (a new prompt's audio has to be in S3: TestRestorePromptCreate) and email addresses (TestRestoreEmailAddressCreate)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true, Prompts: true, PhoneNumbers: true}
+	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true,
+	EmailAddresses: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

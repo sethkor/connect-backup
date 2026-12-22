@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -33,10 +35,14 @@ import (
 var ErrUnmapped = errors.New("no single match in the instance restored into")
 
 // objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
-// group, its path of names from the top, groupPathSep between them; for a phone number, the number). own is the
-// object's own name (a group's last name), source the backup file it was read from.
+// group, its path of names from the top, groupPathSep between them; for a phone number or email address, the number or
+// address). own is the object's own name (a group's last name), source the backup file it was read from. modified is
+// when a backed-up group was last changed, zero when its file doesn't say. system is set for a backed-up object that
+// restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one.
 type objectRef struct {
 	id, arn, name, own, source string
+	modified                   time.Time
+	system                     bool
 }
 
 // objectIndex is a set of objects of one type, by ID and by name
@@ -44,6 +50,8 @@ type objectIndex struct {
 	byID   map[string]objectRef
 	byName map[string][]objectRef
 	list   []objectRef // in the order added
+	// replaced is, for a backed-up hierarchy group, the IDs of the deleted ones whose path it has (groupIndex)
+	replaced map[string][]string
 }
 
 func newObjectIndex() *objectIndex {
@@ -56,8 +64,150 @@ func (x *objectIndex) add(r objectRef) {
 	x.list = append(x.list, r)
 }
 
-// groupPathSep separates the names in a hierarchy group's path
-const groupPathSep = " / "
+// groupIndex indexes refs, the backed-up hierarchy groups, one for each file, leaving out files that are out of date: a
+// folder backed up into again keeps a renamed or deleted group's (hierarchyGroupFiles).
+//   - Files of one group: the one that says it changed last is kept (newestGroups).
+//   - Groups with one path: Connect allows one at a time, so the others were deleted. In the instance the backup came
+//     from, the one still there is kept, else the one that changed last. The others are kept by ID only, and in
+//     replaced, so what names one is given the group of its path.
+//
+// Groups with one path that this doesn't settle are all kept, and refused as ambiguous where a restore has to choose.
+func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex, error) {
+	files := map[string][]objectRef{}
+	for _, r := range refs {
+		files[r.id] = append(files[r.id], r)
+	}
+	var groups []objectRef
+	paths := map[string][]objectRef{}
+	for _, r := range refs {
+		for _, g := range newestGroups(files[r.id]) {
+			groups = append(groups, g)
+			paths[g.name] = append(paths[g.name], g)
+		}
+		delete(files, r.id)
+	}
+
+	x := newObjectIndex()
+	x.replaced = map[string][]string{}
+	type replacedRef struct {
+		objectRef
+		by string
+	}
+	var dropped []replacedRef
+	for _, g := range groups {
+		same := paths[g.name]
+		if len(same) > 1 {
+			current, err := m.currentGroup(ctx, same)
+			if err != nil {
+				return nil, err
+			}
+			if current != "" && current != g.id {
+				dropped = append(dropped, replacedRef{g, current})
+				continue
+			}
+		}
+		x.add(g)
+	}
+	for _, g := range dropped {
+		if _, ok := x.byID[g.id]; !ok { // else another file of the group is kept, under another name
+			x.byID[g.id] = g.objectRef
+			x.replaced[g.by] = append(x.replaced[g.by], g.id)
+		}
+	}
+	return x, nil
+}
+
+// newestGroups is those of files, all of one group, that say they changed last, one that doesn't say when taken to be
+// older than any that does: one file, unless files of different names have the same time or none has a time. Of files
+// with one name, that's the one named for the name alone.
+func newestGroups(files []objectRef) []objectRef {
+	latest := files
+	if timed := slices.DeleteFunc(slices.Clone(files), func(r objectRef) bool { return r.modified.IsZero() }); len(timed) > 0 {
+		latest = latestGroups(timed)
+	}
+	var out []objectRef
+	for _, r := range latest {
+		i := slices.IndexFunc(out, func(o objectRef) bool { return o.own == r.own })
+		if i < 0 {
+			out = append(out, r)
+		} else if path.Base(filepath.ToSlash(r.source)) == safeFileName(r.own) {
+			out[i] = r
+		}
+	}
+	return out
+}
+
+// latestGroups is those of groups that changed last, or all of them when one doesn't say when it changed
+func latestGroups(groups []objectRef) []objectRef {
+	var latest []objectRef
+	for _, r := range groups {
+		if r.modified.IsZero() {
+			return groups
+		}
+		if len(latest) > 0 && r.modified.Before(latest[0].modified) {
+			continue
+		}
+		if len(latest) > 0 && r.modified.After(latest[0].modified) {
+			latest = nil
+		}
+		latest = append(latest, r)
+	}
+	return latest
+}
+
+// currentGroup is the ID of the one of groups, which have one path, that has it now, "" when that isn't known
+func (m *mapper) currentGroup(ctx context.Context, groups []objectRef) (string, error) {
+	if m.sameInstance() {
+		target, err := m.targetIndex(ctx, UserHierarchyGroups)
+		if err != nil {
+			return "", err
+		}
+		var there []objectRef
+		for _, g := range groups {
+			if _, ok := target.byID[g.id]; ok {
+				there = append(there, g)
+			}
+		}
+		if len(there) > 0 {
+			return onlyID(there), nil
+		}
+	}
+	return onlyID(latestGroups(groups)), nil
+}
+
+// onlyID is the ID groups share, "" when they don't share one
+func onlyID(groups []objectRef) string {
+	for _, g := range groups {
+		if g.id != groups[0].id {
+			return ""
+		}
+	}
+	return groups[0].id
+}
+
+// replace maps the backed-up groups whose path r now has (objectIndex.replaced) to the target's group for r, once r is
+// found or made there
+func (m *mapper) replace(element ConnectElement, x *objectIndex, r objectRef) {
+	for _, old := range x.replaced[r.id] {
+		id, ok := m.created[element][r.id]
+		if !ok {
+			id = r.id // still there, under its own ID
+		}
+		if m.created[element] == nil {
+			m.created[element] = map[string]string{}
+		}
+		m.created[element][old] = id
+		m.logf("%s %s: backup %s → target %s, which has its path now", elementLabel(element), refName(element, r.name, old),
+			old, id)
+	}
+}
+
+// groupPathSep separates the names in a hierarchy group's path: a character no name holds, so a group named "A / B"
+// isn't taken for "B" under "A". Messages show it as " / " (shownName).
+const groupPathSep = "\x00"
+
+// shownName is how messages show the name an object is matched by
+func shownName(name string) string { return strings.ReplaceAll(name, groupPathSep, " / ") }
 
 // instanceARN is an instance's ARN, split: the partition, Region and account its objects' ARNs share, and its ID
 type instanceARN struct {
@@ -98,16 +248,36 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// madeFrom is the backup file each object a whole-backup restore made was made from, tags and all, by target ID: its
+	// in-place pass needn't put back what's in that file again. Another file of the same object (from before it was
+	// renamed, or since) is still restored.
+	madeFrom map[string]string
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
 	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
-	// couldn't write), for its error at the end
+	// couldn't write, a vocabulary that differs), for its error at the end
 	skipped []string
 	lambdas []string // the Lambda functions associated with the target, once listed
-	listed  bool
-	read    func(ctx context.Context, source string) ([]byte, error)
-	files   func(ctx context.Context, folder string) ([]string, error)
+
+	// flowVersions are the backed-up flows' and modules' versions and aliases, by flow ID, nil for one with none
+	// (flow_versions_restore.go). versioned is set for a whole-backup restore, which restores them and until then
+	// (versionsRestored) maps a reference to one the target lacks to the flow alone, setting deferred, and restores the
+	// object that holds it again after (redo). strict refuses such a reference instead, and republish allows a version's
+	// old content to be published for a moment on a flow the restore didn't make.
+	flowVersions                                           map[string]*flowVersions
+	versioned, versionsRestored, restoringVersions, strict bool
+	deferred, republish                                    bool
+	redo                                                   []redo
+	// restoreAgain restores a file again in a whole-backup restore
+	restoreAgain func(ctx context.Context, r redo) error
+	// published is the content this restore has put on each target flow and module, by ID
+	published map[string]versionContent
+
+	all    bool // a whole-backup restore
+	listed bool
+	read   func(ctx context.Context, source string) ([]byte, error)
+	files  func(ctx context.Context, folder string) ([]string, error)
 }
 
 // mapper returns cr's mapper, made on first use. sourceARN, any ARN of the backed-up object, names the instance the
@@ -123,6 +293,7 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 			created: map[ConnectElement]map[string]string{},
 			read:    cr.readSource,
 			files:   cr.listFolder,
+			all:     cr.all,
 		}
 		if cr.DryRun {
 			cr.m.out = cr.output()
@@ -151,6 +322,16 @@ func (m *mapper) logf(format string, args ...any) {
 	}
 }
 
+// say reports something a restore didn't do: where a dry run prints, otherwise to the log. A whole-backup restore's
+// silent check pass, a dry run that prints nowhere, says nothing, so it's said once.
+func (m *mapper) say(format string, args ...any) {
+	if m.out != nil {
+		m.logf(format, args...)
+	} else {
+		log.Printf(format, args...)
+	}
+}
+
 // made records that this restore made the target object id from the backed-up object r
 func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 	if id == nil {
@@ -170,7 +351,13 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 	if x := m.targets[element]; x != nil {
 		x.add(objectRef{id: *id, name: r.name, own: r.own})
 	}
-	m.logf("%s %q: backup %s → made as %s", elementLabel(element), r.name, r.id, *id)
+	m.logf("%s %s: backup %s → made as %s", elementLabel(element), refName(element, r.name, r.id), r.id, *id)
+}
+
+// isMadeFrom reports whether this whole-backup restore made the target object id from the backup file source
+func (m *mapper) isMadeFrom(id *string, source string) bool {
+	from, ok := m.madeFrom[aws.ToString(id)]
+	return ok && from == source
 }
 
 // refID is the target's ID for a backed-up reference srcID to an object of element. name is the backed-up object's
@@ -178,6 +365,19 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 func (m *mapper) refID(ctx context.Context, element ConnectElement, srcID *string, name string) (*string, error) {
 	if srcID == nil || *srcID == "" {
 		return srcID, nil
+	}
+	if element == Flows || element == FlowModules {
+		// A flow's version or alias: "<flow ID>:<number, alias ID or $LATEST>"
+		if flow, q, ok := strings.Cut(*srcID, ":"); ok {
+			id, err := m.refID(ctx, element, &flow, name)
+			if err != nil {
+				return nil, err
+			}
+			if q, err = m.qualifier(ctx, element, flow, *id, q); err != nil || q == "" {
+				return id, err
+			}
+			return aws.String(*id + ":" + q), nil
+		}
 	}
 	if id, ok := m.created[element][*srcID]; ok {
 		return aws.String(id), nil
@@ -241,7 +441,8 @@ func (m *mapper) objectID(ctx context.Context, element ConnectElement, srcID *st
 }
 
 // find reports whether the target holds the backed-up object r: by ID in the instance the backup came from (or one
-// this restore made from it), else by name
+// this restore made from it), else by name, among those that aren't another backed-up object's (claimed): two evaluation
+// forms may share a title, and one mustn't be restored over the other
 func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) (bool, error) {
 	if _, ok := m.created[element][r.id]; ok {
 		return true, nil
@@ -255,20 +456,51 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 			return true, nil
 		}
 	}
-	match, ok, err := m.targetByName(ctx, element, r.name)
-	if err != nil || !ok {
+	free := x.byName[r.name]
+	if m.all && len(free) > 0 {
+		// Only a whole backup's other objects can claim one. A restore of one file reads that file alone: it may not be
+		// allowed to list the backup's others.
+		sources, err := m.sourceIndex(ctx, element)
+		if err != nil {
+			return false, err
+		}
+		free = nil
+		for _, o := range x.byName[r.name] {
+			if !m.claimed(sources, element, r, o.id) {
+				free = append(free, o)
+			}
+		}
+	}
+	if len(free) == 0 {
+		return false, nil
+	}
+	if len(free) > 1 {
+		_, _, err := m.targetByName(ctx, element, r.name) // says how many there are
 		return false, err
 	}
+	match := free[0]
 	// Mapped from here on, as an object this restore made is: in the same instance, an object made again by hand
 	// has a new ID
-	if m.created[element] == nil {
-		m.created[element] = map[string]string{}
-	}
 	if match.id != r.id {
+		if m.created[element] == nil {
+			m.created[element] = map[string]string{}
+		}
 		m.created[element][r.id] = match.id
 		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, r.name, r.id), r.id, match.id)
 	}
 	return true, nil
+}
+
+// claimed reports whether the target's object id, named as the backed-up object r is, is another backed-up object's: in
+// the instance the backup came from, one still there under its own ID; anywhere, one that another of r's name was
+// already matched to or made as
+func (m *mapper) claimed(sources *objectIndex, element ConnectElement, r objectRef, id string) bool {
+	if _, ok := sources.byID[id]; ok && id != r.id && m.sameInstance() {
+		return true
+	}
+	return slices.ContainsFunc(sources.byName[r.name], func(o objectRef) bool {
+		return o.id != r.id && m.created[element][o.id] == id
+	})
 }
 
 // targetByName is the target's one object of element named name: none (false), or an error when there are several
@@ -283,8 +515,12 @@ func (m *mapper) targetByName(ctx context.Context, element ConnectElement, name 
 	case 1:
 		return matches[0], true, nil
 	default:
-		return objectRef{}, false, fmt.Errorf("%w: %d of %s %q in instance %s, so which one is meant isn't known",
-			ErrUnmapped, len(matches), elementLabel(element), name, m.target.id)
+		shown := strconv.Quote(shownName(name))
+		if element == EmailAddresses {
+			shown = "(the same one)" // never the address
+		}
+		return objectRef{}, false, fmt.Errorf("%w: %d of %s %s in instance %s, so which one is meant isn't known",
+			ErrUnmapped, len(matches), elementLabel(element), shown, m.target.id)
 	}
 }
 
@@ -300,8 +536,8 @@ func (m *mapper) sourceRef(ctx context.Context, element ConnectElement, id strin
 			elementLabel(element), id, element)
 	}
 	if n := len(x.byName[r.name]); n > 1 {
-		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known",
-			ErrUnmapped, n, elementLabel(element), r.name)
+		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %s, so which one is meant isn't known",
+			ErrUnmapped, n, elementLabel(element), refName(element, r.name, id))
 	}
 	return r, nil
 }
@@ -316,6 +552,7 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		return nil, fmt.Errorf("could not list the backup's %s: %w", element, err)
 	}
 	x := newObjectIndex()
+	var groups []objectRef
 	for _, f := range files {
 		data, err := m.read(ctx, f)
 		if err != nil {
@@ -328,10 +565,23 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		}
 		r, err := backedUpRef(element, data)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
+			err = fmt.Errorf("%s: %w", f, err)
+			if element == PhoneNumbers {
+				err = hideNumber(f, err)
+			}
+			return nil, err
 		}
 		r.source = f
-		x.add(r)
+		if element == UserHierarchyGroups {
+			groups = append(groups, r)
+		} else {
+			x.add(r)
+		}
+	}
+	if element == UserHierarchyGroups {
+		if x, err = m.groupIndex(ctx, groups); err != nil {
+			return nil, err
+		}
 	}
 	m.sources[element] = x
 	return x, nil
@@ -358,8 +608,13 @@ var backupRefFields = map[ConnectElement]refFields{
 	TaskTemplates:        {"", "Id", "Arn", "Name"},
 	Views:                {"", "Id", "Arn", "Name"},
 	Rules:                {"", "RuleId", "RuleArn", "Name"},
+	// Named for the flow or module they belong to
+	FlowVersions:       {"", "Id", "Arn", "Name"},
+	FlowModuleVersions: {"", "Id", "Arn", "Name"},
 	// An evaluation form is matched by its title
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
+	EmailAddresses:  {"", "EmailAddressId", "EmailAddressArn", "EmailAddress"},
+	Vocabularies:    {"", "Id", "Arn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -376,7 +631,8 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 		if g.Id == nil || g.Name == nil {
 			return objectRef{}, errors.New("no Id and Name in it")
 		}
-		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name}, nil
+		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name,
+			modified: aws.ToTime(g.LastModifiedTime)}, nil
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
@@ -396,6 +652,12 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 	}
 	r := objectRef{id: str(f.id), arn: str(f.arn), name: str(f.name)}
 	r.own = r.name
+	switch element {
+	case SecurityProfiles:
+		r.system = systemSecurityProfile(types.SecurityProfileType(str("Type")))
+	case AgentStatuses:
+		r.system = systemAgentStatus(types.AgentStatusType(str("Type")))
+	}
 	if r.id == "" || r.name == "" {
 		return objectRef{}, fmt.Errorf("no %s and %s in it", f.id, f.name)
 	}
@@ -542,6 +804,12 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 					add(v.PhoneNumberId, v.PhoneNumberArn, v.PhoneNumber)
 				}
 			})
+	case EmailAddresses:
+		var all []types.EmailAddressMetadata
+		all, err = searchEmailAddresses(ctx, m.svc, in)
+		for _, v := range all {
+			add(v.EmailAddressId, v.EmailAddressArn, v.EmailAddress)
+		}
 	case UserHierarchyGroups:
 		err = m.listGroups(ctx, x)
 	case Rules:
@@ -556,6 +824,16 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			func(o *connect.ListEvaluationFormsOutput) {
 				for _, v := range o.EvaluationFormSummaryList {
 					add(v.EvaluationFormId, v.EvaluationFormArn, v.Title)
+				}
+			})
+	case Vocabularies:
+		err = eachPage(ctx, connect.NewSearchVocabulariesPaginator(m.svc, &connect.SearchVocabulariesInput{InstanceId: in}),
+			func(o *connect.SearchVocabulariesOutput) {
+				for _, v := range o.VocabularySummaryList {
+					// One being deleted is as good as gone, and mustn't make its replacement's name ambiguous
+					if v.State != types.VocabularyStateDeleteInProgress {
+						add(v.Id, v.Arn, v.Name)
+					}
 				}
 			})
 	default:
@@ -634,6 +912,7 @@ var arnTypes = map[string]ConnectElement{
 	"view":                 Views, // a customer-managed view's; Connect's own are the same in every instance
 	"rule":                 Rules,
 	"evaluation-form":      EvaluationForms,
+	"email-address":        EmailAddresses,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
 	"phone-number": PhoneNumbers,
 }
@@ -646,9 +925,9 @@ const (
 
 var (
 	// connectARNPattern is an instance's ARN, or one of its objects': partition, Region, account, instance ID, then
-	// the object's type and ID when it's an object's
+	// the object's type and ID when it's an object's, and any version or alias after it
 	connectARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `instance/` + uuidPart +
-		`(?:/((?:[a-z-]+/)*?[a-z-]+)/` + uuidPart + `)?`)
+		`(?:/((?:[a-z-]+/)*?[a-z-]+)/` + uuidPart + `(:[0-9A-Za-z$_-]+)?)?`)
 	// phoneARNPattern is a phone number's ARN, which isn't under an instance
 	phoneARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `phone-number/` + uuidPart)
 	// lambdaARNPattern is a Lambda function's ARN: partition, Region, account, name, then any version or alias
@@ -660,7 +939,7 @@ var (
 // function there to the function of the same name associated with the target. Any other ARN (another account's, a Lex
 // bot's) is left as it is. Every ARN that can't be mapped is reported, together.
 func (m *mapper) mapContent(ctx context.Context, content *string) (*string, error) {
-	if content == nil || (m.sameInstance() && len(m.created) == 0) {
+	if content == nil || (m.sameInstance() && len(m.created) == 0 && !m.versioned && !m.restoringVersions) {
 		return content, nil
 	}
 	var errs []error
@@ -690,15 +969,20 @@ func (m *mapper) mapContent(ctx context.Context, content *string) (*string, erro
 			errs = append(errs, fmt.Errorf("%w: %s: a %s can't be matched by name", ErrUnmapped, s, g[5]))
 			return s
 		}
-		id, err := m.refID(ctx, element, aws.String(g[6]), "")
+		// A flow's or module's version or alias is mapped with it; any other type's is kept as it is
+		ref, suffix := g[6]+g[7], ""
+		if element != Flows && element != FlowModules {
+			ref, suffix = g[6], g[7]
+		}
+		id, err := m.refID(ctx, element, &ref, "")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", s, err))
 			return s
 		}
 		if m.sameInstance() {
-			return strings.TrimSuffix(s, g[6]) + *id
+			return strings.TrimSuffix(s, g[6]+g[7]) + *id + suffix
 		}
-		return target.String() + "/" + g[5] + "/" + *id
+		return target.String() + "/" + g[5] + "/" + *id + suffix
 	})
 	if !m.sameInstance() {
 		mapped = phoneARNPattern.ReplaceAllStringFunc(mapped, func(s string) string {
@@ -761,13 +1045,23 @@ func (m *mapper) lambdaFunction(ctx context.Context, target instanceARN, name, q
 	return "", fmt.Errorf("%w: Lambda function %s isn't associated with instance %s", ErrUnmapped, name, m.target.id)
 }
 
-// refName is how messages name a backed-up object: its name, quoted, but a phone number by its backed-up ID, as the
-// backup names it, so the number stays out of logs
+// warn reports something a restore did that its caller should look at: where a dry run prints, otherwise to the log. A
+// whole-backup restore's silent check pass says nothing, so it's said once.
+func (m *mapper) warn(format string, args ...any) {
+	if m.out != nil {
+		m.logf("warning: "+format, args...)
+	} else {
+		log.Printf("Warning: "+format, args...)
+	}
+}
+
+// refName is how messages name a backed-up object: its name, quoted, but a phone number or email address by its
+// backed-up ID, as the backup names it, so the number or address stays out of logs
 func refName(element ConnectElement, name, id string) string {
-	if element == PhoneNumbers {
+	if element == PhoneNumbers || element == EmailAddresses {
 		return "with backup ID " + id
 	}
-	return strconv.Quote(name)
+	return strconv.Quote(shownName(name))
 }
 
 // elementLabel is how messages name an element

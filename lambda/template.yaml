@@ -70,7 +70,7 @@ Resources:
           S3_DEST_URL: !Sub "s3://${s3Bucket}" #The S3 destination for the backup as a URL e.g. s3://your-backup-bucket/prefix
       #if you are only backing up a single instance, the resource scope can be tightened as per the commented out examples
       # CloudWatch Logs only (AWSLambdaBasicExecutionRole); S3 access is the backup bucket's objects only, below. SAM adds
-      # the X-Ray write policy itself for Tracing: Active. README's "IAM Policy" shows these same statements.
+      # the X-Ray write policy itself for Tracing: Active. docs/iam-policy.md shows these same statements.
       Policies:
         - AWSLambdaBasicExecutionRole # Managed Policy
         - Version: '2012-10-17' # Policy Document
@@ -127,6 +127,8 @@ Resources:
                 - connect:ListAttachedFilesConfigurations
                 - connect:ListRules
                 - connect:ListEvaluationForms
+                - connect:ListDefaultVocabularies
+                - connect:SearchEmailAddresses # needs the instance, and connect:DescribeEmailAddress below
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -136,12 +138,16 @@ Resources:
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlow
+                - connect:DescribeContactFlow # a flow's versions too, as <flow ID>:<version>
+                - connect:ListContactFlowAliases
+                - connect:ListContactFlowVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlowModule
+                - connect:DescribeContactFlowModule # a module's versions too
+                - connect:ListContactFlowModuleAliases
+                - connect:ListContactFlowModuleVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
             - Effect: Allow
@@ -192,6 +198,7 @@ Resources:
             - Effect: Allow
               Action:
                 - connect:ListQueueQuickConnects
+                - connect:ListQueueEmailAddresses
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
             - Effect: Allow
@@ -221,6 +228,17 @@ Resources:
                 - connect:DescribeEvaluationForm
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
+            - Effect: Allow
+              Action:
+                - connect:SearchVocabularies # checked on the vocabularies, not the instance
+                - connect:DescribeVocabulary
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/vocabulary/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/vocabulary/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeEmailAddress
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/email-address/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/email-address/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

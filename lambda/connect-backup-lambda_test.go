@@ -101,6 +101,16 @@ func (f *fakeConnect) DescribeContactFlow(_ context.Context, _ *connect.Describe
 	}}, f.call("DescribeContactFlow")
 }
 
+// The flows have no aliases and one version, which only a backup of every version lists
+func (f *fakeConnect) ListContactFlowAliases(_ context.Context, _ *connect.ListContactFlowAliasesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error) {
+	return &connect.ListContactFlowAliasesOutput{}, f.call("ListContactFlowAliases")
+}
+
+func (f *fakeConnect) ListContactFlowVersions(_ context.Context, _ *connect.ListContactFlowVersionsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error) {
+	return &connect.ListContactFlowVersionsOutput{ContactFlowVersionSummaryList: []types.ContactFlowVersionSummary{
+		{Version: aws.Int64(1)}}}, f.call("ListContactFlowVersions")
+}
+
 func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
 	return &connect.ListContactFlowModulesOutput{}, f.call("ListContactFlowModules")
 }
@@ -150,12 +160,24 @@ func (f *fakeConnect) ListTaskTemplates(_ context.Context, _ *connect.ListTaskTe
 	return &connect.ListTaskTemplatesOutput{}, f.call("ListTaskTemplates")
 }
 
+func (f *fakeConnect) SearchEmailAddresses(_ context.Context, _ *connect.SearchEmailAddressesInput, _ ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error) {
+	return &connect.SearchEmailAddressesOutput{}, f.call("SearchEmailAddresses")
+}
+
 func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, _ *connect.ListTrafficDistributionGroupsInput, _ ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error) {
 	return &connect.ListTrafficDistributionGroupsOutput{}, f.call("ListTrafficDistributionGroups")
 }
 
 func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
 	return &connect.ListViewsOutput{}, f.call("ListViews")
+}
+
+func (f *fakeConnect) SearchVocabularies(_ context.Context, _ *connect.SearchVocabulariesInput, _ ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return &connect.SearchVocabulariesOutput{}, f.call("SearchVocabularies")
+}
+
+func (f *fakeConnect) ListDefaultVocabularies(_ context.Context, _ *connect.ListDefaultVocabulariesInput, _ ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error) {
+	return &connect.ListDefaultVocabulariesOutput{}, f.call("ListDefaultVocabularies")
 }
 
 func (f *fakeConnect) ListInstanceStorageConfigs(_ context.Context, _ *connect.ListInstanceStorageConfigsInput, _ ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
@@ -241,19 +263,20 @@ func TestHandleSettings(t *testing.T) {
 		wantKey   string // the prefix every key has
 		wantACL   s3types.ObjectCannedACL
 		wantRaw   bool
+		wantVers  bool // every flow version backed up
 		wantOther bool // the instance asked for isn't the account's: the backup fails
 	}{
 		{name: "all from the event",
-			req:     Request{ConnectInstanceId: testInstanceID, S3DestURL: "s3://" + testBucket + "/event", BucketOwnerFullControl: &yes, FlowsRaw: &yes},
-			wantKey: "event/" + testInstanceID + "/", wantACL: s3types.ObjectCannedACLBucketOwnerFullControl, wantRaw: true},
+			req:     Request{ConnectInstanceId: testInstanceID, S3DestURL: "s3://" + testBucket + "/event", BucketOwnerFullControl: &yes, FlowsRaw: &yes, Versions: &yes},
+			wantKey: "event/" + testInstanceID + "/", wantACL: s3types.ObjectCannedACLBucketOwnerFullControl, wantRaw: true, wantVers: true},
 		{name: "all from the environment",
 			env: map[string]string{"CONNECT_INSTANCE_ID": testInstanceID, "S3_DEST_URL": "s3://" + testBucket + "/env",
-				"BUCKET_OWNER_FULL_CONTROL": "true", "FLOWS_RAW": "true"},
-			wantKey: "env/" + testInstanceID + "/", wantACL: s3types.ObjectCannedACLBucketOwnerFullControl, wantRaw: true},
+				"BUCKET_OWNER_FULL_CONTROL": "true", "FLOWS_RAW": "true", "VERSIONS": "true"},
+			wantKey: "env/" + testInstanceID + "/", wantACL: s3types.ObjectCannedACLBucketOwnerFullControl, wantRaw: true, wantVers: true},
 		{name: "the event over the environment",
-			req: Request{ConnectInstanceId: testInstanceID, S3DestURL: "s3://" + testBucket + "/event", BucketOwnerFullControl: &no, FlowsRaw: &no},
+			req: Request{ConnectInstanceId: testInstanceID, S3DestURL: "s3://" + testBucket + "/event", BucketOwnerFullControl: &no, FlowsRaw: &no, Versions: &no},
 			env: map[string]string{"CONNECT_INSTANCE_ID": testOtherID, "S3_DEST_URL": "s3://" + testBucket + "/env",
-				"BUCKET_OWNER_FULL_CONTROL": "true", "FLOWS_RAW": "true"},
+				"BUCKET_OWNER_FULL_CONTROL": "true", "FLOWS_RAW": "true", "VERSIONS": "true"},
 			wantKey: "event/" + testInstanceID + "/"},
 		{name: "no instance: every instance",
 			env:     map[string]string{"S3_DEST_URL": "s3://" + testBucket},
@@ -282,7 +305,7 @@ func TestHandleSettings(t *testing.T) {
 			if len(th.s3.puts) == 0 {
 				t.Fatal("nothing put")
 			}
-			raw := false
+			raw, vers := false, false
 			for _, p := range th.s3.puts {
 				key := aws.ToString(p.Key)
 				if aws.ToString(p.Bucket) != testBucket || !strings.HasPrefix(key, tt.wantKey) {
@@ -292,6 +315,10 @@ func TestHandleSettings(t *testing.T) {
 					t.Errorf("%s put with ACL %q, want %q", key, p.ACL, tt.wantACL)
 				}
 				raw = raw || strings.Contains(key, "/flows-raw/")
+				vers = vers || strings.Contains(key, "/flow-versions/")
+			}
+			if vers != tt.wantVers {
+				t.Errorf("flow versions written: %v, want %v", vers, tt.wantVers)
 			}
 			if raw != tt.wantRaw {
 				t.Errorf("raw flows written: %v, want %v", raw, tt.wantRaw)

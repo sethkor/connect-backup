@@ -31,10 +31,13 @@ func TestBuildPrefix(t *testing.T) {
 	}{
 		{types.ContactFlow{Name: name}, "flows/example.json"},
 		{types.ContactFlowModule{Name: name}, "flows-module/example.json"},
+		{flowVersionsBackup{Name: name}, "flow-versions/example.json"},
+		{flowModuleVersionsBackup{Name: name}, "flow-module-versions/example.json"},
 		{types.RoutingProfile{Name: name}, "routing-profiles/example.json"},
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
 		{userBackup{User: types.User{Username: name}}, "users/example.json"},
 		{types.HierarchyGroup{Name: name}, "user-hierarchy-groups/example.json"},
+		{sameNamedGroup{types.HierarchyGroup{Name: name}, "example~id"}, "user-hierarchy-groups/example~id.json"},
 		{hoursBackup{HoursOfOperation: &types.HoursOfOperation{Name: name}}, "hours-of-operation/example.json"},
 		{types.QuickConnect{Name: name}, "quick-connects/example.json"},
 		{types.HierarchyStructure{}, "common/user-hierarchy-structures.json"},
@@ -46,7 +49,9 @@ func TestBuildPrefix(t *testing.T) {
 		{predefinedAttributeBackup{Name: name}, "predefined-attributes/example.json"},
 		{taskTemplateBackup{Name: name}, "task-templates/example.json"},
 		{viewBackup{View: types.View{Name: name}}, "views/example.json"},
+		{types.Vocabulary{Name: name}, "vocabularies/example.json"},
 		{types.Rule{Name: name}, "rules/example.json"},
+		{emailAddressBackup{EmailAddress: aws.String("support@example.com")}, "email-addresses/support@example.com.json"},
 		{types.EvaluationForm{EvaluationFormId: aws.String(testEvaluationFormID), Title: name},
 			"evaluation-forms/" + testEvaluationFormID + ".json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
@@ -66,6 +71,7 @@ func TestBuildPrefix(t *testing.T) {
 		{[]integrationAssociationBackup{}, "common/integration-associations.json"},
 		{[]types.AuthenticationProfile{}, "common/authentication-profiles.json"},
 		{[]types.AttachedFilesConfigurationSummary{}, "common/attached-files-configurations.json"},
+		{[]types.DefaultVocabulary{}, "common/default-vocabularies.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefix("/", tt.in)
@@ -121,7 +127,8 @@ func TestFileWriterInit(t *testing.T) {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), string(TrafficDistributionGroups), common,
+		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
+		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -311,9 +318,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 22 child folders and the 3 files
-	if checked != 26 {
-		t.Errorf("checked %d paths, want 26", checked)
+	// The instance folder, its 26 child folders and the 3 files
+	if checked != 30 {
+		t.Errorf("checked %d paths, want 30", checked)
 	}
 }
 

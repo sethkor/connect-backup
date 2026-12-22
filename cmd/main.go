@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,9 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -37,6 +40,7 @@ type cli struct {
 	s3          **url.URL
 	bucketOwner *bool
 	rawFlow     *bool
+	versions    *bool
 	flowName    *string
 
 	restore       *kingpin.CmdClause
@@ -45,12 +49,16 @@ type cli struct {
 	create        *string
 	createMissing *bool
 	removeExtras  *bool
+	intoAnother   *bool
 	dryRun        *bool
+	republish     *bool
 	source        *string
 
-	renameFlows *kingpin.CmdClause
-	prefix      *string
-	allFlows    *bool
+	renameFlows  *kingpin.CmdClause
+	prefix       *string
+	allFlows     *bool
+	renameDryRun *bool
+	yes          *bool
 }
 
 func newCLI() *cli {
@@ -69,6 +77,7 @@ func newCLI() *cli {
 	c.s3 = c.backup.Flag("s3", "Write file to S3 destination with path as a url").URL()
 	c.bucketOwner = c.backup.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
 	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
+	c.versions = c.backup.Flag("versions", "Back up every published version of each flow and flow module, not only the versions an alias points at").Default("false").Bool()
 	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
 
 	c.restore = app.Command("restore", "Restore a connect component, or with --all a whole backup, into --instance (the instance it came from or another)")
@@ -76,15 +85,19 @@ func newCLI() *cli {
 	c.typ = c.restore.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")+" (or --all)").Enum(
 		connect_backup.RestoreTypeNames()...)
 	c.all = c.restore.Flag("all", "Restore every object of the backup folder given, in dependency order, instead of one --type file").Default("false").Bool()
-	c.create = c.restore.Flag("create", "Restore the object as a new one with this name instead of overwriting").String()
+	c.create = c.restore.Flag("create", "Restore the object as a new one with this name (an email address: with this address) instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
 	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys and integration associations (and use cases) the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
+	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
+	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
 	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
 	c.prefix = c.renameFlows.Flag("prefix", "Prefix to use").Default("~").String()
 	c.allFlows = c.renameFlows.Flag("all-flows", "Rename all flows").Default("false").Bool()
+	c.renameDryRun = c.renameFlows.Flag("dry-run", "Print each flow's name and new name, and rename nothing").Default("false").Bool()
+	c.yes = c.renameFlows.Flag("yes", "Rename without asking for confirmation").Short('y').Default("false").Bool()
 	return c
 }
 
@@ -96,6 +109,8 @@ type deps struct {
 	s3         func(aws.Config) connect_backup.S3API
 	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers
 	stderr io.Writer
+	// stdin, when set, takes the place of the terminal rename-flows' confirmation is read from
+	stdin io.Reader
 	// terminate, when set, replaces kingpin's os.Exit, which it calls itself for --help, --version and no command
 	// (usage, then exit 0)
 	terminate func(int)
@@ -137,7 +152,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 	}
 	if command == c.restore.FullCommand() {
-		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing); err != nil {
+		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.republish); err != nil {
 			c.app.Errorf("%s", err)
 			return 1
 		}
@@ -145,6 +160,9 @@ func run(ctx context.Context, args []string, d deps) int {
 
 	if err := c.execute(ctx, command, d); err != nil {
 		log.Print(err)
+		if hint := connect_backup.PermissionHint(err, version); hint != "" {
+			log.Print(hint)
+		}
 		return 1
 	}
 	return 0
@@ -177,9 +195,10 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			ConnectInstance: types.Instance{
 				Id: c.instance,
 			},
-			TheWriter: theWriter,
-			Svc:       d.connect(cfg),
-			RawFlow:   *c.rawFlow,
+			TheWriter:   theWriter,
+			Svc:         d.connect(cfg),
+			RawFlow:     *c.rawFlow,
+			AllVersions: *c.versions,
 		}
 
 		if *c.flowName == "" {
@@ -199,6 +218,15 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			DryRun:            *c.dryRun,
 			CreateMissing:     *c.createMissing,
 			RemoveExtras:      *c.removeExtras,
+			RepublishVersions: *c.republish,
+
+			IntoAnotherInstance: *c.intoAnother,
+		}
+		if *c.republish || *c.createMissing {
+			// Ctrl-C ends the restore once a flow with an old version's content has its current content back
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
 		}
 		if *c.all {
 			return cr.RestoreBackup(ctx)
@@ -206,13 +234,54 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 		return cr.Restore(ctx)
 
 	case c.renameFlows.FullCommand():
-		return renameFlows(ctx, d.connect(cfg), c.instance, *c.prefix, *c.allFlows)
+		return renameFlows(ctx, d.connect(cfg), c.instance, *c.prefix, *c.allFlows, c.renameMode(d))
 	}
 	return fmt.Errorf("unknown command %q", command)
 }
 
-// renameFlows checks the instance exists, then renames its flows. Every failure is returned, so main exits non-zero.
-func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID *string, prefix string, allFlows bool) error {
+// renameMode is how rename-flows goes about it: confirm, when set, is asked before anything is renamed
+type renameMode struct {
+	dryRun  bool
+	confirm func(question string) (bool, error)
+}
+
+// renameMode reads the mode from the flags: --dry-run renames nothing, and --yes doesn't ask
+func (c *cli) renameMode(d deps) renameMode {
+	m := renameMode{dryRun: *c.renameDryRun}
+	if !*c.yes {
+		var in io.Reader = os.Stdin
+		if d.stdin != nil {
+			in = d.stdin
+		}
+		var out io.Writer = os.Stderr
+		if d.stderr != nil {
+			out = d.stderr
+		}
+		m.confirm = func(question string) (bool, error) { return confirm(in, out, question) }
+	}
+	return m
+}
+
+// confirm asks question on out and reports whether in answers y or yes. No answer at all (a script's empty stdin) is
+// an error that names --yes, so an unattended run fails rather than quietly renames nothing.
+func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
+	_, _ = fmt.Fprint(out, question+" [y/N] ")
+	answer, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && (answer == "" || !errors.Is(err, io.EOF)) {
+		_, _ = fmt.Fprintln(out)
+		return false, errors.New("nothing renamed: no answer to the confirmation (give --yes to rename without asking)")
+	}
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
+}
+
+// renameFlows checks the instance exists, prints each rename, and once confirmed makes them. Every failure is returned,
+// so main exits non-zero; so is a refusal.
+func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID *string, prefix string, allFlows bool,
+	mode renameMode) error {
 	result, err := svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{
 		InstanceId: instanceID,
 	})
@@ -223,7 +292,33 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 		ConnectInstance: *result.Instance,
 		Svc:             svc,
 	}
-	return cb.RenameFlows(ctx, prefix, allFlows)
+	renames, err := cb.PlanRenameFlows(ctx, prefix, allFlows)
+	if err != nil {
+		return err
+	}
+	if len(renames) == 0 {
+		log.Println("No flows to rename")
+		return nil
+	}
+	if mode.dryRun || mode.confirm != nil {
+		for _, r := range renames {
+			fmt.Printf("%q → %q\n", r.From, r.To)
+		}
+	}
+	if mode.dryRun {
+		return nil
+	}
+	if mode.confirm != nil {
+		ok, err := mode.confirm(fmt.Sprintf("Flows to rename in instance %s (%s): %d. Rename them?",
+			aws.ToString(result.Instance.InstanceAlias), aws.ToString(result.Instance.Id), len(renames)))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("nothing renamed: not confirmed")
+		}
+	}
+	return cb.ApplyRenameFlows(ctx, renames)
 }
 
 // checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3, and no --file, which takes
@@ -236,8 +331,8 @@ func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl bool) err
 }
 
 // checkRestoreFlags takes either --type or --all, never both, and the flags that go with each: --create names one
-// object, --create-missing applies to a whole backup
-func checkRestoreFlags(typ string, all bool, create string, createMissing bool) error {
+// object, --create-missing applies to a whole backup, --republish-versions to flow and module versions
+func checkRestoreFlags(typ string, all bool, create string, createMissing, republish bool) error {
 	switch {
 	case typ == "" && !all:
 		return errors.New("required flag --type not provided: give --type, or --all for a whole backup")
@@ -247,6 +342,8 @@ func checkRestoreFlags(typ string, all bool, create string, createMissing bool) 
 		return errors.New("--create names one object: use it with --type, or --create-missing with --all")
 	case !all && createMissing:
 		return errors.New("--create-missing applies to a whole backup: use it with --all, or --create with --type")
+	case republish && !all && typ != string(connect_backup.FlowVersions) && typ != string(connect_backup.FlowModuleVersions):
+		return errors.New("--republish-versions applies to flow versions: use it with --all, or --type flow-versions or flow-module-versions")
 	}
 	return nil
 }

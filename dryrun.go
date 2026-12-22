@@ -26,6 +26,10 @@ type dryRunConnect struct {
 	ConnectAPI
 	out io.Writer
 	n   int
+	// flows is what each flow or module the dry run would publish holds, by ID, and versions the last version number
+	// it would have: versions are made of the content published last (flow_versions_restore.go)
+	flows    map[string]versionContent
+	versions map[string]int64
 }
 
 // output is where a dry run prints: Out, or stdout
@@ -60,15 +64,18 @@ func (d *dryRunConnect) UpdateContactFlowName(_ context.Context, in *connect.Upd
 }
 
 func (d *dryRunConnect) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
+	d.published(in.ContactFlowId, versionContent{content: in.Content})
 	return dryRun(d, "UpdateContactFlowContent", in, &connect.UpdateContactFlowContentOutput{})
 }
 
 func (d *dryRunConnect) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
 	id := d.madeID()
+	d.published(id, versionContent{content: in.Content})
 	return dryRun(d, "CreateContactFlow", in, &connect.CreateContactFlowOutput{ContactFlowId: id, ContactFlowArn: aws.String("arn:dry-run:" + *id)})
 }
 
 func (d *dryRunConnect) UpdateContactFlowModuleContent(_ context.Context, in *connect.UpdateContactFlowModuleContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error) {
+	d.published(in.ContactFlowModuleId, versionContent{content: in.Content, settings: in.Settings})
 	return dryRun(d, "UpdateContactFlowModuleContent", in, &connect.UpdateContactFlowModuleContentOutput{})
 }
 
@@ -78,10 +85,12 @@ func (d *dryRunConnect) UpdateContactFlowModuleMetadata(_ context.Context, in *c
 
 func (d *dryRunConnect) CreateContactFlowModule(_ context.Context, in *connect.CreateContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error) {
 	id := d.madeID()
+	d.published(id, versionContent{content: in.Content, settings: in.Settings})
 	return dryRun(d, "CreateContactFlowModule", in, &connect.CreateContactFlowModuleOutput{Id: id, Arn: aws.String("arn:dry-run:" + *id)})
 }
 
-// redacted stands in a dry run's output for an agent's personal data: names, email addresses and phone numbers
+// redacted stands in a dry run's output for personal data: an agent's names, email addresses and phone numbers, and an
+// instance's email address and the name it sends as
 const redacted = "(redacted)"
 
 // redactString is redacted for a set string, nil for an unset one
@@ -379,7 +388,47 @@ func (d *dryRunConnect) UpdateAgentStatus(_ context.Context, in *connect.UpdateA
 	return dryRun(d, "UpdateAgentStatus", in, &connect.UpdateAgentStatusOutput{})
 }
 
+func (d *dryRunConnect) CreateEmailAddress(_ context.Context, in *connect.CreateEmailAddressInput, _ ...func(*connect.Options)) (*connect.CreateEmailAddressOutput, error) {
+	shown := *in
+	shown.EmailAddress, shown.DisplayName = redactString(in.EmailAddress), redactString(in.DisplayName)
+	id := d.madeID()
+	return dryRun(d, "CreateEmailAddress", &shown, &connect.CreateEmailAddressOutput{EmailAddressId: id,
+		EmailAddressArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateEmailAddressMetadata(_ context.Context, in *connect.UpdateEmailAddressMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateEmailAddressMetadataOutput, error) {
+	shown := *in
+	shown.DisplayName = redactString(in.DisplayName)
+	return dryRun(d, "UpdateEmailAddressMetadata", &shown, &connect.UpdateEmailAddressMetadataOutput{})
+}
+
+func (d *dryRunConnect) AssociateEmailAddressAlias(_ context.Context, in *connect.AssociateEmailAddressAliasInput, _ ...func(*connect.Options)) (*connect.AssociateEmailAddressAliasOutput, error) {
+	return dryRun(d, "AssociateEmailAddressAlias", in, &connect.AssociateEmailAddressAliasOutput{})
+}
+
+func (d *dryRunConnect) AssociateQueueEmailAddresses(_ context.Context, in *connect.AssociateQueueEmailAddressesInput, _ ...func(*connect.Options)) (*connect.AssociateQueueEmailAddressesOutput, error) {
+	return dryRun(d, "AssociateQueueEmailAddresses", in, &connect.AssociateQueueEmailAddressesOutput{})
+}
+
+func (d *dryRunConnect) UpdateQueueOutboundEmailConfig(_ context.Context, in *connect.UpdateQueueOutboundEmailConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQueueOutboundEmailConfigOutput, error) {
+	return dryRun(d, "UpdateQueueOutboundEmailConfig", in, &connect.UpdateQueueOutboundEmailConfigOutput{})
+}
+
 // The reads a restore makes of an object it made: one a dry run would have made has nothing yet
+
+func (d *dryRunConnect) DescribeEmailAddress(ctx context.Context, in *connect.DescribeEmailAddressInput, opts ...func(*connect.Options)) (*connect.DescribeEmailAddressOutput, error) {
+	if isDryRunID(in.EmailAddressId) {
+		return &connect.DescribeEmailAddressOutput{}, nil
+	}
+	return d.ConnectAPI.DescribeEmailAddress(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListQueueEmailAddresses(ctx context.Context, in *connect.ListQueueEmailAddressesInput, opts ...func(*connect.Options)) (*connect.ListQueueEmailAddressesOutput, error) {
+	if isDryRunID(in.QueueId) {
+		return &connect.ListQueueEmailAddressesOutput{}, nil
+	}
+	return d.ConnectAPI.ListQueueEmailAddresses(ctx, in, opts...)
+}
 
 func (d *dryRunConnect) ListQueueQuickConnects(ctx context.Context, in *connect.ListQueueQuickConnectsInput, opts ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {
 	if isDryRunID(in.QueueId) {
@@ -553,4 +602,126 @@ func (d *dryRunConnect) UpdateViewContent(_ context.Context, in *connect.UpdateV
 
 func (d *dryRunConnect) UpdateViewMetadata(_ context.Context, in *connect.UpdateViewMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateViewMetadataOutput, error) {
 	return dryRun(d, "UpdateViewMetadata", in, &connect.UpdateViewMetadataOutput{})
+}
+
+func (d *dryRunConnect) CreateVocabulary(_ context.Context, in *connect.CreateVocabularyInput, _ ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateVocabulary", in, &connect.CreateVocabularyOutput{VocabularyId: id,
+		VocabularyArn: aws.String("arn:dry-run:" + *id), State: types.VocabularyStateCreationInProgress})
+}
+
+func (d *dryRunConnect) AssociateDefaultVocabulary(_ context.Context, in *connect.AssociateDefaultVocabularyInput, _ ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error) {
+	return dryRun(d, "AssociateDefaultVocabulary", in, &connect.AssociateDefaultVocabularyOutput{})
+}
+
+// published records the content the dry run would have published on the flow or module id
+func (d *dryRunConnect) published(id *string, c versionContent) {
+	if d.flows == nil {
+		d.flows = map[string]versionContent{}
+	}
+	d.flows[aws.ToString(id)] = c
+}
+
+// nextVersion is the number Connect would give the next version of the flow or module id: one more than the highest
+// list gives. Connect may have numbered, and since deleted, a higher one, so the real number can differ.
+func (d *dryRunConnect) nextVersion(id *string, list func() ([]*int64, error)) (*int64, error) {
+	if d.versions == nil {
+		d.versions = map[string]int64{}
+	}
+	key := aws.ToString(id)
+	if _, ok := d.versions[key]; !ok {
+		var last int64
+		if key != "" && !isDryRunID(id) {
+			numbers, err := list()
+			if err != nil {
+				return nil, err
+			}
+			for _, n := range numbers {
+				last = max(last, aws.ToInt64(n))
+			}
+		}
+		d.versions[key] = last
+	}
+	d.versions[key]++
+	return aws.Int64(d.versions[key]), nil
+}
+
+func (d *dryRunConnect) CreateContactFlowVersion(ctx context.Context, in *connect.CreateContactFlowVersionInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowVersionOutput, error) {
+	n, err := d.nextVersion(in.ContactFlowId, func() ([]*int64, error) {
+		cb := ConnectBackup{Svc: d.ConnectAPI, ConnectInstance: types.Instance{Id: in.InstanceId}}
+		return cb.flowVersionCalls().versions(ctx, in.ContactFlowId)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return dryRun(d, "CreateContactFlowVersion", in, &connect.CreateContactFlowVersionOutput{Version: n})
+}
+
+func (d *dryRunConnect) CreateContactFlowAlias(_ context.Context, in *connect.CreateContactFlowAliasInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowAliasOutput, error) {
+	return dryRun(d, "CreateContactFlowAlias", in, &connect.CreateContactFlowAliasOutput{Id: d.madeID()})
+}
+
+func (d *dryRunConnect) UpdateContactFlowAlias(_ context.Context, in *connect.UpdateContactFlowAliasInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowAliasOutput, error) {
+	return dryRun(d, "UpdateContactFlowAlias", in, &connect.UpdateContactFlowAliasOutput{})
+}
+
+func (d *dryRunConnect) DescribeContactFlow(ctx context.Context, in *connect.DescribeContactFlowInput, opts ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error) {
+	if c, ok := d.flows[aws.ToString(in.ContactFlowId)]; ok {
+		return &connect.DescribeContactFlowOutput{ContactFlow: &types.ContactFlow{Id: in.ContactFlowId, Content: c.content}}, nil
+	}
+	return d.ConnectAPI.DescribeContactFlow(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListContactFlowAliases(ctx context.Context, in *connect.ListContactFlowAliasesInput, opts ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error) {
+	if isDryRunID(in.ContactFlowId) {
+		return &connect.ListContactFlowAliasesOutput{}, nil
+	}
+	return d.ConnectAPI.ListContactFlowAliases(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListContactFlowVersions(ctx context.Context, in *connect.ListContactFlowVersionsInput, opts ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error) {
+	if isDryRunID(in.ContactFlowId) {
+		return &connect.ListContactFlowVersionsOutput{}, nil
+	}
+	return d.ConnectAPI.ListContactFlowVersions(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) CreateContactFlowModuleVersion(ctx context.Context, in *connect.CreateContactFlowModuleVersionInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleVersionOutput, error) {
+	n, err := d.nextVersion(in.ContactFlowModuleId, func() ([]*int64, error) {
+		cb := ConnectBackup{Svc: d.ConnectAPI, ConnectInstance: types.Instance{Id: in.InstanceId}}
+		return cb.flowModuleVersionCalls().versions(ctx, in.ContactFlowModuleId)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return dryRun(d, "CreateContactFlowModuleVersion", in, &connect.CreateContactFlowModuleVersionOutput{Version: n})
+}
+
+func (d *dryRunConnect) CreateContactFlowModuleAlias(_ context.Context, in *connect.CreateContactFlowModuleAliasInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleAliasOutput, error) {
+	return dryRun(d, "CreateContactFlowModuleAlias", in, &connect.CreateContactFlowModuleAliasOutput{Id: d.madeID()})
+}
+
+func (d *dryRunConnect) UpdateContactFlowModuleAlias(_ context.Context, in *connect.UpdateContactFlowModuleAliasInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleAliasOutput, error) {
+	return dryRun(d, "UpdateContactFlowModuleAlias", in, &connect.UpdateContactFlowModuleAliasOutput{})
+}
+
+func (d *dryRunConnect) DescribeContactFlowModule(ctx context.Context, in *connect.DescribeContactFlowModuleInput, opts ...func(*connect.Options)) (*connect.DescribeContactFlowModuleOutput, error) {
+	if c, ok := d.flows[aws.ToString(in.ContactFlowModuleId)]; ok {
+		return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: &types.ContactFlowModule{Id: in.ContactFlowModuleId, Content: c.content, Settings: c.settings}}, nil
+	}
+	return d.ConnectAPI.DescribeContactFlowModule(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListContactFlowModuleAliases(ctx context.Context, in *connect.ListContactFlowModuleAliasesInput, opts ...func(*connect.Options)) (*connect.ListContactFlowModuleAliasesOutput, error) {
+	if isDryRunID(in.ContactFlowModuleId) {
+		return &connect.ListContactFlowModuleAliasesOutput{}, nil
+	}
+	return d.ConnectAPI.ListContactFlowModuleAliases(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListContactFlowModuleVersions(ctx context.Context, in *connect.ListContactFlowModuleVersionsInput, opts ...func(*connect.Options)) (*connect.ListContactFlowModuleVersionsOutput, error) {
+	if isDryRunID(in.ContactFlowModuleId) {
+		return &connect.ListContactFlowModuleVersionsOutput{}, nil
+	}
+	return d.ConnectAPI.ListContactFlowModuleVersions(ctx, in, opts...)
 }

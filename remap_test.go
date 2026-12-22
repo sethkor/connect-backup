@@ -48,11 +48,20 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 			f.objects[element] = append(f.objects[element], objectRef{id: targetID(r.id), name: r.name, own: r.own})
 		}
 		if element == HoursOfOperation {
-			f.objects[element] = append(f.objects[element], objectRef{id: targetID(testChildHoursID),
-				name: "example-child-hours", own: "example-child-hours"})
+			f.objects[element] = append(f.objects[element], targetChildHours()...)
 		}
 	}
 	return f
+}
+
+// targetChildHours are the target's child hours, of the names the backed-up hours give theirs
+func targetChildHours() []objectRef {
+	var out []objectRef
+	for _, c := range slices.Concat(testChildHoursPages()...) {
+		name := aws.ToString(c.Name)
+		out = append(out, objectRef{id: targetID(aws.ToString(c.Id)), name: name, own: name})
+	}
+	return out
 }
 
 // restorable are the types RestoreBackup makes from the golden backup; the rest must be in the target already (a
@@ -60,7 +69,7 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
 		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
-		EvaluationForms, Rules}
+		EvaluationForms, Rules, Vocabularies, EmailAddresses}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -68,7 +77,7 @@ var (
 // name for each: everything is restored in place, and no call names the source instance or any of its objects
 func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +104,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
 		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent",
-		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule"} {
+		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule", "AssociateDefaultVocabulary", "UpdateEmailAddressMetadata",
+		"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig", "AssociateQueueEmailAddresses"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -104,7 +114,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	// list the quick connects, flows last
 	for _, pair := range [][2]string{{"UpdateHoursOfOperation", "UpdateRoutingProfileName"},
 		{"UpdateRoutingProfileName", "UpdateUserRoutingProfile"}, {"UpdateUserRoutingProfile", "UpdateQuickConnectConfig"},
-		{"UpdateQuickConnectConfig", "AssociateQueueQuickConnects"}} {
+		{"UpdateQuickConnectConfig", "AssociateQueueQuickConnects"},
+		{"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig"}} {
 		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
 			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
 		}
@@ -113,14 +124,14 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdateTaskTemplate"); i > j {
 		t.Errorf("task template restored before the flows: %q", names)
 	}
-	// Flows are published last, but for the phone numbers routed to them
+	// Flows are published last, but for the phone numbers routed to them and the vocabularies, which nothing waits for
 	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdatePhoneNumberMetadata"); i > j {
 		t.Errorf("phone number restored before the flows: %q", names)
 	}
 	if i := slices.Index(names, "UpdatePhoneNumberMetadata"); i >= 0 {
 		for _, n := range names[i:] {
-			if !strings.Contains(n, "PhoneNumber") && n != "TagResource" {
-				t.Errorf("%s after the phone number, want the phone number last: %q", n, names)
+			if !strings.Contains(n, "PhoneNumber") && n != "TagResource" && n != "AssociateDefaultVocabulary" {
+				t.Errorf("%s after the phone number, want only the vocabularies after it: %q", n, names)
 			}
 		}
 	}
@@ -207,8 +218,8 @@ func ruleRefs(actions []types.RuleAction) []string {
 // order and what refers to it names the new object
 func TestRestoreBackupCreateMissing(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	target.objects[HoursOfOperation] = targetChildHours()
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `queues "example-queue"`) ||
 		!strings.Contains(err.Error(), "--create-missing") {
@@ -218,7 +229,7 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 		t.Fatalf("changed the instance: %q", target.writeNames())
 	}
 
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target,
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target,
 		CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -232,10 +243,13 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
-	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
-		"CreateView", "CreateView", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+	want := []string{"CreateEmailAddress", "CreateEmailAddress", "CreateEmailAddress", "CreateAgentStatus",
+		"CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
+		"CreateView", "CreateView", "CreateVocabulary", "CreateVocabulary", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
 		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
 		"CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
+		"CreateContactFlowModuleVersion", "CreateContactFlowModuleAlias", "CreateContactFlowVersion",
+		"CreateContactFlowVersion", "CreateContactFlowAlias", "CreateContactFlowAlias",
 		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
@@ -348,9 +362,9 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 // TestRestoreBackupDryRun prints the calls a whole-backup restore would make and makes none
 func TestRestoreBackupDryRun(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	var out bytes.Buffer
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target,
 		CreateMissing: true, DryRun: true, Out: &out}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -360,9 +374,16 @@ func TestRestoreBackupDryRun(t *testing.T) {
 	}
 	for _, want := range []string{"would call CreateQueue ", "would call UpdateContactFlowContent ",
 		"would call CreateQuickConnect ", "would call CreateEvaluationForm ", "would call ActivateEvaluationForm ",
-		"would call CreateRule ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
+		"would call CreateRule ", "would call CreateVocabulary ", "would call AssociateDefaultVocabulary ",
+		"would call CreateEmailAddress ", "would call AssociateEmailAddressAlias ",
+		"would call UpdateQueueOutboundEmailConfig ", "email addresses with backup ID " + testEmailID + ": backup ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run output has no %q:\n%s", want, out.String())
+		}
+	}
+	for _, a := range testEmailAddresses() {
+		if strings.Contains(out.String(), aws.ToString(a.EmailAddress)) {
+			t.Errorf("dry run output names the email address %s", aws.ToString(a.EmailAddressId))
 		}
 	}
 }
@@ -389,7 +410,7 @@ func TestRestoreBackupFromS3(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: "s3://" + testBucket + "/prefix/" + testInstanceID + "/",
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: "s3://" + testBucket + "/prefix/" + testInstanceID + "/",
 		ConnectSvc: target, S3Svc: s3Fake}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -403,7 +424,7 @@ func TestRestoreBackupFromS3(t *testing.T) {
 func TestRestoreIntoAnotherInstanceAmbiguous(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	target.objects[Queues] = append(target.objects[Queues], objectRef{id: targetID(testAgentQueueID), name: "example-queue", own: "example-queue"})
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `2 of queues "example-queue"`) {
 		t.Errorf("RestoreBackup() = %v, want ErrUnmapped for the queue named twice", err)
@@ -418,7 +439,7 @@ func TestRestoreIntoAnotherInstanceAmbiguous(t *testing.T) {
 func TestRestoreFlowIntoAnotherInstance(t *testing.T) {
 	source := filepath.Join(goldenBackup, string(Flows), "example-flow.json")
 	target := targetFrom(t, Flows)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Flows, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: Flows, ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +451,7 @@ func TestRestoreFlowIntoAnotherInstance(t *testing.T) {
 	}
 
 	empty := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Flows, ConnectSvc: empty}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: Flows, ConnectSvc: empty}
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `--create "example-flow"`) {
 		t.Errorf("Restore() = %v, want ErrUnmapped saying to use --create", err)
@@ -444,7 +465,7 @@ func TestRestoreFlowIntoAnotherInstance(t *testing.T) {
 func TestMapContent(t *testing.T) {
 	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers, TaskTemplates, Views)
 	target.lambdas = []string{"arn:aws:lambda:eu-west-1:111111111111:function:example-fn"}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: target}
 	m := cr.mapper(aws.String(testInstanceArn))
 
@@ -503,7 +524,7 @@ func TestMapHierarchyGroupByPath(t *testing.T) {
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: {
 		{id: "a", own: "Sales"}, {id: "b", own: "Team"}, {id: "c", own: "Support"}, {id: "d", own: "Team"},
 	}}, parents: map[string]string{"b": "a", "d": "c"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: target}
 	m := cr.mapper(aws.String(testInstanceArn))
 	id, err := m.refID(context.Background(), UserHierarchyGroups, aws.String(testGroupID), "Support"+groupPathSep+"Team")
@@ -588,7 +609,7 @@ func TestRestoreBackupSkipsOldListFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +643,7 @@ func TestRestoreBackupSkipsPromptAudioNotInS3(t *testing.T) {
 			if tt.name == "audio differs" {
 				tt.target.promptAudioPath = testOtherAudioPath
 			}
-			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup,
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup,
 				ConnectSvc: tt.target, CreateMissing: tt.createMissing}
 			err := cr.RestoreBackup(context.Background())
 			if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), `"example-prompt"`) {
@@ -661,11 +682,218 @@ func TestRestoreBackupSkipsPromptWithoutAudio(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: dir, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: dir, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "no audio") {
 		t.Fatalf("RestoreBackup() = %v, want ErrSkipped for the prompt without audio", err)
 	}
 	if names := target.writeNames(); slices.Contains(names, "UpdatePrompt") || !slices.Contains(names, "UpdateContactFlowContent") {
 		t.Errorf("writes %q, want everything but the prompt", names)
+	}
+}
+
+// backupWithReferences is a copy of the golden backup whose queue names hours, an outbound flow and a caller ID number,
+// whose flow's content names a queue, a flow module, a prompt and a phone number by ARN, and whose queue and flow have
+// tags. Its hours have their ARN, which says which instance they came from.
+func backupWithReferences(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), testInstanceID)
+	if err := os.CopyFS(root, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(name string, object any, change func()) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := decodeBackup(data, object); err != nil {
+			t.Fatal(err)
+		}
+		change()
+		if data, err = encodeBackup(object); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var q queueBackup
+	edit("queues/example-queue.json", &q, func() {
+		q.Queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
+		q.Queue.HoursOfOperationId = aws.String(testHoursID)
+		q.Queue.OutboundCallerConfig = &types.OutboundCallerConfig{OutboundCallerIdNumberId: aws.String(testPhoneID),
+			OutboundFlowId: aws.String(testFlowID)}
+		q.Queue.Tags = testTags()
+	})
+	var h hoursBackup
+	edit("hours-of-operation/example-hours.json", &h, func() {
+		h.HoursOfOperation.HoursOfOperationArn = aws.String(testInstanceArn + "/operating-hours/" + testHoursID)
+	})
+	var f types.ContactFlow
+	edit("flows/example-flow.json", &f, func() {
+		f.Content = aws.String(flowNaming(testInstanceArn, testPhoneArn, func(id string) string { return id }))
+		f.Tags = testTags()
+	})
+	return root
+}
+
+// flowNaming is flow content naming the fixtures' queue, flow module, prompt and phone number, each ID passed through
+// id, in the instance of ARN instance
+func flowNaming(instance, phone string, id func(string) string) string {
+	return `{"Version":"2019-10-30","Actions":[{"Parameters":{"QueueId":"` + instance + "/queue/" + id(testQueueID) +
+		`","FlowModuleId":"` + instance + "/flow-module/" + id(testModuleID) + `","PromptId":"` + instance + "/prompt/" +
+		id(testPromptID) + `","CallerId":"` + phone + `"}}]}`
+}
+
+// TestRestoreBackupMapsQueueAndFlowReferences restores a backup whose queue and flow refer to other objects, and have
+// tags, into another instance: each reference, and each ARN tagged, is the target's
+func TestRestoreBackupMapsQueueAndFlowReferences(t *testing.T) {
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: backupWithReferences(t), ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"hours": false, "caller": false, "content": false, "queue tags": false, "flow tags": false}
+	content := flowNaming(targetInstanceArn, "arn:aws:connect:eu-west-1:111111111111:phone-number/"+targetID(testPhoneID), targetID)
+	for _, w := range target.writes {
+		b, err := json.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), sourceIDPrefix) {
+			t.Errorf("%T names the source instance or one of its objects: %s", w, b)
+		}
+		switch in := w.(type) {
+		case *connect.UpdateQueueHoursOfOperationInput:
+			want["hours"] = aws.ToString(in.HoursOfOperationId) == targetID(testHoursID)
+		case *connect.UpdateQueueOutboundCallerConfigInput:
+			want["caller"] = aws.ToString(in.OutboundCallerConfig.OutboundCallerIdNumberId) == targetID(testPhoneID) &&
+				aws.ToString(in.OutboundCallerConfig.OutboundFlowId) == targetID(testFlowID)
+		case *connect.UpdateContactFlowContentInput:
+			want["content"] = aws.ToString(in.Content) == content
+		case *connect.TagResourceInput:
+			switch aws.ToString(in.ResourceArn) {
+			case targetInstanceArn + "/queue/" + targetID(testQueueID):
+				want["queue tags"] = reflect.DeepEqual(in.Tags, testRestoredTags())
+			case targetInstanceArn + "/contact-flow/" + targetID(testFlowID):
+				want["flow tags"] = reflect.DeepEqual(in.Tags, testRestoredTags())
+			}
+		}
+	}
+	for what, ok := range want {
+		if !ok {
+			t.Errorf("the %s weren't restored as the target's: %s", what, describeCalls(target.writes))
+		}
+	}
+}
+
+// TestRestoreBackupTagsMadeObjectsOnce makes a tagged backup's objects in another instance: those made with their tags
+// aren't tagged again by the in-place pass (a task template, made without, is tagged once), and a user made isn't given
+// its proficiencies twice
+func TestRestoreBackupTagsMadeObjectsOnce(t *testing.T) {
+	target := targetFrom(t, notRestorable...)
+	target.objects[HoursOfOperation] = targetChildHours()
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: backupWithReferences(t), ConnectSvc: target,
+		CreateMissing: true}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	const made = "/22222222-"
+	templates, proficiencies := 0, 0
+	for _, w := range target.writes {
+		switch in := w.(type) {
+		case *connect.CreateQueueInput:
+			if !reflect.DeepEqual(in.Tags, testRestoredTags()) {
+				t.Errorf("queue made with tags %v, want %v", in.Tags, testRestoredTags())
+			}
+		case *connect.TagResourceInput:
+			if a := aws.ToString(in.ResourceArn); strings.Contains(a, "/task-template"+made) {
+				templates++
+			} else if strings.Contains(a, made) {
+				t.Errorf("%s was made with its tags and tagged again", a)
+			}
+		case *connect.AssociateUserProficienciesInput:
+			proficiencies++
+		}
+	}
+	if templates != 1 || proficiencies != 1 {
+		t.Errorf("%d task templates tagged and proficiencies associated %d times, want each once", templates, proficiencies)
+	}
+}
+
+// TestRestoreBackupTagsFromEveryFile makes a queue and a user that have a second file each, from another name, as a
+// folder backed up into again keeps: what the second holds is still restored over what was made from the first
+func TestRestoreBackupTagsFromEveryFile(t *testing.T) {
+	root := backupWithReferences(t)
+	second := func(folder, first, old, renamed string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(root, folder, first+jsonExtn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := strings.ReplaceAll(string(data), old, renamed)
+		if changed == string(data) {
+			t.Fatalf("%s/%s has no %s", folder, first, old)
+		}
+		changed = strings.ReplaceAll(changed, `"cost-centre":"example"`, `"cost-centre":"current"`)
+		if err := os.WriteFile(filepath.Join(root, folder, renamed+jsonExtn), []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second(string(Queues), "example-queue", "example-queue", "renamed-queue")
+	second(string(Users), "example.user", "example.user", "renamed.user")
+	target := targetFrom(t, notRestorable...)
+	target.objects[HoursOfOperation] = targetChildHours()
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var queueTags []map[string]string
+	users := 0
+	for _, w := range target.writes {
+		switch in := w.(type) {
+		case *connect.TagResourceInput:
+			if strings.Contains(aws.ToString(in.ResourceArn), "/queue/22222222-") {
+				queueTags = append(queueTags, in.Tags)
+			}
+		case *connect.UpdateUserIdentityInfoInput:
+			users++
+		}
+	}
+	if want := []map[string]string{{"cost-centre": "current"}}; !reflect.DeepEqual(queueTags, want) || users != 1 {
+		t.Errorf("queue tagged %v and user restored in place %d times, want %v and once, from the second files", queueTags,
+			users, want)
+	}
+}
+
+// TestMapHierarchyGroupNameWithSeparator tells a top-level group named "A / B" from the group "B" under "A"
+func TestMapHierarchyGroupNameWithSeparator(t *testing.T) {
+	target := &fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: {
+		{id: "a", own: "A"}, {id: "b", own: "B"}, {id: "ab", own: "A / B"},
+	}}, parents: map[string]string{"b": "a"}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+		ConnectSvc: target}
+	m := cr.mapper(aws.String(testInstanceArn))
+	summary := func(id, name string) *types.HierarchyGroupSummary {
+		return &types.HierarchyGroupSummary{Id: aws.String(id), Name: aws.String(name)}
+	}
+	for _, tt := range []struct {
+		group types.HierarchyGroup
+		want  string
+	}{
+		{types.HierarchyGroup{Id: aws.String("1"), Name: aws.String("A / B"),
+			HierarchyPath: &types.HierarchyPath{LevelOne: summary("1", "A / B")}}, "ab"},
+		{types.HierarchyGroup{Id: aws.String("2"), Name: aws.String("B"),
+			HierarchyPath: &types.HierarchyPath{LevelOne: summary("3", "A"), LevelTwo: summary("2", "B")}}, "b"},
+	} {
+		id, err := m.refID(context.Background(), UserHierarchyGroups, tt.group.Id, groupPath(tt.group))
+		if err != nil || aws.ToString(id) != tt.want {
+			t.Errorf("group %q mapped to %s, %v, want %s", shownName(groupPath(tt.group)), aws.ToString(id), err, tt.want)
+		}
+	}
+	// Messages show the path with " / "
+	_, err := m.objectID(context.Background(), UserHierarchyGroups, aws.String("4"), "A"+groupPathSep+"C")
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `"A / C"`) || !strings.Contains(err.Error(), `--create "C"`) {
+		t.Errorf("objectID() = %v, want ErrUnmapped naming the group A / C", err)
 	}
 }

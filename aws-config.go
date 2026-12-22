@@ -61,6 +61,10 @@ type ConnectAPI interface {
 	DescribeQuickConnect(context.Context, *connect.DescribeQuickConnectInput, ...func(*connect.Options)) (*connect.DescribeQuickConnectOutput, error)
 	ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error)
 	DescribeContactFlow(context.Context, *connect.DescribeContactFlowInput, ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error)
+	ListContactFlowAliases(context.Context, *connect.ListContactFlowAliasesInput, ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error)
+	ListContactFlowVersions(context.Context, *connect.ListContactFlowVersionsInput, ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error)
+	ListContactFlowModuleAliases(context.Context, *connect.ListContactFlowModuleAliasesInput, ...func(*connect.Options)) (*connect.ListContactFlowModuleAliasesOutput, error)
+	ListContactFlowModuleVersions(context.Context, *connect.ListContactFlowModuleVersionsInput, ...func(*connect.Options)) (*connect.ListContactFlowModuleVersionsOutput, error)
 	ListContactFlowModules(context.Context, *connect.ListContactFlowModulesInput, ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error)
 	DescribeContactFlowModule(context.Context, *connect.DescribeContactFlowModuleInput, ...func(*connect.Options)) (*connect.DescribeContactFlowModuleOutput, error)
 	ListUsers(context.Context, *connect.ListUsersInput, ...func(*connect.Options)) (*connect.ListUsersOutput, error)
@@ -115,7 +119,20 @@ type ConnectAPI interface {
 	ListUseCases(context.Context, *connect.ListUseCasesInput, ...func(*connect.Options)) (*connect.ListUseCasesOutput, error)
 	ListAuthenticationProfiles(context.Context, *connect.ListAuthenticationProfilesInput, ...func(*connect.Options)) (*connect.ListAuthenticationProfilesOutput, error)
 	DescribeAuthenticationProfile(context.Context, *connect.DescribeAuthenticationProfileInput, ...func(*connect.Options)) (*connect.DescribeAuthenticationProfileOutput, error)
+	SearchEmailAddresses(context.Context, *connect.SearchEmailAddressesInput, ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error)
+	DescribeEmailAddress(context.Context, *connect.DescribeEmailAddressInput, ...func(*connect.Options)) (*connect.DescribeEmailAddressOutput, error)
+	ListQueueEmailAddresses(context.Context, *connect.ListQueueEmailAddressesInput, ...func(*connect.Options)) (*connect.ListQueueEmailAddressesOutput, error)
+	CreateEmailAddress(context.Context, *connect.CreateEmailAddressInput, ...func(*connect.Options)) (*connect.CreateEmailAddressOutput, error)
+	UpdateEmailAddressMetadata(context.Context, *connect.UpdateEmailAddressMetadataInput, ...func(*connect.Options)) (*connect.UpdateEmailAddressMetadataOutput, error)
+	AssociateEmailAddressAlias(context.Context, *connect.AssociateEmailAddressAliasInput, ...func(*connect.Options)) (*connect.AssociateEmailAddressAliasOutput, error)
+	AssociateQueueEmailAddresses(context.Context, *connect.AssociateQueueEmailAddressesInput, ...func(*connect.Options)) (*connect.AssociateQueueEmailAddressesOutput, error)
+	UpdateQueueOutboundEmailConfig(context.Context, *connect.UpdateQueueOutboundEmailConfigInput, ...func(*connect.Options)) (*connect.UpdateQueueOutboundEmailConfigOutput, error)
 	ListAttachedFilesConfigurations(context.Context, *connect.ListAttachedFilesConfigurationsInput, ...func(*connect.Options)) (*connect.ListAttachedFilesConfigurationsOutput, error)
+	SearchVocabularies(context.Context, *connect.SearchVocabulariesInput, ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error)
+	DescribeVocabulary(context.Context, *connect.DescribeVocabularyInput, ...func(*connect.Options)) (*connect.DescribeVocabularyOutput, error)
+	ListDefaultVocabularies(context.Context, *connect.ListDefaultVocabulariesInput, ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error)
+	CreateVocabulary(context.Context, *connect.CreateVocabularyInput, ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error)
+	AssociateDefaultVocabulary(context.Context, *connect.AssociateDefaultVocabularyInput, ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error)
 
 	ListTrafficDistributionGroups(context.Context, *connect.ListTrafficDistributionGroupsInput, ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error)
 	DescribeTrafficDistributionGroup(context.Context, *connect.DescribeTrafficDistributionGroupInput, ...func(*connect.Options)) (*connect.DescribeTrafficDistributionGroupOutput, error)
@@ -130,6 +147,12 @@ type ConnectAPI interface {
 	TagResource(context.Context, *connect.TagResourceInput, ...func(*connect.Options)) (*connect.TagResourceOutput, error)
 	UpdateContactFlowContent(context.Context, *connect.UpdateContactFlowContentInput, ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error)
 	CreateContactFlow(context.Context, *connect.CreateContactFlowInput, ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error)
+	CreateContactFlowVersion(context.Context, *connect.CreateContactFlowVersionInput, ...func(*connect.Options)) (*connect.CreateContactFlowVersionOutput, error)
+	CreateContactFlowAlias(context.Context, *connect.CreateContactFlowAliasInput, ...func(*connect.Options)) (*connect.CreateContactFlowAliasOutput, error)
+	UpdateContactFlowAlias(context.Context, *connect.UpdateContactFlowAliasInput, ...func(*connect.Options)) (*connect.UpdateContactFlowAliasOutput, error)
+	CreateContactFlowModuleVersion(context.Context, *connect.CreateContactFlowModuleVersionInput, ...func(*connect.Options)) (*connect.CreateContactFlowModuleVersionOutput, error)
+	CreateContactFlowModuleAlias(context.Context, *connect.CreateContactFlowModuleAliasInput, ...func(*connect.Options)) (*connect.CreateContactFlowModuleAliasOutput, error)
+	UpdateContactFlowModuleAlias(context.Context, *connect.UpdateContactFlowModuleAliasInput, ...func(*connect.Options)) (*connect.UpdateContactFlowModuleAliasOutput, error)
 	UpdateContactFlowModuleContent(context.Context, *connect.UpdateContactFlowModuleContentInput, ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error)
 	UpdateContactFlowModuleMetadata(context.Context, *connect.UpdateContactFlowModuleMetadataInput, ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error)
 	CreateContactFlowModule(context.Context, *connect.CreateContactFlowModuleInput, ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error)
@@ -232,3 +255,11 @@ func eachPage[O any](ctx context.Context, p paginator[O], fn func(O)) error {
 	}
 	return nil
 }
+
+// pagesUntil is a paginator that has no more pages once *stop is set, for a pass that ends early
+type pagesUntil[O any] struct {
+	paginator[O]
+	stop *bool
+}
+
+func (p pagesUntil[O]) HasMorePages() bool { return !*p.stop && p.paginator.HasMorePages() }

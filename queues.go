@@ -12,31 +12,39 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
-// queueBackup is one queue's backup file: the queue as DescribeQueue returns it, and the quick connects its agents
-// can transfer to, every page of ListQueueQuickConnects. QuickConnects is "[]" when the queue has none, and left out
+// queueBackup is one queue's backup file: the queue as DescribeQueue returns it, the quick connects its agents
+// can transfer to, every page of ListQueueQuickConnects, and the email addresses they can send from, every page of
+// ListQueueEmailAddresses. QuickConnects is "[]" when the queue has none, and left out
 // when they couldn't be listed, so a restore can tell a queue with no quick connects from one whose quick connects
 // aren't known. Each is named by ID, name and type, as in the quick-connects/ folder, so a restore into another
-// instance can match it by name.
+// instance can match it by name. EmailAddresses is the same: "[]" for none, left out when it isn't known.
 type queueBackup struct {
-	Queue         *types.Queue
-	QuickConnects []types.QuickConnectSummary
+	Queue          *types.Queue
+	QuickConnects  []types.QuickConnectSummary
+	EmailAddresses []queueEmailAddress
 }
 
-// backupQueues writes each standard queue, with its quick connects, to one file named for the queue. A queue whose
-// describe fails isn't written. One whose quick connect list fails is written without them, and counted as failed: a
-// restore of it leaves the queue's quick connects as they are.
+// backupQueues writes each standard queue, with its quick connects and email addresses, to one file named for the
+// queue. A queue whose describe fails isn't written. One whose quick connect or email address list fails is written
+// without that list, and counted as failed: a restore of it leaves the queue's as they are. If the instance's email
+// addresses can't be listed, every queue is written without its own, and the one failure is returned, counted against
+// no queue.
 func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 	log.Println("Backing up Queue")
 	var errs []error
+	addresses, err := cb.emailAddressIndex(ctx)
+	if err != nil {
+		errs = append(errs, wrapf(err, "queues written without their email addresses"))
+	}
 
-	err := eachPage(ctx, connect.NewListQueuesPaginator(cb.Svc, &connect.ListQueuesInput{
+	err = eachPage(ctx, connect.NewListQueuesPaginator(cb.Svc, &connect.ListQueuesInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}), func(output *connect.ListQueuesOutput) {
 
 		for _, v := range output.QueueSummaryList {
 			if v.QueueType != types.QueueTypeAgent {
 				name := aws.ToString(v.Name)
-				queue, err := cb.queue(ctx, v.Id)
+				queue, err := cb.queue(ctx, v.Id, addresses)
 				// Not found is a queue deleted since it was listed, whichever call says so: skipped
 				if queue == nil || expected(err) {
 					errs = append(errs, cb.describeFailed(Queues, err, "queue %q", name))
@@ -53,9 +61,10 @@ func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// queue describes the queue id and lists its quick connects. When the list fails, it returns the queue with no
-// QuickConnects, and the error.
-func (cb ConnectBackup) queue(ctx context.Context, id *string) (*queueBackup, error) {
+// queue describes the queue id and lists its quick connects and email addresses. When a list fails, it returns the queue
+// without that list, and the error. addresses are the instance's email addresses, nil when they aren't known: the
+// queue's are then left out, with no error.
+func (cb ConnectBackup) queue(ctx context.Context, id *string, addresses map[string]*string) (*queueBackup, error) {
 	in := cb.ConnectInstance.Id
 	described, err := cb.Svc.DescribeQueue(ctx, &connect.DescribeQueueInput{InstanceId: in, QueueId: id})
 	if err != nil {
@@ -72,9 +81,20 @@ func (cb ConnectBackup) queue(ctx context.Context, id *string) (*queueBackup, er
 	})
 	if err != nil {
 		b.QuickConnects = nil
-		return b, wrapf(err, "list quick connects")
+		err = wrapf(err, "list quick connects")
+		if expected(err) {
+			return b, err // the queue is gone
+		}
 	}
-	return b, nil
+	if addresses == nil {
+		return b, err
+	}
+	var emailErr error
+	b.EmailAddresses, emailErr = cb.queueEmailAddresses(ctx, id, addresses)
+	if expected(emailErr) {
+		return b, emailErr
+	}
+	return b, errors.Join(err, emailErr)
 }
 
 // maxQuickConnectIds is the most quick connects AssociateQueueQuickConnects and DisassociateQueueQuickConnects take in
@@ -85,8 +105,8 @@ const maxQuickConnectIds = 50
 // queue of its name there), or with --create as a new queue of that name. The hours of operation, the outbound flow,
 // the outbound caller ID number and the quick connects are mapped to the instance restored into (remap.go), so they
 // must exist there. A file without QuickConnects (their list failed in the backup) leaves the queue's quick connects
-// as they are, as does a stub (RestoreBackup's first pass, before the quick connects are made). The queue's outbound
-// email config isn't restored; its tags are added (tags.go).
+// as they are, as does a stub (RestoreBackup's first pass, before the quick connects are made). Its email addresses are
+// added, never removed (restoreQueueEmail), and its tags are added (tags.go).
 func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var b queueBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -141,6 +161,10 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 		}
 		q.OutboundCallerConfig = &mapped
 	}
+	email, err := cr.mapQueueEmail(ctx, m, b)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("could not map queue %q to instance %s: %w", aws.ToString(q.Name),
 			aws.ToString(cr.ConnectInstanceId), err)
@@ -153,8 +177,7 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var queueID *string
 
 	if cr.NewName != "" {
-		// The outbound email config is left out. The quick connects are added below, 50 at a time, as for a queue
-		// restored in place.
+		// The quick connects and email addresses are added below, 50 at a time, as for a queue restored in place
 		out, err := svc.CreateQueue(ctx, &connect.CreateQueueInput{
 			Description:          q.Description,
 			HoursOfOperationId:   q.HoursOfOperationId,
@@ -177,12 +200,17 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 				return madeButFailed("queue", cr.NewName, queueID, fmt.Errorf("could not update queue status: %w", err))
 			}
 		}
-		if keepQuickConnects {
-			return nil
+		if !keepQuickConnects {
+			if err := cr.restoreQueueQuickConnects(ctx, svc, queueID, nil, want); err != nil {
+				return madeButFailed("queue", cr.NewName, queueID, err)
+			}
 		}
-		return madeButFailed("queue", cr.NewName, queueID, cr.restoreQueueQuickConnects(ctx, svc, queueID, nil, want))
+		return madeButFailed("queue", cr.NewName, queueID, cr.restoreQueueEmail(ctx, svc, queueID, email))
 	} else {
 		if queueID, err = m.objectID(ctx, Queues, q.QueueId, aws.ToString(q.Name)); err != nil {
+			return err
+		}
+		if email, err = cr.keepQueueEmail(ctx, svc, m, queueID, aws.ToString(q.Name), email); err != nil {
 			return err
 		}
 		if _, err := svc.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{
@@ -234,6 +262,9 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 			if err := cr.restoreQueueQuickConnects(ctx, svc, queueID, current, want); err != nil {
 				return err
 			}
+		}
+		if err := cr.restoreQueueEmail(ctx, svc, queueID, email); err != nil {
+			return err
 		}
 	}
 	return wrapf(cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags), "queue %q", aws.ToString(q.Name))

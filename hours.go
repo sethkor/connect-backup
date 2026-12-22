@@ -124,6 +124,9 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 		}
 		parents = append(parents, types.ParentHoursOfOperationConfig{HoursOfOperationId: id})
 	}
+	if cr.NewName != "" {
+		b.ChildHours = nil // new hours have none: they stay with the hours they were backed up from
+	}
 	children := make([]types.HoursOfOperationsIdentifier, 0, len(b.ChildHours))
 	for _, c := range b.ChildHours {
 		id, err := m.refID(ctx, HoursOfOperation, c.Id, aws.ToString(c.Name))

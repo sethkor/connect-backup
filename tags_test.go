@@ -74,7 +74,7 @@ func TestTagTarget(t *testing.T) {
 // TestTagTargetAnotherInstance tags the object in the instance restored into, in that instance's account and Region,
 // not the backup's
 func TestTagTargetAnotherInstance(t *testing.T) {
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID)}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true}
 	cr.m = &mapper{target: instanceARN{partition: "aws", region: "eu-west-1", account: "111111111111", id: targetInstanceID},
 		targetKnown: true, source: instanceARN{partition: "aws", region: "us-east-1", account: "000000000000", id: testInstanceID}}
 	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
@@ -86,7 +86,7 @@ func TestTagTargetAnotherInstance(t *testing.T) {
 
 // TestTagTargetDescribesTarget reads the target's account and Region from Connect when they aren't known yet
 func TestTagTargetDescribesTarget(t *testing.T) {
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: &fakeTarget{}}
 	cr.mapper(aws.String(testInstanceArn))
 	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
@@ -104,7 +104,7 @@ func TestMapperInstanceARN(t *testing.T) {
 		t.Errorf("--instance %s: sameInstance %v, target %q, want the backup's own instance", testInstanceArn,
 			m.sameInstance(), m.target.id)
 	}
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceArn), ConnectSvc: &fakeTarget{}}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceArn), IntoAnotherInstance: true, ConnectSvc: &fakeTarget{}}
 	m := cr.mapper(aws.String(testInstanceArn))
 	if m.sameInstance() {
 		t.Errorf("--instance %s counts as the backup's instance %s", targetInstanceArn, testInstanceArn)
@@ -142,5 +142,25 @@ func TestRestoreTags(t *testing.T) {
 	err := cr.restoreTags(context.Background(), f, queueARN, aws.String(testQueueID), testTags())
 	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), errTagsNotRestored) {
 		t.Errorf("restoreTags: %v, want TagResource's error, wrapped", err)
+	}
+}
+
+// undescribedTarget refuses DescribeInstance, as Connect does a role without the action
+type undescribedTarget struct{ *fakeTarget }
+
+func (undescribedTarget) DescribeInstance(context.Context, *connect.DescribeInstanceInput, ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+	return nil, errBoom
+}
+
+// TestTagTargetNotDescribed fails, rather than tag an ARN in the backup's account, when another instance's own can't be
+// read
+func TestTagTargetNotDescribed(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+		ConnectSvc: undescribedTarget{&fakeTarget{}}}
+	cr.mapper(aws.String(testInstanceArn))
+	got, err := cr.tagTarget(context.Background(), aws.String(testInstanceArn+"/queue/"+testQueueID),
+		aws.String(targetID(testQueueID)))
+	if !errors.Is(err, errBoom) || got != "" {
+		t.Errorf("tagTarget = %q, %v, want DescribeInstance's error", got, err)
 	}
 }

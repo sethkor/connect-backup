@@ -334,6 +334,8 @@ func roundTripCommon() *fakeCommon {
 
 // wantRestoreCommon are wantRestore's instance-wide types: each restores in place only
 var wantRestoreCommon = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName string) []interface{}{
+	// The fresh instance has the same defaults: nothing changes (TestRestoreDefaultVocabularies has the rest)
+	DefaultVocabularies: func(*testing.T, *fakeConnect, string) []interface{} { return nil },
 	Lambdas: func(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		ctx, in := context.Background(), aws.String(testInstanceID)
 		out, err := src.ListLambdaFunctions(ctx, &connect.ListLambdaFunctionsInput{})

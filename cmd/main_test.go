@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -72,11 +73,12 @@ func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesI
 	}}}, nil
 }
 
-func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+func (f *fakeConnect) DescribeInstance(_ context.Context, in *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
 	if err := f.call("DescribeInstance"); err != nil {
 		return nil, err
 	}
-	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(testInstanceID)}}, nil
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: in.InstanceId,
+		Arn: aws.String("arn:aws:connect:us-east-1:000000000000:instance/" + aws.ToString(in.InstanceId))}}, nil
 }
 
 func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListInstanceAttributesInput, _ ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error) {
@@ -131,6 +133,16 @@ func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickC
 	return &connect.ListQuickConnectsOutput{}, f.call("ListQuickConnects")
 }
 
+// The flows have no aliases and one version, which only a backup of every version lists
+func (f *fakeConnect) ListContactFlowAliases(_ context.Context, _ *connect.ListContactFlowAliasesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error) {
+	return &connect.ListContactFlowAliasesOutput{}, f.call("ListContactFlowAliases")
+}
+
+func (f *fakeConnect) ListContactFlowVersions(_ context.Context, _ *connect.ListContactFlowVersionsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error) {
+	return &connect.ListContactFlowVersionsOutput{ContactFlowVersionSummaryList: []types.ContactFlowVersionSummary{
+		{Version: aws.Int64(1)}}}, f.call("ListContactFlowVersions")
+}
+
 func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
 	return &connect.ListContactFlowModulesOutput{}, f.call("ListContactFlowModules")
 }
@@ -172,6 +184,10 @@ func (f *fakeConnect) ListTaskTemplates(_ context.Context, _ *connect.ListTaskTe
 	return &connect.ListTaskTemplatesOutput{}, f.call("ListTaskTemplates")
 }
 
+func (f *fakeConnect) SearchEmailAddresses(_ context.Context, _ *connect.SearchEmailAddressesInput, _ ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error) {
+	return &connect.SearchEmailAddressesOutput{}, f.call("SearchEmailAddresses")
+}
+
 func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, _ *connect.ListTrafficDistributionGroupsInput, _ ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error) {
 	return &connect.ListTrafficDistributionGroupsOutput{}, f.call("ListTrafficDistributionGroups")
 }
@@ -186,6 +202,14 @@ func (f *fakeConnect) ListUserProficiencies(_ context.Context, _ *connect.ListUs
 
 func (f *fakeConnect) ListRoutingProfileManualAssignmentQueues(_ context.Context, _ *connect.ListRoutingProfileManualAssignmentQueuesInput, _ ...func(*connect.Options)) (*connect.ListRoutingProfileManualAssignmentQueuesOutput, error) {
 	return &connect.ListRoutingProfileManualAssignmentQueuesOutput{}, f.call("ListRoutingProfileManualAssignmentQueues")
+}
+
+func (f *fakeConnect) SearchVocabularies(_ context.Context, _ *connect.SearchVocabulariesInput, _ ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return &connect.SearchVocabulariesOutput{}, f.call("SearchVocabularies")
+}
+
+func (f *fakeConnect) ListDefaultVocabularies(_ context.Context, _ *connect.ListDefaultVocabulariesInput, _ ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error) {
+	return &connect.ListDefaultVocabulariesOutput{}, f.call("ListDefaultVocabularies")
 }
 
 func (f *fakeConnect) ListInstanceStorageConfigs(_ context.Context, _ *connect.ListInstanceStorageConfigsInput, _ ...func(*connect.Options)) (*connect.ListInstanceStorageConfigsOutput, error) {
@@ -361,6 +385,7 @@ type testRun struct {
 	connect    *fakeConnect
 	s3         *fakeS3
 	stderr     bytes.Buffer
+	stdin      string // the answer to a confirmation
 	configErr  error
 	loaded     bool   // the AWS configuration was loaded
 	profile    string // the profile and region it was loaded with
@@ -394,6 +419,7 @@ func (r *testRun) deps() deps {
 			return r.s3
 		},
 		stderr:    &r.stderr,
+		stdin:     strings.NewReader(r.stdin),
 		terminate: func(code int) { panic(exitCalled(code)) },
 	}
 }
@@ -488,6 +514,23 @@ func TestRunBackupFlowsRaw(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	wantFiles(t, filepath.Join(dir, testInstanceID), "flows/example-flow.json", "flows-raw/example-flow.json")
+}
+
+// TestRunBackupVersions checks --versions adds each flow's versions, which a flow with no alias otherwise has no file of
+func TestRunBackupVersions(t *testing.T) {
+	for _, versions := range []bool{false, true} {
+		dir := t.TempDir()
+		args := []string{"--instance", testInstanceID, "backup", "--file", dir}
+		if versions {
+			args = append(args, "--versions")
+		}
+		if code := newTestRun().run(args...); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if files := filesIn(t, filepath.Join(dir, testInstanceID, "flow-versions")); (len(files) > 0) != versions {
+			t.Errorf("--versions %v: flow-versions holds %q", versions, files)
+		}
+	}
 }
 
 // TestRunBackupToS3 checks backup --s3 puts every object under the URL's bucket and prefix, with the ACL only when
@@ -619,17 +662,20 @@ func TestRunRestore(t *testing.T) {
 		{"integration-associations", "integration-associations", "", []string{"ListIntegrationAssociations"}},
 		{"authentication-profiles", "authentication-profiles", "", []string{"ListAuthenticationProfiles"}},
 		{"attached-files-configurations", "attached-files-configurations", "", []string{"ListAttachedFilesConfigurations"}},
+		// The instance has no default vocabularies, so the backed-up list is empty: nothing to set
+		{"default-vocabularies", "default-vocabularies", "", nil},
 	}
 	// The instance-wide types are one file each in common/
 	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
-		"attached-files-configurations"}
+		"attached-files-configurations", "default-vocabularies"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "quick-connects",
 		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
 		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
 		"agent-statuses", "predefined-attributes", "task-templates", "views", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
-		"attached-files-configurations", "evaluation-forms", "rules"}) {
+		"attached-files-configurations", "evaluation-forms", "rules", "vocabularies", "default-vocabularies",
+		"flow-versions", "flow-module-versions", "email-addresses"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -661,6 +707,46 @@ func TestRunRestore(t *testing.T) {
 	}
 }
 
+// TestRunRestoreIntoAnotherInstance checks --into-another-instance reaches the restore: without it, one into another
+// instance is refused before Connect is called; with it, --create makes the flow there
+func TestRunRestoreIntoAnotherInstance(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "flow.json")
+	if err := os.WriteFile(source, []byte(`{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/`+testInstanceID+
+		`/contact-flow/`+testFlowID+`","Id":"`+testFlowID+`","Name":"example-flow","Type":"CONTACT_FLOW","Content":"{}"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--instance", "11111111-1111-1111-1111-111111111111", "restore", "--type", "flows", "--create", "copy"}
+	r := newTestRun()
+	if code := r.run(append(args, source)...); code != 1 || len(r.connect.calls) > 0 {
+		t.Errorf("without the flag: exit %d with calls %q, want 1 and none", code, r.connect.calls)
+	}
+	r = newTestRun()
+	if code := r.run(append(args, "--into-another-instance", source)...); code != 0 || len(r.connect.inputs) == 0 {
+		t.Errorf("with the flag: exit %d with calls %q, want 0 and the flow made", code, r.connect.calls)
+	}
+}
+
+// TestRunPermissionHint checks a backup Connect denies a call ends by saying where the IAM actions are listed, and one
+// that fails some other way doesn't
+func TestRunPermissionHint(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{{&types.AccessDeniedException{}, true}, {errBoom, false}} {
+		var logs bytes.Buffer
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+		r := newTestRun()
+		r.connect.errs = map[string]error{"ListQueues": tt.err}
+		if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir()); code != 1 {
+			t.Errorf("%v: exit %d, want 1", tt.err, code)
+		}
+		if got := strings.Contains(logs.String(), "README.md#upgrading"); got != tt.want {
+			t.Errorf("%v: hint %v, want %v, in the log %q", tt.err, got, tt.want, logs.String())
+		}
+	}
+}
+
 // TestRunRenameFlows checks rename-flows renames the demo flows, or every flow with --all-flows, with the prefix
 func TestRunRenameFlows(t *testing.T) {
 	tests := []struct {
@@ -672,7 +758,7 @@ func TestRunRenameFlows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		r := newTestRun()
-		if code := r.run(append([]string{"--instance", testInstanceID, "rename-flows"}, tt.args...)...); code != 0 {
+		if code := r.run(append([]string{"--instance", testInstanceID, "rename-flows", "--yes"}, tt.args...)...); code != 0 {
 			t.Fatalf("%q: exit %d", tt.args, code)
 		}
 		var got []string
@@ -682,6 +768,48 @@ func TestRunRenameFlows(t *testing.T) {
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%q: renamed %q, want %q", tt.args, got, tt.want)
 		}
+	}
+}
+
+// TestRunRenameFlowsAsks checks rename-flows prints the renames and makes them only once confirmed, and that --dry-run
+// makes none, --yes given or not
+func TestRunRenameFlowsAsks(t *testing.T) {
+	const line = "\"Default agent hold\" → \"~Default agent hold\"\n"
+	for _, tt := range []struct {
+		name, stdin string
+		args        []string
+		code        int
+		renamed     bool
+		stderr      string // in stderr: the question, asked or (empty) not
+	}{
+		{"yes", "y\n", nil, 0, true, "Flows to rename in instance"},
+		{"yes, no newline", "YES", nil, 0, true, "Flows to rename in instance"},
+		{"no", "n\n", nil, 1, false, "Flows to rename in instance"},
+		{"just enter", "\n", nil, 1, false, "Flows to rename in instance"},
+		{"no answer", "", nil, 1, false, "Flows to rename in instance"},
+		{"dry run", "y\n", []string{"--dry-run"}, 0, false, ""},
+		{"dry run with --yes", "", []string{"--dry-run", "--yes"}, 0, false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestRun()
+			r.stdin = tt.stdin
+			var code int
+			out := captureStdout(t, func() {
+				code = r.run(append([]string{"--instance", testInstanceID, "rename-flows"}, tt.args...)...)
+			})
+			if code != tt.code {
+				t.Errorf("exit %d, want %d", code, tt.code)
+			}
+			if string(out) != line {
+				t.Errorf("stdout %q, want %q", out, line)
+			}
+			if got := len(r.connect.inputs) > 0; got != tt.renamed {
+				t.Errorf("renamed %v, want %v", got, tt.renamed)
+			}
+			if stderr := r.stderr.String(); !strings.Contains(stderr, tt.stderr) || (tt.stderr == "" && stderr != "") {
+				t.Errorf("stderr %q, want %q in it", stderr, tt.stderr)
+			}
+		})
 	}
 }
 
@@ -700,6 +828,8 @@ func TestRunUsageErrors(t *testing.T) {
 		{"restore --all with --create", []string{"restore", "--all", "--create", "x", "backup"}, "--create names one object"},
 		{"restore --type with --create-missing", []string{"restore", "--type", "flows", "--create-missing", "backup.json"},
 			"--create-missing applies to a whole backup"},
+		{"restore of a queue with --republish-versions", []string{"restore", "--type", "queues", "--republish-versions", "backup.json"},
+			"--republish-versions applies to flow versions"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
 		{"restore of a type it can't restore", []string{"restore", "--type", "routing-profile-queues", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},
@@ -742,7 +872,7 @@ func TestRunFailures(t *testing.T) {
 			map[string]error{"DescribeContactFlow": errBoom}},
 		{"restore source missing", []string{"restore", "--type", "flows", missing}, nil, nil},
 		{"rename on an unknown instance", []string{"rename-flows"}, nil, map[string]error{"DescribeInstance": errBoom}},
-		{"a rename fails", []string{"rename-flows"}, nil, map[string]error{"UpdateContactFlowName": errBoom}},
+		{"a rename fails", []string{"rename-flows", "--yes"}, nil, map[string]error{"UpdateContactFlowName": errBoom}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -764,7 +894,7 @@ func TestRenameFlows(t *testing.T) {
 	id := aws.String(testInstanceID)
 
 	fake := &fakeConnect{}
-	if err := renameFlows(context.Background(), fake, id, "~", false); err != nil {
+	if err := renameFlows(context.Background(), fake, id, "~", false, renameMode{}); err != nil {
 		t.Fatalf("renameFlows() = %v", err)
 	}
 	if len(fake.inputs) != 1 || aws.ToString(fake.inputs[0].(*connect.UpdateContactFlowNameInput).Name) != "~Default agent hold" {
@@ -772,11 +902,11 @@ func TestRenameFlows(t *testing.T) {
 	}
 
 	renameFails := &fakeConnect{errs: map[string]error{"UpdateContactFlowName": errBoom}}
-	if err := renameFlows(context.Background(), renameFails, id, "~", true); !errors.Is(err, errBoom) {
+	if err := renameFlows(context.Background(), renameFails, id, "~", true, renameMode{}); !errors.Is(err, errBoom) {
 		t.Errorf("a failed rename: renameFlows() = %v, want it to wrap %v", err, errBoom)
 	}
 	unknown := &fakeConnect{errs: map[string]error{"DescribeInstance": errBoom}}
-	if err := renameFlows(context.Background(), unknown, id, "~", true); !errors.Is(err, errBoom) {
+	if err := renameFlows(context.Background(), unknown, id, "~", true, renameMode{}); !errors.Is(err, errBoom) {
 		t.Errorf("an unknown instance: renameFlows() = %v, want it to wrap %v", err, errBoom)
 	}
 }
