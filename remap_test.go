@@ -48,11 +48,20 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 			f.objects[element] = append(f.objects[element], objectRef{id: targetID(r.id), name: r.name, own: r.own})
 		}
 		if element == HoursOfOperation {
-			f.objects[element] = append(f.objects[element], objectRef{id: targetID(testChildHoursID),
-				name: "example-child-hours", own: "example-child-hours"})
+			f.objects[element] = append(f.objects[element], targetChildHours()...)
 		}
 	}
 	return f
+}
+
+// targetChildHours are the target's child hours, of the names the backed-up hours give theirs
+func targetChildHours() []objectRef {
+	var out []objectRef
+	for _, c := range slices.Concat(testChildHoursPages()...) {
+		name := aws.ToString(c.Name)
+		out = append(out, objectRef{id: targetID(aws.ToString(c.Id)), name: name, own: name})
+	}
+	return out
 }
 
 // restorable are the types RestoreBackup makes from the golden backup; the rest must be in the target already (a
@@ -207,7 +216,7 @@ func ruleRefs(actions []types.RuleAction) []string {
 // order and what refers to it names the new object
 func TestRestoreBackupCreateMissing(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `queues "example-queue"`) ||
@@ -348,7 +357,7 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 // TestRestoreBackupDryRun prints the calls a whole-backup restore would make and makes none
 func TestRestoreBackupDryRun(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	var out bytes.Buffer
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target,
 		CreateMissing: true, DryRun: true, Out: &out}

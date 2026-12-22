@@ -14,6 +14,7 @@ const (
 	testParentHoursID   = "00000000-0000-0000-0000-00000000010a"
 	testExtraOverrideID = "00000000-0000-0000-0000-00000000010b"
 	testOtherChildID    = "00000000-0000-0000-0000-00000000010c"
+	testChildHours2ID   = "00000000-0000-0000-0000-00000000010d"
 )
 
 // fakeHours is what a fakeConnect's hours calls answer with in place of the defaults: each field that's nil keeps its
@@ -21,7 +22,7 @@ const (
 type fakeHours struct {
 	hours     *types.HoursOfOperation
 	overrides [][]types.HoursOfOperationOverride
-	children  []types.HoursOfOperationsIdentifier
+	children  [][]types.HoursOfOperationsIdentifier
 }
 
 func (f *fakeConnect) ListHoursOfOperations(_ context.Context, _ *connect.ListHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error) {
@@ -94,20 +95,29 @@ func (f *fakeConnect) ListHoursOfOperationOverrides(_ context.Context, in *conne
 	return &connect.ListHoursOfOperationOverridesOutput{HoursOfOperationOverrideList: page, NextToken: next}, nil
 }
 
-// testChildHours are the hours of operation that inherit from the hours
-func testChildHours() []types.HoursOfOperationsIdentifier {
-	return []types.HoursOfOperationsIdentifier{{Id: aws.String(testChildHoursID), Name: aws.String("example-child-hours")}}
+// testChildHoursPages are the hours of operation that inherit from the hours, in two pages, as the overrides are
+func testChildHoursPages() [][]types.HoursOfOperationsIdentifier {
+	return [][]types.HoursOfOperationsIdentifier{
+		{{Id: aws.String(testChildHoursID), Name: aws.String("example-child-hours")}},
+		{{Id: aws.String(testChildHours2ID), Name: aws.String("example-other-child-hours")}},
+	}
 }
 
-func (f *fakeConnect) ListChildHoursOfOperations(_ context.Context, _ *connect.ListChildHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.ListChildHoursOfOperationsOutput, error) {
+func (f *fakeConnect) ListChildHoursOfOperations(_ context.Context, in *connect.ListChildHoursOfOperationsInput, _ ...func(*connect.Options)) (*connect.ListChildHoursOfOperationsOutput, error) {
 	if err := f.errs["ListChildHoursOfOperations"]; err != nil {
 		return nil, err
 	}
-	children := testChildHours()
+	pages := testChildHoursPages()
 	if f.hoursFake != nil && f.hoursFake.children != nil {
-		children = f.hoursFake.children
+		if pages = f.hoursFake.children; len(pages) == 0 {
+			return &connect.ListChildHoursOfOperationsOutput{}, nil
+		}
 	}
-	return &connect.ListChildHoursOfOperationsOutput{ChildHoursOfOperationsSummaryList: children}, nil
+	page, next, err := pageOf(pages, in.NextToken)
+	if err != nil {
+		return nil, err
+	}
+	return &connect.ListChildHoursOfOperationsOutput{ChildHoursOfOperationsSummaryList: page, NextToken: next}, nil
 }
 
 // The hours restore calls record their inputs in calls and fail with errs, under the method's name
