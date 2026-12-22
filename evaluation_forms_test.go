@@ -255,7 +255,7 @@ func TestRestoreEvaluationFormIntoAnotherInstance(t *testing.T) {
 				Value: &types.EvaluationReviewNotificationRecipientValue{UserId: aws.String(testUserID)}}}}
 	})
 	target := targetFrom(t, EvaluationForms, Users)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: EvaluationForms,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: EvaluationForms,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestRestoreEvaluationFormFails(t *testing.T) {
 	}
 
 	empty := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: EvaluationForms,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: EvaluationForms,
 		ConnectSvc: empty}
 	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) ||
 		!strings.Contains(err.Error(), `--create "example-evaluation-form"`) {

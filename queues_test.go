@@ -317,7 +317,7 @@ func TestRestoreQueueCreateThenFail(t *testing.T) {
 func TestRestoreQueueStub(t *testing.T) {
 	source := filepath.Join(goldenBackup, string(Queues), "example-queue.json")
 	target := targetFrom(t, Flows, HoursOfOperation, PhoneNumbers)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Queues,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: Queues,
 		NewName: "example-queue", ConnectSvc: target, stub: true}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)

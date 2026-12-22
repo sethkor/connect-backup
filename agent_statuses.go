@@ -46,6 +46,9 @@ func (cb ConnectBackup) backupAgentStatus(ctx context.Context, v types.AgentStat
 	return cb.done(AgentStatuses, wrapf(cb.TheWriter.write(*result.AgentStatus), "write agent status %q", name))
 }
 
+// systemAgentStatus reports whether an agent status of type t is the instance's own, which restore can't make or change
+func systemAgentStatus(t types.AgentStatusType) bool { return t != types.AgentStatusTypeCustom }
+
 // restoreAgentStatus restores an agent status file: its name, description, state (enabled or disabled) and display
 // order, then its tags. Only a CUSTOM status is restored: the instance's own Available (ROUTABLE) and Offline
 // (OFFLINE) can't be made or changed this way, so their files are left alone. With --create, a new status is made under
@@ -60,12 +63,12 @@ func (cr *ConnectRestore) restoreAgentStatus(ctx context.Context) error {
 		return errors.New("no AgentStatusId and Name in agent status source " + cr.Source)
 	}
 	name := aws.ToString(s.Name)
-	if s.Type != types.AgentStatusTypeCustom {
-		log.Printf("agent status %q is of type %q, not CUSTOM: restore can't make or change it, so it's left as it is",
+	m := cr.mapper(s.AgentStatusARN)
+	if systemAgentStatus(s.Type) {
+		m.say("agent status %q is of type %q, not CUSTOM: restore can't make or change it, so it's left as it is",
 			name, s.Type)
 		return nil
 	}
-	m := cr.mapper(s.AgentStatusARN)
 	svc := cr.connectAPI()
 
 	if cr.NewName != "" {
