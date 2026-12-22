@@ -957,11 +957,11 @@ func seedRuleFunction(queueID string) string {
 		`"ComparisonValue":"$.ContactLens.RealTimeCall.Queue.QueueId","Negate":false}]}}`
 }
 
-// optionalSeed reports whether err, from seeding a rule or an evaluation form, means the role or the account can't
-// have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
+// optionalSeed reports whether err, from seeding a rule, an evaluation form or a vocabulary, means the role or the
+// account can't have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
 // Connect refuses (a feature that's off, a quota) is too, unless CB_AWS_TEST_RULES is 1, which says the test account
-// has rules and evaluation forms: then a refused request is a failure, so a mistake in the seeder's own request
-// (its rule function, a form item) can't pass by skipping the checks.
+// has rules, evaluation forms and vocabularies (all Contact Lens): then a refused request is a failure, so a mistake in
+// the seeder's own request (its rule function, a form item) can't pass by skipping the checks.
 func optionalSeed(err error) string {
 	var denied *types.AccessDeniedException
 	if errors.As(err, &denied) {
@@ -1317,7 +1317,7 @@ func defaultVocabulary(ctx context.Context, svc *connect.Client, in *string) (st
 
 // seedVocabularyIn finds the seeded vocabulary, or starts making it, and once it's ACTIVE makes it its language's
 // default. What the role or account can't have is recorded (vocabularySkipped, defaultVocabularySkipped) and isn't an
-// error.
+// error. An error fails the vocabulary's checks alone, not the run.
 func (s *seeded) seedVocabularyIn(ctx context.Context, svc *connect.Client, in *string) error {
 	err := s.findOrMakeVocabulary(ctx, svc, in)
 	if s.vocabularySkipped = optionalSeed(err); s.vocabularySkipped != "" {
@@ -1327,8 +1327,7 @@ func (s *seeded) seedVocabularyIn(ctx context.Context, svc *connect.Client, in *
 		return fmt.Errorf("seed vocabulary: %w", err)
 	}
 	if s.vocabularyState != types.VocabularyStateActive {
-		s.defaultVocabularySkipped = "the vocabulary isn't ACTIVE"
-		return nil
+		return nil // still being made: the tests skip its checks
 	}
 	id, err := defaultVocabulary(ctx, svc, in)
 	if err == nil && id != s.vocabularyID {
@@ -1349,6 +1348,11 @@ func (s *seeded) findOrMakeVocabulary(ctx context.Context, svc *connect.Client, 
 	}
 	if found != nil {
 		s.vocabularyID, s.vocabularyState = aws.ToString(found.Id), found.State
+		if found.State == types.VocabularyStateCreationFailed {
+			// As a refused request is: skipped, but a failure with CB_AWS_TEST_RULES=1
+			return &types.InvalidRequestException{Message: aws.String(fmt.Sprintf("Connect couldn't make %q (%s): "+
+				"delete it, so the next run makes it again", seedVocabulary, aws.ToString(found.FailureReason)))}
+		}
 		return nil
 	}
 	made, err := svc.CreateVocabulary(ctx, &connect.CreateVocabularyInput{

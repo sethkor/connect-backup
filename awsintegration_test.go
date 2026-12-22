@@ -285,9 +285,7 @@ func TestAWSIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.seedVocabularyIn(ctx, e.connect, aws.String(e.source)); err != nil {
-		t.Fatal(err)
-	}
+	vocabularyErr := s.seedVocabularyIn(ctx, e.connect, aws.String(e.source))
 	src := e.backup(t, "source", e.source)
 
 	t.Run("backup holds every seeded object", func(t *testing.T) {
@@ -682,10 +680,10 @@ func TestAWSIntegration(t *testing.T) {
 	// language's default
 	t.Run("vocabulary backed up", func(t *testing.T) {
 		switch {
+		case vocabularyErr != nil:
+			t.Fatal(vocabularyErr)
 		case s.vocabularySkipped != "":
 			t.Skipf("the vocabulary couldn't be seeded: %s", s.vocabularySkipped)
-		case s.vocabularyState == types.VocabularyStateCreationFailed:
-			t.Fatalf("Connect couldn't make the seeded vocabulary %q: delete it, so the next run makes it again", seedVocabulary)
 		case s.vocabularyState != types.VocabularyStateActive:
 			t.Skipf("the seeded vocabulary is %s, not ACTIVE yet: a later run checks it", s.vocabularyState)
 		case e.denied[string(Vocabularies)+"/"]:
@@ -701,10 +699,12 @@ func TestAWSIntegration(t *testing.T) {
 				v.LanguageCode, aws.ToString(v.Content), seedVocabularyLanguage, seedVocabularyContent)
 		}
 
-		if s.defaultVocabularySkipped != "" || e.denied["common/"+string(DefaultVocabularies)+".json"] {
-			t.Logf("the default vocabulary isn't checked: the role is denied backing it up, or it couldn't be seeded: %s",
+		if s.defaultVocabularySkipped != "" {
+			t.Skipf("the vocabulary is backed up; the default couldn't be set, so it isn't checked: %s",
 				s.defaultVocabularySkipped)
-			return
+		}
+		if e.denied["common/"+string(DefaultVocabularies)+".json"] {
+			t.Skip("the vocabulary is backed up; the role is denied listing the defaults, so they aren't checked")
 		}
 		var defaults []types.DefaultVocabulary
 		if err := decodeBackup(e.get(t, src+"common/"+string(DefaultVocabularies)+".json"), &defaults); err != nil {

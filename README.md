@@ -165,8 +165,8 @@ A failed Connect call or write doesn't stop a backup: that item is skipped and t
 At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
 every failure with the item it was for (users by ID, never by username). Expected states aren't failures: a flow that
 was saved but never published (the API can't describe it), an item deleted between being listed and described and a
-vocabulary that isn't `ACTIVE` are logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
-invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+vocabulary that isn't `ACTIVE` are logged, skipped and counted as skipped. Any failure, a partial one included, makes
+the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too. `restore` stops at its first failure and exits
@@ -560,7 +560,7 @@ The backup now holds custom vocabularies (`vocabularies/`) and each language's d
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListDefaultVocabularies` on
 the instance, and `connect:SearchVocabularies` and `connect:DescribeVocabulary` on `instance/*/vocabulary/*`. Without
 them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated, and
-writes no vocabulary or default.
+writes no vocabulary or default. They're backed up only: restore, `--all` included, doesn't put them back yet.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
