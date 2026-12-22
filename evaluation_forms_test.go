@@ -342,6 +342,21 @@ func (f *formVersions) DescribeEvaluationForm(_ context.Context, in *connect.Des
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such evaluation form version")}
 }
 
+// ListEvaluationForms lists the form in two pages, the first empty, with its active version
+func (f *formVersions) ListEvaluationForms(_ context.Context, in *connect.ListEvaluationFormsInput, _ ...func(*connect.Options)) (*connect.ListEvaluationFormsOutput, error) {
+	if in.NextToken == nil {
+		return &connect.ListEvaluationFormsOutput{NextToken: aws.String("1")}, nil
+	}
+	s := types.EvaluationFormSummary{EvaluationFormId: f.versions[0].EvaluationFormId, Title: f.versions[0].Title,
+		LatestVersion: f.versions[len(f.versions)-1].EvaluationFormVersion}
+	for i := range f.versions {
+		if f.versions[i].Status == types.EvaluationFormVersionStatusActive {
+			s.ActiveVersion = &f.versions[i].EvaluationFormVersion
+		}
+	}
+	return &connect.ListEvaluationFormsOutput{EvaluationFormSummaryList: []types.EvaluationFormSummary{s}}, nil
+}
+
 // TestRestoreEvaluationFormVersions restores the backed-up active form (version 1) over forms with different versions:
 // one that has it as its active version already is left alone, any newer draft included; otherwise a locked latest
 // version gets a new one after it, and an unlocked draft is overwritten, with a warning. A backed-up draft is sent as
@@ -369,6 +384,8 @@ func TestRestoreEvaluationFormVersions(t *testing.T) {
 			version(2, draft, true, true), version(3, active, true, false)}},
 		{name: "active under a newer draft", versions: []types.EvaluationForm{version(1, active, true, false),
 			version(2, draft, false, true)}},
+		{name: "active again as a later version, under a newer draft", versions: []types.EvaluationForm{
+			version(1, draft, true, false), version(3, active, true, false), version(4, draft, false, true)}},
 		{name: "changed since", versions: []types.EvaluationForm{version(1, draft, true, false),
 			version(2, active, true, true)}, updated: 2, newOne: true},
 		{name: "deactivated", versions: []types.EvaluationForm{version(1, draft, true, false)}, updated: 1, newOne: true},
@@ -379,6 +396,8 @@ func TestRestoreEvaluationFormVersions(t *testing.T) {
 			updated: 2, warning: "its draft, version 2"},
 		{name: "a draft over a draft", draft: true, versions: []types.EvaluationForm{version(1, draft, false, true)},
 			updated: 1},
+		{name: "a draft over a newer one", draft: true, versions: []types.EvaluationForm{version(1, draft, true, false),
+			version(3, draft, false, true)}, updated: 3, warning: "its draft, version 3, isn't in the backup"},
 		{name: "a draft as backed up", draft: true, versions: []types.EvaluationForm{version(1, draft, false, false)}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -455,5 +474,104 @@ func TestCheckMissingSameTitle(t *testing.T) {
 	}
 	if err := check(testInstanceID, same); err != nil {
 		t.Errorf("into the same instance: %v, want nil", err)
+	}
+}
+
+// TestRestoreEvaluationFormActiveElsewhere checks a form of another instance whose active version is the backed-up one
+// is left alone, whatever its number, with its newer draft
+func TestRestoreEvaluationFormActiveElsewhere(t *testing.T) {
+	active, draft := testEvaluationForm(1), testEvaluationForm(2)
+	active.EvaluationFormVersion, draft.EvaluationFormVersion = 7, 8
+	draft.Description = aws.String("the target's draft")
+	id := aws.String(targetID(testEvaluationFormID))
+	active.EvaluationFormId, draft.EvaluationFormId = id, id
+	dst := &formVersions{fakeConnect: &fakeConnect{}, versions: []types.EvaluationForm{active, draft}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: dst, Element: EvaluationForms,
+		Source: copyBackupWith(t, EvaluationForms, testEvaluationFormID, func(f *types.EvaluationForm) { f.Tags = nil })}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst.calls) != 0 {
+		t.Errorf("calls %s, want none", describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreBackupFormsOfOneTitle restores two backed-up forms of one title with --create-missing: neither is ever
+// restored over, or taken for, the other. One the target lacks is made.
+func TestRestoreBackupFormsOfOneTitle(t *testing.T) {
+	const title = "example-evaluation-form"
+	const first, second = testEvaluationFormID, testDraftEvaluationFormID // active, and a draft
+	source := copyBackupWith(t, EvaluationForms, second, func(f *types.EvaluationForm) { f.Title = aws.String(title) })
+	for _, tt := range []struct {
+		name     string
+		instance string
+		has      []string // the IDs of the target's forms of the title
+		updated  string   // the one restored over, "" for none
+		created  []bool   // each form made, as a draft or not
+	}{
+		{"same instance, the second deleted", testInstanceID, []string{first}, first, []bool{true}},
+		{"same instance, the first deleted", testInstanceID, []string{second}, second, []bool{false}},
+		{"same instance, the second made again by hand", testInstanceID, []string{first, targetID(second)}, "", nil},
+		{"another instance with one", targetInstanceID, []string{targetID(first)}, targetID(first), []bool{true}},
+		{"another instance with none", targetInstanceID, nil, "", []bool{false, true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := targetFrom(t)
+			for _, id := range tt.has {
+				target.objects[EvaluationForms] = append(target.objects[EvaluationForms], objectRef{id: id, name: title, own: title})
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(tt.instance), Source: filepath.Dir(filepath.Dir(source)),
+				ConnectSvc: target, CreateMissing: true, all: true}
+			m := cr.mapper(aws.String(testInstanceArn))
+			if err := cr.backupStep(context.Background(), m, backupStep{element: EvaluationForms, create: true,
+				restore: true}); err != nil {
+				t.Fatal(err)
+			}
+			var updated []string
+			var created []bool
+			for _, w := range target.writes {
+				switch in := w.(type) {
+				case *connect.UpdateEvaluationFormInput:
+					updated = append(updated, aws.ToString(in.EvaluationFormId))
+				case *connect.CreateEvaluationFormInput:
+					created = append(created, in.AsDraft)
+				}
+			}
+			want := []string{tt.updated}
+			if tt.updated == "" {
+				want = tt.has // each over its own
+			}
+			if !slices.Equal(updated, want) || !slices.Equal(created, tt.created) {
+				t.Errorf("updated %q, created (as drafts) %v; want %q and %v", updated, created, want, tt.created)
+			}
+		})
+	}
+}
+
+// TestCheckMissingOneOfTitle checks, without --create-missing, a form that's gone from the instance the backup came
+// from is refused as missing, not matched to the other form of its title
+func TestCheckMissingOneOfTitle(t *testing.T) {
+	const title = "example-evaluation-form"
+	source := copyBackupWith(t, EvaluationForms, testDraftEvaluationFormID, func(f *types.EvaluationForm) {
+		f.Title = aws.String(title)
+	})
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	target.objects[EvaluationForms] = []objectRef{{id: testEvaluationFormID, name: title, own: title}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: filepath.Dir(filepath.Dir(source)),
+		ConnectSvc: target, all: true}
+	err := cr.checkMissing(context.Background(), cr.mapper(aws.String(testInstanceArn)))
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `has no evaluation forms "`+title+`": make them with --create-missing`) {
+		t.Errorf("checkMissing() = %v, want the form named as missing", err)
+	}
+}
+
+// TestRestoreEvaluationFormListFails checks a form with a draft is left as it is when the forms can't be listed, as
+// whether the draft would be overwritten needlessly isn't known
+func TestRestoreEvaluationFormListFails(t *testing.T) {
+	dst := failing("ListEvaluationForms", errBoom)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: dst, Element: EvaluationForms,
+		Source: filepath.Join(goldenBackup, string(EvaluationForms), testEvaluationFormID+jsonExtn)}
+	if err := cr.Restore(context.Background()); !errors.Is(err, errBoom) || len(dst.calls) != 0 {
+		t.Errorf("Restore() = %v with calls %s, want the list's failure and no call", err, describeCalls(dst.calls))
 	}
 }

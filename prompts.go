@@ -262,8 +262,8 @@ func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if m.madeNow[Prompts][aws.ToString(id)] {
-		return nil // made by this restore's create pass (restore --all --create-missing), with everything
+	if m.isMadeFrom(id, cr.Source) {
+		return nil // just made from this file (restore --all --create-missing), with everything
 	}
 	current, err := svc.DescribePrompt(ctx, &connect.DescribePromptInput{InstanceId: cr.ConnectInstanceId, PromptId: id})
 	if err != nil {

@@ -153,8 +153,8 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 // mapQuickConnectDefaults maps the default values of a template's QUICK_CONNECT fields to the instance restored into: a
 // quick connect's ID, or its ARN, to the quick connect of the same name there. The API reference doesn't say what form
 // the value takes, so any other is kept as it is. One with no match there (a quick connect deleted since the template
-// named it, say) is left out, with a warning, rather than refuse the template for it. In a stub, made before the quick
-// connects are, it's left out without one: the template is restored whole later.
+// named it, say) is left out, with a warning, rather than refuse the template for it. A stub, made before the quick
+// connects are, gets none of these defaults: the template is restored whole later.
 func (m *mapper) mapQuickConnectDefaults(ctx context.Context, template string, fields []types.TaskTemplateField,
 	values []types.TaskTemplateDefaultFieldValue, stub bool) ([]types.TaskTemplateDefaultFieldValue, error) {
 	quickConnect := map[string]bool{}
@@ -169,6 +169,9 @@ func (m *mapper) mapQuickConnectDefaults(ctx context.Context, template string, f
 			out = append(out, v)
 			continue
 		}
+		if stub {
+			continue
+		}
 		s := aws.ToString(v.DefaultValue)
 		var err error
 		if bareIDPattern.FindString(s) == s && s != "" {
@@ -177,10 +180,8 @@ func (m *mapper) mapQuickConnectDefaults(ctx context.Context, template string, f
 			v.DefaultValue, err = m.mapContent(ctx, v.DefaultValue)
 		}
 		if errors.Is(err, ErrUnmapped) {
-			if !stub {
-				m.warn("task template %q: field %q's default quick connect is left out: %v", template,
-					aws.ToString(v.Id.Name), err)
-			}
+			m.warn("task template %q: field %q's default quick connect is left out: %v", template,
+				aws.ToString(v.Id.Name), err)
 			continue
 		}
 		if err != nil {

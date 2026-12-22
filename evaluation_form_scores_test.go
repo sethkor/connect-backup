@@ -159,7 +159,7 @@ func TestAddZeroScores(t *testing.T) {
 }
 
 // TestAddItemWeights checks a section or question with no weight gets a weight of 0 when another beside it has one,
-// and that none is added where no sibling has one, to a section excluded from scoring or to a text or date question
+// and that none is added where no sibling has one, to one excluded from scoring or to a text or date question
 func TestAddItemWeights(t *testing.T) {
 	for _, tt := range []struct{ name, in, want string }{
 		{"sections", `{"Items":[{"Section":{"Weight":100}},{"Section":{}},{"Section":{"IsExcludedFromScoring":true}}]}`,
@@ -170,6 +170,10 @@ func TestAddItemWeights(t *testing.T) {
 			`{"Items":[{"Section":{"Items":[{"Question":{"QuestionType":"NUMERIC","Weight":100}},` +
 				`{"Question":{"QuestionType":"SINGLESELECT","Weight":0}},{"Question":{"QuestionType":"TEXT"}},` +
 				`{"Question":{"QuestionType":"DATETIME"}}]}}]}`},
+		{"excluded question", `{"Items":[{"Question":{"QuestionType":"NUMERIC","Weight":100}},` +
+			`{"Question":{"QuestionType":"NUMERIC","ScoringConfiguration":{"IsExcludedFromScoring":true}}}]}`,
+			`{"Items":[{"Question":{"QuestionType":"NUMERIC","Weight":100}},` +
+				`{"Question":{"QuestionType":"NUMERIC","ScoringConfiguration":{"IsExcludedFromScoring":true}}}]}`},
 		{"none weighted", `{"Items":[{"Section":{"Items":[{"Question":{"QuestionType":"NUMERIC"}}]}},{"Section":{}}]}`,
 			`{"Items":[{"Section":{"Items":[{"Question":{"QuestionType":"NUMERIC"}}]}},{"Section":{}}]}`},
 	} {

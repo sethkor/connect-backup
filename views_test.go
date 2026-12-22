@@ -190,8 +190,8 @@ func TestRestoreViewIntoAnotherInstance(t *testing.T) {
 }
 
 // TestBackupViewPublishedRefused checks what a view whose published content Connect refuses to describe is taken for:
-// with versions, which only published content gets, it's counted as failed and written nowhere; without, it's taken as
-// never published, and the log says so
+// with versions, which only published content gets, it's counted as failed and written with its saved content alone;
+// without, it's taken as never published, and the log says so, unless the versions couldn't be listed
 func TestBackupViewPublishedRefused(t *testing.T) {
 	for _, refused := range []error{&types.InvalidRequestException{Message: aws.String("refused")},
 		&types.ResourceNotFoundException{Message: aws.String("not found")}} {
@@ -206,15 +206,27 @@ func TestBackupViewPublishedRefused(t *testing.T) {
 			t.Errorf("views: %d failed, %d written, want 1 and %d", cb.tally.failed[Views], cb.tally.written[Views],
 				len(testViews())-1)
 		}
-		if got, want := listFiles(t, out), goldenWithout(t, "views/example-view.json"); !slices.Equal(got, want) {
+		if got, want := listFiles(t, out), goldenWithout(t); !slices.Equal(got, want) {
 			t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
 		}
-		if got := readViewFile(t, out, "example-edited-view"); got.Published != nil {
-			t.Errorf("view written with published content %s, want none", dump(reflect.ValueOf(got.Published)))
+		for _, name := range []string{"example-view", "example-edited-view"} {
+			if got := readViewFile(t, out, name); got.Content == nil || got.Published != nil {
+				t.Errorf("%s written with content %v and published content %v, want its saved content alone", name,
+					got.Content != nil, got.Published != nil)
+			}
 		}
 		if !strings.Contains(logs.String(), `View "example-edited-view": taken as never published`) {
 			t.Errorf("the log doesn't say the view was taken as never published:\n%s", logs.String())
 		}
+	}
+
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	_, _, err := backupFake(t, &fakeConnect{errs: map[string]error{"ListViewVersions": errBoom,
+		"DescribeView published": &types.InvalidRequestException{Message: aws.String("refused")}}})
+	if !errors.Is(err, errBoom) || strings.Contains(logs.String(), "never published") {
+		t.Errorf("versions not listed: Backup() = %v, want that failure, and nothing logged as never published:\n%s", err,
+			logs.String())
 	}
 }
 

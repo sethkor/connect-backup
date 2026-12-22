@@ -430,6 +430,22 @@ func (d *dryRunConnect) DescribeHoursOfOperation(ctx context.Context, in *connec
 	return d.ConnectAPI.DescribeHoursOfOperation(ctx, in, opts...)
 }
 
+// DescribePrompt answers for a prompt the dry run would have made with one that has no name or description yet
+func (d *dryRunConnect) DescribePrompt(ctx context.Context, in *connect.DescribePromptInput, opts ...func(*connect.Options)) (*connect.DescribePromptOutput, error) {
+	if isDryRunID(in.PromptId) {
+		return &connect.DescribePromptOutput{Prompt: &types.Prompt{PromptId: in.PromptId}}, nil
+	}
+	return d.ConnectAPI.DescribePrompt(ctx, in, opts...)
+}
+
+// GetPromptFile answers for a prompt the dry run would have made with no audio to download
+func (d *dryRunConnect) GetPromptFile(ctx context.Context, in *connect.GetPromptFileInput, opts ...func(*connect.Options)) (*connect.GetPromptFileOutput, error) {
+	if isDryRunID(in.PromptId) {
+		return &connect.GetPromptFileOutput{}, nil
+	}
+	return d.ConnectAPI.GetPromptFile(ctx, in, opts...)
+}
+
 // DescribeSecurityProfile answers for a profile the dry run would have made with one that has no settings: its
 // restore in place then reads it as empty
 func (d *dryRunConnect) DescribeSecurityProfile(ctx context.Context, in *connect.DescribeSecurityProfileInput, opts ...func(*connect.Options)) (*connect.DescribeSecurityProfileOutput, error) {

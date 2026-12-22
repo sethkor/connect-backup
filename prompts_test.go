@@ -429,30 +429,63 @@ func TestRestorePromptListsItsOwnFiles(t *testing.T) {
 	}
 }
 
-// TestRestorePromptMadeNow checks a prompt the restore has just made (restore --all --create-missing) isn't restored
-// again in place, in a dry run too
+// noPrompts is the fake instance without its prompt
+type noPrompts struct{ *fakeConnect }
+
+func (noPrompts) ListPrompts(context.Context, *connect.ListPromptsInput, ...func(*connect.Options)) (*connect.ListPromptsOutput, error) {
+	return &connect.ListPromptsOutput{}, nil
+}
+
+// DescribePrompt describes the prompt the restore made
+func (noPrompts) DescribePrompt(_ context.Context, in *connect.DescribePromptInput, _ ...func(*connect.Options)) (*connect.DescribePromptOutput, error) {
+	return &connect.DescribePromptOutput{Prompt: &types.Prompt{PromptId: in.PromptId, Name: aws.String("made")}}, nil
+}
+
+func (noPrompts) GetPromptFile(context.Context, *connect.GetPromptFileInput, ...func(*connect.Options)) (*connect.GetPromptFileOutput, error) {
+	return &connect.GetPromptFileOutput{}, nil // no audio
+}
+
+// TestRestorePromptMadeNow checks a prompt restore --all --create-missing has just made isn't restored again in place
+// from the file it was made from, in a dry run too, and is from another file of the same prompt (its file from under
+// another name)
 func TestRestorePromptMadeNow(t *testing.T) {
 	for _, dryRun := range []bool{false, true} {
-		s3Fake := newFakeS3()
-		source := backUpPrompt(t, s3Fake)
-		dst := &fakeConnect{}
-		var out bytes.Buffer
-		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: Prompts,
-			ConnectSvc: dst, S3Svc: s3Fake, DryRun: dryRun, Out: &out}
-		for _, newName := range []string{"example-prompt", ""} {
-			cr.NewName = newName // the create pass, then the restore in place, with one mapper
-			if err := cr.Restore(context.Background()); err != nil {
-				t.Fatalf("dry run %v, --create %q: %v", dryRun, newName, err)
+		for _, renamed := range []bool{false, true} {
+			s3Fake := newFakeS3()
+			backUpPrompt(t, s3Fake)
+			key := testBucket + "\x00" + testPromptKey
+			want := []string{"CreatePrompt"}
+			if renamed {
+				s3Fake.objects[key+"-renamed.json"] = bytes.ReplaceAll(s3Fake.objects[key+".json"], []byte(`"example-prompt"`),
+					[]byte(`"example-prompt-renamed"`))
+				s3Fake.objects[key+"-renamed.wav"] = s3Fake.objects[key+".wav"]
+				want = append(want, "UpdatePrompt")
 			}
-		}
-		if dryRun {
-			if n := strings.Count(out.String(), "would call "); n != 1 || !strings.Contains(out.String(), "would call CreatePrompt ") {
-				t.Errorf("dry run prints %d calls, want CreatePrompt alone:\n%s", n, out.String())
+			dst := &fakeConnect{}
+			var out bytes.Buffer
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: noPrompts{dst}, S3Svc: s3Fake,
+				Source: "s3://" + testBucket + "/prefix/" + testInstanceID, CreateMissing: true, all: true, DryRun: dryRun,
+				Out: &out}
+			if err := cr.backupStep(context.Background(), cr.mapper(aws.String(testInstanceArn)),
+				backupStep{element: Prompts, create: true, restore: true}); err != nil {
+				t.Fatalf("dry run %v, renamed %v: %v", dryRun, renamed, err)
 			}
-			continue
-		}
-		if len(dst.calls) != 1 {
-			t.Errorf("calls %s, want CreatePrompt alone", describeCalls(dst.calls))
+			var got []string
+			for _, c := range dst.calls {
+				got = append(got, strings.TrimSuffix(reflect.TypeOf(c).Elem().Name(), "Input"))
+			}
+			if dryRun {
+				for _, line := range strings.Split(out.String(), "\n") {
+					if _, call, ok := strings.Cut(line, "would call "); ok {
+						got = append(got, strings.Fields(call)[0])
+					}
+				}
+			}
+			// Tags are put back on the prompt restored in place too
+			got = slices.DeleteFunc(got, func(name string) bool { return name == "TagResource" })
+			if !slices.Equal(got, want) {
+				t.Errorf("dry run %v, renamed %v: calls %q, want %q", dryRun, renamed, got, want)
+			}
 		}
 	}
 }

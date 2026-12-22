@@ -182,7 +182,13 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 			if _, ok := target.byID[r.id]; ok {
 				continue
 			}
-			if n := len(x.byName[r.name]); n > 1 {
+			n := 0
+			for _, same := range x.byName[r.name] {
+				if _, ok := target.byID[same.id]; !ok {
+					n++
+				}
+			}
+			if n > 1 {
 				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
 					elementLabel(step.element), r.name)
 			}
@@ -288,6 +294,12 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 					continue
 				}
 				return err
+			}
+			if id, ok := m.created[step.element][r.id]; ok {
+				if m.madeFrom == nil {
+					m.madeFrom = map[string]string{}
+				}
+				m.madeFrom[id] = r.source
 			}
 		}
 		if step.restore {

@@ -99,6 +99,10 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// madeFrom is the backup file each object a whole-backup restore made was made from, tags and all, by target ID: its
+	// in-place pass needn't put back what's in that file again. Another file of the same object (from before it was
+	// renamed, or since) is still restored.
+	madeFrom map[string]string
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
@@ -174,6 +178,12 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 	m.logf("%s %q: backup %s → made as %s", elementLabel(element), r.name, r.id, *id)
 }
 
+// isMadeFrom reports whether this whole-backup restore made the target object id from the backup file source
+func (m *mapper) isMadeFrom(id *string, source string) bool {
+	from, ok := m.madeFrom[aws.ToString(id)]
+	return ok && from == source
+}
+
 // refID is the target's ID for a backed-up reference srcID to an object of element. name is the backed-up object's
 // name where the backup holds it beside the ID ("" to look it up in the backup's files). nil stays nil.
 func (m *mapper) refID(ctx context.Context, element ConnectElement, srcID *string, name string) (*string, error) {
@@ -242,7 +252,8 @@ func (m *mapper) objectID(ctx context.Context, element ConnectElement, srcID *st
 }
 
 // find reports whether the target holds the backed-up object r: by ID in the instance the backup came from (or one
-// this restore made from it), else by name
+// this restore made from it), else by name, among those that aren't another backed-up object's (claimed): two evaluation
+// forms may share a title, and one mustn't be restored over the other
 func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) (bool, error) {
 	if _, ok := m.created[element][r.id]; ok {
 		return true, nil
@@ -256,10 +267,24 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 			return true, nil
 		}
 	}
-	match, ok, err := m.targetByName(ctx, element, r.name)
-	if err != nil || !ok {
+	sources, err := m.sourceIndex(ctx, element)
+	if err != nil {
 		return false, err
 	}
+	var free []objectRef
+	for _, o := range x.byName[r.name] {
+		if !m.claimed(sources, element, r, o.id) {
+			free = append(free, o)
+		}
+	}
+	if len(free) == 0 {
+		return false, nil
+	}
+	if len(free) > 1 {
+		_, _, err := m.targetByName(ctx, element, r.name) // says how many there are
+		return false, err
+	}
+	match := free[0]
 	// Mapped from here on, as an object this restore made is: in the same instance, an object made again by hand
 	// has a new ID
 	if m.created[element] == nil {
@@ -270,6 +295,18 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, r.name, r.id), r.id, match.id)
 	}
 	return true, nil
+}
+
+// claimed reports whether the target's object id, named as the backed-up object r is, is another backed-up object's: in
+// the instance the backup came from, one still there under its own ID; anywhere, one that another of r's name was
+// already matched to or made as
+func (m *mapper) claimed(sources *objectIndex, element ConnectElement, r objectRef, id string) bool {
+	if _, ok := sources.byID[id]; ok && id != r.id && m.sameInstance() {
+		return true
+	}
+	return slices.ContainsFunc(sources.byName[r.name], func(o objectRef) bool {
+		return o.id != r.id && m.created[element][o.id] == id
+	})
 }
 
 // targetByName is the target's one object of element named name: none (false), or an error when there are several

@@ -477,9 +477,12 @@ Newest first.  Each entry covers what you must change when you move up from the 
 ### To v0.10.0 (from v0.9.0)
 **Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
 makes no new version of it. A task template restored into another instance names that instance's quick connects in its
-fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed, and doesn't
-write it, when the view has versions but Connect won't describe its published content; before, it was written without
-that content.
+fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed when the view
+has versions but Connect won't describe its published content: it's written without that content, as before, but the
+backup now exits non-zero.
+
+**IAM.** An in-place restore of an evaluation form whose latest version isn't active also needs
+`connect:ListEvaluationForms`, to find the active one.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
@@ -868,7 +871,7 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 | `restore --type task-templates` | `connect:UpdateTaskTemplate` on `task-template/*` and `connect:TagResource` for a tagged template; with `--create`, `connect:CreateTaskTemplate` (and `connect:TagResource` on the new template: Connect's create takes no tags) |
 | `restore --type views` | `connect:UpdateViewMetadata`, `connect:UpdateViewContent` on `view/*` and `connect:TagResource` for a tagged view; with `--create`, `connect:CreateView` (with `connect:TagResource` for a tagged view) and `connect:UpdateViewContent` for a view published and then edited |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
-| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
+| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:ListEvaluationForms` (to find the active version, when the latest isn't it), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
 | `restore --type rules` | `connect:UpdateRule` on `instance/*/rule/*`; with `--create`, `connect:CreateRule` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the associate only when the backup holds a function the instance lacks, the disassociate only with `--remove-extras`), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -1005,14 +1008,16 @@ status, so one made by mistake can only be disabled.
 An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
 version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and activates
 it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it has one,
-active. A form that has the backed-up version's content already, active as it was, gets no new version. An unlocked
-latest draft is overwritten, with a warning (`--dry-run` prints it too) when the backed-up version is an active one:
-the backup doesn't hold that draft. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
+active. A form whose active version has the backed-up active version's content already gets no new version, and a newer
+draft of it is left alone. Otherwise an unlocked latest draft is overwritten, with a warning (`--dry-run` prints it too)
+unless it's the backed-up version itself: the backup doesn't hold that draft. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
 form restored over is the one of the same title there, and the users its review notifications go to are mapped by name.
 An answer option scored 0 in a scored form is sent with its score of 0, which the AWS SDK would otherwise leave out
 (Connect then refuses the form: "Answer options must define a score"), and so is a section's or question's weight of 0
-where those beside it have weights. Two forms may share a title: `restore --all` matches each by its ID in the instance
-the backup came from, and refuses them in another, where only the title could tell them apart.
+where those beside it have weights. Two forms may share a title. In the instance the backup came from, `restore --all`
+matches each by its ID, and never takes one for the other when one is gone. In another instance, where only the title
+could tell them apart, it refuses them, unless `--create-missing` is given: then a form there of that title is restored
+over with the first of them, and the others are made. If the instance has several of that title, it's refused.
 
 `--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
 Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
@@ -1024,8 +1029,8 @@ in the conditions that's no backed-up object's (a value that merely looks like a
 event source that's a third-party integration (with `--create`) can't be mapped, and refuses the restore before
 anything changes. In the instance the backup came from, everything is sent as it was backed up, but for the IDs of
 objects the restore has just made again (`--all --create-missing`), which become the new ones. `restore --all`
-restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a form
-or rule it has just made with `--create-missing`.
+restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a
+prompt, form or rule it has just made with `--create-missing`.
 
 #### How is proficiency routing restored?
 Predefined attributes are named, with no ID, so `--type predefined-attributes` restores over the attribute of the same

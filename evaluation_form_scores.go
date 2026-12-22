@@ -23,8 +23,8 @@ import (
 // it wrong. https://github.com/sethkor/connect-backup/issues/199
 //
 // A section's or question's weight of 0 is left out the same way, and is put back where it can only be a 0: on one
-// whose siblings (the sections, or questions, beside it) have weights, but for a section excluded from scoring and a
-// text or date question, which has no score to weigh. The API reference gives Weight as optional, with no range, so
+// whose siblings (the sections, or questions, beside it) have weights, but for one excluded from scoring and a text
+// or date question, which has no score to weigh. The API reference gives Weight as optional, with no range, so
 // whether Connect tells a missing one from a 0 isn't known.
 
 // scoresOptions reports whether the answer options of a form with scoring strategy s need a score each
@@ -115,7 +115,7 @@ func addItemScores(items any) {
 }
 
 // addItemWeights adds "Weight": 0 to the items of kind ("Section" or "Question") in list that have no weight, when
-// another of that kind in list has one: a section excluded from scoring, or a question with no score, is left alone
+// another of that kind in list has one: one excluded from scoring, or a question with no score, is left alone
 func addItemWeights(list []any, kind string) {
 	var unweighted []map[string]any
 	weighted := false
@@ -129,7 +129,8 @@ func addItemWeights(list []any, kind string) {
 			weighted = true
 			continue
 		}
-		if v["IsExcludedFromScoring"] == true || v["QuestionType"] == string(types.EvaluationFormQuestionTypeText) ||
+		scoring, _ := v["ScoringConfiguration"].(map[string]any) // a question's
+		if v["IsExcludedFromScoring"] == true || scoring["IsExcludedFromScoring"] == true || v["QuestionType"] == string(types.EvaluationFormQuestionTypeText) ||
 			v["QuestionType"] == string(types.EvaluationFormQuestionTypeDatetime) {
 			continue
 		}

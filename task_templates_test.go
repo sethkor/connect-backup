@@ -163,7 +163,7 @@ func quickConnectDefault(name, value string) (types.TaskTemplateField, types.Tas
 
 // TestMapQuickConnectDefaults maps a QUICK_CONNECT field's default, an ID or an ARN, to the target's quick connect of
 // the same name, and keeps any other value or field's default as it is. A quick connect with no match is left out, with
-// a warning unless the template is only a stub.
+// a warning. A stub gets none of the QUICK_CONNECT fields' defaults, in the instance the backup came from too.
 func TestMapQuickConnectDefaults(t *testing.T) {
 	const unknown = "00000000-0000-0000-0000-0000000000ff"
 	var fields []types.TaskTemplateField
@@ -193,12 +193,21 @@ func TestMapQuickConnectDefaults(t *testing.T) {
 		want := map[string]string{"by ID": targetID(testQuickID),
 			"by ARN":  targetInstanceArn + "/transfer-destination/" + targetID(testQuickID),
 			"by name": "example-quick-connect", "note": testQuickID}
+		if stub {
+			want = map[string]string{"note": testQuickID}
+		}
 		if !reflect.DeepEqual(mapped, want) {
 			t.Errorf("stub %v: defaults %q, want %q", stub, mapped, want)
 		}
 		if warned := strings.Contains(out.String(), `warning: task template "example": field "deleted"'s default`); warned == stub {
 			t.Errorf("stub %v: warned %v, want %v:\n%s", stub, warned, !stub, out.String())
 		}
+	}
+	same := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: &fakeConnect{}}
+	got, err := same.mapper(aws.String(testInstanceArn)).mapQuickConnectDefaults(context.Background(), "example", fields,
+		values, true)
+	if err != nil || len(got) != 1 || aws.ToString(got[0].Id.Name) != "note" {
+		t.Errorf("stub in the same instance: %d defaults, %v; want the note's alone", len(got), err)
 	}
 	if aws.ToString(values[0].DefaultValue) != testQuickID {
 		t.Errorf("the backup's own value was changed to %s", aws.ToString(values[0].DefaultValue))
