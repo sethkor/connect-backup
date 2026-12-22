@@ -974,10 +974,12 @@ func (s *seeded) optionalSeed(what string, err error) error {
 }
 
 // seedTaskTemplate makes the two task templates, or sets back their description, flow, fields and status
-// Connect refuses a task template without constraints and defaults, or with any of their lists missing
+// Connect refuses a task template without constraints and defaults, with any of their lists missing, or with no
+// required field: the Name field is required, as the console makes it
 var (
 	noConstraints = &types.TaskTemplateConstraints{InvisibleFields: []types.InvisibleFieldInfo{},
-		ReadOnlyFields: []types.ReadOnlyFieldInfo{}, RequiredFields: []types.RequiredFieldInfo{}}
+		ReadOnlyFields: []types.ReadOnlyFieldInfo{},
+		RequiredFields: []types.RequiredFieldInfo{{Id: &types.TaskTemplateFieldIdentifier{Name: aws.String("Name")}}}}
 	noDefaults = &types.TaskTemplateDefaults{DefaultFieldValues: []types.TaskTemplateDefaultFieldValue{}}
 )
 
@@ -995,12 +997,12 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 	name := &types.TaskTemplateFieldIdentifier{Name: aws.String("Name")}
 	for template, active := range map[string]bool{seedTaskTemplate: true, seedInactiveTaskTemplate: false} {
 		fields := []types.TaskTemplateField{{Id: name, Type: types.TaskTemplateFieldTypeName}}
-		var flow *string
-		status := types.TaskTemplateStatusInactive
+		// Connect needs a flow (or a quick connect field) on every template, inactive too
+		flow, status := aws.String(s.flowIDs[seedPlainFlow]), types.TaskTemplateStatusInactive
 		if active {
 			fields = append(fields, types.TaskTemplateField{Id: &types.TaskTemplateFieldIdentifier{
 				Name: aws.String(seedTaskField)}, Type: types.TaskTemplateFieldTypeText, Description: aws.String(seedDescription)})
-			flow, status = aws.String(s.flowIDs[seedPlainFlow]), types.TaskTemplateStatusActive
+			status = types.TaskTemplateStatusActive
 		}
 		if id := ids[template]; id != nil {
 			if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
