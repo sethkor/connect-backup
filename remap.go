@@ -50,6 +50,8 @@ type objectIndex struct {
 	byID   map[string]objectRef
 	byName map[string][]objectRef
 	list   []objectRef // in the order added
+	// replaced is, for a backed-up hierarchy group, the IDs of the deleted ones whose path it has (groupIndex)
+	replaced map[string][]string
 }
 
 func newObjectIndex() *objectIndex {
@@ -62,27 +64,141 @@ func (x *objectIndex) add(r objectRef) {
 	x.list = append(x.list, r)
 }
 
-// addGroup adds r, a backed-up hierarchy group, leaving out the older of two files where a folder backed up into again
-// kept one that's out of date (hierarchyGroupFiles):
-//   - two files of one group under one name: its name was another group's too, and no longer is. The one named for the
-//     name alone comes first, and is the newer.
-//   - two groups with one path: Connect allows one at a time, so one was deleted before the other was made. The one
-//     changed last is there now; the other is kept by ID only, so what names it is matched to the group of its path.
-//     Files that don't say when they changed are both added, and refused as ambiguous.
-func (x *objectIndex) addGroup(r objectRef) {
-	if prev, ok := x.byID[r.id]; ok && prev.own == r.own {
-		return
+// groupIndex indexes refs, the backed-up hierarchy groups, one for each file, leaving out files that are out of date: a
+// folder backed up into again keeps a renamed or deleted group's (hierarchyGroupFiles).
+//   - Files of one group: the one that says it changed last is kept (newestGroups).
+//   - Groups with one path: Connect allows one at a time, so the others were deleted. In the instance the backup came
+//     from, the one still there is kept, else the one that changed last. The others are kept by ID only, and in
+//     replaced, so what names one is given the group of its path.
+//
+// Groups with one path that this doesn't settle are all kept, and refused as ambiguous where a restore has to choose.
+func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex, error) {
+	files := map[string][]objectRef{}
+	for _, r := range refs {
+		files[r.id] = append(files[r.id], r)
 	}
-	same := x.byName[r.name]
-	if len(same) != 1 || same[0].id == r.id || same[0].modified.IsZero() || r.modified.IsZero() ||
-		same[0].modified.Equal(r.modified) {
-		x.add(r)
-		return
+	var groups []objectRef
+	paths := map[string][]objectRef{}
+	for _, r := range refs {
+		for _, g := range newestGroups(files[r.id]) {
+			groups = append(groups, g)
+			paths[g.name] = append(paths[g.name], g)
+		}
+		delete(files, r.id)
 	}
-	x.byID[r.id] = r
-	if old := same[0]; r.modified.After(old.modified) {
-		x.byName[r.name] = []objectRef{r}
-		x.list[slices.Index(x.list, old)] = r
+
+	x := newObjectIndex()
+	x.replaced = map[string][]string{}
+	type replacedRef struct {
+		objectRef
+		by string
+	}
+	var dropped []replacedRef
+	for _, g := range groups {
+		same := paths[g.name]
+		if len(same) > 1 {
+			current, err := m.currentGroup(ctx, same)
+			if err != nil {
+				return nil, err
+			}
+			if current != "" && current != g.id {
+				dropped = append(dropped, replacedRef{g, current})
+				continue
+			}
+		}
+		x.add(g)
+	}
+	for _, g := range dropped {
+		if _, ok := x.byID[g.id]; !ok { // else another file of the group is kept, under another name
+			x.byID[g.id] = g.objectRef
+			x.replaced[g.by] = append(x.replaced[g.by], g.id)
+		}
+	}
+	return x, nil
+}
+
+// newestGroups is those of files, all of one group, that say they changed last, one that doesn't say when taken to be
+// older than any that does: one file, unless files of different names have the same time or none has a time. Of files
+// with one name, that's the one named for the name alone.
+func newestGroups(files []objectRef) []objectRef {
+	latest := files
+	if timed := slices.DeleteFunc(slices.Clone(files), func(r objectRef) bool { return r.modified.IsZero() }); len(timed) > 0 {
+		latest = latestGroups(timed)
+	}
+	var out []objectRef
+	for _, r := range latest {
+		i := slices.IndexFunc(out, func(o objectRef) bool { return o.own == r.own })
+		if i < 0 {
+			out = append(out, r)
+		} else if path.Base(filepath.ToSlash(r.source)) == safeFileName(r.own) {
+			out[i] = r
+		}
+	}
+	return out
+}
+
+// latestGroups is those of groups that changed last, or all of them when one doesn't say when it changed
+func latestGroups(groups []objectRef) []objectRef {
+	var latest []objectRef
+	for _, r := range groups {
+		if r.modified.IsZero() {
+			return groups
+		}
+		if len(latest) > 0 && r.modified.Before(latest[0].modified) {
+			continue
+		}
+		if len(latest) > 0 && r.modified.After(latest[0].modified) {
+			latest = nil
+		}
+		latest = append(latest, r)
+	}
+	return latest
+}
+
+// currentGroup is the ID of the one of groups, which have one path, that has it now, "" when that isn't known
+func (m *mapper) currentGroup(ctx context.Context, groups []objectRef) (string, error) {
+	if m.sameInstance() {
+		target, err := m.targetIndex(ctx, UserHierarchyGroups)
+		if err != nil {
+			return "", err
+		}
+		var there []objectRef
+		for _, g := range groups {
+			if _, ok := target.byID[g.id]; ok {
+				there = append(there, g)
+			}
+		}
+		if len(there) > 0 {
+			return onlyID(there), nil
+		}
+	}
+	return onlyID(latestGroups(groups)), nil
+}
+
+// onlyID is the ID groups share, "" when they don't share one
+func onlyID(groups []objectRef) string {
+	for _, g := range groups {
+		if g.id != groups[0].id {
+			return ""
+		}
+	}
+	return groups[0].id
+}
+
+// replace maps the backed-up groups whose path r now has (objectIndex.replaced) to the target's group for r, once r is
+// found or made there
+func (m *mapper) replace(element ConnectElement, x *objectIndex, r objectRef) {
+	for _, old := range x.replaced[r.id] {
+		id, ok := m.created[element][r.id]
+		if !ok {
+			id = r.id // still there, under its own ID
+		}
+		if m.created[element] == nil {
+			m.created[element] = map[string]string{}
+		}
+		m.created[element][old] = id
+		m.logf("%s %s: backup %s → target %s, which has its path now", elementLabel(element), refName(element, r.name, old),
+			old, id)
 	}
 }
 
@@ -432,6 +548,7 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		return nil, fmt.Errorf("could not list the backup's %s: %w", element, err)
 	}
 	x := newObjectIndex()
+	var groups []objectRef
 	for _, f := range files {
 		data, err := m.read(ctx, f)
 		if err != nil {
@@ -452,9 +569,14 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		}
 		r.source = f
 		if element == UserHierarchyGroups {
-			x.addGroup(r)
+			groups = append(groups, r)
 		} else {
 			x.add(r)
+		}
+	}
+	if element == UserHierarchyGroups {
+		if x, err = m.groupIndex(ctx, groups); err != nil {
+			return nil, err
 		}
 	}
 	m.sources[element] = x
