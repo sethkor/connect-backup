@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -220,6 +221,15 @@ func TestRestoreSecurityKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkCalls(t, "same security key", dst.calls, nil)
+	// Another instance's backup, restored with --type: restored too (only --all keeps keys to their own instance)
+	dst = &fakeConnect{integrationsFake: &fakeIntegrations{securityKeys: []types.SecurityKey{other}}}
+	if err := restoreIntegration(t, SecurityKeys, `[{"AssociationId":"`+testSecurityKeyID+`","Key":"`+testSecurityKeyPEM+
+		`"}]`, dst, "00000000-0000-0000-0000-0000000000ff", false); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(t, "another instance's security key", dst.calls, []interface{}{
+		&connect.AssociateSecurityKeyInput{InstanceId: in, Key: aws.String(testSecurityKeyPEM)},
+	})
 }
 
 // TestRestoreIntegrationAssociations restores the default association, with a RULES_EVALUATION use case, and a new
@@ -540,15 +550,14 @@ func TestRestoreAuthenticationProfileOnlyWhatsHeld(t *testing.T) {
 }
 
 // TestRestoreBackupGoesOnPastIntegrationFailure checks a whole-backup restore passes over an integration config file
-// whose restore fails (Connect's limit of two security keys, say), restores the rest and ends with ErrSkipped naming it
+// whose restore fails (a call the role may not make, say), restores the rest and ends with ErrSkipped naming it
 func TestRestoreBackupGoesOnPastIntegrationFailure(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
-	limit := &types.ServiceQuotaExceededException{Message: aws.String("at most two security keys")}
-	target.noSecurityKeys, target.securityKeyErr = true, limit
+	target.authProfileErr = &types.AccessDeniedException{Message: aws.String("not allowed")}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
 	err := cr.RestoreBackup(context.Background())
-	if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "security key") {
-		t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the security key", err)
+	if !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), "authentication profile") {
+		t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the authentication profile", err)
 	}
 	if names := target.writeNames(); !slices.Contains(names, "UpdateContactFlowContent") {
 		t.Errorf("writes %q: the rest of the backup wasn't restored", names)
@@ -556,26 +565,36 @@ func TestRestoreBackupGoesOnPastIntegrationFailure(t *testing.T) {
 }
 
 // TestRestoreAuthenticationProfileIPRanges checks IP ranges added since the backup are kept (the backed-up ones the
-// instance lacks are added), an empty backed-up list isn't sent, and --remove-extras sends the backed-up list as it is
+// instance lacks are added), an empty backed-up list isn't sent, and --remove-extras sends the backed-up list as it is.
+// An instance allowing every address (no allowed ranges) is left so, unless --remove-extras, and a backed-up range
+// the instance now blocks isn't allowed again.
 func TestRestoreAuthenticationProfileIPRanges(t *testing.T) {
 	cases := []struct {
 		name         string
+		now, blocked []string // the instance's allowed and blocked ranges
 		allowed      string
 		removeExtras bool
 		want         []string // AllowedIps sent; nil means no update
 		update       bool
 	}{
-		{name: "range added since kept", allowed: `["192.0.2.0/24"]`, update: true,
+		{name: "range added since kept", now: []string{"198.51.100.0/24"}, allowed: `["192.0.2.0/24"]`, update: true,
 			want: []string{"198.51.100.0/24", "192.0.2.0/24"}},
-		{name: "empty list not sent", allowed: `[]`},
-		{name: "remove extras replaces", allowed: `["192.0.2.0/24"]`, removeExtras: true, update: true,
+		{name: "empty list not sent", now: []string{"198.51.100.0/24"}, allowed: `[]`},
+		{name: "remove extras replaces", now: []string{"198.51.100.0/24"}, allowed: `["192.0.2.0/24"]`,
+			removeExtras: true, update: true, want: []string{"192.0.2.0/24"}},
+		{name: "allow all kept", allowed: `["192.0.2.0/24"]`},
+		{name: "allow all, remove extras replaces", allowed: `["192.0.2.0/24"]`, removeExtras: true, update: true,
 			want: []string{"192.0.2.0/24"}},
+		{name: "blocked range not allowed again", now: []string{"198.51.100.0/24"},
+			blocked: []string{"203.0.113.0/24"}, allowed: `["192.0.2.0/24","203.0.113.0/24"]`, update: true,
+			want: []string{"198.51.100.0/24", "192.0.2.0/24"}},
+		{name: "only blocked ranges backed up", now: []string{"198.51.100.0/24"},
+			blocked: []string{"203.0.113.0/24"}, allowed: `["203.0.113.0/24"]`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			// The instance has a range added since the backup
 			profiles := testAuthProfiles()
-			profiles[0].AllowedIps = []string{"198.51.100.0/24"}
+			profiles[0].AllowedIps, profiles[0].BlockedIps = c.now, c.blocked
 			dst := &fakeConnect{integrationsFake: &fakeIntegrations{authProfiles: profiles}}
 			data := `[{"AllowedIps":` + c.allowed + `,"Id":"` + testAuthProfileID + `","Name":"Default"}]`
 			if err := restoreIntegration(t, AuthenticationProfiles, data, dst, testInstanceID, c.removeExtras); err != nil {
@@ -597,5 +616,46 @@ func TestRestoreAuthenticationProfileIPRanges(t *testing.T) {
 				t.Fatalf("update %+v, want AllowedIps %v and no BlockedIps", got, c.want)
 			}
 		})
+	}
+}
+
+// TestRestoreBackupOriginsAndKeysOwnInstanceOnly checks restore --all associates the backed-up approved origins and
+// security keys in the instance the backup came from, and into another instance skips them, saying so, as it does
+// storage configs
+func TestRestoreBackupOriginsAndKeysOwnInstanceOnly(t *testing.T) {
+	for _, target := range []string{testInstanceID, targetInstanceID} {
+		dst := &fakeConnect{integrationsFake: &fakeIntegrations{origins: []string{"https://example.net"},
+			securityKeys: []types.SecurityKey{{AssociationId: aws.String("00000000-0000-0000-0000-0000000000aa"),
+				Key: aws.String("other key")}}}}
+		// all: Source is the whole backup's folder, as restore --all gives it
+		cr := ConnectRestore{ConnectInstanceId: aws.String(target), Source: goldenBackup, ConnectSvc: dst, all: true}
+		m := cr.mapper(aws.String(testInstanceArn))
+		var logged strings.Builder
+		log.SetOutput(&logged)
+		for _, element := range []ConnectElement{ApprovedOrigins, SecurityKeys} {
+			if err := cr.integrationStep(context.Background(), m, element); err != nil {
+				log.SetOutput(os.Stderr)
+				t.Fatalf("%s into %s: %v", element, target, err)
+			}
+		}
+		log.SetOutput(os.Stderr)
+		if len(m.skipped) > 0 {
+			t.Errorf("--all into %s skipped %q", target, m.skipped)
+		}
+		in := aws.String(target)
+		var want []interface{}
+		if target == testInstanceID {
+			want = []interface{}{
+				&connect.AssociateApprovedOriginInput{InstanceId: in, Origin: aws.String(testApprovedOrigin)},
+				&connect.AssociateSecurityKeyInput{InstanceId: in, Key: aws.String(testSecurityKeyPEM)},
+			}
+		} else {
+			for _, element := range []ConnectElement{ApprovedOrigins, SecurityKeys} {
+				if msg := "Skipped " + string(element) + ": not restored into another instance by --all"; !strings.Contains(logged.String(), msg) {
+					t.Errorf("into another instance, log %q lacks %q", logged.String(), msg)
+				}
+			}
+		}
+		checkCalls(t, "--all into "+target, dst.calls, want)
 	}
 }

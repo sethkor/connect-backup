@@ -536,16 +536,16 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 		}
 		// Only what the backup holds is sent (an unset field leaves the instance's as it is), and not the
 		// deprecated PeriodicSessionDuration, which SessionInactivityDuration replaces. IP ranges are merged with
-		// the instance's, as associations are, unless --remove-extras (ipRanges)
+		// the instance's, as associations are, unless --remove-extras (ipRanges, allowedRanges)
 		want := p
 		if now := out.AuthenticationProfile; now != nil {
-			want.AllowedIps = ipRanges(now.AllowedIps, p.AllowedIps, cr.RemoveExtras)
+			want.AllowedIps = allowedRanges(now.AllowedIps, now.BlockedIps, p.AllowedIps, cr.RemoveExtras)
 			want.BlockedIps = ipRanges(now.BlockedIps, p.BlockedIps, cr.RemoveExtras)
 			if sameAuthenticationProfile(*now, want) {
 				continue
 			}
 		} else {
-			want.AllowedIps = ipRanges(nil, p.AllowedIps, cr.RemoveExtras)
+			want.AllowedIps = allowedRanges(nil, nil, p.AllowedIps, cr.RemoveExtras)
 			want.BlockedIps = ipRanges(nil, p.BlockedIps, cr.RemoveExtras)
 		}
 		update := &connect.UpdateAuthenticationProfileInput{
@@ -585,6 +585,25 @@ func ipRanges(now, backedUp []string, removeExtras bool) []string {
 		}
 	}
 	return merged
+}
+
+// allowedRanges is the allowed IP range list to send for a profile, as ipRanges, but for two cases that would narrow
+// or reopen access. An instance that allows every address (no allowed ranges) keeps doing so, unless --remove-extras:
+// merging the backed-up ranges in would lock out every other address. And a backed-up range the instance now blocks
+// isn't added back to its allowed list.
+func allowedRanges(now, blockedNow, backedUp []string, removeExtras bool) []string {
+	if len(backedUp) == 0 {
+		return nil
+	}
+	if removeExtras {
+		return backedUp
+	}
+	if len(now) == 0 {
+		return nil
+	}
+	return ipRanges(now, slices.DeleteFunc(slices.Clone(backedUp), func(r string) bool {
+		return slices.Contains(blockedNow, r)
+	}), false)
 }
 
 // sameAuthenticationProfile reports whether a profile already has the settings an update would send: each one the
