@@ -72,11 +72,12 @@ func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesI
 	}}}, nil
 }
 
-func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+func (f *fakeConnect) DescribeInstance(_ context.Context, in *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
 	if err := f.call("DescribeInstance"); err != nil {
 		return nil, err
 	}
-	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(testInstanceID)}}, nil
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: in.InstanceId,
+		Arn: aws.String("arn:aws:connect:us-east-1:000000000000:instance/" + aws.ToString(in.InstanceId))}}, nil
 }
 
 func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListInstanceAttributesInput, _ ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error) {
@@ -692,6 +693,25 @@ func TestRunRestore(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestRunRestoreIntoAnotherInstance checks --into-another-instance reaches the restore: without it, one into another
+// instance is refused before Connect is called; with it, --create makes the flow there
+func TestRunRestoreIntoAnotherInstance(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "flow.json")
+	if err := os.WriteFile(source, []byte(`{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/`+testInstanceID+
+		`/contact-flow/`+testFlowID+`","Id":"`+testFlowID+`","Name":"example-flow","Type":"CONTACT_FLOW","Content":"{}"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--instance", "11111111-1111-1111-1111-111111111111", "restore", "--type", "flows", "--create", "copy"}
+	r := newTestRun()
+	if code := r.run(append(args, source)...); code != 1 || len(r.connect.calls) > 0 {
+		t.Errorf("without the flag: exit %d with calls %q, want 1 and none", code, r.connect.calls)
+	}
+	r = newTestRun()
+	if code := r.run(append(args, "--into-another-instance", source)...); code != 0 || len(r.connect.inputs) == 0 {
+		t.Errorf("with the flag: exit %d with calls %q, want 0 and the flow made", code, r.connect.calls)
 	}
 }
 

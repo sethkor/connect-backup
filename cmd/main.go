@@ -48,6 +48,7 @@ type cli struct {
 	create        *string
 	createMissing *bool
 	removeExtras  *bool
+	intoAnother   *bool
 	dryRun        *bool
 	republish     *bool
 	source        *string
@@ -84,6 +85,7 @@ func newCLI() *cli {
 	c.create = c.restore.Flag("create", "Restore the object as a new one with this name instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
 	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys and integration associations (and use cases) the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
+	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
 	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
@@ -207,6 +209,8 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			CreateMissing:     *c.createMissing,
 			RemoveExtras:      *c.removeExtras,
 			RepublishVersions: *c.republish,
+
+			IntoAnotherInstance: *c.intoAnother,
 		}
 		if *c.republish || *c.createMissing {
 			// Ctrl-C ends the restore once a flow with an old version's content has its current content back

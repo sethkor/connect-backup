@@ -36,6 +36,9 @@ type ConnectRestore struct {
 	// integration associations and their use cases) remove what the instance has and the backup doesn't. Without it
 	// they're kept.
 	RemoveExtras bool
+	// IntoAnotherInstance allows a restore into another instance than the one the backup came from, where objects are
+	// matched, and overwritten, by name. Without it that's refused with ErrOtherInstance (a dry run goes ahead).
+	IntoAnotherInstance bool
 
 	// RepublishVersions lets a restore of flow versions publish an old version's content on a flow the instance already
 	// had, to make the version again, and then its current content again. Without it such a version is reported and
@@ -47,6 +50,8 @@ type ConnectRestore struct {
 	all, stub bool
 	// sleep, when set, replaces sleepContext as the wait between looks at a vocabulary Connect is making (tests)
 	sleep func(context.Context, time.Duration) error
+	// checking is set for the silent dry run a whole-backup restore makes before it changes anything
+	checking bool
 	// m maps the backup's IDs to the instance's (remap.go); svc is the Connect client, made once
 	m   *mapper
 	svc ConnectAPI
@@ -96,6 +101,12 @@ func RestoreTypeNames() []string {
 var ErrUnsupportedRestoreType = errors.New("restore type not supported")
 
 func (cr *ConnectRestore) Restore(ctx context.Context) error {
+	// A whole-backup restore shares its mapper with each object's, and has checked already
+	if cr.m == nil {
+		if err := cr.checkSourceFile(ctx); err != nil {
+			return err
+		}
+	}
 
 	switch cr.Element {
 	case Flows:

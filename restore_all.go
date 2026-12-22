@@ -107,7 +107,7 @@ func (cr *ConnectRestore) RestoreBackup(ctx context.Context) error {
 	check := cr.fresh()
 	check.DryRun = true
 	if !cr.DryRun {
-		check.Out = io.Discard
+		check.Out, check.checking = io.Discard, true
 	}
 	// A prompt the check pass would skip is skipped by the real one too, which goes on without it
 	if err := check.restoreBackup(ctx); err != nil && (cr.DryRun || !errors.Is(err, ErrSkipped)) {
@@ -140,6 +140,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	}
 	m.versioned = true
 	m.restoreAgain = func(ctx context.Context, r redo) error { return cr.restoreOne(ctx, m, r.element, r.source, "", false) }
+	if err := cr.checkOtherInstance(instanceID(instance)); err != nil {
+		return err
+	}
 
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
@@ -235,9 +238,9 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 	// m.source.id is empty where the backup doesn't say which instance it came from: these aren't restored then
 	// either, as it could be another
 	if sameInstanceOnly[element] && (m.source.id == "" || !m.sameInstance()) {
-		m.logf("%s: not restored into another instance by --all: restore them with --type %s", element, element)
+		m.logf("%s: not restored into another instance by --all: restore them with --type %s --into-another-instance", element, element)
 		if !cr.DryRun {
-			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s)",
+			log.Printf("Skipped %s: not restored into another instance by --all (restore them with --type %s --into-another-instance)",
 				element, element)
 		}
 		return nil

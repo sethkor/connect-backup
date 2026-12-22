@@ -2114,7 +2114,7 @@ func TestAWSIntegration(t *testing.T) {
 		key := "flows/" + safeFileName(seedPlainFlow)
 		// Connect may take a moment to free a deleted flow's name
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
 			Element: Flows, NewName: seedPlainFlow, ConnectSvc: e.connect, S3Svc: e.s3,
 		}
 		for try := 1; ; try++ {
@@ -2250,7 +2250,8 @@ func TestAWSIntegration(t *testing.T) {
 			whole = e.copyWithout(t, src, path.Join(e.run, "source-partial", e.source)+"/", without...)
 		}
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole,
+			CreateMissing: true,
 			// A second try finds the flows the first made, and may have to make their versions
 			RepublishVersions: true,
 			ConnectSvc:        e.connect, S3Svc: e.s3,
@@ -2516,7 +2517,8 @@ func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
 	}
 	if found == nil {
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Element: Vocabularies, NewName: seedVocabulary, stub: true,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Element: Vocabularies, NewName: seedVocabulary,
+			stub:       true,
 			Source:     "s3://" + e.bucket + "/" + src + string(Vocabularies) + "/" + safeFileName(seedVocabulary),
 			ConnectSvc: e.connect, S3Svc: e.s3,
 		}

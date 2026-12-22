@@ -162,7 +162,7 @@ pull request, a maintainer reads the code first, since the run gives it the test
   versions and aliases again, the flow's version from content that isn't its current one; `--republish-versions` is
   given for a second try) and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
-  so), runs `restore --all --create-missing` (which tags what it
+  so), runs `restore --all --create-missing --into-another-instance` (which tags what it
   restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue; a role
   denied writing rules can't restore any, so unless `CB_AWS_TEST_RULES=1` the restore is given a copy of the backup
   without `rules/`, in `RUN/source-partial/`, saying so, and rules aren't restored or checked; vocabularies are left out

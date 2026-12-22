@@ -299,7 +299,7 @@ func copyGoldenBackup(t *testing.T) string {
 // allowing a flow module that can't be mapped
 func TestRestoreSecurityProfileAWSManagedUnmapped(t *testing.T) {
 	target := targetFrom(t, SecurityProfiles)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: writeManagedProfile(t, copyGoldenBackup(t)),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: writeManagedProfile(t, copyGoldenBackup(t)),
 		Element: SecurityProfiles, ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Error(err)
@@ -321,7 +321,7 @@ func TestRestoreBackupLeavesSystemObjects(t *testing.T) {
 			func(r objectRef) bool { return r.name != "example-agent-status" })
 		var logged bytes.Buffer
 		log.SetOutput(&logged)
-		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target,
+		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target,
 			CreateMissing: createMissing}
 		err := cr.RestoreBackup(context.Background())
 		log.SetOutput(os.Stderr)
@@ -349,7 +349,7 @@ func (refusingTarget) UpdateSecurityProfile(context.Context, *connect.UpdateSecu
 func TestRestoreBackupSecurityProfileRefused(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
 	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, CreateMissing: true,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, CreateMissing: true,
 		ConnectSvc: refusingTarget{target}}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, errBoom) {
 		t.Fatalf("RestoreBackup() = %v, want the update's failure", err)

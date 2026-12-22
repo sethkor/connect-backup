@@ -21,7 +21,7 @@ var goldenFlowVersions = filepath.Join(goldenBackup, "flow-versions", "example-f
 
 // flowVersionsRestore restores the golden flow's versions and aliases into target
 func flowVersionsRestore(target *fakeTarget, republish bool) ConnectRestore {
-	return ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenFlowVersions, Element: FlowVersions,
+	return ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenFlowVersions, Element: FlowVersions,
 		ConnectSvc: target, RepublishVersions: republish}
 }
 
@@ -250,7 +250,7 @@ func TestRestoreFlowVersionsDryRun(t *testing.T) {
 // TestMapQualifiedFlow maps a reference to a flow's version or alias to the target's own number or alias ID, and
 // refuses one the backup doesn't hold
 func TestMapQualifiedFlow(t *testing.T) {
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: targetFrom(t, Flows)}
 	m := cr.mapper(aws.String(testInstanceArn))
 	for q, want := range map[string]string{"$LATEST": "$LATEST", testAliasID: targetAliasID, "2": "5", "3": "7"} {
@@ -290,7 +290,7 @@ func TestRestoreBackupAliasedQueue(t *testing.T) {
 	root := goldenEdited(t, map[string][2]string{"queues/example-queue.json": aliasedQueue})
 	target := targetFrom(t, notRestorable...)
 	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target, CreateMissing: true}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestRestoreBackupAliasedQueue(t *testing.T) {
 
 	target = targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	emptyVersions(target)
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "--republish-versions") {
 		t.Errorf("RestoreBackup() = %v, want ErrUnmapped naming --republish-versions", err)
 	}
@@ -324,7 +324,7 @@ func TestRestoreBackupVersionCycle(t *testing.T) {
 	})
 	target := targetFrom(t, notRestorable...)
 	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target, CreateMissing: true}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), errVersionCycle.Error()) {
 		t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the loop", err)
 	}
@@ -342,7 +342,7 @@ func TestRestoreModuleVersionsSettings(t *testing.T) {
 	target := targetFrom(t, FlowModules)
 	v := target.versionsOf(aws.String(targetID(testModuleID)))
 	v.versions, v.aliases = nil, nil
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Element: FlowModuleVersions, ConnectSvc: target,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Element: FlowModuleVersions, ConnectSvc: target,
 		Source: filepath.Join(root, "flow-module-versions", "example-module.json"), RepublishVersions: true}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -379,7 +379,7 @@ func TestRestoreBackupVersionNeedsAnother(t *testing.T) {
 		`\"StartAction\":\"` + testInstanceArn + "/contact-flow/" + testFlowID + ":" + testAliasID + `\"`}})
 	target := targetFrom(t, notRestorable...)
 	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target, CreateMissing: true}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestRestoreBackupMixedFailures(t *testing.T) {
 	})
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	emptyVersions(target)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrUnmapped) || errors.Is(err, errVersionCycle) {
 		t.Errorf("RestoreBackup() = %v, want ErrUnmapped for the alias next alone", err)
 	}
@@ -639,7 +639,7 @@ func TestRestoreBackupChainedVersion(t *testing.T) {
 		strings.Replace(aliasedQueue[1], testAliasID, testNextAliasID, 1)}})
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	emptyVersions(target)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrUnmapped) || errors.Is(err, errVersionCycle) || !strings.Contains(err.Error(), "--republish-versions") {
 		t.Errorf("RestoreBackup() = %v, want ErrUnmapped naming --republish-versions, and no loop", err)
@@ -690,7 +690,7 @@ func TestRestoreBackupCurrentNamesAlias(t *testing.T) {
 	flow.aliases = nil
 	module := target.versionsOf(aws.String(targetID(testModuleID)))
 	module.versions, module.aliases = nil, nil
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -733,7 +733,7 @@ func TestRestoreBackupCurrentAgainRefused(t *testing.T) {
 		}
 		return nil
 	}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, errBoom) {
 		t.Errorf("RestoreBackup() = %v, want it to wrap %v", err, errBoom)
 	}
