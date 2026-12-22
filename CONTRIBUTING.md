@@ -121,8 +121,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   made and associated with the source instance outside this repo: the role has no Lex permissions and can't associate
   bots, so the bots are only restored over themselves, with no change to make. The source also gets a prompt
   (`cbit prompt`) with half a second of tone the seeder generates, uploads to `RUN/seed/prompt.wav` and gives Connect by
-  its S3 URI, only when the prompt is missing or differs (where the upload or the prompt is refused its checks are
-  skipped, with the error's code alone, as its message can hold the account ID); a prompt copy a stopped run left is
+  its S3 URI, only when the prompt is missing or differs (where the role is denied the upload or the prompt its
+  checks are skipped, with the error's code alone, as its message can hold the account ID); a prompt copy a stopped run left is
   deleted. Not seeded: instance attributes, but for
   `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
   claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
@@ -233,7 +233,7 @@ check there are none; without it that check is skipped, saying so.
 check may need an action added to it. It needs:
 
 - the backup's actions, and those of each `restore` type the tests restore, with and without `--create`, and of
-  `restore --all`: both are listed in [IAM policy](docs/iam-policy.md);
+  `restore --all`: both are listed in the [IAM policy](docs/iam-policy.md);
 - for seeding agents' proficiency routing, `connect:CreatePredefinedAttribute`, `connect:UpdatePredefinedAttribute`,
   `connect:AssociateUserProficiencies`, `connect:UpdateUserProficiencies`,
   `connect:UpdateRoutingProfileAgentAvailabilityTimer` and `connect:AssociateRoutingProfileQueues` (with
