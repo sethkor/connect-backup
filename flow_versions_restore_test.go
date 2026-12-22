@@ -289,7 +289,7 @@ func lastOutboundFlow(target *fakeTarget) string {
 func TestRestoreBackupAliasedQueue(t *testing.T) {
 	root := goldenEdited(t, map[string][2]string{"queues/example-queue.json": aliasedQueue})
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestRestoreBackupVersionCycle(t *testing.T) {
 		"flow-versions/example-flow.json": {`\"StartAction\":\"v2\"`, `\"StartAction\":\"` + self + `\"`},
 	})
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), errVersionCycle.Error()) {
 		t.Fatalf("RestoreBackup() = %v, want ErrSkipped naming the loop", err)
@@ -378,7 +378,7 @@ func TestRestoreBackupVersionNeedsAnother(t *testing.T) {
 	root := goldenEdited(t, map[string][2]string{"flow-module-versions/example-module.json": {`\"StartAction\":\"v2\"`,
 		`\"StartAction\":\"` + testInstanceArn + "/contact-flow/" + testFlowID + ":" + testAliasID + `\"`}})
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)

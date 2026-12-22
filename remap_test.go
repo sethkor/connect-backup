@@ -782,7 +782,7 @@ func TestRestoreBackupMapsQueueAndFlowReferences(t *testing.T) {
 // its proficiencies twice
 func TestRestoreBackupTagsMadeObjectsOnce(t *testing.T) {
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: backupWithReferences(t), ConnectSvc: target,
 		CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
@@ -833,7 +833,7 @@ func TestRestoreBackupTagsFromEveryFile(t *testing.T) {
 	second(string(Queues), "example-queue", "example-queue", "renamed-queue")
 	second(string(Users), "example.user", "example.user", "renamed.user")
 	target := targetFrom(t, notRestorable...)
-	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	target.objects[HoursOfOperation] = targetChildHours()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target, CreateMissing: true}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
