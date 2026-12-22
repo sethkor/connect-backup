@@ -52,7 +52,7 @@ func (cb ConnectBackup) backupRule(ctx context.Context, v types.RuleSummary) err
 // one of its name there (remap.go), and what the rule names by ID is mapped to the target's object of the same name: a
 // task action's flow, a notification's users, an automated evaluation's form, and each ID in its conditions (a queue,
 // say) that's a backed-up object's. A reference restore can't map (a Cases template or field, a third-party event
-// source's integration, an ID in the conditions the backup has no object for, such as a task template's) refuses the
+// source's integration, an ID in the conditions the backup has no object for) refuses the
 // restore before anything changes. Connect can't change an existing rule's event source, so an in-place restore keeps
 // the target rule's.
 func (cr *ConnectRestore) restoreRule(ctx context.Context) error {
@@ -115,7 +115,8 @@ func (cr *ConnectRestore) restoreRule(ctx context.Context) error {
 // ruleFunctionRefs are the types an ID in a rule's conditions is looked for among, in the backup, to map it into
 // another instance
 var ruleFunctionRefs = []ConnectElement{Queues, RoutingProfiles, Users, UserHierarchyGroups, Flows, FlowModules,
-	HoursOfOperation, QuickConnects, SecurityProfiles, AgentStatuses, Prompts, PhoneNumbers, EvaluationForms, Rules}
+	HoursOfOperation, QuickConnects, SecurityProfiles, AgentStatuses, Prompts, PhoneNumbers, EvaluationForms, Rules,
+	TaskTemplates}
 
 // bareIDPattern is an ID as Connect gives its objects', anywhere in a rule's conditions
 var bareIDPattern = regexp.MustCompile(uuidPart)
@@ -125,7 +126,7 @@ var bareIDPattern = regexp.MustCompile(uuidPart)
 // contact's queue) to the target's object of the same name, found by looking the ID up in the backup's objects
 // (ruleFunctionRefs). In the instance the backup came from, an ID is changed only for an object this restore made
 // again. An ID the backup has no object for can't be mapped into another instance, and refuses the restore, naming it:
-// a task template's, say, which this version doesn't back up.
+// an object of a type this version doesn't back up, say.
 func (m *mapper) mapRuleFunction(ctx context.Context, function *string) (*string, error) {
 	mapped, err := m.mapContent(ctx, function)
 	if err != nil || mapped == nil {

@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -126,5 +128,60 @@ func TestBackupViewDeleted(t *testing.T) {
 				t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
 			}
 		})
+	}
+}
+
+// TestRestoreViewSkipsOthers checks a view file that isn't a customer-managed view's is left alone, and one without
+// content refused, both before any change
+func TestRestoreViewSkipsOthers(t *testing.T) {
+	dir := t.TempDir()
+	for name, tt := range map[string]struct {
+		body, want string
+	}{
+		"aws-managed": {`{"Id":"x","Name":"x","Type":"AWS_MANAGED","Content":{"Template":"{}"}}`, ""},
+		"no content":  {`{"Id":"x","Name":"x"}`, "no Id, Name and Content"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := filepath.Join(dir, name+jsonExtn)
+			if err := os.WriteFile(source, []byte(tt.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fake := &fakeConnect{}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: fake, Element: Views,
+				Source: source}
+			err := cr.Restore(context.Background())
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("Restore() = %v, want %q", err, tt.want)
+			}
+			if len(fake.calls) != 0 {
+				t.Errorf("calls %s, want none", describeCalls(fake.calls))
+			}
+		})
+	}
+}
+
+// TestRestoreViewIntoAnotherInstance restores the golden edited view into an instance holding a view of its name: its
+// published content is published, then its edits saved over it, on the target's view
+func TestRestoreViewIntoAnotherInstance(t *testing.T) {
+	target := targetFrom(t, Views)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: target, Element: Views,
+		Source: filepath.Join(goldenBackup, string(Views), "example-edited-view.json")}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := target.writeNames(); !slices.Equal(names, []string{"UpdateViewMetadata", "UpdateViewContent",
+		"UpdateViewContent"}) {
+		t.Fatalf("calls %q, want the metadata, then the published and the saved content", names)
+	}
+	var statuses []types.ViewStatus
+	for _, w := range target.writes[1:] {
+		in := w.(*connect.UpdateViewContentInput)
+		if aws.ToString(in.ViewId) != targetID(testEditedViewID) {
+			t.Errorf("content written to view %s, want the target's %s", aws.ToString(in.ViewId), targetID(testEditedViewID))
+		}
+		statuses = append(statuses, in.Status)
+	}
+	if !slices.Equal(statuses, []types.ViewStatus{types.ViewStatusPublished, types.ViewStatusSaved}) {
+		t.Errorf("content statuses %q, want PUBLISHED then SAVED", statuses)
 	}
 }
