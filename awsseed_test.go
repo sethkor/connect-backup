@@ -345,7 +345,12 @@ func (s *seeded) seedQueues(ctx context.Context, svc *connect.Client, in *string
 		return err
 	}
 	for _, name := range []string{seedQueue, seedOddQueue} {
-		if s.queueIDs[name] != "" {
+		if id := s.queueIDs[name]; id != "" {
+			if name == seedOddQueue {
+				if err := s.resetQueue(ctx, svc, in, name, id); err != nil {
+					return fmt.Errorf("%q: %w", name, err)
+				}
+			}
 			continue
 		}
 		out, err := svc.CreateQueue(ctx, &connect.CreateQueueInput{
@@ -358,6 +363,31 @@ func (s *seeded) seedQueues(ctx context.Context, svc *connect.Client, in *string
 		s.queueIDs[name], s.queueARNs[name] = aws.ToString(out.QueueId), aws.ToString(out.QueueArn)
 	}
 	return nil
+}
+
+// resetQueue sets a queue's settings back to those seedQueues makes one with, in case the queue restore test, or a run
+// that died in it, left them changed (https://github.com/sethkor/connect-backup/issues/159)
+func (s *seeded) resetQueue(ctx context.Context, svc *connect.Client, in *string, name, id string) error {
+	q := aws.String(id)
+	if _, err := svc.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
+		Name: aws.String(name), Description: aws.String(seedDescription)}); err != nil {
+		return err
+	}
+	if _, err := svc.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{InstanceId: in,
+		QueueId: q, HoursOfOperationId: aws.String(s.hoursID)}); err != nil {
+		return err
+	}
+	if _, err := svc.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{InstanceId: in,
+		QueueId: q, OutboundCallerConfig: &types.OutboundCallerConfig{}}); err != nil {
+		return err
+	}
+	// No MaxContacts is no limit
+	if _, err := svc.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in, QueueId: q}); err != nil {
+		return err
+	}
+	_, err := svc.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
+		Status: types.QueueStatusEnabled})
+	return err
 }
 
 // seedQueueConfigs are the routing profile's queues: both seeded queues, for voice

@@ -1283,32 +1283,7 @@ func TestAWSIntegration(t *testing.T) {
 		if want.Queue.Status == status {
 			status = types.QueueStatusEnabled
 		}
-		// The seeder leaves a queue it finds as it is, so if the restore fails, the changes are put back here, each one
-		// tried whatever the others do (https://github.com/sethkor/connect-backup/issues/159)
-		t.Cleanup(func() {
-			if !t.Failed() {
-				return
-			}
-			w := want.Queue
-			callerConfig := w.OutboundCallerConfig
-			if callerConfig == nil {
-				callerConfig = &types.OutboundCallerConfig{}
-			}
-			_, nameErr := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
-				Name: w.Name, Description: w.Description})
-			_, hoursErr := e.connect.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{
-				InstanceId: in, QueueId: q, HoursOfOperationId: w.HoursOfOperationId})
-			_, callerErr := e.connect.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{
-				InstanceId: in, QueueId: q, OutboundCallerConfig: callerConfig})
-			_, maxErr := e.connect.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in,
-				QueueId: q, MaxContacts: w.MaxContacts})
-			// The seeder puts a missing quick connect back itself
-			_, statusErr := e.connect.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
-				Status: w.Status})
-			if err := errors.Join(nameErr, hoursErr, callerErr, maxErr, statusErr); err != nil {
-				t.Errorf("put the queue back: %v", err)
-			}
-		})
+		// If this fails, the next run's seeder puts the queue back (resetQueue)
 		for _, change := range []func() error{
 			func() error {
 				_, err := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
@@ -1792,7 +1767,6 @@ func TestAWSIntegration(t *testing.T) {
 
 		key := src + "task-templates/" + safeFileName(seedTaskTemplate)
 		if err := e.tryRestore(ctx, e.source, TaskTemplates, key, ""); err != nil {
-			skipDenied(t, "restoring the task template", err)
 			t.Fatalf("restore %s: %v", key, withProperties(err))
 		}
 
@@ -1824,7 +1798,6 @@ func TestAWSIntegration(t *testing.T) {
 
 		key := src + "views/" + safeFileName(seedEditedView)
 		if err := e.tryRestore(ctx, e.source, Views, key, ""); err != nil {
-			skipDenied(t, "restoring the view", err)
 			t.Fatalf("restore %s: %v", key, err)
 		}
 
