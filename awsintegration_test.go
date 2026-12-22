@@ -241,12 +241,12 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 	return data
 }
 
-// copyWithout copies the backup under prefix to dest, leaving out the files under folder (a backup folder ending in
-// "/"), and returns dest
-func (e *awsEnv) copyWithout(t *testing.T, prefix, dest, folder string) string {
+// copyWithout copies the backup under prefix to dest, leaving out each of without (a backup folder ending in "/", or a
+// file), and returns dest
+func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...string) string {
 	t.Helper()
 	for _, k := range e.keys(t, prefix) {
-		if strings.HasPrefix(k, folder) {
+		if slices.ContainsFunc(without, func(w string) bool { return strings.HasPrefix(k, w) }) {
 			continue
 		}
 		if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{
@@ -720,6 +720,26 @@ func TestAWSIntegration(t *testing.T) {
 
 	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
 	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
+	t.Run("vocabulary and default restored in place", func(t *testing.T) {
+		if vocabularyErr != nil || s.vocabularySkipped != "" || s.vocabularyState != types.VocabularyStateActive ||
+			s.defaultVocabularySkipped != "" || e.denied[string(Vocabularies)+"/"] ||
+			e.denied["common/"+string(DefaultVocabularies)+".json"] {
+			t.Skip("the vocabulary and its language's default weren't both seeded and backed up")
+		}
+		in := aws.String(e.source)
+		e.restore(t, e.source, Vocabularies, src+string(Vocabularies)+"/"+safeFileName(seedVocabulary), "")
+		// With no vocabulary, the language has no default: the restore sets it again
+		if _, err := e.connect.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
+			InstanceId: in, LanguageCode: seedVocabularyLanguage,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.restore(t, e.source, DefaultVocabularies, src+"common/"+string(DefaultVocabularies)+".json", "")
+		if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != s.vocabularyID {
+			t.Errorf("%s's default after the restore: %q, %v; want %s", seedVocabularyLanguage, id, err, s.vocabularyID)
+		}
+	})
+
 	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
@@ -2143,9 +2163,17 @@ func TestAWSIntegration(t *testing.T) {
 		// A role denied writing rules can't restore any (the instance's own included), so unless CB_AWS_TEST_RULES says
 		// it should, the restore is given a copy of the backup without its rules
 		whole := src
+		var without []string
 		if (s.ruleDenied || ts.ruleDenied) && os.Getenv("CB_AWS_TEST_RULES") != "1" {
 			t.Log("the role is denied writing rules, so the backup's rules aren't restored into the target or checked")
-			whole = e.copyWithout(t, src, path.Join(e.run, "source-no-rules", e.source)+"/", string(Rules)+"/")
+			without = append(without, string(Rules)+"/")
+		}
+		vocabulary := targetVocabulary(t, e, s, src)
+		if vocabulary == "" {
+			without = append(without, string(Vocabularies)+"/", "common/"+string(DefaultVocabularies)+".json")
+		}
+		if without != nil {
+			whole = e.copyWithout(t, src, path.Join(e.run, "source-partial", e.source)+"/", without...)
 		}
 		cr := ConnectRestore{
 			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
@@ -2165,6 +2193,18 @@ func TestAWSIntegration(t *testing.T) {
 		}
 
 		dst := e.backup(t, "target-all", e.target)
+		if vocabulary != "" {
+			var v types.Vocabulary
+			decode(t, e.get(t, dst+string(Vocabularies)+"/"+safeFileName(seedVocabulary)), &v)
+			if !sameVocabularyContent(v.Content, aws.String(seedVocabularyContent)) {
+				t.Errorf("target's vocabulary has content %q, want the source's", aws.ToString(v.Content))
+			}
+			if s.defaultVocabularySkipped == "" && !e.denied["common/"+string(DefaultVocabularies)+".json"] {
+				if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != vocabulary {
+					t.Errorf("the target's default vocabulary is %q, %v; want its own %s", id, err, vocabulary)
+				}
+			}
+		}
 		// The task template names the target's plain flow; the views have their seeded status and content
 		if s.unseeded[seedStepTaskTemplate] == nil && !e.denied[string(TaskTemplates)+"/"] {
 			var tt taskTemplateBackup
@@ -2323,6 +2363,55 @@ func TestAWSIntegration(t *testing.T) {
 				"error %v, the one it hadn't associated after: %v; want no error and associated", mixedErr, has)
 		}
 	})
+}
+
+// targetVocabulary is the ID of the target's vocabulary of the seeded one's name once it's ACTIVE, with its language's
+// default cleared for the whole-backup restore to set. "" means the restore is to be given no vocabularies: there's
+// none in the backup, or the target's isn't ready. The restore would wait minutes for one, longer than the run has, so
+// a target without one has it made as the restore's first step makes it, without waiting, and later runs find it.
+func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
+	t.Helper()
+	if s.vocabularySkipped != "" || s.vocabularyState != types.VocabularyStateActive || e.denied[string(Vocabularies)+"/"] {
+		t.Log("no vocabulary is backed up, so none is restored into the target or checked")
+		return ""
+	}
+	ctx, in := t.Context(), aws.String(e.target)
+	found, err := findVocabulary(ctx, e.connect, in, seedVocabulary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == nil {
+		cr := ConnectRestore{
+			ConnectInstanceId: in, Config: e.cfg, Element: Vocabularies, NewName: seedVocabulary, stub: true,
+			Source:     "s3://" + e.bucket + "/" + src + string(Vocabularies) + "/" + safeFileName(seedVocabulary),
+			ConnectSvc: e.connect, S3Svc: e.s3,
+		}
+		err := cr.Restore(ctx)
+		if skipped := optionalSeed(err); skipped != "" {
+			t.Logf("the target can't have a vocabulary, so none is restored there or checked: %s", skipped)
+		} else if err != nil {
+			t.Errorf("make the target's vocabulary: %v", err)
+		} else {
+			t.Log("Connect is making the target's vocabulary: a later run restores over it and checks it")
+		}
+		return ""
+	}
+	if found.State != types.VocabularyStateActive {
+		if found.State == types.VocabularyStateCreationFailed {
+			t.Errorf("Connect couldn't make the target's %q (%s): delete it, so the next run makes it again",
+				seedVocabulary, aws.ToString(found.FailureReason))
+		}
+		t.Logf("the target's vocabulary is %s, so none is restored there or checked", found.State)
+		return ""
+	}
+	if s.defaultVocabularySkipped == "" {
+		if _, err := e.connect.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
+			InstanceId: in, LanguageCode: seedVocabularyLanguage,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return aws.ToString(found.Id)
 }
 
 // backupNames maps each ID in a backup's folder for element to the name restore matches it by

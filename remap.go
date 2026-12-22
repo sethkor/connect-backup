@@ -360,6 +360,7 @@ var backupRefFields = map[ConnectElement]refFields{
 	Rules:                {"", "RuleId", "RuleArn", "Name"},
 	// An evaluation form is matched by its title
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
+	Vocabularies:    {"", "Id", "Arn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -556,6 +557,13 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			func(o *connect.ListEvaluationFormsOutput) {
 				for _, v := range o.EvaluationFormSummaryList {
 					add(v.EvaluationFormId, v.EvaluationFormArn, v.Title)
+				}
+			})
+	case Vocabularies:
+		err = eachPage(ctx, connect.NewSearchVocabulariesPaginator(m.svc, &connect.SearchVocabulariesInput{InstanceId: in}),
+			func(o *connect.SearchVocabulariesOutput) {
+				for _, v := range o.VocabularySummaryList {
+					add(v.Id, v.Arn, v.Name)
 				}
 			})
 	default:

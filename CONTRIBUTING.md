@@ -143,7 +143,9 @@ time: every run changes the same instances.
   so), runs `restore --all --create-missing` (which tags what it
   restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue; a role
   denied writing rules can't restore any, so unless `CB_AWS_TEST_RULES=1` the restore is given a copy of the backup
-  without `rules/`, in `RUN/source-no-rules/`, saying so, and rules aren't restored or checked), backs
+  without `rules/`, in `RUN/source-partial/`, saying so, and rules aren't restored or checked; vocabularies are left out
+  the same way until the target's own is `ACTIVE`: the first run to back one up starts making it there with the
+  restore's own create, without waiting, and later runs restore over it and set its language's default), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
   source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
   changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
@@ -172,7 +174,8 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
 For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
-`instance/*/vocabulary/*`; without them those checks are skipped, saying so.
+`instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded
+vocabulary has no tags, so it needs no `connect:TagResource`.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on
