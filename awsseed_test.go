@@ -949,6 +949,19 @@ var (
 	seedEditedContent = seedViewTemplate("cbit view edited")
 )
 
+// withProperties adds the properties a PropertyValidationException names to err, whose message leaves them out
+func withProperties(err error) error {
+	var invalid *types.PropertyValidationException
+	if !errors.As(err, &invalid) {
+		return err
+	}
+	var props []string
+	for _, p := range invalid.PropertyList {
+		props = append(props, fmt.Sprintf("%s (%s): %s", aws.ToString(p.PropertyPath), p.Reason, aws.ToString(p.Message)))
+	}
+	return fmt.Errorf("%w: %s", err, strings.Join(props, "; "))
+}
+
 // optionalSeed records an optional step the role is denied (AccessDeniedException) in unseeded, so the tests skip its
 // checks, and returns any other error
 func (s *seeded) optionalSeed(what string, err error) error {
@@ -987,7 +1000,7 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 				InstanceId: in, TaskTemplateId: id, Name: aws.String(template), Description: aws.String(seedDescription),
 				ContactFlowId: flow, Fields: fields, Status: status,
 			}); err != nil {
-				return fmt.Errorf("%q: %w", template, err)
+				return fmt.Errorf("%q: %w", template, withProperties(err))
 			}
 			continue
 		}
@@ -1029,7 +1042,7 @@ func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string)
 			if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
 				InstanceId: in, ViewId: aws.String(id), Content: seedViewContent, Status: v.status,
 			}); err != nil {
-				return fmt.Errorf("%q: %w", v.name, err)
+				return fmt.Errorf("%q: %w", v.name, withProperties(err))
 			}
 		} else {
 			out, err := svc.CreateView(ctx, &connect.CreateViewInput{
@@ -1037,7 +1050,7 @@ func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string)
 				Content: seedViewContent, Status: v.status,
 			})
 			if err != nil {
-				return fmt.Errorf("%q: %w", v.name, err)
+				return fmt.Errorf("%q: %w", v.name, withProperties(err))
 			}
 			if out.View == nil {
 				return fmt.Errorf("%q: Connect returned no view", v.name)
@@ -1049,7 +1062,7 @@ func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string)
 			if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
 				InstanceId: in, ViewId: aws.String(id), Content: seedEditedContent, Status: types.ViewStatusSaved,
 			}); err != nil {
-				return fmt.Errorf("%q: %w", v.name, err)
+				return fmt.Errorf("%q: %w", v.name, withProperties(err))
 			}
 		}
 	}

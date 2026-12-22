@@ -114,7 +114,7 @@ func TestFileWriterInit(t *testing.T) {
 		string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
-		string(PredefinedAttributes), string(RoutingProfileManualQueues), common,
+		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
