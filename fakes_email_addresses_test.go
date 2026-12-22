@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -33,9 +34,20 @@ func testEmailAddresses() []emailAddressBackup {
 		address(testOtherEmailID, "sales@example.com")}
 }
 
+// checkEmailPage refuses a page size outside 1 to 100, an unset one included, as Connect does for SearchEmailAddresses
+func checkEmailPage(n *int32) error {
+	if v := aws.ToInt32(n); v < 1 || v > 100 {
+		return &types.InvalidRequestException{Message: aws.String(fmt.Sprintf("fake: maxResults %d isn't 1 to 100", v))}
+	}
+	return nil
+}
+
 // SearchEmailAddresses lists the addresses one to a page, so the backup must follow NextToken to get them all
 func (f *fakeConnect) SearchEmailAddresses(_ context.Context, in *connect.SearchEmailAddressesInput, _ ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error) {
 	if err := f.errs["SearchEmailAddresses"]; err != nil {
+		return nil, err
+	}
+	if err := checkEmailPage(in.MaxResults); err != nil {
 		return nil, err
 	}
 	if f.noEmailAddresses {
@@ -83,6 +95,9 @@ func testQueueEmailAddressPages() [][]types.EmailAddressSummary {
 
 func (f *fakeConnect) ListQueueEmailAddresses(_ context.Context, in *connect.ListQueueEmailAddressesInput, _ ...func(*connect.Options)) (*connect.ListQueueEmailAddressesOutput, error) {
 	if err := f.errs["ListQueueEmailAddresses"]; err != nil {
+		return nil, err
+	}
+	if err := checkEmailPage(in.MaxResults); err != nil {
 		return nil, err
 	}
 	page, next, err := pageOf(testQueueEmailAddressPages(), in.NextToken)

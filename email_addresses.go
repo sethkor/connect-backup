@@ -39,12 +39,17 @@ type queueEmailAddress struct {
 
 // The SDK has no paginators for the two email address lists, so these follow NextToken themselves
 
+// emailAddressPage is the page size both lists ask for, the most they allow. The API reference has it optional, but
+// Connect takes a SearchEmailAddresses without one as asking for 0 and refuses it.
+const emailAddressPage = 100
+
 // searchEmailAddresses is every email address of instance in
 func searchEmailAddresses(ctx context.Context, svc ConnectAPI, in *string) ([]types.EmailAddressMetadata, error) {
 	var all []types.EmailAddressMetadata
 	var next *string
 	for {
-		o, err := svc.SearchEmailAddresses(ctx, &connect.SearchEmailAddressesInput{InstanceId: in, NextToken: next})
+		o, err := svc.SearchEmailAddresses(ctx, &connect.SearchEmailAddressesInput{InstanceId: in, NextToken: next,
+			MaxResults: aws.Int32(emailAddressPage)})
 		if err != nil {
 			return nil, wrapf(err, "search email addresses")
 		}
@@ -61,7 +66,7 @@ func listQueueEmailAddresses(ctx context.Context, svc ConnectAPI, in, id *string
 	var next *string
 	for {
 		o, err := svc.ListQueueEmailAddresses(ctx, &connect.ListQueueEmailAddressesInput{InstanceId: in, QueueId: id,
-			NextToken: next})
+			NextToken: next, MaxResults: aws.Int32(emailAddressPage)})
 		if err != nil {
 			return nil, wrapf(err, "list email addresses")
 		}
