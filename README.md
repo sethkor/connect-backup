@@ -164,10 +164,11 @@ the stack.
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
 At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
 every failure with the item it was for (users by ID, never by username). Expected states aren't failures: a flow that
-was saved but never published (the API can't describe it), a traffic distribution group that isn't `ACTIVE` and an item
-deleted between being listed and described are logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
-invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
-the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
+was saved but never published (the API can't describe it), a traffic distribution group that isn't `ACTIVE`,
+Connect refusing an instance the list of those groups or its cross-region routing (features it doesn't have) and an item
+deleted between being listed and described are logged, skipped and counted as skipped. Any failure, a partial one
+included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the
+template's scheduled Lambda isn't retried after a failure: the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too. `restore` stops at its first failure and exits
 non-zero.
@@ -249,8 +250,9 @@ non-zero.
 - [X] Instance
 - [X] Instance Attributes: `common/attributes.json`
 - [X] Traffic distribution groups (Connect Global Resiliency, for an instance with a replica in another Region): one
-  file each in `traffic-distribution-groups/`, the group under `TrafficDistributionGroup`, how it shares calls, agents
-  and sign-ins between the Regions under `TrafficDistribution`, and the IDs of its agents under `Users` (`[]` for none;
+  file each in `traffic-distribution-groups/`, named for the group's ID (AWS doesn't say whether names are unique), the
+  group under `TrafficDistributionGroup`, how it shares calls, agents and sign-ins between the Regions under
+  `TrafficDistribution`, and its agents under `Users`, each by ID or ARN as Connect gives it (`[]` for none;
   left out when they couldn't be listed, the group then counted as failed). Only `ACTIVE` groups: Connect doesn't give
   another's distribution, so one being made, updated or deleted is logged with its status and counted as skipped.
 - [X] Cross-region routing, the Regions it's turned off for: `common/cross-region-routing.json`. Like the groups, only
@@ -491,8 +493,8 @@ them back.
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListTrafficDistributionGroups`,
 `connect:DescribeTrafficDistributionGroup`, `connect:GetTrafficDistribution` and
 `connect:ListTrafficDistributionGroupUsers` on `traffic-distribution-group/*` (the account's, with no instance in the
-ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRouting` on the instance. Without them the backup reports the failures and exits
-non-zero (the Lambda's run errors) until the policy is updated. An instance with no traffic distribution groups needs
+ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRouting` on the instance. Without
+them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated. An instance with no traffic distribution groups needs
 only `connect:ListTrafficDistributionGroups`, but it does need that one.
 
 ### To v0.9.0 (from v0.8.0)

@@ -24,6 +24,11 @@ type fakeTraffic struct {
 	noGroupInAnswer bool
 	// status, when set, is every group's status in place of ACTIVE
 	status types.TrafficDistributionGroupStatus
+	// laterStatus, when set, is each group's status from its second describe on, and describes counts them by ARN
+	laterStatus types.TrafficDistributionGroupStatus
+	describes   map[string]int
+	// laterPageErr, when set, is the group list's answer after its first page
+	laterPageErr error
 	// noIsolatedRegions makes GetCrossRegionRouting answer with no Regions
 	noIsolatedRegions bool
 }
@@ -52,6 +57,9 @@ func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, in *conne
 	// Without the instance's ID, Connect lists every instance's groups
 	if f.traffic.noGroups || aws.ToString(in.InstanceId) != testInstanceID {
 		return &connect.ListTrafficDistributionGroupsOutput{}, nil
+	}
+	if f.traffic.laterPageErr != nil && in.NextToken != nil {
+		return nil, f.traffic.laterPageErr
 	}
 	var pages [][]types.TrafficDistributionGroupSummary
 	for _, g := range testTrafficGroups() {
@@ -89,6 +97,13 @@ func (f *fakeConnect) DescribeTrafficDistributionGroup(_ context.Context, in *co
 	}
 	if f.traffic.status != "" {
 		g.Status = f.traffic.status
+	}
+	if f.traffic.describes == nil {
+		f.traffic.describes = map[string]int{}
+	}
+	f.traffic.describes[*g.Arn]++
+	if f.traffic.laterStatus != "" && f.traffic.describes[*g.Arn] > 1 {
+		g.Status = f.traffic.laterStatus
 	}
 	return &connect.DescribeTrafficDistributionGroupOutput{TrafficDistributionGroup: &g}, nil
 }

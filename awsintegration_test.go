@@ -709,7 +709,7 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		for _, g := range groups {
 			var got trafficDistributionGroupBackup
-			if err := decodeBackup(e.get(t, src+string(TrafficDistributionGroups)+"/"+safeFileName(aws.ToString(g.Name))), &got); err != nil {
+			if err := decodeBackup(e.get(t, src+string(TrafficDistributionGroups)+"/"+safeFileName(aws.ToString(g.Id))), &got); err != nil {
 				t.Errorf("traffic distribution group %q: %v", aws.ToString(g.Name), err)
 				continue
 			}

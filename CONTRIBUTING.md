@@ -106,8 +106,9 @@ time: every run changes the same instances.
   up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
   or describe call), a file for each active traffic distribution group the source has, with its distribution and users
-  (skipped, saying so, where the role is denied the calls or the instance has none), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
-  Connect lists, at least one, that
+  (skipped, saying so, where the role is denied the calls or the instance has none), that
+  `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least
+  one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`

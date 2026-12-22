@@ -108,7 +108,7 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 	case phoneNumberBackup:
 		objectPrefix = string(PhoneNumbers) + separator + safeFileName(*r.PhoneNumber.PhoneNumber)
 	case trafficDistributionGroupBackup:
-		objectPrefix = string(TrafficDistributionGroups) + separator + safeFileName(*r.TrafficDistributionGroup.Name)
+		objectPrefix = string(TrafficDistributionGroups) + separator + safeFileName(*r.TrafficDistributionGroup.Id)
 	case crossRegionRouting:
 		objectPrefix = common + separator + string(CrossRegionRouting) + jsonExtn
 	case types.Instance:

@@ -16,8 +16,9 @@ import (
 )
 
 // trafficDistributionGroupBackup is one traffic distribution group's backup file: the group as
-// DescribeTrafficDistributionGroup gives it, its distribution, and the agents associated with it, by user ID, every page
-// of ListTrafficDistributionGroupUsers. Users is "[]" when it has none, and left out when they couldn't be listed.
+// DescribeTrafficDistributionGroup gives it, its distribution, and the agents associated with it, by user ID or ARN, every page
+// of ListTrafficDistributionGroupUsers. Users is "[]" when it has none, and left out when they couldn't be listed. The file
+// is named for the group's ID: AWS doesn't say whether two groups can have one name.
 type trafficDistributionGroupBackup struct {
 	TrafficDistributionGroup *types.TrafficDistributionGroup
 	TrafficDistribution      *trafficDistribution
@@ -39,10 +40,10 @@ type crossRegionRouting struct {
 	IsolatedRegions []string
 }
 
-// backupTrafficDistribution writes each of the instance's traffic distribution groups to one file named for the group,
+// backupTrafficDistribution writes each of the instance's traffic distribution groups to one file named for its ID,
 // then the instance's cross-region routing. An instance with no groups writes nothing. One Connect refuses the list to
 // (Global Resiliency is a feature AWS turns on per account, in some Regions) writes nothing too, and is counted as
-// skipped; any other failure of the list, access denied included, is returned.
+// skipped; any other failure of the list, access denied and a refusal after a group was listed included, is returned.
 func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 	log.Println("Backing up Traffic Distribution Groups")
 
@@ -52,7 +53,7 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 	}), func(o *connect.ListTrafficDistributionGroupsOutput) {
 		groups = append(groups, o.TrafficDistributionGroupSummaryList...)
 	})
-	if err != nil && notAvailable(err) {
+	if err != nil && notAvailable(err) && len(groups) == 0 {
 		cb.tally.skip(TrafficDistributionGroups)
 		log.Printf("Skipped traffic distribution groups: %v", err)
 		return nil
@@ -72,9 +73,10 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 }
 
 // backupTrafficDistributionGroup writes one group's file. Connect gives a group's distribution only while the group is
-// ACTIVE, so one in any other state is logged with it and counted as skipped, as is one deleted since it was listed,
-// whichever call says so. A group whose describe or distribution fails isn't written, so the last backup's file stays;
-// one whose users can't be listed is written without them, and counted as failed.
+// ACTIVE, so one in any other state, or that left ACTIVE before its distribution was read, is logged with its state and
+// counted as skipped, as is one deleted since it was listed, whichever call says so. A group whose
+// describe or distribution fails isn't written, so the last backup's file stays; one whose users can't be listed is
+// written without them, and counted as failed.
 func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g types.TrafficDistributionGroupSummary) error {
 	name := aws.ToString(g.Name)
 	// The ARN, not the ID: Connect takes the ID only in the Region the group was made in, and the instance may be the
@@ -84,23 +86,26 @@ func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g ty
 		id = g.Id
 	}
 
-	described, err := cb.Svc.DescribeTrafficDistributionGroup(ctx, &connect.DescribeTrafficDistributionGroupInput{
-		TrafficDistributionGroupId: id,
-	})
-	if err == nil && (described.TrafficDistributionGroup == nil || described.TrafficDistributionGroup.Name == nil) {
-		err = errors.New("no traffic distribution group in the answer")
-	}
+	group, err := cb.trafficDistributionGroup(ctx, id)
 	if err != nil {
 		return cb.describeFailed(TrafficDistributionGroups, err, "traffic distribution group %q", name)
 	}
-	b := trafficDistributionGroupBackup{TrafficDistributionGroup: described.TrafficDistributionGroup}
-	if status := b.TrafficDistributionGroup.Status; status != types.TrafficDistributionGroupStatusActive {
-		cb.tally.skip(TrafficDistributionGroups)
-		log.Printf("Skipped traffic distribution group %q: its status is %s, not ACTIVE", name, status)
+	if cb.skipNotActive(group, name) {
 		return nil
 	}
+	b := trafficDistributionGroupBackup{TrafficDistributionGroup: group}
 
 	d, err := cb.Svc.GetTrafficDistribution(ctx, &connect.GetTrafficDistributionInput{Id: id})
+	if err != nil && notAvailable(err) {
+		// Refused: perhaps the group has left ACTIVE since it was described
+		now, describeErr := cb.trafficDistributionGroup(ctx, id)
+		if describeErr == nil && cb.skipNotActive(now, name) {
+			return nil
+		}
+		if describeErr != nil && expected(describeErr) {
+			err = describeErr // deleted
+		}
+	}
 	if err != nil {
 		return cb.describeFailed(TrafficDistributionGroups, err, "traffic distribution group %q: get its distribution", name)
 	}
@@ -121,6 +126,30 @@ func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g ty
 	return cb.done(TrafficDistributionGroups, errors.Join(
 		wrapf(usersErr, "traffic distribution group %q: list its users", name),
 		wrapf(cb.TheWriter.write(b), "write traffic distribution group %q", name)))
+}
+
+// trafficDistributionGroup describes the group whose ARN (or ID) is id
+func (cb ConnectBackup) trafficDistributionGroup(ctx context.Context, id *string) (*types.TrafficDistributionGroup, error) {
+	o, err := cb.Svc.DescribeTrafficDistributionGroup(ctx, &connect.DescribeTrafficDistributionGroupInput{
+		TrafficDistributionGroupId: id,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if o.TrafficDistributionGroup == nil || o.TrafficDistributionGroup.Id == nil {
+		return nil, errors.New("no traffic distribution group in the answer")
+	}
+	return o.TrafficDistributionGroup, nil
+}
+
+// skipNotActive reports whether g isn't ACTIVE, having logged its status and counted it as skipped
+func (cb ConnectBackup) skipNotActive(g *types.TrafficDistributionGroup, name string) bool {
+	if g.Status == types.TrafficDistributionGroupStatusActive {
+		return false
+	}
+	cb.tally.skip(TrafficDistributionGroups)
+	log.Printf("Skipped traffic distribution group %q: its status is %s, not ACTIVE", name, g.Status)
+	return true
 }
 
 // backupCrossRegionRouting writes common/cross-region-routing.json. Connect has it only for a Global Resiliency

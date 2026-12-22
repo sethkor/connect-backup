@@ -51,8 +51,8 @@ func TestBuildPrefix(t *testing.T) {
 			"evaluation-forms/" + testEvaluationFormID + ".json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
 			"phone-numbers/+10000000000.json"},
-		{trafficDistributionGroupBackup{TrafficDistributionGroup: &types.TrafficDistributionGroup{Name: name}},
-			"traffic-distribution-groups/example.json"},
+		{trafficDistributionGroupBackup{TrafficDistributionGroup: &types.TrafficDistributionGroup{
+			Id: aws.String(testTDGID), Name: name}}, "traffic-distribution-groups/" + testTDGID + ".json"},
 		{crossRegionRouting{}, "common/cross-region-routing.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},

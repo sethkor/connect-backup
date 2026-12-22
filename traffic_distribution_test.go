@@ -57,7 +57,7 @@ func TestBackupTrafficDistributionReadBack(t *testing.T) {
 	}
 	for i, wantUsers := range [][]string{{}, {testUserID, "00000000-0000-0000-0000-0000000000d2"}} {
 		var got trafficDistributionGroupBackup
-		readTrafficFile(t, out, trafficFolder+aws.ToString(groups[i].Name)+jsonExtn, &got)
+		readTrafficFile(t, out, trafficFolder+aws.ToString(groups[i].Id)+jsonExtn, &got)
 		if got.TrafficDistributionGroup == nil || aws.ToString(got.TrafficDistributionGroup.Arn) != aws.ToString(groups[i].Arn) ||
 			got.TrafficDistributionGroup.IsDefault != groups[i].IsDefault {
 			t.Errorf("group %d read back as %+v", i, got.TrafficDistributionGroup)
@@ -140,7 +140,7 @@ func TestBackupTrafficDistributionDenied(t *testing.T) {
 			checkTraffic(t, out, cb.tally, want.missing, want.failed, 0, 0)
 			if method == "ListTrafficDistributionGroupUsers" {
 				var got trafficDistributionGroupBackup
-				readTrafficFile(t, out, trafficFolder+"example-group.json", &got)
+				readTrafficFile(t, out, trafficFolder+testTDGID+jsonExtn, &got)
 				if got.TrafficDistributionGroup == nil || got.TrafficDistribution == nil || got.Users != nil {
 					t.Errorf("file holds %+v, want the group and its distribution without Users", got)
 				}
@@ -174,6 +174,38 @@ func TestBackupTrafficDistributionGroupNotActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkTraffic(t, out, cb.tally, []string{trafficFolder}, 0, len(testTrafficGroups()), 0)
+}
+
+// TestBackupTrafficDistributionGroupRefused checks a group whose distribution Connect refuses is skipped when it has left
+// ACTIVE since it was described, and is a failure when it's still ACTIVE
+func TestBackupTrafficDistributionGroupRefused(t *testing.T) {
+	refused := &types.InvalidRequestException{Message: aws.String("the group isn't active")}
+	n := len(testTrafficGroups())
+
+	src := failing("GetTrafficDistribution", refused)
+	src.traffic.laterStatus = types.TrafficDistributionGroupStatusUpdateInProgress
+	out, cb, err := backupFake(t, src)
+	if err != nil {
+		t.Errorf("left ACTIVE: Backup() = %v, want nil: the groups are skipped", err)
+	}
+	checkTraffic(t, out, cb.tally, []string{trafficFolder}, 0, n, 0)
+
+	out, cb, err = backupFake(t, failing("GetTrafficDistribution", refused))
+	if !errors.As(err, new(*types.InvalidRequestException)) {
+		t.Errorf("still ACTIVE: Backup() = %v, want the refusal", err)
+	}
+	checkTraffic(t, out, cb.tally, []string{trafficFolder}, n, 0, 0)
+}
+
+// TestBackupTrafficDistributionLaterPageRefused checks the list refused after its first page is a failure: the instance
+// has groups, so it isn't one without the feature
+func TestBackupTrafficDistributionLaterPageRefused(t *testing.T) {
+	refused := &types.InvalidRequestException{Message: aws.String("bad token")}
+	out, cb, err := backupFake(t, &fakeConnect{traffic: fakeTraffic{laterPageErr: refused}})
+	if !errors.As(err, new(*types.InvalidRequestException)) {
+		t.Errorf("Backup() = %v, want the refusal", err)
+	}
+	checkTraffic(t, out, cb.tally, []string{trafficFolder, crossRegionFile}, 1, 0, 0)
 }
 
 // TestBackupTrafficDistributionGroupNoAnswer checks a describe that answers without a group is a failure
