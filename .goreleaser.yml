@@ -83,6 +83,40 @@ scoops:
     description: "Back up and restore Amazon Connect instances"
     license: MIT
 
+winget:
+  - name: connect-backup
+    publisher: sethkor
+    package_identifier: sethkor.connect-backup
+    # From the Windows zips (amd64, 386 and arm64), as zip installers holding a portable connect-backup.exe: winget
+    # unpacks the zip and puts connect-backup.exe on PATH.
+    short_description: "Back up and restore Amazon Connect instances"
+    description: >-
+      connect-backup backs up Amazon Connect instances to files or S3 (flows, queues, routing profiles, users and
+      more), and restores them.
+    license: MIT
+    license_url: https://github.com/sethkor/connect-backup/blob/master/LICENSE
+    homepage: https://github.com/sethkor/connect-backup
+    publisher_url: https://github.com/sethkor
+    publisher_support_url: https://github.com/sethkor/connect-backup/issues
+    release_notes_url: "https://github.com/sethkor/connect-backup/releases/tag/{{ .Tag }}"
+    tags: [amazon-connect, aws, backup, cli]
+    # Written to dist/winget/ only: release.yml pushes it to the fork of microsoft/winget-pkgs and opens the pull
+    # request after the release is published, like the cask, so the manifest never points at a draft's downloads.
+    # The repository below isn't used while skip_upload is true: it says where release.yml sends the manifest. Its
+    # branch and base are hard-coded in release.yml's winget job too: change both together.
+    # WINGET_FORK_OWNER is the release environment's variable naming the account that owns the fork.
+    skip_upload: true
+    repository:
+      owner: '{{ envOrDefault "WINGET_FORK_OWNER" "WINGET_FORK_OWNER-not-set" }}'
+      name: winget-pkgs
+      branch: "connect-backup-{{ .Version }}"
+      pull_request:
+        enabled: true
+        base:
+          owner: microsoft
+          name: winget-pkgs
+          branch: master
+
 # A draft on the commit the checks ran on (release.yml has already made its tag on GitHub): release.yml attaches the
 # attestation, then publishes it (immutable after).
 release:
