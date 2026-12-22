@@ -31,6 +31,8 @@ func TestBuildPrefix(t *testing.T) {
 	}{
 		{types.ContactFlow{Name: name}, "flows/example.json"},
 		{types.ContactFlowModule{Name: name}, "flows-module/example.json"},
+		{flowVersionsBackup{Name: name}, "flow-versions/example.json"},
+		{flowModuleVersionsBackup{Name: name}, "flow-module-versions/example.json"},
 		{types.RoutingProfile{Name: name}, "routing-profiles/example.json"},
 		{backupRoutingProfileQueueSummary{routingProfile: "example"}, "routing-profile-queues/example.json"},
 		{userBackup{User: types.User{Username: name}}, "users/example.json"},
@@ -46,6 +48,7 @@ func TestBuildPrefix(t *testing.T) {
 		{predefinedAttributeBackup{Name: name}, "predefined-attributes/example.json"},
 		{taskTemplateBackup{Name: name}, "task-templates/example.json"},
 		{viewBackup{View: types.View{Name: name}}, "views/example.json"},
+		{types.Vocabulary{Name: name}, "vocabularies/example.json"},
 		{types.Rule{Name: name}, "rules/example.json"},
 		{types.EvaluationForm{EvaluationFormId: aws.String(testEvaluationFormID), Title: name},
 			"evaluation-forms/" + testEvaluationFormID + ".json"},
@@ -63,6 +66,7 @@ func TestBuildPrefix(t *testing.T) {
 		{[]integrationAssociationBackup{}, "common/integration-associations.json"},
 		{[]types.AuthenticationProfile{}, "common/authentication-profiles.json"},
 		{[]types.AttachedFilesConfigurationSummary{}, "common/attached-files-configurations.json"},
+		{[]types.DefaultVocabulary{}, "common/default-vocabularies.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefix("/", tt.in)
@@ -118,7 +122,8 @@ func TestFileWriterInit(t *testing.T) {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), common,
+		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
+		string(FlowModuleVersions), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -308,9 +313,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 21 child folders and the 3 files
-	if checked != 25 {
-		t.Errorf("checked %d paths, want 25", checked)
+	// The instance folder, its 24 child folders and the 3 files
+	if checked != 28 {
+		t.Errorf("checked %d paths, want 28", checked)
 	}
 }
 

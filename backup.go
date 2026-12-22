@@ -26,6 +26,7 @@ type ConnectBackup struct {
 	Svc             ConnectAPI
 	TheWriter       Writer
 	RawFlow         bool
+	AllVersions     bool // back up every published version of each flow and flow module, not only those aliased
 	ConnectInstance types.Instance
 	// tally counts the files written and failed per resource type, for the summary Backup logs. Nil is fine: the
 	// backup functions then count nothing.
@@ -143,12 +144,16 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupQuickConnects(ctx),
 		cb.backupFlows(ctx),
 		cb.backupFlowModules(ctx),
+		cb.backupFlowVersions(ctx),
+		cb.backupFlowModuleVersions(ctx),
 		cb.backupUsers(ctx),
 		cb.backupSecurityProfiles(ctx),
 		cb.backupAgentStatuses(ctx),
 		cb.backupPredefinedAttributes(ctx),
 		cb.backupTaskTemplates(ctx),
 		cb.backupViews(ctx),
+		cb.backupVocabularies(ctx),
+		cb.backupDefaultVocabularies(ctx),
 		cb.backupPhoneNumbers(ctx),
 		cb.backupRoutingProfile(ctx),
 		cb.backupUserHierarchyGroups(ctx),

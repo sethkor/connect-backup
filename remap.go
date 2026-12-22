@@ -105,12 +105,25 @@ type mapper struct {
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
 	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
-	// couldn't write), for its error at the end
+	// couldn't write, a vocabulary that differs), for its error at the end
 	skipped []string
 	lambdas []string // the Lambda functions associated with the target, once listed
-	listed  bool
-	read    func(ctx context.Context, source string) ([]byte, error)
-	files   func(ctx context.Context, folder string) ([]string, error)
+
+	// flowVersions are the backed-up flows' and modules' versions and aliases, by flow ID, nil for one with none
+	// (flow_versions_restore.go). versioned is set for a whole-backup restore, which restores them and until then
+	// (versionsRestored) maps a reference to one the target lacks to the flow alone, setting deferred, and restores the
+	// object that holds it again after (redo). strict refuses such a reference instead, and republish allows a version's
+	// old content to be published for a moment on a flow the restore didn't make.
+	flowVersions                                           map[string]*flowVersions
+	versioned, versionsRestored, restoringVersions, strict bool
+	deferred, republish                                    bool
+	redo                                                   []redo
+	// published is the content this restore has put on each target flow and module, by ID
+	published map[string]versionContent
+
+	listed bool
+	read   func(ctx context.Context, source string) ([]byte, error)
+	files  func(ctx context.Context, folder string) ([]string, error)
 }
 
 // mapper returns cr's mapper, made on first use. sourceARN, any ARN of the backed-up object, names the instance the
@@ -191,6 +204,19 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 func (m *mapper) refID(ctx context.Context, element ConnectElement, srcID *string, name string) (*string, error) {
 	if srcID == nil || *srcID == "" {
 		return srcID, nil
+	}
+	if element == Flows || element == FlowModules {
+		// A flow's version or alias: "<flow ID>:<number, alias ID or $LATEST>"
+		if flow, q, ok := strings.Cut(*srcID, ":"); ok {
+			id, err := m.refID(ctx, element, &flow, name)
+			if err != nil {
+				return nil, err
+			}
+			if q, err = m.qualifier(ctx, element, flow, *id, q); err != nil || q == "" {
+				return id, err
+			}
+			return aws.String(*id + ":" + q), nil
+		}
 	}
 	if id, ok := m.created[element][*srcID]; ok {
 		return aws.String(id), nil
@@ -375,8 +401,12 @@ var backupRefFields = map[ConnectElement]refFields{
 	TaskTemplates:        {"", "Id", "Arn", "Name"},
 	Views:                {"", "Id", "Arn", "Name"},
 	Rules:                {"", "RuleId", "RuleArn", "Name"},
+	// Named for the flow or module they belong to
+	FlowVersions:       {"", "Id", "Arn", "Name"},
+	FlowModuleVersions: {"", "Id", "Arn", "Name"},
 	// An evaluation form is matched by its title
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
+	Vocabularies:    {"", "Id", "Arn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -581,6 +611,16 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 					add(v.EvaluationFormId, v.EvaluationFormArn, v.Title)
 				}
 			})
+	case Vocabularies:
+		err = eachPage(ctx, connect.NewSearchVocabulariesPaginator(m.svc, &connect.SearchVocabulariesInput{InstanceId: in}),
+			func(o *connect.SearchVocabulariesOutput) {
+				for _, v := range o.VocabularySummaryList {
+					// One being deleted is as good as gone, and mustn't make its replacement's name ambiguous
+					if v.State != types.VocabularyStateDeleteInProgress {
+						add(v.Id, v.Arn, v.Name)
+					}
+				}
+			})
 	default:
 		return nil, fmt.Errorf("%s can't be matched by name", element)
 	}
@@ -669,9 +709,9 @@ const (
 
 var (
 	// connectARNPattern is an instance's ARN, or one of its objects': partition, Region, account, instance ID, then
-	// the object's type and ID when it's an object's
+	// the object's type and ID when it's an object's, and any version or alias after it
 	connectARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `instance/` + uuidPart +
-		`(?:/((?:[a-z-]+/)*?[a-z-]+)/` + uuidPart + `)?`)
+		`(?:/((?:[a-z-]+/)*?[a-z-]+)/` + uuidPart + `(:[0-9A-Za-z$_-]+)?)?`)
 	// phoneARNPattern is a phone number's ARN, which isn't under an instance
 	phoneARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `phone-number/` + uuidPart)
 	// lambdaARNPattern is a Lambda function's ARN: partition, Region, account, name, then any version or alias
@@ -683,7 +723,7 @@ var (
 // function there to the function of the same name associated with the target. Any other ARN (another account's, a Lex
 // bot's) is left as it is. Every ARN that can't be mapped is reported, together.
 func (m *mapper) mapContent(ctx context.Context, content *string) (*string, error) {
-	if content == nil || (m.sameInstance() && len(m.created) == 0) {
+	if content == nil || (m.sameInstance() && len(m.created) == 0 && !m.versioned) {
 		return content, nil
 	}
 	var errs []error
@@ -713,15 +753,20 @@ func (m *mapper) mapContent(ctx context.Context, content *string) (*string, erro
 			errs = append(errs, fmt.Errorf("%w: %s: a %s can't be matched by name", ErrUnmapped, s, g[5]))
 			return s
 		}
-		id, err := m.refID(ctx, element, aws.String(g[6]), "")
+		// A flow's or module's version or alias is mapped with it; any other type's is kept as it is
+		ref, suffix := g[6]+g[7], ""
+		if element != Flows && element != FlowModules {
+			ref, suffix = g[6], g[7]
+		}
+		id, err := m.refID(ctx, element, &ref, "")
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", s, err))
 			return s
 		}
 		if m.sameInstance() {
-			return strings.TrimSuffix(s, g[6]) + *id
+			return strings.TrimSuffix(s, g[6]+g[7]) + *id + suffix
 		}
-		return target.String() + "/" + g[5] + "/" + *id
+		return target.String() + "/" + g[5] + "/" + *id + suffix
 	})
 	if !m.sameInstance() {
 		mapped = phoneARNPattern.ReplaceAllStringFunc(mapped, func(s string) string {

@@ -1,0 +1,163 @@
+package connect_backup
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+// readVersions reads the versions files a backup in out wrote for the fake instance's flow and module
+func readVersions(t *testing.T, out string) (f flowVersionsBackup, m flowModuleVersionsBackup) {
+	t.Helper()
+	for name, v := range map[string]interface{}{
+		string(FlowVersions) + "/example-flow.json":         &f,
+		string(FlowModuleVersions) + "/example-module.json": &m,
+	} {
+		data, err := os.ReadFile(filepath.Join(out, testInstanceID, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := decodeBackup(data, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f, m
+}
+
+func versionNumbers(f flowVersionsBackup, m flowModuleVersionsBackup) (flow, module []int64) {
+	for _, v := range f.Versions {
+		flow = append(flow, aws.ToInt64(v.Version))
+	}
+	for _, v := range m.Versions {
+		module = append(module, aws.ToInt64(v.Version))
+	}
+	return flow, module
+}
+
+// TestBackupFlowVersions checks the default backup holds every alias and only the versions they point at, with their
+// own content, and AllVersions every version once
+func TestBackupFlowVersions(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		all          bool
+		flow, module []int64
+	}{
+		{"aliased", false, []int64{2, 3}, []int64{2}},
+		{"all", true, []int64{1, 2, 3}, []int64{1, 2, 3}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out := t.TempDir()
+			cb := ConnectBackup{Svc: &fakeConnect{}, TheWriter: &FileWriter{BasePath: out}, AllVersions: tt.all,
+				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+			if err := cb.Backup(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			f, m := readVersions(t, out)
+			if aws.ToString(f.Id) != testFlowID || aws.ToString(m.Id) != testModuleID {
+				t.Errorf("IDs = %q and %q", aws.ToString(f.Id), aws.ToString(m.Id))
+			}
+			if flow, module := versionNumbers(f, m); !slices.Equal(flow, tt.flow) || !slices.Equal(module, tt.module) {
+				t.Errorf("versions = %v and %v, want %v and %v", flow, module, tt.flow, tt.module)
+			}
+			for _, v := range f.Versions {
+				if got, want := aws.ToString(v.Content), testVersionContent(aws.ToInt64(v.Version)); got != want {
+					t.Errorf("flow version %d's content = %s, want %s", aws.ToInt64(v.Version), got, want)
+				}
+			}
+			if len(f.Aliases) != 2 || aws.ToString(f.Aliases[0].AliasName) != "live" || aws.ToInt64(f.Aliases[0].Version) != 2 ||
+				aws.ToString(f.Aliases[1].AliasName) != "next" {
+				t.Errorf("flow aliases = %+v", f.Aliases)
+			}
+			if len(m.Aliases) != 1 || aws.ToString(m.Aliases[0].AliasId) != testModuleAliasID {
+				t.Errorf("module aliases = %+v", m.Aliases)
+			}
+		})
+	}
+}
+
+// TestBackupFlowVersionsNone checks a flow with no aliases gets no versions file by default, and one with its
+// versions with AllVersions
+func TestBackupFlowVersionsNone(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		out := t.TempDir()
+		cb := ConnectBackup{Svc: &fakeConnect{noFlowAliases: true}, TheWriter: &FileWriter{BasePath: out}, AllVersions: all,
+			ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+		if err := cb.Backup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		written := slices.ContainsFunc(listFiles(t, out), func(f string) bool {
+			return strings.Contains(f, "/"+string(FlowVersions)+"/") || strings.Contains(f, "/"+string(FlowModuleVersions)+"/")
+		})
+		if written != all {
+			t.Errorf("AllVersions %v: versions files written = %v", all, written)
+		}
+	}
+}
+
+// twoFlows lists the fake instance's flow twice
+type twoFlows struct{ *fakeConnect }
+
+func (f twoFlows) ListContactFlows(ctx context.Context, in *connect.ListContactFlowsInput, opts ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	o, err := f.fakeConnect.ListContactFlows(ctx, in, opts...)
+	if err == nil {
+		o.ContactFlowSummaryList = append(o.ContactFlowSummaryList, o.ContactFlowSummaryList[0])
+	}
+	return o, err
+}
+
+// TestBackupFlowVersionsDenied checks a role denied the aliases fails once, not once per flow, where any other failure
+// goes on to the next flow
+func TestBackupFlowVersionsDenied(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		err   error
+		lists int
+	}{
+		{"denied", &types.AccessDeniedException{Message: aws.String("not allowed")}, 1},
+		{"other", errBoom, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := failing("ListContactFlowAliases", tt.err)
+			cb := ConnectBackup{Svc: twoFlows{fake}, TheWriter: &FileWriter{BasePath: t.TempDir()}, tally: newTally(),
+				ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+			if err := cb.Backup(context.Background()); !errors.Is(err, tt.err) {
+				t.Fatalf("Backup() = %v, want it to wrap %v", err, tt.err)
+			}
+			if fake.aliasLists != tt.lists || cb.tally.failed[FlowVersions] != tt.lists {
+				t.Errorf("asked for aliases %d times, %d failed, want %d", fake.aliasLists, cb.tally.failed[FlowVersions], tt.lists)
+			}
+		})
+	}
+}
+
+// TestBackupFlowVersionGone checks a version deleted since it was listed is left out and the rest written, and that
+// with AllVersions a failed list of versions writes no file
+func TestBackupFlowVersionGone(t *testing.T) {
+	out := t.TempDir()
+	cb := ConnectBackup{TheWriter: &FileWriter{BasePath: out}, AllVersions: true,
+		Svc:             failing("DescribeContactFlow version", &types.ResourceNotFoundException{Message: aws.String("gone")}),
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	if err := cb.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := readVersions(t, out); len(f.Versions) != 0 || len(f.Aliases) != 2 {
+		t.Errorf("%d versions and %d aliases, want 0 and 2", len(f.Versions), len(f.Aliases))
+	}
+
+	out = t.TempDir()
+	cb.Svc, cb.TheWriter = failing("ListContactFlowVersions", errBoom), &FileWriter{BasePath: out}
+	if err := cb.Backup(context.Background()); !errors.Is(err, errBoom) {
+		t.Fatalf("Backup() = %v, want it to wrap %v", err, errBoom)
+	}
+	if got, want := listFiles(t, out), goldenWithout(t, "flow-versions/", "flows-raw/"); !slices.Equal(got, want) {
+		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+}

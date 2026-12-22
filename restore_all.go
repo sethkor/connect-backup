@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,6 +30,8 @@ type backupStep struct {
 	// skipMissing skips, naming it, an object the instance doesn't have and restore can't make (a phone number, which
 	// is claimed), where a restore in place would refuse it
 	skipMissing bool
+	// redo restores again what named a flow version or alias before it was restored
+	redo bool
 }
 
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
@@ -45,8 +48,12 @@ type backupStep struct {
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
-// claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type
-// from its file in common/ (integrationSteps).
+// claimed is skipped. Vocabularies refer to nothing, and only each language's default refers to them: Connect takes
+// minutes to make one, so the missing ones are made early, without waiting, and waited for at the very end, before the
+// defaults are set. One that can't be restored is passed over (skippable). The instance's integration config refers to
+// nothing restored here, so it goes first, each type from its file in common/ (integrationSteps). Flow and module
+// versions and aliases go once every flow is published; what named one the instance didn't have yet (a queue's outbound
+// flow, another flow) names the flow alone until then, and is restored again after (redoStep).
 var backupSteps = []backupStep{
 	{element: StorageConfigs, restore: true},
 	{element: ApprovedOrigins, restore: true},
@@ -57,6 +64,7 @@ var backupSteps = []backupStep{
 	{element: AgentStatuses, create: true, restore: true},
 	{element: PredefinedAttributes, create: true, restore: true},
 	{element: Views, create: true, restore: true},
+	{element: Vocabularies, create: true, stub: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
 	{element: Prompts, create: true, restore: true},
@@ -72,11 +80,16 @@ var backupSteps = []backupStep{
 	{element: Queues, restore: true},
 	{element: FlowModules, create: true, restore: true},
 	{element: Flows, restore: true},
+	{element: FlowModuleVersions, restore: true},
+	{element: FlowVersions, restore: true},
+	{redo: true},
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
+	{element: Vocabularies, restore: true},
+	{element: DefaultVocabularies, restore: true},
 }
 
 // hierarchyStructureFile is the user hierarchy structure's file in a backup
@@ -125,6 +138,7 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
 		m.source = i
 	}
+	m.versioned = true
 
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
@@ -142,12 +156,16 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
-// or an integration config file whose restore failed (integrationStep)
+// a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), or a flow
+// version or alias (versionsStep)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
 // to the log (the silent check pass says nothing)
 func (m *mapper) skip(err error) {
+	if slices.Contains(m.skipped, err.Error()) {
+		return // several objects name the same missing flow version
+	}
 	m.skipped = append(m.skipped, err.Error())
 	if m.out != nil {
 		m.logf("skipped: %v", err)
@@ -197,9 +215,11 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 	return nil
 }
 
-// integrationSteps are the integration config types a whole-backup restore restores, each from common/<type>.json
+// integrationSteps are the integration config types a whole-backup restore restores, each from common/<type>.json, and
+// the default vocabularies, whose file it restores the same way
 var integrationSteps = map[ConnectElement]bool{StorageConfigs: true, ApprovedOrigins: true, SecurityKeys: true,
-	IntegrationAssociations: true, AuthenticationProfiles: true, AttachedFilesConfigurations: true}
+	IntegrationAssociations: true, AuthenticationProfiles: true, AttachedFilesConfigurations: true,
+	DefaultVocabularies: true}
 
 // sameInstanceOnly are the integration config types a whole-backup restore restores only into the instance the backup
 // came from: storage configs would point another instance at the backed-up instance's buckets and streams, and
@@ -231,6 +251,9 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 	// A failure here (a Connect limit, a call the role may not make, a profile the target lacks) is passed over, as a
 	// prompt's audio is: the integration config goes first, and the rest of the backup doesn't depend on it
 	if err := cr.restoreOne(ctx, m, element, source, "", false); err != nil {
+		if ctx.Err() != nil {
+			return err // the restore was stopped
+		}
 		m.skip(err)
 	}
 	return nil
@@ -238,6 +261,12 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 
 // backupStep runs one step over every backed-up object of its type
 func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backupStep) error {
+	if step.redo {
+		return cr.redoStep(ctx, m)
+	}
+	if step.element == FlowVersions || step.element == FlowModuleVersions {
+		return cr.versionsStep(ctx, m, step.element)
+	}
 	if integrationSteps[step.element] {
 		return cr.integrationStep(ctx, m, step.element)
 	}
@@ -285,9 +314,12 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 			}
 			continue
 		}
+		if !found && !step.create && step.element == Vocabularies {
+			continue // the step before couldn't make it, and said so
+		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
-				if promptAudioSkippable(err) {
+				if skippable(ctx, step.element, err) {
 					m.skip(err) // not made, so there's nothing to restore in place either
 					continue
 				}
@@ -296,7 +328,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
-				if promptAudioSkippable(err) {
+				if skippable(ctx, step.element, err) {
 					m.skip(err)
 					continue
 				}
@@ -307,12 +339,24 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 	return nil
 }
 
+// skippable reports whether a whole-backup restore passes over err, from restoring an object of element, and goes on
+// without it: a prompt whose audio it can't write, and any vocabulary (one that differs from the instance's, which
+// Connect can't change, one it couldn't make, or a limit reached), which nothing but the defaults refers to
+func skippable(ctx context.Context, element ConnectElement, err error) bool {
+	return promptAudioSkippable(err) || (element == Vocabularies && ctx.Err() == nil)
+}
+
 // restoreOne restores one file with the shared mapper and clients: made under newName when it's set, else in place
 func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element ConnectElement, source, newName string, stub bool) error {
 	c := *cr
 	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
 	c.svc = cr.connectAPI()
-	if err := c.Restore(ctx); err != nil {
+	m.deferred = false
+	err := c.Restore(ctx)
+	if r := (redo{element, source}); m.deferred && !slices.Contains(m.redo, r) {
+		m.redo = append(m.redo, r)
+	}
+	if err != nil {
 		if element == PhoneNumbers {
 			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
 			return fmt.Errorf("%s: %w", elementLabel(element), err)

@@ -31,6 +31,9 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 		}
 	},
 	PhoneNumbers: wantPhoneNumber,
+	// The fresh instance's flow and module have the backed-up versions and aliases already: nothing is made
+	FlowVersions:       func(*testing.T, *fakeConnect, string) []interface{} { return nil },
+	FlowModuleVersions: func(*testing.T, *fakeConnect, string) []interface{} { return nil },
 	Flows: func(t *testing.T, src *fakeConnect, newName string) []interface{} {
 		out, err := src.DescribeContactFlow(context.Background(), &connect.DescribeContactFlowInput{})
 		if err != nil {
@@ -433,6 +436,24 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		}
 		return nil
 	},
+	// The fresh instance holds each vocabulary with the same content: in place, only its tags are put back
+	Vocabularies: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, v := range testVocabularies() {
+			if aws.ToString(v.Name)+jsonExtn != file {
+				continue
+			}
+			if newName != "" {
+				return []interface{}{&connect.CreateVocabularyInput{InstanceId: aws.String(testInstanceID),
+					VocabularyName: aws.String(newName), LanguageCode: v.LanguageCode, Content: v.Content, Tags: v.Tags}}
+			}
+			if v.Tags == nil {
+				return nil
+			}
+			return []interface{}{&connect.TagResourceInput{ResourceArn: v.Arn, Tags: v.Tags}}
+		}
+		t.Fatalf("no vocabulary in the source for %s", file)
+		return nil
+	},
 	PredefinedAttributes: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
 		for _, a := range testPredefinedAttributes() {
 			if aws.ToString(a.Name)+jsonExtn != file {
@@ -711,7 +732,7 @@ var restoreFiles = map[ConnectElement]string{
 
 func init() {
 	for _, e := range []ConnectElement{StorageConfigs, ApprovedOrigins, SecurityKeys, IntegrationAssociations,
-		AuthenticationProfiles, AttachedFilesConfigurations} {
+		AuthenticationProfiles, AttachedFilesConfigurations, DefaultVocabularies} {
 		restoreFiles[e] = filepath.Join("common", string(e)+".json")
 		noCreate[e] = true
 	}
@@ -720,7 +741,7 @@ func init() {
 // noCreate are the types restore --create doesn't apply to, and prompts, which a local round trip can't create (a
 // new prompt's audio has to be in S3: TestRestorePromptCreate covers it)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true, Prompts: true, PhoneNumbers: true}
+	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

@@ -4,16 +4,18 @@
 # the aws-integration environment, as a role that may use only the test instances, the test bucket and the test
 # function's permission for Connect; there are no stored keys.
 #
-# On a push to any branch (not Dependabot's, which gets no token) and by hand. Never on pull_request,
-# pull_request_target or workflow_run: the role trusts any job that names aws-integration, and a fork's pull request
-# must never get one. No job here or anywhere else that runs for a pull request may name aws-integration or call this
-# workflow.
+# On a push to master or to an itest/ branch, and by hand. A pull request's commit is pushed to itest/<its branch>
+# once its review has passed (CONTRIBUTING.md), so each takes one run, not one a push; the run shows on the pull
+# request, whose head is the same commit. Never on pull_request, pull_request_target or workflow_run: the role trusts
+# any job that names aws-integration, and a fork's pull request must never get one. No job here or anywhere else that
+# runs for a pull request may name aws-integration or call this workflow.
 name: Integration (AWS)
 
 on:
   push:
-    branches-ignore: ["dependabot/**"]
-    paths-ignore: ["**.md"]
+    # No paths or paths-ignore: a new itest/ branch holds only commits already pushed, in which GitHub's path filters
+    # find no changed file, so the run would never start (seen 2026-12-22).
+    branches: [master, "itest/**"]
   workflow_dispatch:
 
 permissions:
@@ -24,9 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: aws-integration
     # One run at a time, whatever the branch: every run seeds, changes and restores the same two instances. A run
-    # in progress is never cancelled; GitHub keeps one more waiting, and a newer push replaces the one waiting.
+    # in progress is never cancelled, and queue: max keeps up to 100 waiting their turn rather than cancelling all but
+    # the newest: each was asked for, or is master's.
     concurrency:
       group: integration-aws
+      queue: max
       cancel-in-progress: false
     permissions:
       contents: read
