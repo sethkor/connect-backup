@@ -91,6 +91,12 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	m := cr.mapper(b.Arn)
 	svc := cr.connectAPI()
 
+	// Connect refuses a template without constraints: a backup without them sends none set
+	constraints := b.Constraints
+	if constraints == nil {
+		constraints = &types.TaskTemplateConstraints{}
+	}
+
 	var flow, selfAssign *string
 	var hooks *types.TaskTemplateContactHooks
 	if !cr.stub {
@@ -117,7 +123,7 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	if cr.NewName != "" {
 		out, err := svc.CreateTaskTemplate(ctx, &connect.CreateTaskTemplateInput{
 			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), Description: b.Description,
-			Fields: b.Fields, Constraints: b.Constraints, Defaults: b.Defaults, Status: b.Status,
+			Fields: b.Fields, Constraints: constraints, Defaults: b.Defaults, Status: b.Status,
 			ContactFlowId: flow, SelfAssignFlowId: selfAssign, ContactHooks: hooks,
 		})
 		if err != nil {
@@ -137,7 +143,7 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	}
 	if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
 		InstanceId: cr.ConnectInstanceId, TaskTemplateId: id, Name: b.Name, Description: b.Description,
-		Fields: b.Fields, Constraints: b.Constraints, Defaults: b.Defaults, Status: b.Status,
+		Fields: b.Fields, Constraints: constraints, Defaults: b.Defaults, Status: b.Status,
 		ContactFlowId: flow, SelfAssignFlowId: selfAssign, ContactHooks: hooks,
 	}); err != nil {
 		return fmt.Errorf("could not update task template: %w", err)

@@ -102,7 +102,8 @@ func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
 	}
 
 	noFlow := targetFrom(t, TaskTemplates, FlowModules)
-	cr.ConnectSvc = noFlow
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: TaskTemplates,
+		ConnectSvc: noFlow}
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "example-flow") {
 		t.Errorf("Restore() = %v, want ErrUnmapped naming the flow", err)
