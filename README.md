@@ -367,7 +367,7 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Prompts, with their audio: `--type prompts` (new audio only from a backup in S3: see
   [How are prompts restored?](#how-are-prompts-restored))
 - [X] Security Profiles, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
-- [X] Phone Numbers, in place only: their description, the flow they're routed to and their tags (restore never claims
+- [X] Phone Numbers, only into the instance that has claimed the number: their description, the flow they're routed to and their tags (restore never claims
   or releases a number): `--type phone-numbers`
 - [X] Agent Statuses, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
 - [X] Evaluation forms, as a new version, activated when the backed-up version was the active one: `--type
@@ -442,10 +442,11 @@ it came from) in dependency order: agent statuses (the custom ones), predefined 
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
-connects, flow modules, then the security profiles whole, flows, module and flow versions and aliases, the task templates whole
-(once the flows they name are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
-templates), and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
-its ID), and the vocabularies and each language's default. It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
+connects, flow modules, flows, module and flow versions and aliases, the task templates whole (once the flows they name
+are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
+templates), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
+published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
+default. It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
@@ -539,6 +540,15 @@ a flow, queue, quick connect or other object in it names a flow's version or ali
 instance is refused, saying it isn't in the backup: take a fresh backup with this version, and restore from that. For
 the role that runs `restore`, the [restore IAM table](#iam-policy) has their rows; `restore --all` needs them when the
 backup has versions or aliases, and otherwise nothing new.
+
+**Behaviour to know about.**
+- `restore --all` no longer counts what restore never makes or changes as missing: the instance's own agent statuses
+  (Available, Offline) and the security profiles AWS manages.
+- `restore --all` now restores the security profiles whole after the rules rather than before the flows, so one Connect
+  refuses no longer leaves flows it made unpublished.
+- A routing profile whose manual assignment queues file is in the backup's bucket but can't be read is refused before
+  any change, where before those queues were left alone with a warning.  A restore that may not list the bucket can't
+  tell that from a missing file, and still warns.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
@@ -919,7 +929,7 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 
 | Command | Actions |
 |---|---|
-| `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
+| `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too. In place without `s3:ListBucket`, a routing profile's manual assignment queues file that can't be read is taken as missing, with a warning |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, `connect:SearchVocabularies` (on `instance/*/vocabulary/*`), and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
 | `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `flow-module-versions`, `flow-versions`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`, `vocabularies`, `default-vocabularies`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
@@ -984,8 +994,9 @@ It's the right tool if you want an instance managed as a stack from here on. It 
 - **Restoring means deploying a stack.** connect-backup writes the [types it restores](#restoration) back into an
   instance as it is, one type or the whole backup, with a `--dry-run` first. Most go into the same instance or another,
   matching objects by name and rewriting the ARNs in flow content to the target's (see
-  [Restoring to another connect instance](#restoring-to-another-connect-instance)); phone numbers and the instance's
-  Lambda functions, Lex bots and attributes go back only into the instance they came from.
+  [Restoring to another connect instance](#restoring-to-another-connect-instance)); a phone number
+  goes back only into the instance that has claimed it, and the instance's Lambda functions, Lex bots and attributes
+  only into the one they came from.
 
 The two work together: a connect-backup backup to recover from, and the IaC generator if you later want the instance
 in CloudFormation.
@@ -1058,11 +1069,12 @@ other's, where the instance doesn't have them; and one that Connect refuses to m
 
 #### How are phone numbers restored?
 In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:
-the same number's ID in the instance the backup came from, the same number in another. Restore puts back its
+in the instance the backup came from, by its ID, or else by the number itself (released and claimed again since, it
+has a new ID); in another, by the number. Restore puts back its
 description and the flow it's routed to (that flow must exist in the instance: by ID, or by name in another), and adds
 its tags. It never claims or releases a number, so a number the instance hasn't claimed (released, or moved to another
 instance, since the backup) is refused before any change (skipped, by `--all`), and so is `--create`. Messages name a
-number by its backed-up ID, not the number. A backup with no description, or routed to no flow, leaves the number's description, or
+number by its backed-up ID, not the number, and leave the number out of its file's name. A backup with no description, or routed to no flow, leaves the number's description, or
 flow, as it is.
 
 #### How are queues restored?
@@ -1111,7 +1123,8 @@ backup holds them. Connect can't rename a profile, so it keeps the instance's na
 modules and the hierarchy group must exist in the instance: by ID in the instance the backup came from, by name in
 another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
 their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
-agent that isn't there, and the restore stops at that profile.
+agent that isn't there, and the restore stops at that profile (`restore --all` by then has restored everything but
+that profile, any security profiles after it and the phone numbers).
 
 #### How are agent statuses restored?
 From a status's file in `agent-statuses/`. Only a custom status (type `CUSTOM`) is restored: the instance's own
@@ -1186,7 +1199,8 @@ A routing profile's agent availability timer is set from its file, when the file
 (`routing-profile-manual-assignment-queues/`) are matched by name like its other queues; those it lacks are associated,
 and none are removed. A backup without that file (one older than v0.9.0, or one whose list of them failed) leaves them
 as they are, with a warning. From S3, a restore that may not list the bucket gets
-403 for a missing file, so a file it can't read is taken as missing too.
+403 for a missing file, so a file it can't read is taken as missing too; one the bucket's list shows is there is
+refused instead, before any change.
 
 #### How are task templates and views restored?
 A task template restores in place by its ID (in another instance, the template of its name there), or with

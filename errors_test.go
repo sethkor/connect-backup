@@ -293,7 +293,7 @@ func TestBackupRoutingProfileQueuesPaged(t *testing.T) {
 		TheWriter:       fw,
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.backupRoutingProfileQueues(context.Background(), testProfileID); err != nil {
+	if err := cb.backupRoutingProfile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, testInstanceID, "routing-profile-queues", testProfileID+".json"))
@@ -484,6 +484,11 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
 			"routing-profile-manual-assignment-queues/"}},
+		// Deleted between being described and its queues listed: no part of it is written, as restore needs all of it
+		{"ListRoutingProfileQueues", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
+			"routing-profile-manual-assignment-queues/"}},
+		{"ListRoutingProfileManualAssignmentQueues", notFound, RoutingProfiles, []string{"routing-profiles/",
+			"routing-profile-queues/", "routing-profile-manual-assignment-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		// Deleted between being described and their overrides or child hours listed
 		{"ListHoursOfOperationOverrides", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
