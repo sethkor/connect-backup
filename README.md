@@ -463,6 +463,10 @@ wish to rename **all** contact flows pass the `--all-flows` flag. The default pr
 to use) which will mean it will sort the renamed flows at the bottom.  You can run this when you first create a connect
 instance or any time after.  As the Name is really only metadata, renaming flows won't impact any references or live call flows.
 
+It prints each flow's name and new name, then asks before renaming anything, as a bulk rename can't easily be undone.
+`--dry-run` stops after printing them. `--yes` (`-y`) renames without asking (or printing them first): give it in a
+script, where a run with no answer exits non-zero and renames nothing. If the flows can't all be listed, none is renamed.
+
 ## Writing to another account's bucket
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
 (Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
@@ -473,6 +477,10 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
+
+### To v0.10.0 (from v0.9.0)
+**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
+to a script that runs it ([Renaming all the contact flows](#renaming-all-the-contact-flows)).
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
