@@ -386,7 +386,7 @@ func wantPhoneNumber(t *testing.T, src *fakeConnect, _ string) []interface{} {
 		&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: n.PhoneNumberId, PhoneNumberDescription: n.PhoneNumberDescription},
 		&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(testInstanceID), PhoneNumberId: n.PhoneNumberId,
 			ContactFlowId: aws.String(testFlowID)},
-		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: n.Tags},
+		&connect.TagResourceInput{ResourceArn: n.PhoneNumberArn, Tags: restoredTags(n.Tags)},
 	}
 }
 

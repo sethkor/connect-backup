@@ -415,9 +415,9 @@ it came from) in dependency order: agent statuses (the custom ones), predefined 
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
-connects, flow modules, then the security profiles whole, flows, the task templates whole (once the flows they name
+connects, flow modules, flows, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
-templates), and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
+templates), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
 its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
@@ -473,6 +473,16 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
+
+### To v0.10.0 (from v0.9.0)
+**Behaviour to know about.**
+- `restore --all` no longer counts what restore never makes or changes as missing: the instance's own agent statuses
+  (Available, Offline) and the security profiles AWS manages.
+- `restore --all` now restores the security profiles whole after the rules rather than before the flows, so one Connect
+  refuses no longer leaves flows it made unpublished.
+- A routing profile whose manual assignment queues file is in the backup's bucket but can't be read is refused before
+  any change, where before those queues were left alone with a warning.  A restore that may not list the bucket can't
+  tell that from a missing file, and still warns.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
@@ -931,11 +941,12 @@ instance it's matched by name ([Restoring to another connect instance](#restorin
 
 #### How are phone numbers restored?
 In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:
-the same number's ID in the instance the backup came from, the same number in another. Restore puts back its
+in the instance the backup came from, by its ID, or else by the number itself (released and claimed again since, it
+has a new ID); in another, by the number. Restore puts back its
 description and the flow it's routed to (that flow must exist in the instance: by ID, or by name in another), and adds
 its tags. It never claims or releases a number, so a number the instance hasn't claimed (released, or moved to another
 instance, since the backup) is refused before any change (skipped, by `--all`), and so is `--create`. Messages name a
-number by its backed-up ID, not the number. A backup with no description, or routed to no flow, leaves the number's description, or
+number by its backed-up ID, not the number, and leave the number out of its file's name. A backup with no description, or routed to no flow, leaves the number's description, or
 flow, as it is.
 
 #### How are queues restored?
@@ -984,7 +995,8 @@ backup holds them. Connect can't rename a profile, so it keeps the instance's na
 modules and the hierarchy group must exist in the instance: by ID in the instance the backup came from, by name in
 another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
 their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
-agent that isn't there, and the restore stops at that profile.
+agent that isn't there, and the restore stops at that profile (`restore --all` by then has restored everything but
+the phone numbers).
 
 #### How are agent statuses restored?
 From a status's file in `agent-statuses/`. Only a custom status (type `CUSTOM`) is restored: the instance's own
@@ -1033,7 +1045,8 @@ A routing profile's agent availability timer is set from its file, when the file
 (`routing-profile-manual-assignment-queues/`) are matched by name like its other queues; those it lacks are associated,
 and none are removed. A backup without that file (one older than v0.9.0, or one whose list of them failed) leaves them
 as they are, with a warning. From S3, a restore that may not list the bucket gets
-403 for a missing file, so a file it can't read is taken as missing too.
+403 for a missing file, so a file it can't read is taken as missing too; one the bucket's list shows is there is
+refused instead, before any change.
 
 #### How are task templates and views restored?
 A task template restores in place by its ID (in another instance, the template of its name there), or with

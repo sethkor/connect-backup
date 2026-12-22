@@ -69,7 +69,8 @@ func (cb ConnectBackup) backupRoutingProfileQueues(ctx context.Context, routingP
 	})
 
 	if err != nil {
-		return cb.done(RoutingProfileQueues, wrapf(err, "list routing profile queues"))
+		// A profile deleted since it was described is skipped, not failed
+		return cb.describeFailed(RoutingProfileQueues, err, "list routing profile queues of %s", routingProfileId)
 	}
 	return cb.done(RoutingProfileQueues,
 		wrapf(cb.TheWriter.writeList(routingProfileId, allOutputs), "write routing profile queues"))
@@ -89,7 +90,8 @@ func (cb ConnectBackup) backupRoutingProfileManualQueues(ctx context.Context, ro
 		all = append(all, output.RoutingProfileManualAssignmentQueueConfigSummaryList...)
 	})
 	if err != nil {
-		return cb.done(RoutingProfileManualQueues, wrapf(err, "list routing profile manual assignment queues"))
+		return cb.describeFailed(RoutingProfileManualQueues, err, "list routing profile manual assignment queues of %s",
+			routingProfileId)
 	}
 	return cb.done(RoutingProfileManualQueues,
 		wrapf(cb.TheWriter.writeList(routingProfileId, all), "write routing profile manual assignment queues"))
@@ -120,9 +122,13 @@ func (cr *ConnectRestore) restoreRoutingProfile(ctx context.Context) error {
 	// they were backed up (v0.8.0 and older), or one whose list failed, has no file: its manual assignment queues are
 	// left as they are, with a warning. (The profile's AssociatedManualAssignmentQueueIds can't tell: Connect's
 	// DescribeRoutingProfile leaves it empty.) S3 answers a missing object with 403 when the restore may not list the
-	// bucket, so a forbidden file is taken as missing too.
+	// bucket, so a forbidden file is taken as missing too, unless the bucket's list shows it's there.
 	manualSource := cr.siblingSource(RoutingProfileManualQueues, safeFileName(*theProfile.RoutingProfileId))
 	manualConfigs, manualNames, err := cr.readManualQueueConfigs(ctx, manualSource)
+	if isForbidden(err) && cr.sourceListed(ctx, manualSource) {
+		return fmt.Errorf("the backup has routing profile %q's manual assignment queues, but they can't be read: %w",
+			aws.ToString(theProfile.Name), err)
+	}
 	if isNotFound(err) || isForbidden(err) {
 		log.Printf("routing profile %q: no manual assignment queues file %s in the backup, or it can't be read "+
 			"(%v): its manual assignment queues are left as they are", aws.ToString(theProfile.Name), manualSource, err)

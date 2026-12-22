@@ -187,8 +187,38 @@ func cleanS3Key(key string) (string, bool) {
 	return cleaned, true
 }
 
+// hiddenNumberError is an error with a phone number taken out of its text
+type hiddenNumberError struct {
+	error
+	text string
+}
+
+func (e hiddenNumberError) Error() string { return e.text }
+func (e hiddenNumberError) Unwrap() error { return e.error }
+
+// hideNumber is err, from reading source, without the number in its text when source is a phone number's backup file,
+// which is named for it: the path, and S3's own messages, hold that name. Any other file's error is as it was.
+func hideNumber(source string, err error) error {
+	// Either separator: a Windows path has both, and an s3:// source only "/"
+	i := strings.LastIndexAny(source, `/\`)
+	if err == nil || i < 0 || !strings.HasSuffix(source[:i], string(PhoneNumbers)) {
+		return err
+	}
+	// Without its "+", which a URL escapes
+	number := strings.TrimPrefix(strings.TrimSuffix(source[i+1:], jsonExtn), "+")
+	if number == "" {
+		return err
+	}
+	return hiddenNumberError{err, strings.ReplaceAll(err.Error(), number, "(number)")}
+}
+
 // readSource reads a backup file: an s3:// object, its key cleaned (cleanS3Key), or otherwise a file
 func (cr *ConnectRestore) readSource(ctx context.Context, source string) ([]byte, error) {
+	data, err := cr.readFile(ctx, source)
+	return data, hideNumber(source, err)
+}
+
+func (cr *ConnectRestore) readFile(ctx context.Context, source string) ([]byte, error) {
 	if bucket, key, ok := s3Object(source); ok {
 		key, ok = cleanS3Key(key)
 		if !ok {
@@ -224,7 +254,7 @@ func (cr *ConnectRestore) readJSON(ctx context.Context, source string, destinati
 		return err
 	}
 	if err := decodeBackup(data, destination); err != nil {
-		return fmt.Errorf("could not unmarshal json source %s: %w", source, err)
+		return hideNumber(source, fmt.Errorf("could not unmarshal json source %s: %w", source, err))
 	}
 	return nil
 }

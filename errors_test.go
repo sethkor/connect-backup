@@ -451,6 +451,10 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
 			"routing-profile-manual-assignment-queues/"}},
+		// Deleted between being described and its queues listed
+		{"ListRoutingProfileQueues", notFound, RoutingProfileQueues, []string{"routing-profile-queues/"}},
+		{"ListRoutingProfileManualAssignmentQueues", notFound, RoutingProfileManualQueues,
+			[]string{"routing-profile-manual-assignment-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		// Deleted between being described and their overrides or child hours listed
 		{"ListHoursOfOperationOverrides", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
