@@ -2,7 +2,7 @@ package connect_backup
 
 // The email channel (https://github.com/sethkor/connect-backup/issues/122): the instance's email addresses, each with
 // its alias, and the addresses each queue's agents can send from. An address can name a person, so messages name one by
-// its ID, never the address, as they do phone numbers.
+// its ID, not the address, but for errors from Connect or about reading its file, which can hold it.
 
 import (
 	"bytes"
@@ -235,6 +235,21 @@ func (cr *ConnectRestore) restoreEmailAddress(ctx context.Context) error {
 	}
 
 	if b.Description != nil || b.DisplayName != nil {
+		// Whether Connect keeps or clears one of the two left out of the call isn't documented, so one the backup has
+		// none of is sent as it is
+		if b.Description == nil || b.DisplayName == nil {
+			current, err := svc.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{
+				InstanceId: cr.ConnectInstanceId, EmailAddressId: id,
+			})
+			if err != nil {
+				return fmt.Errorf("could not describe email address %s: %w", backupID, err)
+			}
+			if b.Description == nil {
+				b.Description = current.Description
+			} else {
+				b.DisplayName = current.DisplayName
+			}
+		}
 		if _, err := svc.UpdateEmailAddressMetadata(ctx, &connect.UpdateEmailAddressMetadataInput{
 			InstanceId: cr.ConnectInstanceId, EmailAddressId: id, Description: b.Description, DisplayName: b.DisplayName,
 		}); err != nil {
@@ -347,7 +362,7 @@ func (cr *ConnectRestore) checkUnmadeAddresses(ctx context.Context, m *mapper) e
 }
 
 // maxQueueEmailAddresses is the most email addresses a queue can have, its default outbound one included, and the most
-// AssociateQueueEmailAddresses takes in one call
+// AssociateQueueEmailAddresses takes in one call. One place is the default's: with none, a queue can have one fewer.
 const maxQueueEmailAddresses = 50
 
 // queueEmail is the email addresses to give a queue, by the instance's IDs: its default outbound one, nil for none, and
@@ -429,15 +444,18 @@ func (cr *ConnectRestore) keepQueueEmail(ctx context.Context, svc ConnectAPI, m 
 	for _, c := range current {
 		all = append(all, aws.ToString(c.Id))
 	}
-	total := 0
+	total, limit := 0, maxQueueEmailAddresses-1
 	var outbound []string
+	if email.outbound != nil || slices.ContainsFunc(current, func(c types.EmailAddressSummary) bool { return c.IsDefaultOutboundEmail }) {
+		limit = maxQueueEmailAddresses
+	}
 	if email.outbound != nil {
 		outbound, total = []string{*email.outbound}, 1
 	}
 	email.others = setDifference(all, outbound)
-	if total += len(email.others); total > maxQueueEmailAddresses {
+	if total += len(email.others); total > limit {
 		err := fmt.Errorf("queue %q would have %d email addresses, the backup's and those added since, and can have %d: "+
-			"take some off it first", name, total, maxQueueEmailAddresses)
+			"take some off it first", name, total, limit)
 		if !cr.all {
 			return queueEmail{}, err
 		}
@@ -465,13 +483,17 @@ func (cr *ConnectRestore) restoreQueueEmail(ctx context.Context, svc ConnectAPI,
 	}
 	current, err := listQueueEmailAddresses(ctx, svc, in, queueID)
 	if err != nil {
-		return fmt.Errorf("could not list queue email addresses: %w", err)
+		return fmt.Errorf("could not list queue email addresses, so any of these it lacks aren't added (IDs in the instance): %s: %w",
+			strings.Join(email.others, ", "), err)
 	}
 	have := make([]string, 0, len(current))
 	for _, c := range current {
 		have = append(have, aws.ToString(c.Id))
 	}
-	for chunk := range slices.Chunk(setDifference(email.others, have), maxQueueEmailAddresses) {
+	// The errors name the addresses: a default just replaced may be gone from the queue, so that a second restore
+	// wouldn't know of it
+	missing := setDifference(email.others, have)
+	for chunk := range slices.Chunk(missing, maxQueueEmailAddresses) {
 		var configs []types.EmailAddressConfig
 		for _, id := range chunk {
 			configs = append(configs, types.EmailAddressConfig{EmailAddressId: aws.String(id)})
@@ -479,7 +501,7 @@ func (cr *ConnectRestore) restoreQueueEmail(ctx context.Context, svc ConnectAPI,
 		if _, err := svc.AssociateQueueEmailAddresses(ctx, &connect.AssociateQueueEmailAddressesInput{
 			InstanceId: in, QueueId: queueID, EmailAddressesConfig: configs,
 		}); err != nil {
-			return fmt.Errorf("could not add email addresses to the queue: %w", err)
+			return fmt.Errorf("could not add email addresses to the queue (IDs in the instance): %s: %w", strings.Join(missing, ", "), err)
 		}
 	}
 	return nil

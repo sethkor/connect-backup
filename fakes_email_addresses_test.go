@@ -157,7 +157,7 @@ func (f *fakeTarget) DescribeEmailAddress(_ context.Context, in *connect.Describ
 func (f *fakeTarget) ListQueueEmailAddresses(context.Context, *connect.ListQueueEmailAddressesInput, ...func(*connect.Options)) (*connect.ListQueueEmailAddressesOutput, error) {
 	var out []types.EmailAddressSummary
 	for _, id := range f.queueEmail {
-		out = append(out, types.EmailAddressSummary{Id: aws.String(id)})
+		out = append(out, types.EmailAddressSummary{Id: aws.String(id), IsDefaultOutboundEmail: id == f.queueDefault})
 	}
 	return &connect.ListQueueEmailAddressesOutput{EmailAddressMetadataList: out}, f.emailErrs["ListQueueEmailAddresses"]
 }
