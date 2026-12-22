@@ -167,7 +167,7 @@ func TestRestoreViewSkipsOthers(t *testing.T) {
 // published content is published, then its edits saved over it, on the target's view
 func TestRestoreViewIntoAnotherInstance(t *testing.T) {
 	target := targetFrom(t, Views)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: target, Element: Views,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, ConnectSvc: target, Element: Views,
 		Source: filepath.Join(goldenBackup, string(Views), "example-edited-view.json")}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)

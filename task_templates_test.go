@@ -86,7 +86,7 @@ func TestBackupTaskTemplateDeleted(t *testing.T) {
 func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
 	source := filepath.Join(goldenBackup, string(TaskTemplates), "example-task-template.json")
 	target := targetFrom(t, TaskTemplates, Flows, FlowModules)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: TaskTemplates,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: TaskTemplates,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
 	}
 
 	noFlow := targetFrom(t, TaskTemplates, FlowModules)
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: TaskTemplates,
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: TaskTemplates,
 		ConnectSvc: noFlow}
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "example-flow") {

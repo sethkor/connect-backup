@@ -257,7 +257,7 @@ func TestRestoreEvaluationFormIntoAnotherInstance(t *testing.T) {
 				Value: &types.EvaluationReviewNotificationRecipientValue{UserId: aws.String(testUserID)}}}}
 	})
 	target := targetFrom(t, EvaluationForms, Users)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: EvaluationForms,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: EvaluationForms,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -313,7 +313,7 @@ func TestRestoreEvaluationFormFails(t *testing.T) {
 	}
 
 	empty := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: EvaluationForms,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: EvaluationForms,
 		ConnectSvc: empty}
 	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) ||
 		!strings.Contains(err.Error(), `--create "example-evaluation-form"`) {
@@ -562,6 +562,36 @@ func TestCheckMissingOneOfTitle(t *testing.T) {
 	err := cr.checkMissing(context.Background(), cr.mapper(aws.String(testInstanceArn)))
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `has no evaluation forms "`+title+`": make them with --create-missing`) {
 		t.Errorf("checkMissing() = %v, want the form named as missing", err)
+	}
+}
+
+// noVocabularyAccess is a target whose role may not list vocabularies
+type noVocabularyAccess struct{ *fakeTarget }
+
+func (noVocabularyAccess) SearchVocabularies(context.Context, *connect.SearchVocabulariesInput, ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return nil, errBoom
+}
+
+// TestCheckMissingListsOnlyBackedUpTypes checks the instance isn't asked for a type the backup holds nothing of, which
+// the role may have no permission to list, and is for one it does
+func TestCheckMissingListsOnlyBackedUpTypes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	check := func() error {
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: root, all: true,
+			ConnectSvc: noVocabularyAccess{targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)}}
+		return cr.checkMissing(context.Background(), cr.mapper(aws.String(testInstanceArn)))
+	}
+	if err := check(); !errors.Is(err, errBoom) {
+		t.Errorf("a backup with vocabularies: %v, want the list's failure", err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, string(Vocabularies))); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err != nil {
+		t.Errorf("a backup with none: %v, want nil", err)
 	}
 }
 

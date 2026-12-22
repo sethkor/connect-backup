@@ -1,7 +1,10 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -210,6 +213,150 @@ func TestRestoreSecurityProfileUpdateFails(t *testing.T) {
 	for _, c := range dst.calls {
 		if _, ok := c.(*connect.TagResourceInput); ok {
 			t.Error("tagged a profile whose update failed")
+		}
+	}
+}
+
+// granularAccess is a granular access control configuration with one attribute's allowed values
+func granularAccess(values []string) *types.GranularAccessControlConfiguration {
+	return &types.GranularAccessControlConfiguration{
+		DataTableAccessControlConfiguration: &types.DataTableAccessControlConfiguration{
+			PrimaryAttributeAccessControlConfiguration: &types.PrimaryAttributeAccessControlConfigurationItem{
+				PrimaryAttributeValues: []types.PrimaryAttributeValue{{
+					AccessType: types.AccessTypeAllow, AttributeName: aws.String("example-attribute"), Values: values,
+				}},
+			},
+		},
+	}
+}
+
+// TestSecurityProfileUpdateComparesNestedLists checks the order of a list inside a setting, and nil for empty there, is
+// no difference, while another value is
+func TestSecurityProfileUpdateComparesNestedLists(t *testing.T) {
+	profile := func(g *types.GranularAccessControlConfiguration, permissions []string) *securityProfileBackup {
+		return &securityProfileBackup{
+			SecurityProfile: &types.SecurityProfile{GranularAccessControlConfiguration: g},
+			Applications: []types.Application{{Namespace: aws.String("example-app"), ApplicationPermissions: permissions,
+				Type: types.ApplicationTypeThirdPartyApplication}},
+		}
+	}
+	for _, tt := range []struct {
+		name                   string
+		backup, now            *securityProfileBackup
+		granular, applications bool // sent
+	}{
+		{"another order", profile(granularAccess([]string{"a", "b"}), []string{"x", "y"}),
+			profile(granularAccess([]string{"b", "a"}), []string{"y", "x"}), false, false},
+		{"nil for empty", profile(granularAccess([]string{}), []string{}), profile(granularAccess(nil), nil), false, false},
+		{"another value", profile(granularAccess([]string{"a", "b"}), []string{"x", "y"}),
+			profile(granularAccess([]string{"a", "c"}), []string{"x", "z"}), true, true},
+		{"none now", profile(granularAccess([]string{"a"}), nil), profile(nil, nil), true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID)}
+			in := cr.securityProfileUpdate(aws.String(testSecProfileID), tt.backup, tt.now)
+			granular := in != nil && in.GranularAccessControlConfiguration != nil
+			applications := in != nil && in.Applications != nil
+			if granular != tt.granular || applications != tt.applications {
+				t.Errorf("granular access sent %v and applications sent %v, want %v and %v", granular, applications,
+					tt.granular, tt.applications)
+			}
+		})
+	}
+}
+
+// writeManagedProfile adds a profile AWS manages to the backup folder root, allowing a flow module the backup lacks
+func writeManagedProfile(t *testing.T, root string) string {
+	t.Helper()
+	data, err := encodeBackup(securityProfileBackup{
+		SecurityProfile: &types.SecurityProfile{Id: aws.String(testNewSecProfileID), Type: types.SecurityProfileTypeAwsManaged,
+			Arn:                 aws.String(testInstanceArn + "/security-profile/" + testNewSecProfileID),
+			SecurityProfileName: aws.String("example-managed-profile")},
+		Permissions: []string{}, Applications: []types.Application{}, AllowedAIAgents: []types.AIAgent{},
+		AllowedFlowModules: []types.FlowModule{{FlowModuleId: aws.String(testSecModuleID), Type: types.FlowModuleTypeMcp}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, string(SecurityProfiles), "example-managed-profile.json")
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+// copyGoldenBackup copies the golden backup to a new folder, for a test to change
+func copyGoldenBackup(t *testing.T) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), testInstanceID)
+	if err := os.CopyFS(root, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// TestRestoreSecurityProfileAWSManagedUnmapped leaves a profile AWS manages alone in another instance too, even one
+// allowing a flow module that can't be mapped
+func TestRestoreSecurityProfileAWSManagedUnmapped(t *testing.T) {
+	target := targetFrom(t, SecurityProfiles)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: writeManagedProfile(t, copyGoldenBackup(t)),
+		Element: SecurityProfiles, ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Error(err)
+	}
+	if len(target.writes) != 0 {
+		t.Errorf("changed the instance: %q", target.writeNames())
+	}
+}
+
+// TestRestoreBackupLeavesSystemObjects restores a backup whose AWS-managed security profile, and whose Available and
+// Offline agent statuses, the target has none of: they're not missing, since restore never makes them, and each is said
+// to be left alone once
+func TestRestoreBackupLeavesSystemObjects(t *testing.T) {
+	root := copyGoldenBackup(t)
+	writeManagedProfile(t, root)
+	for _, createMissing := range []bool{false, true} {
+		target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+		target.objects[AgentStatuses] = slices.DeleteFunc(target.objects[AgentStatuses],
+			func(r objectRef) bool { return r.name != "example-agent-status" })
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root, ConnectSvc: target,
+			CreateMissing: createMissing}
+		err := cr.RestoreBackup(context.Background())
+		log.SetOutput(os.Stderr)
+		if err != nil {
+			t.Fatalf("CreateMissing %v: %v", createMissing, err)
+		}
+		for _, want := range []string{`security profile "example-managed-profile"`, `agent status "Available"`,
+			`agent status "Offline"`} {
+			if n := strings.Count(logged.String(), want); n != 1 {
+				t.Errorf("CreateMissing %v: %s logged %d times, want once:\n%s", createMissing, want, n, logged.String())
+			}
+		}
+	}
+}
+
+// refusingTarget refuses every security profile update, as Connect does one naming an AI agent that isn't there
+type refusingTarget struct{ *fakeTarget }
+
+func (refusingTarget) UpdateSecurityProfile(context.Context, *connect.UpdateSecurityProfileInput, ...func(*connect.Options)) (*connect.UpdateSecurityProfileOutput, error) {
+	return nil, errBoom
+}
+
+// TestRestoreBackupSecurityProfileRefused checks a security profile Connect refuses doesn't leave the flows this
+// restore made unpublished
+func TestRestoreBackupSecurityProfileRefused(t *testing.T) {
+	target := targetFrom(t, notRestorable...)
+	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, CreateMissing: true,
+		ConnectSvc: refusingTarget{target}}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, errBoom) {
+		t.Fatalf("RestoreBackup() = %v, want the update's failure", err)
+	}
+	for _, want := range []string{"UpdateContactFlowContent", "UpdateTaskTemplate", "CreateRule"} {
+		if !slices.Contains(target.writeNames(), want) {
+			t.Errorf("no %s before the refused security profile: %q", want, target.writeNames())
 		}
 	}
 }

@@ -125,7 +125,7 @@ func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 				EvaluationFormId: aws.String(testEvaluationFormID)}})
 	})
 	target := targetFrom(t, Rules, Flows, Users, Queues, EvaluationForms, TaskTemplates)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Rules,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: Rules,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestRestoreRuleUnmappable(t *testing.T) {
 				elements = elements[1:]
 			}
 			target := targetFrom(t, elements...)
-			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Rules,
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: Rules,
 				NewName: tt.create, ConnectSvc: target}
 			err := cr.Restore(context.Background())
 			if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), tt.want) {
