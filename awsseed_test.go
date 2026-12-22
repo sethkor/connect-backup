@@ -1051,7 +1051,8 @@ func seedFormItems() []types.EvaluationFormItem {
 
 // maxFormVersions is when the seeded form is made again: every run adds versions to it, on both instances, and Connect
 // allows a form 50 (its feature specifications), then refuses with "Versions limit exceeded". It leaves room for the
-// versions one run adds.
+// versions one run adds, and to spare: with all 50, deleting the form was retried for 14 minutes (run 51001520864), and
+// with 48 it worked at once.
 const maxFormVersions = 40
 
 // seedEvaluationFormIn makes the seeded evaluation form, or activates its latest version if none is active. A form
@@ -1079,10 +1080,11 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 		return err
 	}
 	if found != nil && found.LatestVersion >= maxFormVersions {
-		// With no version named, the whole form goes, every version of it
+		// With no version named, the whole form goes, every version of it. A few tries only (LoadAWSConfig's 31, backing
+		// off to 5 minutes, outlast the tests), so a refusal is reported
 		if _, err := svc.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
 			InstanceId: in, EvaluationFormId: found.EvaluationFormId,
-		}); err != nil {
+		}, func(o *connect.Options) { o.RetryMaxAttempts = 5 }); err != nil {
 			return fmt.Errorf("delete the form at version %d: %w", found.LatestVersion, err)
 		}
 		found = nil
@@ -1106,7 +1108,11 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 			if !errors.As(err, &conflict) || try == 6 {
 				break
 			}
-			time.Sleep(5 * time.Second)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
 		}
 		if err != nil {
 			return err
