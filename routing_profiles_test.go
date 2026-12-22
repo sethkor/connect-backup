@@ -3,10 +3,12 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
 // TestRestoreRoutingProfileRoundTrip backs a routing profile and its queues up to a folder and to S3, then restores
@@ -385,5 +389,97 @@ func TestRestoreRoutingProfileProficiencySettings(t *testing.T) {
 	}
 	if len(dst.calls) != 0 {
 		t.Errorf("changed the profile after a failed list: %s", describeCalls(dst.calls))
+	}
+}
+
+// forbiddenS3 answers GetObject for the key denied with S3's 403, and the bucket's list with listErr when it's set
+type forbiddenS3 struct {
+	*fakeS3
+	denied  string
+	listErr error
+}
+
+func (f forbiddenS3) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	if aws.ToString(in.Key) == f.denied {
+		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}
+	}
+	return f.fakeS3.GetObject(ctx, in, opts...)
+}
+
+func (f forbiddenS3) ListObjectsV2(ctx context.Context, in *s3.ListObjectsV2Input, opts ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.fakeS3.ListObjectsV2(ctx, in, opts...)
+}
+
+// TestRestoreRoutingProfileForbiddenManualQueues refuses, before any change, a manual assignment queues file in S3 that
+// the bucket lists but the restore may not read. One that isn't listed, or whose bucket can't be listed (S3 then answers
+// 403 for a missing object too), is taken as missing, and the rest is restored. A list that fails otherwise refuses too.
+func TestRestoreRoutingProfileForbiddenManualQueues(t *testing.T) {
+	const prefix = "backups/" + testInstanceID + "/"
+	manual := string(RoutingProfileManualQueues) + "/" + testProfileID + jsonExtn
+	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "Access Denied"}
+	for _, tt := range []struct {
+		name    string
+		there   bool
+		listErr error
+		refused error // nil when it's restored
+	}{
+		{"listed", true, nil, denied},
+		{"not listed", false, nil, nil},
+		{"list forbidden", true, denied, nil},
+		{"list failed", true, errBoom, errBoom},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bucket := forbiddenS3{newFakeS3(), prefix + manual, tt.listErr}
+			for _, f := range []string{"routing-profiles/example-routing-profile.json",
+				"routing-profile-queues/" + testProfileID + jsonExtn, manual} {
+				data, err := os.ReadFile(filepath.Join(goldenBackup, filepath.FromSlash(f)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if f != manual || tt.there {
+					bucket.objects[testBucket+"\x00"+prefix+f] = data
+				}
+			}
+			dst := &fakeConnect{}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: RoutingProfiles, ConnectSvc: dst,
+				Source: "s3://" + testBucket + "/" + prefix + "routing-profiles/example-routing-profile.json", S3Svc: bucket}
+			err := cr.Restore(context.Background())
+			if tt.refused == nil {
+				if err != nil || len(dst.calls) == 0 {
+					t.Errorf("Restore() = %v with calls %s, want the rest restored", err, describeCalls(dst.calls))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.refused.Error()) || len(dst.calls) != 0 {
+				t.Errorf("Restore() = %v with calls %s, want it refused before any: %v", err, describeCalls(dst.calls), tt.refused)
+			}
+		})
+	}
+}
+
+// TestRestoreManualQueuesInChunks associates 11 manual assignment queues, one more than a call takes, in two calls
+func TestRestoreManualQueuesInChunks(t *testing.T) {
+	var configs []types.RoutingProfileManualAssignmentQueueConfig
+	for i := range maxRoutingProfileQueueConfigs + 1 {
+		configs = append(configs, types.RoutingProfileManualAssignmentQueueConfig{QueueReference: &types.RoutingProfileQueueReference{
+			QueueId: aws.String(fmt.Sprintf("00000000-0000-0000-0001-%012d", i)), Channel: types.ChannelChat}})
+	}
+	dst := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID)}
+	if err := cr.restoreManualQueues(context.Background(), dst, aws.String(testProfileID), configs, nil); err != nil {
+		t.Fatal(err)
+	}
+	var sizes []int
+	var sent []types.RoutingProfileManualAssignmentQueueConfig
+	for _, c := range dst.calls {
+		in := c.(*connect.AssociateRoutingProfileQueuesInput)
+		sizes = append(sizes, len(in.ManualAssignmentQueueConfigs))
+		sent = append(sent, in.ManualAssignmentQueueConfigs...)
+	}
+	if !slices.Equal(sizes, []int{10, 1}) || !reflect.DeepEqual(sent, configs) {
+		t.Errorf("sent %v to a call, %d in all, want 10 then 1, each once", sizes, len(sent))
 	}
 }

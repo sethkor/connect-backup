@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,9 +35,11 @@ var ErrUnmapped = errors.New("no single match in the instance restored into")
 
 // objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
 // group, its path of names from the top, groupPathSep between them; for a phone number, the number). own is the
-// object's own name (a group's last name), source the backup file it was read from.
+// object's own name (a group's last name), source the backup file it was read from. system is set for a backed-up
+// object that restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one.
 type objectRef struct {
 	id, arn, name, own, source string
+	system                     bool
 }
 
 // objectIndex is a set of objects of one type, by ID and by name
@@ -161,6 +164,16 @@ func (m *mapper) sameInstance() bool {
 func (m *mapper) logf(format string, args ...any) {
 	if m.out != nil {
 		_, _ = fmt.Fprintf(m.out, format+"\n", args...)
+	}
+}
+
+// say reports something a restore didn't do: where a dry run prints, otherwise to the log. A whole-backup restore's
+// silent check pass, a dry run that prints nowhere, says nothing, so it's said once.
+func (m *mapper) say(format string, args ...any) {
+	if m.out != nil {
+		m.logf(format, args...)
+	} else {
+		log.Printf(format, args...)
 	}
 }
 
@@ -354,7 +367,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		}
 		r, err := backedUpRef(element, data)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
+			err = fmt.Errorf("%s: %w", f, err)
+			if element == PhoneNumbers {
+				err = hideNumber(f, err)
+			}
+			return nil, err
 		}
 		r.source = f
 		x.add(r)
@@ -426,6 +443,12 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 	}
 	r := objectRef{id: str(f.id), arn: str(f.arn), name: str(f.name)}
 	r.own = r.name
+	switch element {
+	case SecurityProfiles:
+		r.system = systemSecurityProfile(types.SecurityProfileType(str("Type")))
+	case AgentStatuses:
+		r.system = systemAgentStatus(types.AgentStatusType(str("Type")))
+	}
 	if r.id == "" || r.name == "" {
 		return objectRef{}, fmt.Errorf("no %s and %s in it", f.id, f.name)
 	}

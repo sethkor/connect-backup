@@ -15,6 +15,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 )
@@ -39,7 +40,8 @@ type backupStep struct {
 // its parents and children when restored. Agent statuses refer to nothing, so they go first, and so do predefined
 // attributes, which users' proficiencies name, and views, which flows can name. Prompts refer to nothing
 // either, and go before the queues that can name them. Security profiles are made without their flow modules before
-// anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
+// anything refers to them, and restored whole after all but the phone numbers: nothing waits for that, and Connect
+// can refuse one (an AI agent of another account or Region, say), which then leaves no flow made but not published. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
 // connects exist. Task templates name flows and a flow module, and flows can name them: a missing one is made once
 // the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
@@ -77,7 +79,6 @@ var backupSteps = []backupStep{
 	{element: QuickConnects, create: true, restore: true},
 	{element: Queues, restore: true},
 	{element: FlowModules, create: true, restore: true},
-	{element: SecurityProfiles, restore: true},
 	{element: Flows, restore: true},
 	{element: FlowModuleVersions, restore: true},
 	{element: FlowVersions, restore: true},
@@ -85,6 +86,7 @@ var backupSteps = []backupStep{
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
+	{element: SecurityProfiles, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
 	{element: Vocabularies, restore: true},
 	{element: DefaultVocabularies, restore: true},
@@ -172,7 +174,8 @@ func (m *mapper) skip(err error) {
 	}
 }
 
-// checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all
+// checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all,
+// but for those restore neither makes nor changes (objectRef.system)
 func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 	if cr.CreateMissing {
 		return nil
@@ -189,6 +192,9 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 			return err
 		}
 		for _, r := range x.list {
+			if r.system {
+				continue
+			}
 			if n := len(x.byName[r.name]); n > 1 {
 				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
 					elementLabel(step.element), r.name)
@@ -286,6 +292,15 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		})
 	}
 	for _, r := range refs {
+		if r.system {
+			// Left as it is, whether or not the instance has one of its name: the restore in place only says so
+			if step.restore {
+				if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		found, err := m.find(ctx, step.element, r)
 		if err != nil {
 			return err
@@ -361,6 +376,27 @@ func filepathOf(name string) []string {
 func isForbidden(err error) bool {
 	var apiErr smithy.APIError
 	return errors.As(err, &apiErr) && (apiErr.ErrorCode() == "AccessDenied" || apiErr.ErrorCode() == "Forbidden")
+}
+
+// sourceListed reports whether the backup's bucket lists source, an s3:// object that couldn't be read. It's false when
+// the list is forbidden too: whether the object is there can't be known then. Any other failure to list is an error.
+func (cr *ConnectRestore) sourceListed(ctx context.Context, source string) (bool, error) {
+	bucket, key, ok := s3Object(source)
+	if !ok {
+		return false, nil
+	}
+	key, _ = cleanS3Key(key)
+	list, err := cr.s3API().ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket: aws.String(bucket), Prefix: aws.String(key), MaxKeys: aws.Int32(1),
+	})
+	if isForbidden(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not list %s: %w", source, err)
+	}
+	// Keys are listed in order, so the key itself comes before any longer one it starts
+	return len(list.Contents) > 0 && aws.ToString(list.Contents[0].Key) == key, nil
 }
 
 // isNotFound reports whether err is a backup file that isn't there, a local file or an S3 object, rather than one
