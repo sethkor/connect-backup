@@ -127,6 +127,7 @@ type mapper struct {
 	// published is the content this restore has put on each target flow and module, by ID
 	published map[string]versionContent
 
+	all    bool // a whole-backup restore
 	listed bool
 	read   func(ctx context.Context, source string) ([]byte, error)
 	files  func(ctx context.Context, folder string) ([]string, error)
@@ -145,6 +146,7 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 			created: map[ConnectElement]map[string]string{},
 			read:    cr.readSource,
 			files:   cr.listFolder,
+			all:     cr.all,
 		}
 		if cr.DryRun {
 			cr.m.out = cr.output()
@@ -307,14 +309,19 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 			return true, nil
 		}
 	}
-	sources, err := m.sourceIndex(ctx, element)
-	if err != nil {
-		return false, err
-	}
-	var free []objectRef
-	for _, o := range x.byName[r.name] {
-		if !m.claimed(sources, element, r, o.id) {
-			free = append(free, o)
+	free := x.byName[r.name]
+	if m.all && len(free) > 0 {
+		// Only a whole backup's other objects can claim one. A restore of one file reads that file alone: it may not be
+		// allowed to list the backup's others.
+		sources, err := m.sourceIndex(ctx, element)
+		if err != nil {
+			return false, err
+		}
+		free = nil
+		for _, o := range x.byName[r.name] {
+			if !m.claimed(sources, element, r, o.id) {
+				free = append(free, o)
+			}
 		}
 	}
 	if len(free) == 0 {
