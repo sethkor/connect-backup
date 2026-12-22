@@ -1,0 +1,1 @@
+{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/task-template/00000000-0000-0000-0000-0000000000c1","Fields":[{"Id":{"Name":"Name"},"Type":"NAME"}],"Id":"00000000-0000-0000-0000-0000000000c1","InstanceId":"00000000-0000-0000-0000-000000000000","Name":"example-inactive-task-template","Status":"INACTIVE"}

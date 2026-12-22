@@ -110,6 +110,8 @@ Resources:
                 - connect:ListPredefinedAttributes
                 - connect:DescribePredefinedAttribute
                 - connect:ListUserProficiencies # needs the instance and the user
+                - connect:ListTaskTemplates
+                - connect:ListViews
                 - connect:ListSecurityProfiles
                 - connect:ListSecurityProfileFlowModules # needs the instance and the security profile
                 - connect:ListHoursOfOperationOverrides # needs the instance and the hours of operation
@@ -197,6 +199,17 @@ Resources:
                 - connect:DescribeAgentStatus
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-state/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-state/*"
+            - Effect: Allow
+              Action:
+                - connect:GetTaskTemplate
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/task-template/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/task-template/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeView # a view's saved content too, as <view ID>:$SAVED
+                - connect:ListViewVersions
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/view/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/view/*"
             - Effect: Allow
               Action:
                 - connect:DescribeRule

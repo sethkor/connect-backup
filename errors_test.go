@@ -79,6 +79,12 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeAgentStatus", []string{"agent-statuses/"}},
 		{"ListPredefinedAttributes", []string{"predefined-attributes/"}},
 		{"DescribePredefinedAttribute", []string{"predefined-attributes/"}},
+		{"ListTaskTemplates", []string{"task-templates/"}},
+		{"GetTaskTemplate", []string{"task-templates/"}},
+		{"ListViews", []string{"views/"}},
+		{"DescribeView", []string{"views/"}},
+		// The views are written without their versions (TestBackupViewVersionsUnknown)
+		{"ListViewVersions", nil},
 		{"ListRules", []string{"rules/"}},
 		{"DescribeRule", []string{"rules/"}},
 		{"ListEvaluationForms", []string{"evaluation-forms/"}},
@@ -153,6 +159,12 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[PredefinedAttributes], len(testPredefinedAttributes()); got != want {
 		t.Errorf("%s failed = %d, want %d", PredefinedAttributes, got, want)
+	}
+	if got, want := cb.tally.failed[TaskTemplates], len(testTaskTemplates()); got != want {
+		t.Errorf("%s failed = %d, want %d", TaskTemplates, got, want)
+	}
+	if got, want := cb.tally.failed[Views], len(testViews()); got != want {
+		t.Errorf("%s failed = %d, want %d", Views, got, want)
 	}
 	if got, want := cb.tally.failed[Rules], len(testRules()); got != want {
 		t.Errorf("%s failed = %d, want %d", Rules, got, want)

@@ -63,6 +63,12 @@ const (
 	RoutingProfileManualQueues ConnectElement = "routing-profile-manual-assignment-queues"
 )
 
+// Task templates and views (https://github.com/sethkor/connect-backup/issues/119), one file each
+const (
+	TaskTemplates ConnectElement = "task-templates"
+	Views         ConnectElement = "views"
+)
+
 // Rules (Contact Lens's and the other event sources') and evaluation forms
 // (https://github.com/sethkor/connect-backup/issues/120)
 const (
