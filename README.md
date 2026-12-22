@@ -195,8 +195,9 @@ non-zero.
   view never published); and its versions under `Versions`, as
   `ListViewVersions` gives them (`[]` when it has none; left out when they couldn't be listed, the view then counted
   as failed)
-- [X] User Hierarchy Groups: one file each, named for the group. Where groups under different parents share a name, one
-  keeps that file name and each other's has its ID too (`Team~<id>.json`)
+- [X] User Hierarchy Groups: one file each, named for the group. Where groups under different parents share a name, the
+  one with the lowest ID has that file name and each other's has its ID too (`Team~<id>.json`), so a file can hold
+  another of them once one is added or deleted
 - [X] User Hierarchy
 - [X] Prompts: each prompt's description in `prompts/<name>.json` and its audio next to it as `prompts/<name>.wav`
   (the extension Connect stored it with), downloaded over HTTPS from the short-lived S3 link Connect's
@@ -477,8 +478,8 @@ Newest first.  Each entry covers what you must change when you move up from the 
 
 ### To v0.10.0 (from v0.9.0)
 **Backup files.**
-- User hierarchy groups of one name under different parents (Sales / Team and Support / Team) each get a file: one keeps
-  `Team.json`, the others are `Team~<id>.json`.  Before, each overwrote the last, so the backup held only one of them.
+- User hierarchy groups of one name under different parents (Sales / Team and Support / Team) each get a file: the one with
+  the lowest ID keeps `Team.json`, the others are `Team~<id>.json`.  Before, each overwrote the last, so the backup held only one of them.
   Every other file name is unchanged, and older backups restore as before.
 
 ### To v0.9.0 (from v0.8.0)
@@ -900,7 +901,8 @@ It's the right tool if you want an instance managed as a stack from here on. It 
 - **It only sees what exists now.** A flow changed or deleted yesterday, or an instance that's gone, can't be scanned.
   A connect-backup backup is a copy you can restore from after the change. Each run rewrites the files of the objects
   that still exist in the same folder or prefix, and leaves the files of deleted or renamed objects in place (so a
-  `restore --all` can bring them back); the [Lambda](#lambda) template's bucket has versioning on, so earlier runs are
+  `restore --all` can bring them back, but for a hierarchy group's: deleting one of several groups of one name can
+  give its file to another, and a group made again at a deleted one's path takes its place); the [Lambda](#lambda) template's bucket has versioning on, so earlier runs are
   kept as object versions: copy the versions you want to an empty prefix and restore from there.
 - **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
   (read December 2026) leave out, among others, the user hierarchy structure, Contact Lens rules, flow module versions

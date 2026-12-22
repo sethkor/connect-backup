@@ -40,10 +40,10 @@ const errTagsNotRestored = "restored, but could not restore its tags (connect:Ta
 
 // restoreTags puts the backup's tags on an object restored in place, with id the object written to and backedUpARN
 // the backup's ARN for it, as the restore's last step. A backup with no tags makes no call, and nor does an object this
-// restore has tagged already, made with its tags (--create-missing's first pass) or restored before.
+// restore made from the same file, tags and all (--create-missing).
 func (cr *ConnectRestore) restoreTags(ctx context.Context, svc ConnectAPI, backedUpARN, id *string, tags map[string]string) error {
 	want := restoredTags(tags)
-	if len(want) == 0 || (cr.m != nil && cr.m.tagged[aws.ToString(id)]) {
+	if len(want) == 0 || (cr.m != nil && cr.m.isMadeFrom(id, cr.Source)) {
 		return nil
 	}
 	target, err := cr.tagTarget(ctx, backedUpARN, id)
@@ -52,9 +52,6 @@ func (cr *ConnectRestore) restoreTags(ctx context.Context, svc ConnectAPI, backe
 	}
 	if _, err := svc.TagResource(ctx, &connect.TagResourceInput{ResourceArn: aws.String(target), Tags: want}); err != nil {
 		return fmt.Errorf("%s: %w", errTagsNotRestored, err)
-	}
-	if cr.m != nil {
-		cr.m.setTagged(aws.ToString(id))
 	}
 	return nil
 }

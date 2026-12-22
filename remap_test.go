@@ -800,6 +800,51 @@ func TestRestoreBackupTagsMadeObjectsOnce(t *testing.T) {
 	}
 }
 
+// TestRestoreBackupTagsFromEveryFile makes a queue and a user that have a second file each, from another name, as a
+// folder backed up into again keeps: what the second holds is still restored over what was made from the first
+func TestRestoreBackupTagsFromEveryFile(t *testing.T) {
+	root := backupWithReferences(t)
+	second := func(folder, first, old, renamed string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(root, folder, first+jsonExtn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := strings.ReplaceAll(string(data), old, renamed)
+		if changed == string(data) {
+			t.Fatalf("%s/%s has no %s", folder, first, old)
+		}
+		changed = strings.ReplaceAll(changed, `"cost-centre":"example"`, `"cost-centre":"current"`)
+		if err := os.WriteFile(filepath.Join(root, folder, renamed+jsonExtn), []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second(string(Queues), "example-queue", "example-queue", "renamed-queue")
+	second(string(Users), "example.user", "example.user", "renamed.user")
+	target := targetFrom(t, notRestorable...)
+	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target, CreateMissing: true}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var queueTags []map[string]string
+	users := 0
+	for _, w := range target.writes {
+		switch in := w.(type) {
+		case *connect.TagResourceInput:
+			if strings.Contains(aws.ToString(in.ResourceArn), "/queue/22222222-") {
+				queueTags = append(queueTags, in.Tags)
+			}
+		case *connect.UpdateUserIdentityInfoInput:
+			users++
+		}
+	}
+	if want := []map[string]string{{"cost-centre": "current"}}; !reflect.DeepEqual(queueTags, want) || users != 1 {
+		t.Errorf("queue tagged %v and user restored in place %d times, want %v and once, from the second files", queueTags,
+			users, want)
+	}
+}
+
 // TestMapHierarchyGroupNameWithSeparator tells a top-level group named "A / B" from the group "B" under "A"
 func TestMapHierarchyGroupNameWithSeparator(t *testing.T) {
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: {

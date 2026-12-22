@@ -82,7 +82,7 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 	case types.HierarchyGroup:
 		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(*r.Name)
 	case sameNamedGroup:
-		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(*r.Name+"~"+aws.ToString(r.Id))
+		objectPrefix = string(UserHierarchyGroups) + separator + safeFileName(r.file)
 	case hoursBackup:
 		objectPrefix = string(HoursOfOperation) + separator + safeFileName(*r.HoursOfOperation.Name)
 	case types.QuickConnect:

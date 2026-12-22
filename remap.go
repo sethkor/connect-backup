@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -34,9 +35,11 @@ var ErrUnmapped = errors.New("no single match in the instance restored into")
 
 // objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
 // group, its path of names from the top, groupPathSep between them; for a phone number, the number). own is the
-// object's own name (a group's last name), source the backup file it was read from.
+// object's own name (a group's last name), source the backup file it was read from. modified is when a backed-up group
+// was last changed, zero when its file doesn't say.
 type objectRef struct {
 	id, arn, name, own, source string
+	modified                   time.Time
 }
 
 // objectIndex is a set of objects of one type, by ID and by name
@@ -54,6 +57,30 @@ func (x *objectIndex) add(r objectRef) {
 	x.byID[r.id] = r
 	x.byName[r.name] = append(x.byName[r.name], r)
 	x.list = append(x.list, r)
+}
+
+// addGroup adds r, a backed-up hierarchy group, leaving out the older of two files where a folder backed up into again
+// kept one that's out of date (hierarchyGroupFiles):
+//   - two files of one group under one name: its name was another group's too, and no longer is. The one named for the
+//     name alone comes first, and is the newer.
+//   - two groups with one path: Connect allows one at a time, so one was deleted before the other was made. The one
+//     changed last is there now; the other is kept by ID only, so what names it is matched to the group of its path.
+//     Files that don't say when they changed are both added, and refused as ambiguous.
+func (x *objectIndex) addGroup(r objectRef) {
+	if prev, ok := x.byID[r.id]; ok && prev.own == r.own {
+		return
+	}
+	same := x.byName[r.name]
+	if len(same) != 1 || same[0].id == r.id || same[0].modified.IsZero() || r.modified.IsZero() ||
+		same[0].modified.Equal(r.modified) {
+		x.add(r)
+		return
+	}
+	x.byID[r.id] = r
+	if old := same[0]; r.modified.After(old.modified) {
+		x.byName[r.name] = []objectRef{r}
+		x.list[slices.Index(x.list, old)] = r
+	}
 }
 
 // groupPathSep separates the names in a hierarchy group's path: a character no name holds, so a group named "A / B"
@@ -102,9 +129,10 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
-	// tagged holds the target IDs of the objects this restore has given their tags (restoreTags): made with them, or
-	// tagged since
-	tagged map[string]bool
+	// madeFrom is the backup file each object a whole-backup restore made was made from, tags and all, by target ID: its
+	// in-place pass needn't put back what's in that file again. Another file of the same object (from before it was
+	// renamed, or since) is still restored.
+	madeFrom map[string]string
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
@@ -174,22 +202,16 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 		m.madeNow[element] = map[string]bool{}
 	}
 	m.madeNow[element][*id] = true
-	// Every create call takes the tags but a task template's, which is tagged once made
-	if element != TaskTemplates {
-		m.setTagged(*id)
-	}
 	if x := m.targets[element]; x != nil {
 		x.add(objectRef{id: *id, name: r.name, own: r.own})
 	}
 	m.logf("%s %q: backup %s → made as %s", elementLabel(element), shownName(r.name), r.id, *id)
 }
 
-// setTagged records that the target object id has its tags
-func (m *mapper) setTagged(id string) {
-	if m.tagged == nil {
-		m.tagged = map[string]bool{}
-	}
-	m.tagged[id] = true
+// isMadeFrom reports whether this whole-backup restore made the target object id from the backup file source
+func (m *mapper) isMadeFrom(id *string, source string) bool {
+	from, ok := m.madeFrom[aws.ToString(id)]
+	return ok && from == source
 }
 
 // refID is the target's ID for a backed-up reference srcID to an object of element. name is the backed-up object's
@@ -349,13 +371,12 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
-		// A group whose name was another's too, and no longer is, has two files in a folder backed up into again
-		// (hierarchyGroupFiles): the one named for its name alone, which comes first and is the newer, and the old one
-		if prev, ok := x.byID[r.id]; ok && element == UserHierarchyGroups && prev.name == r.name {
-			continue
-		}
 		r.source = f
-		x.add(r)
+		if element == UserHierarchyGroups {
+			x.addGroup(r)
+		} else {
+			x.add(r)
+		}
 	}
 	m.sources[element] = x
 	return x, nil
@@ -400,7 +421,8 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 		if g.Id == nil || g.Name == nil {
 			return objectRef{}, errors.New("no Id and Name in it")
 		}
-		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name}, nil
+		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name,
+			modified: aws.ToTime(g.LastModifiedTime)}, nil
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {

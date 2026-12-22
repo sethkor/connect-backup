@@ -278,6 +278,12 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 				}
 				return err
 			}
+			if id, ok := m.created[step.element][r.id]; ok {
+				if m.madeFrom == nil {
+					m.madeFrom = map[string]string{}
+				}
+				m.madeFrom[id] = r.source
+			}
 		}
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
