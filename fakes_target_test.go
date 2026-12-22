@@ -32,6 +32,10 @@ type fakeTarget struct {
 	lambdas []string
 	writes  []any
 	n       int
+	// flows is each flow's and module's content, versions and aliases, by ID (fakes_flow_versions_test.go)
+	flows map[string]*fakeVersions
+	// versionErr, when set, is asked for each call that publishes a flow or module or makes a version of one
+	versionErr func(call any) error
 	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
 	// in place of the golden backup's audio
 	promptAudioPath string
@@ -226,17 +230,19 @@ func (f *fakeTarget) UpdateContactFlowName(_ context.Context, in *connect.Update
 
 func (f *fakeTarget) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.UpdateContactFlowContentOutput{}, nil
+	return &connect.UpdateContactFlowContentOutput{}, f.publish(in, in.ContactFlowId, versionContent{content: in.Content})
 }
 
 func (f *fakeTarget) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.CreateContactFlowOutput{ContactFlowId: f.made()}, nil
+	id := f.made()
+	return &connect.CreateContactFlowOutput{ContactFlowId: id}, f.publish(in, id, versionContent{content: in.Content})
 }
 
 func (f *fakeTarget) UpdateContactFlowModuleContent(_ context.Context, in *connect.UpdateContactFlowModuleContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleContentOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.UpdateContactFlowModuleContentOutput{}, nil
+	return &connect.UpdateContactFlowModuleContentOutput{}, f.publish(in, in.ContactFlowModuleId,
+		versionContent{content: in.Content, settings: in.Settings})
 }
 
 func (f *fakeTarget) UpdateContactFlowModuleMetadata(_ context.Context, in *connect.UpdateContactFlowModuleMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error) {
@@ -246,7 +252,9 @@ func (f *fakeTarget) UpdateContactFlowModuleMetadata(_ context.Context, in *conn
 
 func (f *fakeTarget) CreateContactFlowModule(_ context.Context, in *connect.CreateContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowModuleOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.CreateContactFlowModuleOutput{Id: f.made()}, nil
+	id := f.made()
+	return &connect.CreateContactFlowModuleOutput{Id: id}, f.publish(in, id,
+		versionContent{content: in.Content, settings: in.Settings})
 }
 
 func (f *fakeTarget) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {

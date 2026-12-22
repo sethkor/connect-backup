@@ -184,8 +184,7 @@ non-zero.
   `flow-module-versions/` for each module, that has any, holding its aliases under `Aliases`, as
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
   each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). A flow
-  with neither has no file, and the flows' and modules' own files hold their current content, as before. Backup only
-  for now: `restore` doesn't take them.
+  with neither has no file, and the flows' and modules' own files hold their current content, as before.
 - [X] Routing Profiles including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as
@@ -339,6 +338,9 @@ You can restore AWS Connect elements you have previously backed up:
 
 - [X] Published Call Flows (The AWS API restricts this to published flows only): `--type flows`
 - [X] Flow Modules: `--type flows-module`
+- [X] Flow and flow module versions and aliases, on a flow or module the instance has: `--type flow-versions` and
+  `--type flow-module-versions` ([How are flow versions and aliases
+  restored?](#how-are-flow-versions-and-aliases-restored))
 - [X] Queues including their quick connects: `--type queues`
 - [X] Quick Connects, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
   `--type quick-connects`
@@ -416,6 +418,8 @@ Region or another (https://github.com/sethkor/connect-backup/issues/128). It tel
   to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
   function's in the backup's account and Region to the function of the same name in the target's account and Region,
   which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
+  A flow or module named with a version number or an alias (`<flow>:2`, `<flow>:<alias ID>`) is mapped to the target
+  flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
 
 A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
 anything changes, and every one is named. Restore never claims a phone number, and a number can be claimed by only
@@ -443,7 +447,9 @@ name. A whole-backup restore checks everything first, as a dry run, and changes 
 can't be matched; after that it stops at its first failure, like any restore. The one exception is prompts: a prompt
 whose audio can't be written (from a local folder, or with no audio file in the backup) is skipped with a warning,
 the rest is restored, and the restore exits non-zero listing the skipped prompts
-([How are prompts restored?](#how-are-prompts-restored)).
+([How are prompts restored?](#how-are-prompts-restored)). Flow versions and aliases, restored once the flows are
+published, are passed over the same way when they can't be; an object naming one that isn't there refuses the restore
+([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
@@ -572,6 +578,12 @@ last alias has since been deleted stays.
 `connect:ListContactFlowModuleVersions` on `instance/*/flow-module/*` (the two version lists only for `--versions`).
 Without them everything else is backed up, no versions or aliases are written, and the backup reports one failure for
 flows and one for modules and exits non-zero (the Lambda's run errors) until the policy is updated.
+
+Restore puts them back: `--type flow-versions` and `--type flow-module-versions`, and in `restore --all`
+([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)). A restore into another
+instance now maps a reference to a flow's version or alias to the target's; before, one in flow content was carried
+over naming the backed-up instance's. For the role that runs `restore`, the [restore IAM table](#iam-policy) has their
+rows; `restore --all` needs them when the backup has versions or aliases, and otherwise nothing new.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
@@ -874,9 +886,11 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
 | `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
+| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `flow-module-versions`, `flow-versions`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
+| `restore --type flow-versions` | `connect:ListContactFlowAliases`, `connect:ListContactFlowVersions`, `connect:DescribeContactFlow` (to compare versions), `connect:CreateContactFlowVersion`, `connect:CreateContactFlowAlias`, `connect:UpdateContactFlowAlias` (only for what the flow lacks or that differs), and with `--republish-versions` or for a flow `restore --all` made, `connect:UpdateContactFlowContent`; all on `instance/*/contact-flow/*` |
+| `restore --type flow-module-versions` | `connect:ListContactFlowModuleAliases`, `connect:ListContactFlowModuleVersions`, `connect:DescribeContactFlowModule`, `connect:CreateContactFlowModuleVersion`, `connect:CreateContactFlowModuleAlias`, `connect:UpdateContactFlowModuleAlias`, and `connect:UpdateContactFlowModuleContent`, in the same cases; all on `instance/*/flow-module/*` |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
 | `restore --type quick-connects` | `connect:UpdateQuickConnectName`, `connect:UpdateQuickConnectConfig`; with `--create`, `connect:CreateQuickConnect` |
 | `restore --type routing-profiles` | `connect:UpdateRoutingProfileName`, `connect:UpdateRoutingProfileConcurrency`, `connect:UpdateRoutingProfileDefaultOutboundQueue`, `connect:ListRoutingProfileQueues`, `connect:AssociateRoutingProfileQueues` (for queues the profile doesn't have), `connect:UpdateRoutingProfileQueues` (for those it has), `connect:UpdateRoutingProfileAgentAvailabilityTimer` (when the backup has a timer), and when the backup has manual assignment queues `connect:ListRoutingProfileManualAssignmentQueues` and `connect:AssociateRoutingProfileQueues`; with `--create`, `connect:CreateRoutingProfile` and `connect:AssociateRoutingProfileQueues` |
@@ -927,8 +941,8 @@ It's the right tool if you want an instance managed as a stack from here on. It 
   kept as object versions: copy the versions you want to an empty prefix and restore from there.
 - **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
   (read December 2026) leave out, among others, the user hierarchy structure, Contact Lens rules, flow module versions
-  and aliases, workspaces and notifications. connect-backup backs up and restores the hierarchy structure, but none of
-  the others. A template models at most 500 resources, so a large instance's users, queues and flows
+  and aliases, workspaces and notifications. connect-backup backs up and restores all of these but workspaces and
+  notifications. A template models at most 500 resources, so a large instance's users, queues and flows
   need several templates. Write-only properties, such as a user's password, have to be filled in by hand.
 - **Restoring means deploying a stack.** connect-backup writes the [types it restores](#restoration) back into an
   instance as it is, one type or the whole backup, with a `--dry-run` first. Most go into the same instance or another,
@@ -955,9 +969,50 @@ place, by the module's ID, restore puts back its name, description and state (ac
 `UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
 backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
 backup's content, description, settings and external invocation setting, archived if the backup is. The external
-invocation setting isn't restored in place (Connect has no call to change it), nor are module versions or aliases.
+invocation setting isn't restored in place (Connect has no call to change it). Its versions and aliases are restored
+separately ([below](#how-are-flow-versions-and-aliases-restored)).
 What the content refers to by ARN (prompts, queues, Lambda functions) must exist in the instance; in another
 instance it's matched by name ([Restoring to another connect instance](#restoring-to-another-connect-instance)).
+
+#### How are flow versions and aliases restored?
+From a flow's file in `flow-versions/`, or a module's in `flow-module-versions/`, onto the flow or module, which must
+exist (restore it first; `restore --all` does). What's said of flows here goes for modules too.
+
+**Versions.** Connect numbers versions itself, never changes one, and makes one only from the content the flow has
+published at that moment. So restore first looks for each backed-up version among the flow's own: by number in the flow
+it came from, by content elsewhere (the editor's layout is ignored). One it finds isn't made again, so restoring twice
+adds nothing. One it doesn't find gets the next number, not its old one.
+
+**Republishing.** Making an old version again means publishing its old content on the flow, making the version, and
+publishing the current content again. **Contacts that reach the flow in those seconds run the old content.** So:
+
+- on a flow the instance already had, restore does that only with `--republish-versions`. Without it, a version is made
+  only if its content is what the flow has now; any other is left out with its aliases, the rest is restored, and the
+  restore exits non-zero naming them.
+- on a flow this same `restore --all --create-missing` made, it always does: nothing used the flow before. If such a
+  restore stops partway, run it again with `--republish-versions`: the flow is no longer new to it.
+- the current content is read before anything is published, and put back whatever fails after, Ctrl-C included, with
+  several tries. If that still fails, the restore stops and says which flow is running old content: publish its current
+  content at once (`restore --type flows` with its file, or the flow editor).
+
+Limits: a restore that's killed outright (`kill -9`, a lost machine) in those seconds leaves the old content live;
+an edit someone else publishes in them is overwritten; and a draft saved on the flow and not published is likely lost,
+as with any restore of a flow. Use `--republish-versions` when the flow is quiet.
+
+**Aliases.** Each backed-up alias is pointed at the flow's version matching the one it had, by its own number there. An
+alias is matched by ID in the flow it came from, else by name, and made if the flow has none. **An alias is live
+routing: moving one changes what its callers reach**, with or without `--republish-versions`, so run `--dry-run` first: it prints
+each alias's change (`alias "live" changed: version 7 → 5`). The numbers a dry run gives versions it would make are
+estimates.
+
+Versions and aliases the flow has and the backup doesn't are left alone.
+
+**In `restore --all`,** versions and aliases go after the flows are published. A queue, quick connect, flow or other
+object that names one the instance doesn't have yet names the flow alone until then, and is restored again after. If
+the version or alias can't be restored, the restore is refused before anything changes, saying why. Two cases are
+passed over instead, and named at the end, with the object left naming the flow alone: flow versions whose content
+names each other's (or their own) aliases or versions in a loop, where the instance has none of them; and one that
+Connect refuses to make once the restore is under way.
 
 #### How are phone numbers restored?
 In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:

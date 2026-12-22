@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +29,8 @@ type backupStep struct {
 	// skipMissing skips, naming it, an object the instance doesn't have and restore can't make (a phone number, which
 	// is claimed), where a restore in place would refuse it
 	skipMissing bool
+	// redo restores again what named a flow version or alias before it was restored
+	redo bool
 }
 
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
@@ -44,7 +47,9 @@ type backupStep struct {
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
 // claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type
-// from its file in common/ (integrationSteps).
+// from its file in common/ (integrationSteps). Flow and module versions and aliases go once every flow is published;
+// what named one the instance didn't have yet (a queue's outbound flow, another flow) names the flow alone until then,
+// and is restored again after (redoStep).
 var backupSteps = []backupStep{
 	{element: StorageConfigs, restore: true},
 	{element: ApprovedOrigins, restore: true},
@@ -71,6 +76,9 @@ var backupSteps = []backupStep{
 	{element: FlowModules, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: Flows, restore: true},
+	{element: FlowModuleVersions, restore: true},
+	{element: FlowVersions, restore: true},
+	{redo: true},
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
@@ -123,6 +131,7 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
 		m.source = i
 	}
+	m.versioned = true
 
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
@@ -140,12 +149,15 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
-// or an integration config file whose restore failed (integrationStep)
+// an integration config file whose restore failed (integrationStep), or a flow version or alias (versionsStep)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
 // to the log (the silent check pass says nothing)
 func (m *mapper) skip(err error) {
+	if slices.Contains(m.skipped, err.Error()) {
+		return // several objects name the same missing flow version
+	}
 	m.skipped = append(m.skipped, err.Error())
 	if m.out != nil {
 		m.logf("skipped: %v", err)
@@ -232,6 +244,12 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 
 // backupStep runs one step over every backed-up object of its type
 func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backupStep) error {
+	if step.redo {
+		return cr.redoStep(ctx, m)
+	}
+	if step.element == FlowVersions || step.element == FlowModuleVersions {
+		return cr.versionsStep(ctx, m, step.element)
+	}
 	if integrationSteps[step.element] {
 		return cr.integrationStep(ctx, m, step.element)
 	}
@@ -297,7 +315,12 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 	c := *cr
 	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
 	c.svc = cr.connectAPI()
-	if err := c.Restore(ctx); err != nil {
+	m.deferred = false
+	err := c.Restore(ctx)
+	if r := (redo{element, source}); m.deferred && !slices.Contains(m.redo, r) {
+		m.redo = append(m.redo, r)
+	}
+	if err != nil {
 		if element == PhoneNumbers {
 			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
 			return fmt.Errorf("%s: %w", elementLabel(element), err)
