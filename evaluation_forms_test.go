@@ -486,7 +486,7 @@ func TestRestoreEvaluationFormActiveElsewhere(t *testing.T) {
 	id := aws.String(targetID(testEvaluationFormID))
 	active.EvaluationFormId, draft.EvaluationFormId = id, id
 	dst := &formVersions{fakeConnect: &fakeConnect{}, versions: []types.EvaluationForm{active, draft}}
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: dst, Element: EvaluationForms,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, ConnectSvc: dst, Element: EvaluationForms,
 		Source: copyBackupWith(t, EvaluationForms, testEvaluationFormID, func(f *types.EvaluationForm) { f.Tags = nil })}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
