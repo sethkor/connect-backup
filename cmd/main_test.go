@@ -72,11 +72,12 @@ func (f *fakeConnect) ListInstances(_ context.Context, _ *connect.ListInstancesI
 	}}}, nil
 }
 
-func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+func (f *fakeConnect) DescribeInstance(_ context.Context, in *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
 	if err := f.call("DescribeInstance"); err != nil {
 		return nil, err
 	}
-	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(testInstanceID)}}, nil
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: in.InstanceId,
+		Arn: aws.String("arn:aws:connect:us-east-1:000000000000:instance/" + aws.ToString(in.InstanceId))}}, nil
 }
 
 func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListInstanceAttributesInput, _ ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error) {
