@@ -996,12 +996,13 @@ status, so one made by mistake can only be disabled.
 
 #### How are rules and evaluation forms restored?
 An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
-version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and
-activates it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it
-has one, active. A restore over a form whose latest version is locked makes a new version; an unlocked latest draft
-is overwritten. With `--create`, a new form is made under the new title
-(and activated likewise). In another instance the form restored over is the one of the same title there, and the
-users its review notifications go to are mapped by name.
+version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and activates
+it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it has one,
+active. A restore over a form whose latest version is locked makes a new version; an unlocked latest draft is
+overwritten. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
+form restored over is the one of the same title there, and the users its review notifications go to are mapped by name.
+An answer option scored 0 in a scored form is sent with its score of 0, which the AWS SDK would otherwise leave out
+(Connect then refuses the form: "Answer options must define a score").
 
 `--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
 Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
