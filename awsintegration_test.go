@@ -1405,32 +1405,7 @@ func TestAWSIntegration(t *testing.T) {
 		if want.Queue.Status == status {
 			status = types.QueueStatusEnabled
 		}
-		// The seeder leaves a queue it finds as it is, so if the restore fails, the changes are put back here, each one
-		// tried whatever the others do (https://github.com/sethkor/connect-backup/issues/159)
-		t.Cleanup(func() {
-			if !t.Failed() {
-				return
-			}
-			w := want.Queue
-			callerConfig := w.OutboundCallerConfig
-			if callerConfig == nil {
-				callerConfig = &types.OutboundCallerConfig{}
-			}
-			_, nameErr := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
-				Name: w.Name, Description: w.Description})
-			_, hoursErr := e.connect.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{
-				InstanceId: in, QueueId: q, HoursOfOperationId: w.HoursOfOperationId})
-			_, callerErr := e.connect.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{
-				InstanceId: in, QueueId: q, OutboundCallerConfig: callerConfig})
-			_, maxErr := e.connect.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in,
-				QueueId: q, MaxContacts: w.MaxContacts})
-			// The seeder puts a missing quick connect back itself
-			_, statusErr := e.connect.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
-				Status: w.Status})
-			if err := errors.Join(nameErr, hoursErr, callerErr, maxErr, statusErr); err != nil {
-				t.Errorf("put the queue back: %v", err)
-			}
-		})
+		// If this fails, the next run's seeder puts the queue back (resetQueue)
 		for _, change := range []func() error{
 			func() error {
 				_, err := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
@@ -1914,7 +1889,6 @@ func TestAWSIntegration(t *testing.T) {
 
 		key := src + "task-templates/" + safeFileName(seedTaskTemplate)
 		if err := e.tryRestore(ctx, e.source, TaskTemplates, key, ""); err != nil {
-			skipDenied(t, "restoring the task template", err)
 			t.Fatalf("restore %s: %v", key, withProperties(err))
 		}
 
@@ -1946,7 +1920,6 @@ func TestAWSIntegration(t *testing.T) {
 
 		key := src + "views/" + safeFileName(seedEditedView)
 		if err := e.tryRestore(ctx, e.source, Views, key, ""); err != nil {
-			skipDenied(t, "restoring the view", err)
 			t.Fatalf("restore %s: %v", key, err)
 		}
 
@@ -2608,6 +2581,17 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
+		// The target's seeded prompt is deleted, so each run's restore makes it; a role denied that leaves it in place
+		if promptErr == nil && s.promptSkipped == "" {
+			err := deletePrompts(ctx, e.connect, in, func(name string) bool { return name == seedPrompt })
+			var denied *types.AccessDeniedException
+			if errors.As(err, &denied) {
+				t.Log("the role may not delete the target's prompt, so the restore only finds or updates it")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+
 		// A role denied writing rules can't restore any (the instance's own included), so unless CB_AWS_TEST_RULES says
 		// it should, the restore is given a copy of the backup without its rules
 		whole := src
@@ -2691,6 +2675,11 @@ func TestAWSIntegration(t *testing.T) {
 		if promptErr == nil && s.promptSkipped == "" {
 			if got, want := e.get(t, dst+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
 				t.Errorf("the target's seeded prompt has %d bytes of audio, not the source's %d", len(got), len(want))
+			}
+			var p types.Prompt
+			decode(t, e.get(t, dst+"prompts/"+safeFileName(seedPrompt)), &p)
+			if aws.ToString(p.Description) != seedPromptDescription {
+				t.Errorf("the target's seeded prompt has the description %q, want %q", aws.ToString(p.Description), seedPromptDescription)
 			}
 		}
 		// The task template names the target's plain flow; the views have their seeded status and content
