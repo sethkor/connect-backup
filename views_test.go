@@ -1,7 +1,10 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -183,5 +186,57 @@ func TestRestoreViewIntoAnotherInstance(t *testing.T) {
 	}
 	if !slices.Equal(statuses, []types.ViewStatus{types.ViewStatusPublished, types.ViewStatusSaved}) {
 		t.Errorf("content statuses %q, want PUBLISHED then SAVED", statuses)
+	}
+}
+
+// TestBackupViewPublishedRefused checks what a view whose published content Connect refuses to describe is taken for:
+// with versions, which only published content gets, it's counted as failed and written nowhere; without, it's taken as
+// never published, and the log says so
+func TestBackupViewPublishedRefused(t *testing.T) {
+	for _, refused := range []error{&types.InvalidRequestException{Message: aws.String("refused")},
+		&types.ResourceNotFoundException{Message: aws.String("not found")}} {
+		var logs bytes.Buffer
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+		out, cb, err := backupFake(t, failing("DescribeView published", refused))
+		if !errors.Is(err, refused) || !strings.Contains(err.Error(), `view "example-view" has versions`) {
+			t.Fatalf("Backup() = %v, want the refusal, naming the view that has versions", err)
+		}
+		if cb.tally.failed[Views] != 1 || cb.tally.written[Views] != len(testViews())-1 {
+			t.Errorf("views: %d failed, %d written, want 1 and %d", cb.tally.failed[Views], cb.tally.written[Views],
+				len(testViews())-1)
+		}
+		if got, want := listFiles(t, out), goldenWithout(t, "views/example-view.json"); !slices.Equal(got, want) {
+			t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+		}
+		if got := readViewFile(t, out, "example-edited-view"); got.Published != nil {
+			t.Errorf("view written with published content %s, want none", dump(reflect.ValueOf(got.Published)))
+		}
+		if !strings.Contains(logs.String(), `View "example-edited-view": taken as never published`) {
+			t.Errorf("the log doesn't say the view was taken as never published:\n%s", logs.String())
+		}
+	}
+}
+
+// TestRestoreViewSavedContentFails checks a restore whose second content call fails, after the published content went
+// back, says so, naming the view, and doesn't tag it
+func TestRestoreViewSavedContentFails(t *testing.T) {
+	for newName, want := range map[string]string{
+		"":             `view "example-edited-view": its published content is restored, its newer saved content isn't`,
+		"example-copy": `view "example-copy" made: could not update view content (SAVED)`,
+	} {
+		dst := failing("UpdateViewContent SAVED", errBoom)
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: dst, Element: Views, NewName: newName,
+			Source: copyBackupWith(t, Views, "example-edited-view", func(v *viewBackup) {
+				v.Tags = map[string]string{"team": "example"}
+			})}
+		err := cr.Restore(context.Background())
+		if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), want) {
+			t.Errorf("--create %q: Restore() = %v, want %q", newName, err, want)
+		}
+		last, ok := dst.calls[len(dst.calls)-1].(*connect.UpdateViewContentInput)
+		if !ok || last.Status != types.ViewStatusSaved {
+			t.Errorf("--create %q: calls %s, want the failed one last", newName, describeCalls(dst.calls))
+		}
 	}
 }

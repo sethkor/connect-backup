@@ -474,6 +474,13 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+### To v0.10.0 (from v0.9.0)
+**Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
+makes no new version of it. A task template restored into another instance names that instance's quick connects in its
+fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed, and doesn't
+write it, when the view has versions but Connect won't describe its published content; before, it was written without
+that content.
+
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
 security keys, integration associations with their use cases, authentication profiles and attached files
@@ -998,11 +1005,14 @@ status, so one made by mistake can only be disabled.
 An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
 version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and activates
 it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it has one,
-active. A restore over a form whose latest version is locked makes a new version; an unlocked latest draft is
-overwritten. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
+active. A form that has the backed-up version's content already, active as it was, gets no new version. An unlocked
+latest draft is overwritten, with a warning (`--dry-run` prints it too) when the backed-up version is an active one:
+the backup doesn't hold that draft. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
 form restored over is the one of the same title there, and the users its review notifications go to are mapped by name.
 An answer option scored 0 in a scored form is sent with its score of 0, which the AWS SDK would otherwise leave out
-(Connect then refuses the form: "Answer options must define a score").
+(Connect then refuses the form: "Answer options must define a score"), and so is a section's or question's weight of 0
+where those beside it have weights. Two forms may share a title: `restore --all` matches each by its ID in the instance
+the backup came from, and refuses them in another, where only the title could tell them apart.
 
 `--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
 Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
@@ -1039,8 +1049,9 @@ as they are, with a warning. From S3, a restore that may not list the bucket get
 A task template restores in place by its ID (in another instance, the template of its name there), or with
 `--create NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names
 (its flow and self-assign flow) and the flow module its wrap-up hook runs, each mapped to the flow or module of the same
-name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a field's
-default value is sent as it is, unmapped. Constraint and default lists the backup lacks are sent empty, as Connect
+name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a default
+quick connect (the ID or ARN in a `QUICK_CONNECT` field's default value) is mapped to the one of the same name, or left
+out with a warning when there's none, and any other default is sent as it is. Constraint and default lists the backup lacks are sent empty, as Connect
 refuses them missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
 right after the flows it names are made (saved), naming them but not its wrap-up module (Connect refuses a template
 naming no flow), so a flow can name the template, and restores it whole once those flows are published and the

@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 // viewBackup is one customer-managed view's backup file, its members at the top of the file: the view's newest
@@ -64,7 +65,7 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 		return cb.done(Views, fmt.Errorf("describe view %q: Connect returned no view", name))
 	}
 	b := viewBackup{View: *result.View}
-	published, err := cb.publishedView(ctx, v.Id)
+	published, refused, err := cb.publishedView(ctx, v.Id)
 	if err != nil {
 		return cb.describeFailed(Views, err, "describe view %q's published content", name)
 	}
@@ -77,24 +78,38 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 	if listErr != nil && expected(listErr) {
 		return cb.describeFailed(Views, listErr, "list view %q's versions", name)
 	}
+	if refused != nil {
+		if len(b.Versions) > 0 {
+			// Only published content gets a version, so the view was published: written without that content, its
+			// restore would lose it
+			return cb.done(Views, fmt.Errorf("view %q has versions, so it was published, but describing its published "+
+				"content failed: %w", name, refused))
+		}
+		log.Printf("View %q: taken as never published, as Connect gave no published content (%s)", name,
+			refused.ErrorCode())
+	}
 	return cb.done(Views, errors.Join(wrapf(listErr, "list view %q's versions", name),
 		wrapf(cb.TheWriter.write(b), "write view %q", name)))
 }
 
-// publishedView is the view's latest published content ($LATEST), nil for a view never published, which Connect
-// answers with an InvalidRequestException or ResourceNotFoundException. A view deleted meanwhile answers the latter
-// too, and is then written without Published; its versions' list then skips it.
-func (cb ConnectBackup) publishedView(ctx context.Context, id *string) (*types.View, error) {
+// publishedView is the view's latest published content ($LATEST). For a view never published it's nil, with Connect's
+// refusal: its API reference says it gives an error, not which, so an InvalidRequestException or a
+// ResourceNotFoundException is taken as that, unless the view has versions (backupView). A view deleted meanwhile
+// answers the latter too; its versions' list then skips it.
+func (cb ConnectBackup) publishedView(ctx context.Context, id *string) (view *types.View, refused smithy.APIError, err error) {
 	result, err := cb.Svc.DescribeView(ctx, &connect.DescribeViewInput{InstanceId: cb.ConnectInstance.Id, ViewId: id})
 	var invalid *types.InvalidRequestException
 	var notFound *types.ResourceNotFoundException
-	if errors.As(err, &invalid) || errors.As(err, &notFound) {
-		return nil, nil
+	if errors.As(err, &invalid) {
+		return nil, invalid, nil
+	}
+	if errors.As(err, &notFound) {
+		return nil, notFound, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result.View, nil
+	return result.View, nil, nil
 }
 
 // sameContent reports whether two views' contents hold the same template and actions
@@ -181,7 +196,7 @@ func (cr *ConnectRestore) restoreView(ctx context.Context) error {
 			return fmt.Errorf("could not update view metadata: %w", err)
 		}
 	}
-	for _, c := range contents {
+	for i, c := range contents {
 		if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
 			InstanceId: cr.ConnectInstanceId, ViewId: id, Content: c.content, Status: c.status,
 		}); err != nil {
@@ -189,7 +204,11 @@ func (cr *ConnectRestore) restoreView(ctx context.Context) error {
 			if cr.NewName != "" {
 				return fmt.Errorf("view %q made: %w", cr.NewName, err)
 			}
-			return err
+			if i > 0 {
+				return fmt.Errorf("view %q: its published content is restored, its newer saved content isn't: %w",
+					aws.ToString(b.Name), err)
+			}
+			return fmt.Errorf("view %q: %w", aws.ToString(b.Name), err)
 		}
 	}
 	if cr.NewName != "" {
