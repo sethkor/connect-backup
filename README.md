@@ -481,6 +481,15 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+### To v0.10.0 (from v0.9.0)
+The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
+(`common/default-vocabularies.json`) (https://github.com/sethkor/connect-backup/issues/121).
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListDefaultVocabularies` on
+the instance, and `connect:SearchVocabularies` and `connect:DescribeVocabulary` on `instance/*/vocabulary/*`. Without
+them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated, and
+writes no vocabulary or default. They're backed up only: restore, `--all` included, doesn't put them back yet.
+
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
 security keys, integration associations with their use cases, authentication profiles and attached files
@@ -553,14 +562,6 @@ after predefined attributes; task templates made naming the flows once those are
 flows are published). For the role that runs `restore`, the [restore IAM table](#iam-policy) lists the new actions
 in its `task-templates` and `views` rows; `restore --all` and a restore into another instance also need
 `connect:ListTaskTemplates` and `connect:ListViews` to match them by name, when the backup has them.
-
-The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
-(`common/default-vocabularies.json`) (https://github.com/sethkor/connect-backup/issues/121).
-
-**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListDefaultVocabularies` on
-the instance, and `connect:SearchVocabularies` and `connect:DescribeVocabulary` on `instance/*/vocabulary/*`. Without
-them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated, and
-writes no vocabulary or default. They're backed up only: restore, `--all` included, doesn't put them back yet.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
