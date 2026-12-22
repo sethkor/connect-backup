@@ -113,17 +113,18 @@ func noSourceIDs(t *testing.T, writes []any) {
 }
 
 // TestRestoreRuleIntoAnotherInstance restores a rule over the target's of its name: its conditions' queue, by ID and
-// by ARN, its task's flow, its notification's users and its automated evaluation's form become the target's
+// by ARN, and task template, by ID, its task's flow, its notification's users and its automated evaluation's form become the target's
 func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 	queueARN := testInstanceArn + "/queue/" + testQueueID
 	source := copyBackupWith(t, Rules, "example-rule", func(r *types.Rule) {
-		r.Function = aws.String(`{"Operands":["` + testQueueID + `","` + queueARN + `","queue:` + testQueueID + `"]}`)
+		r.Function = aws.String(`{"Operands":["` + testQueueID + `","` + queueARN + `","queue:` + testQueueID + `","` +
+			testTaskTemplateID + `"]}`)
 		r.Actions[1].SendNotificationAction.Exclusion = &types.NotificationRecipientType{UserIds: []string{testUserID}}
 		r.Actions = append(r.Actions, types.RuleAction{ActionType: types.ActionTypeSubmitAutoEvaluation,
 			SubmitAutoEvaluationAction: &types.SubmitAutoEvaluationActionDefinition{
 				EvaluationFormId: aws.String(testEvaluationFormID)}})
 	})
-	target := targetFrom(t, Rules, Flows, Users, Queues, EvaluationForms)
+	target := targetFrom(t, Rules, Flows, Users, Queues, EvaluationForms, TaskTemplates)
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: Rules,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
@@ -138,7 +139,7 @@ func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 		t.Errorf("updated rule %s, want the target's %s", aws.ToString(in.RuleId), targetID(testRuleID))
 	}
 	want := `{"Operands":["` + targetID(testQueueID) + `","` + targetInstanceArn + "/queue/" + targetID(testQueueID) +
-		`","queue:` + targetID(testQueueID) + `"]}`
+		`","queue:` + targetID(testQueueID) + `","` + targetID(testTaskTemplateID) + `"]}`
 	if got := aws.ToString(in.Function); got != want {
 		t.Errorf("rule's conditions\ngot:  %s\nwant: %s", got, want)
 	}
@@ -154,7 +155,7 @@ func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 }
 
 // TestRestoreRuleUnmappable checks a rule naming what restore can't map into another instance is refused before
-// anything changes, saying what: an ID in its conditions the backup has no object for (a task template's, say), a
+// anything changes, saying what: an ID in its conditions the backup has no object for, a
 // Cases action, a third-party event source with --create, or a rule the target hasn't
 func TestRestoreRuleUnmappable(t *testing.T) {
 	const unknown = "00000000-0000-0000-0000-0000000000ff"

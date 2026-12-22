@@ -117,8 +117,9 @@ time: every run changes the same instances.
   description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
   value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
   back as a newer active version), each where it was seeded, the custom agent status (its description and state;
-  Available and Offline are left alone), the seeded
-  security profile (its description and permissions) and the seeded hours of operation (their description, an override
+  Available and Offline are left alone), the seeded security profile (its description and permissions), the active
+  task template (its description and status), the edited view (its published content changed: the restore publishes
+  the backup's and saves the edits over it) and the seeded hours of operation (their description, an override
   changed and one added, the child hours unlinked), the test function (unlinked) and `AUTO_RESOLVE_BEST_VOICES`
   (flipped: the role is denied the attributes that take or place calls, which the test leaves alone) in place after
   changing them, and the Lex bots and each integration config file the backup holds over themselves; add a `cbit`
@@ -134,7 +135,9 @@ time: every run changes the same instances.
   (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
   names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
-  profile, deletes the target's queue flow and module, runs `restore --all --create-missing` (which tags what it
+  profile, deletes the target's queue flow and module and its active task template (which the restore makes naming its
+  flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
+  so), runs `restore --all --create-missing` (which tags what it
   restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
   source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
@@ -194,7 +197,8 @@ that brings winget up to date. Microsoft's CLA bot asks the account, once, to ag
 Agreement, and the pull request waits until it has. Until the variable and the secret `WINGET_GITHUB_TOKEN` are both
 set, the job does nothing but say so in a notice.
 
-A run that fails after tagging leaves the tag (and perhaps an unpublished draft: delete the draft): release again
+A run that fails after tagging leaves the tag. If it has no release yet, not even a draft, and no higher version has
+been tagged since, the owner's "Re-run failed jobs" goes on from there. If it has a draft, delete it and release again
 with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
 `Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
 next release. If the Scoop step failed, copy the manifest from its log into `bucket/connect-backup.json` there; if it
@@ -211,6 +215,24 @@ editing the release: with immutable releases on, a published release can't be ch
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
 isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
 
+The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key
+with write access to this repository alone. Without it the release stops before tagging. Two rulesets cover every tag:
+`release tags` lets only administrators move or delete one, and `release tags: creation` lets only administrators and
+deploy keys make one. They're apart because a bypass covers its whole ruleset: in one, the key could move and delete
+tags too. It's a deploy key because GitHub Actions' own token can't be let past a ruleset in a personal account's
+repository. Only the `tag` job gets it. Someone who had it could push branches (one runs its code in
+`integration-aws.yml` with the AWS test role) and make tags here, but not merge to `master`. If it may have
+leaked:
+
+1. Delete the deploy key.
+2. Look for branches, tags and releases that nobody meant to make, and remove them. Deleting a tag needs an
+   administrator. For a bad version tag, also release a higher version whose go.mod has a `retract` for the bad one,
+   since the Go module proxy can keep serving it.
+3. Check the runs of `integration-aws.yml` for branches nobody knows.
+4. Then make a new pair and replace the secret.
+
+Never add another deploy key with write access: the creation ruleset lets them all make tags.
+
 The winget token, `WINGET_GITHUB_TOKEN`, is a secret of the same environment: a classic token with only `public_repo`
 and no expiry, of the maintainer's machine account, which owns the fork. It has to be classic: a fine-grained token
 can't open a pull request on a repository its owner isn't a member of. That account has Write here and on other public
@@ -218,23 +240,21 @@ repositories, so a leaked token, until someone revokes it, could:
 
 - push branches to any of them; one pushed here runs its code in `integration-aws.yml` with the AWS test role, which
   reaches the test instances and the test bucket;
-- make a `v*` tag here, which the Go module proxy can keep serving after the tag is deleted. One above the last version
-  also blocks later releases until an administrator deletes it;
-- publish a release outside this workflow. Such a release has no attestation from this workflow on `master`, so
-  README.md's "Verifying a download" fails it.
+- publish a release outside this workflow, on a tag that already exists. Such a release has no attestation from this
+  workflow on `master`, so README.md's "Verifying a download" fails it.
 
-It couldn't merge to `master`, whose ruleset wants the maintainer's approval as code owner. Only the winget job gets the
-token: it runs on its own machine, uses no action and checks nothing out, so nothing the release job ran can reach it.
+It couldn't make a tag here (`release tags: creation`, above), or merge to `master`, whose ruleset wants the
+maintainer's approval as code owner. Only the winget job gets the token: it runs on its own machine, uses no action
+and checks nothing out, so nothing the release job ran can reach it.
 
 If it may have leaked:
 
 1. Delete it in that account's settings.
 2. Look in every public repository where the account has Write for branches, tags and releases that nobody meant to
-   make, and remove them. Deleting a `v*` tag here needs an administrator.
-3. For a bad version tag here, also release a higher version whose go.mod has a `retract` for the bad one.
-4. Check the runs of `integration-aws.yml`, here and in [s3kor](https://github.com/sethkor/s3kor), for branches nobody
+   make, and remove them.
+3. Check the runs of `integration-aws.yml`, here and in [s3kor](https://github.com/sethkor/s3kor), for branches nobody
    knows, which had the AWS test role.
-5. Then make a new token and replace the secret in every repository that holds it (s3kor's release uses the same
+4. Then make a new token and replace the secret in every repository that holds it (s3kor's release uses the same
    account).
 
 ## Licence of contributions

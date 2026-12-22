@@ -15,12 +15,12 @@
 # bucket/connect-backup.json in the same repository, and last the winget manifest, pushed to a fork of
 # microsoft/winget-pkgs with a pull request to microsoft/winget-pkgs.
 #
-# Needs HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, for
-# the cask and the Scoop manifest, as a secret of the `release` environment, which only master may deploy to: no
-# workflow on any other branch can read it. For winget, the same environment holds WINGET_GITHUB_TOKEN, a classic
-# public_repo token of the maintainer's machine account, which owns the fork (CONTRIBUTING.md, Releases, says what the
-# token could do), and the variable WINGET_FORK_OWNER, that account's name; without both, the winget job does nothing
-# but say so in a notice.
+# Needs two secrets of the `release` environment, which only master may deploy to, so no workflow on any other branch
+# can read them: RELEASE_TAG_KEY, the private half of a deploy key with write access here, for the tag, and
+# HOMEBREW_TAP_TOKEN, a fine-grained token with contents: write on sethkor/homebrew-tap only, for the cask and the
+# Scoop manifest. For winget, the same environment holds WINGET_GITHUB_TOKEN, a classic public_repo token of the
+# maintainer's machine account, which owns the fork (CONTRIBUTING.md, Releases, says what the token could do), and the
+# variable WINGET_FORK_OWNER, that account's name; without both, the winget job does nothing but say so in a notice.
 name: Release
 
 on:
@@ -84,13 +84,49 @@ jobs:
     # $/: the self-repository form, which can't load a file changed at runtime (zizmor self-repository)
     uses: $/.github/workflows/ci.yml
 
-  release:
+  # The tag, made with a deploy key: the "release tags: creation" ruleset lets only administrators and deploy keys make
+  # tags, so a token with Write here can't tag code of its own for `go install …@latest` (CONTRIBUTING.md,
+  # Releases). GitHub Actions' own token can't be let past it in a personal account's repository. A job of its own, with
+  # no action and no checkout, so nothing else is on the machine that holds the key.
+  tag:
     needs: [version, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions: {}
+    steps:
+      - name: Tag the commit the checks ran on
+        # "Re-run failed jobs" skips the version job, so its owner and highest version checks are made again here.
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}   # only to read GitHub's host keys
+          KEY: ${{ secrets.RELEASE_TAG_KEY }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          [ -n "$KEY" ] || fail "the release environment has no RELEASE_TAG_KEY (CONTRIBUTING.md, Releases)"
+          umask 077
+          printf '%s\n' "$KEY" >"$RUNNER_TEMP/key"
+          # GitHub's own host keys, over HTTPS, so ssh can't be sent to another host.
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' >"$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git init -q "$RUNNER_TEMP/repo"
+          cd "$RUNNER_TEMP/repo"
+          git fetch -q --depth=1 "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          tags=$(git ls-remote --tags --refs "git@github.com:$GITHUB_REPOSITORY.git" 'v*')
+          last=$({ cut -d/ -f3 <<<"$tags"; echo "$TAG"; } | sort -V | tail -1)
+          [ "$last" = "$TAG" ] || fail "$TAG isn't above the last tag, $last: release again with the next version"
+          git push "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/tags/$TAG"
+
+  release:
+    needs: [version, checks, tag]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
     permissions:
-      contents: write      # create the tag and the release
+      contents: write      # create the release
       id-token: write      # sign the provenance attestation
       attestations: write
     outputs:
@@ -104,15 +140,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false     # a release is built from a clean module cache
-      - name: Tag the commit the checks ran on
-        # On GitHub too, before GoReleaser: its github-native notes need a tag GitHub knows. A run that fails after
-        # this leaves the tag, so release again with the next version (the release tags ruleset keeps tags in place).
+      - name: The tag is this commit's, and has no release yet
+        # A re-run after GoReleaser made a release, even a draft, stops here: release again with the next version.
+        # "Re-run failed jobs" skips the version job, so its owner and highest version checks are made again here:
+        # an older version's re-run would replace the newer one as latest, and in the cask and the Scoop manifest.
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
         run: |
-          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
-          git tag "$TAG" "$GITHUB_SHA"
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          [ "$last" = "$TAG" ] || fail "$TAG isn't the highest version tag ($last is): release again with the next version"
+          [ "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA" ] || fail "$TAG isn't on $GITHUB_SHA"
+          # The list has drafts too, which reading one release by its tag leaves out.
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id") ||
+            fail "couldn't list the releases"
+          [ -z "$ids" ] || fail "$TAG already has a release or a draft: release again with the next version"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
@@ -220,7 +266,7 @@ jobs:
       - name: Hand the winget manifests to the winget job
         # An output, not an artifact: the winget job then needs no action to fetch it, and re-running that job alone
         # gets this run's files. One JSON object, file name to text. A missing one is a warning here, since the release
-        # is out by now and this job can't be re-run (the tag exists); the winget job then fails on it.
+        # is out by now and this job can't be re-run (the tag has a release); the winget job then fails on it.
         id: winget
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -237,7 +283,7 @@ jobs:
           echo "manifests=$(cat "$RUNNER_TEMP/winget.json")" >>"$GITHUB_OUTPUT"
 
   # A job of its own, so nothing the release job ran (GoReleaser, the actions) is on the machine that holds the winget
-  # token, which could push and tag here (CONTRIBUTING.md, Releases). It checks nothing out, uses no action, and
+  # token, which could push here (CONTRIBUTING.md, Releases). It checks nothing out, uses no action, and
   # GITHUB_TOKEN has no permission in it. If it fails, re-run it alone: the release is already out.
   winget:
     needs: [version, release]

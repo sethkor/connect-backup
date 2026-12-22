@@ -355,6 +355,8 @@ var backupRefFields = map[ConnectElement]refFields{
 	PredefinedAttributes: {"", "Name", "", "Name"},
 	PhoneNumbers:         {"PhoneNumber", "PhoneNumberId", "PhoneNumberArn", "PhoneNumber"},
 	UserHierarchyGroups:  {"", "Id", "Arn", "Name"},
+	TaskTemplates:        {"", "Id", "Arn", "Name"},
+	Views:                {"", "Id", "Arn", "Name"},
 	Rules:                {"", "RuleId", "RuleArn", "Name"},
 	// An evaluation form is matched by its title
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
@@ -518,6 +520,21 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 					add(v.Name, nil, v.Name)
 				}
 			})
+	case TaskTemplates:
+		err = eachPage(ctx, connect.NewListTaskTemplatesPaginator(m.svc, &connect.ListTaskTemplatesInput{InstanceId: in}),
+			func(o *connect.ListTaskTemplatesOutput) {
+				for _, v := range o.TaskTemplates {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
+	case Views:
+		err = eachPage(ctx, connect.NewListViewsPaginator(m.svc, &connect.ListViewsInput{
+			InstanceId: in, Type: types.ViewTypeCustomerManaged,
+		}), func(o *connect.ListViewsOutput) {
+			for _, v := range o.ViewsSummaryList {
+				add(v.Id, v.Arn, v.Name)
+			}
+		})
 	case PhoneNumbers:
 		err = eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(m.svc, &connect.ListPhoneNumbersV2Input{InstanceId: in}),
 			func(o *connect.ListPhoneNumbersV2Output) {
@@ -613,6 +630,8 @@ var arnTypes = map[string]ConnectElement{
 	"security-profile":     SecurityProfiles,
 	"agent-group":          UserHierarchyGroups,
 	"agent-state":          AgentStatuses,
+	"task-template":        TaskTemplates,
+	"view":                 Views, // a customer-managed view's; Connect's own are the same in every instance
 	"rule":                 Rules,
 	"evaluation-form":      EvaluationForms,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so

@@ -34,13 +34,15 @@ type backupStep struct {
 // made first (saved, not published, which Connect doesn't check) so queues can name their outbound flow and flows can
 // name each other, then published last, once everything they name exists. Hours are made bare first, so each can name
 // its parents and children when restored. Agent statuses refer to nothing, so they go first, and so do predefined
-// attributes, which users' proficiencies name. Prompts refer to nothing
+// attributes, which users' proficiencies name, and views, which flows can name. Prompts refer to nothing
 // either, and go before the queues that can name them. Security profiles are made without their flow modules before
 // anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
-// connects exist. Evaluation forms (whose review notifications name users) and then rules (whose actions name flows,
-// users and evaluation forms, and whose conditions name queues and the like) go once the flows are published. Phone
-// numbers go last, routed to their flows once those are published; one the instance hasn't
+// connects exist. Task templates name flows and a flow module, and flows can name them: a missing one is made once
+// the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
+// restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
+// flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
+// Phone numbers go last, routed to their flows once those are published; one the instance hasn't
 // claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type
 // from its file in common/ (integrationSteps).
 var backupSteps = []backupStep{
@@ -52,6 +54,7 @@ var backupSteps = []backupStep{
 	{element: AttachedFilesConfigurations, restore: true},
 	{element: AgentStatuses, create: true, restore: true},
 	{element: PredefinedAttributes, create: true, restore: true},
+	{element: Views, create: true, restore: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
 	{element: Prompts, create: true, restore: true},
@@ -59,6 +62,7 @@ var backupSteps = []backupStep{
 	{element: UserHierarchyGroups, create: true, restore: true},
 	{element: SecurityProfiles, create: true, stub: true},
 	{element: Flows, create: true, stub: true},
+	{element: TaskTemplates, create: true, stub: true},
 	{element: Queues, create: true, stub: true},
 	{element: RoutingProfiles, create: true, restore: true},
 	{element: Users, create: true, restore: true},
@@ -67,6 +71,7 @@ var backupSteps = []backupStep{
 	{element: FlowModules, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: Flows, restore: true},
+	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},

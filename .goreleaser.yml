@@ -1,5 +1,5 @@
-# GoReleaser v2 (https://goreleaser.com). Run by .github/workflows/release.yml (Run workflow on master), on a tag it
-# makes locally on the checked commit; `make snapshot` makes a local build, nothing published.
+# GoReleaser v2 (https://goreleaser.com). Run by .github/workflows/release.yml (Run workflow on master), on a tag its
+# tag job has pushed on the checked commit; `make snapshot` makes a local build, nothing published.
 version: 2
 
 before:
