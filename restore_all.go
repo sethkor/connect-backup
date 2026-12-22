@@ -43,10 +43,12 @@ type backupStep struct {
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
-// claimed is skipped. Email addresses are all made before any gets its alias, another address, and both before the
-// queues that name them. The instance's integration config refers to nothing restored here, so it goes first, each type
+// claimed is skipped. Missing email addresses are made before anything else: the instance may refuse one (its domain isn't
+// set up there), and a backup whose flows name that one is refused while nothing else has changed
+// (checkUnmadeAddresses). Each gets its alias, another address, once all are made, before the queues that name them. The instance's integration config refers to nothing restored here, so it goes first, each type
 // from its file in common/ (integrationSteps).
 var backupSteps = []backupStep{
+	{element: EmailAddresses, create: true, stub: true},
 	{element: StorageConfigs, restore: true},
 	{element: ApprovedOrigins, restore: true},
 	{element: SecurityKeys, restore: true},
@@ -64,7 +66,6 @@ var backupSteps = []backupStep{
 	{element: SecurityProfiles, create: true, stub: true},
 	{element: Flows, create: true, stub: true},
 	{element: TaskTemplates, create: true, stub: true},
-	{element: EmailAddresses, create: true, stub: true},
 	{element: EmailAddresses, restore: true},
 	{element: Queues, create: true, stub: true},
 	{element: RoutingProfiles, create: true, restore: true},
@@ -133,6 +134,11 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	for _, step := range backupSteps {
 		if err := cr.backupStep(ctx, m, step); err != nil {
 			return err
+		}
+		if step.element == EmailAddresses && step.create {
+			if err := cr.checkUnmadeAddresses(ctx, m); err != nil {
+				return err
+			}
 		}
 	}
 	if len(m.skipped) > 0 {

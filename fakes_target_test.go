@@ -41,7 +41,9 @@ type fakeTarget struct {
 	// email address call fail, by the method's name (fakes_email_addresses_test.go)
 	aliases    map[string]string
 	queueEmail []string
-	emailErrs  map[string]error
+	// queueDefault, when set, is every queue's default outbound address, which leaves queueEmail when another replaces it
+	queueDefault string
+	emailErrs    map[string]error
 }
 
 func (f *fakeTarget) made() *string {

@@ -234,10 +234,9 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
-	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
+	want := []string{"CreateEmailAddress", "CreateEmailAddress", "CreateEmailAddress", "CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
 		"CreateView", "CreateView", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
-		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateEmailAddress",
-		"CreateEmailAddress", "CreateEmailAddress", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
+		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
 		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)

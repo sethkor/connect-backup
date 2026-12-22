@@ -172,5 +172,9 @@ func (f *fakeTarget) AssociateQueueEmailAddresses(_ context.Context, in *connect
 
 func (f *fakeTarget) UpdateQueueOutboundEmailConfig(_ context.Context, in *connect.UpdateQueueOutboundEmailConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQueueOutboundEmailConfigOutput, error) {
 	f.writes = append(f.writes, in)
+	if f.queueDefault != "" {
+		f.queueEmail = append(setDifference(f.queueEmail, []string{f.queueDefault}),
+			aws.ToString(in.OutboundEmailConfig.OutboundEmailAddressId))
+	}
 	return &connect.UpdateQueueOutboundEmailConfigOutput{}, f.emailErrs["UpdateQueueOutboundEmailConfig"]
 }

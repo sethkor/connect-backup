@@ -51,6 +51,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
 // seedExtraOverride is an override the hours restore test adds to seedHours, for the restore to delete
@@ -723,10 +724,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
-	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
 	// The first address the instance has gets another description, which the restore puts back. The log names it by its ID
-	// only, so no error that could hold its file's name is printed.
+	// only, so a restore error, which could hold its file's name, is reduced to Connect's or S3's error code.
 	t.Run("email address restored in place", func(t *testing.T) {
 		if e.denied[string(EmailAddresses)+"/"] {
 			t.Skip("the role is denied backing up email addresses")
@@ -758,7 +757,12 @@ func TestAWSIntegration(t *testing.T) {
 		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
 			Element: EmailAddresses, ConnectSvc: e.connect, S3Svc: e.s3}
 		if err := cr.Restore(ctx); err != nil {
-			t.Fatalf("restore email address %s: %v", aws.ToString(id), err)
+			code := "not an API error"
+			var apiErr smithy.APIError
+			if errors.As(err, &apiErr) {
+				code = apiErr.ErrorCode()
+			}
+			t.Fatalf("restore email address %s failed: %s", aws.ToString(id), code)
 		}
 		got, err := e.connect.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{InstanceId: in, EmailAddressId: id})
 		if err != nil {
@@ -771,6 +775,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
+	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
 	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,

@@ -3,6 +3,7 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -159,37 +160,122 @@ func TestRestoreBackupWithoutEmailDomain(t *testing.T) {
 	}
 }
 
-// TestRestoreQueueEmail makes the default outbound address the backup's and adds the others the queue lacks, keeping one
-// it has gained, and refuses a queue naming an address the instance doesn't have before any change
-func TestRestoreQueueEmail(t *testing.T) {
-	target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
-	target.queueEmail = []string{targetID(testEmailID), targetID(testAliasEmailID)}
-	if err := restoreGolden(targetInstanceID, target, Queues, "example-queue", ""); err != nil {
+// TestRestoreBackupFlowNamesUnmadeAddress refuses a whole backup whose flow names an address the instance couldn't make,
+// naming both, with nothing changed
+func TestRestoreBackupFlowNamesUnmadeAddress(t *testing.T) {
+	source := copyBackupWith(t, Flows, "example-flow", func(f *types.ContactFlow) {
+		f.Content = aws.String(`{"Version":"2019-10-30","Actions":[{"Parameters":{"EmailAddress":"` + testInstanceArn +
+			"/email-address/" + testOtherEmailID + `"}}]}`)
+	})
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	target.objects[EmailAddresses] = slices.DeleteFunc(target.objects[EmailAddresses],
+		func(r objectRef) bool { return r.name == "sales@example.com" })
+	target.emailErrs = map[string]error{"CreateEmailAddress": errBoom}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Dir(filepath.Dir(source)),
+		ConnectSvc: target, CreateMissing: true}
+	err := cr.RestoreBackup(context.Background())
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), `flows "example-flow" names the one with backup ID `+
+		testOtherEmailID) || strings.Contains(err.Error(), "@") {
+		t.Errorf("RestoreBackup() = %v, want ErrUnmapped naming the flow and the address's ID", err)
+	}
+	wantWrites(t, target)
+
+	// Once the instance can make it, the flow is restored naming the address made
+	target.emailErrs = nil
+	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var got []any
-	for _, w := range target.writes {
-		if strings.Contains(reflect.TypeOf(w).String(), "Email") {
-			got = append(got, w)
+	want := targetInstanceArn + "/email-address/22222222-2222-2222-2222-000000000001"
+	if !slices.ContainsFunc(target.writes, func(w any) bool {
+		in, ok := w.(*connect.UpdateContactFlowContentInput)
+		return ok && strings.Contains(aws.ToString(in.Content), want)
+	}) {
+		t.Errorf("no flow restored naming %s: %s", want, describeCalls(target.writes))
+	}
+}
+
+// restoreEmailQueue restores the golden backup's queue, given the ARN that names its instance, into target
+func restoreEmailQueue(t *testing.T, target *fakeTarget) error {
+	t.Helper()
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), ConnectSvc: target, Element: Queues,
+		Source: copyBackupWith(t, Queues, "example-queue", func(b *queueBackup) {
+			b.Queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
+		})}
+	return cr.Restore(context.Background())
+}
+
+// TestRestoreQueueEmail makes the default outbound address the backup's and adds the others the queue lacks, keeping
+// those it has gained, a default the backup's replaces included
+func TestRestoreQueueEmail(t *testing.T) {
+	in, queue := aws.String(targetInstanceID), aws.String(targetID(testQueueID))
+	support, help, sales := targetID(testEmailID), targetID(testAliasEmailID), targetID(testOtherEmailID)
+	for name, tt := range map[string]struct {
+		current  []string
+		fallback string // the queue's default outbound address before the restore
+		add      []string
+	}{
+		"gained an address": {[]string{support, help}, support, []string{sales}},
+		"gained a default":  {[]string{sales, help}, help, []string{help}},
+	} {
+		target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
+		target.queueEmail, target.queueDefault = tt.current, tt.fallback
+		if err := restoreEmailQueue(t, target); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got []any
+		for _, w := range target.writes {
+			if strings.Contains(reflect.TypeOf(w).String(), "Email") {
+				got = append(got, w)
+			}
+		}
+		var add []types.EmailAddressConfig
+		for _, id := range tt.add {
+			add = append(add, types.EmailAddressConfig{EmailAddressId: aws.String(id)})
+		}
+		want := []any{
+			&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: in, QueueId: queue,
+				OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(support)}},
+			&connect.AssociateQueueEmailAddressesInput{InstanceId: in, QueueId: queue, EmailAddressesConfig: add},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: email changes\ngot:  %s\nwant: %s", name, describeCalls(got), describeCalls(want))
 		}
 	}
-	in, queue := aws.String(targetInstanceID), aws.String(targetID(testQueueID))
-	want := []any{
-		&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: in, QueueId: queue,
-			OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(targetID(testEmailID))}},
-		&connect.AssociateQueueEmailAddressesInput{InstanceId: in, QueueId: queue,
-			EmailAddressesConfig: []types.EmailAddressConfig{{EmailAddressId: aws.String(targetID(testOtherEmailID))}}},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("email changes\ngot:  %s\nwant: %s", describeCalls(got), describeCalls(want))
-	}
+}
 
-	target = targetFrom(t, Queues, QuickConnects)
-	if err := restoreGolden(targetInstanceID, target, Queues, "example-queue", ""); !errors.Is(err, ErrUnmapped) ||
+// TestRestoreQueueEmailRefused refuses, before any change, a queue naming an address the instance doesn't have, and one
+// that would have more addresses than a queue can: a whole-backup restore leaves that one's as they are, and says so
+func TestRestoreQueueEmailRefused(t *testing.T) {
+	target := targetFrom(t, Queues, QuickConnects)
+	if err := restoreEmailQueue(t, target); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), testEmailID) ||
 		!strings.Contains(err.Error(), testOtherEmailID) || strings.Contains(err.Error(), "@") {
 		t.Errorf("no addresses in the target: Restore() = %v, want ErrUnmapped naming both by ID", err)
 	}
 	wantWrites(t, target)
+
+	full := make([]string, maxQueueEmailAddresses-1)
+	for i := range full {
+		full[i] = fmt.Sprintf("33333333-3333-3333-3333-%012d", i)
+	}
+	target = targetFrom(t, Queues, EmailAddresses, QuickConnects)
+	target.queueEmail = full
+	if err := restoreEmailQueue(t, target); err == nil || !strings.Contains(err.Error(), "would have 51 email addresses") {
+		t.Errorf("full queue: Restore() = %v, want it refused", err)
+	}
+	wantWrites(t, target)
+
+	target = targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	target.queueEmail = full
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) ||
+		!strings.Contains(err.Error(), "would have 51 email addresses") {
+		t.Errorf("full queue: RestoreBackup() = %v, want ErrSkipped naming the queue", err)
+	}
+	names := target.writeNames()
+	if !slices.Contains(names, "UpdateQueueName") || !slices.Contains(names, "UpdateContactFlowContent") ||
+		slices.Contains(names, "AssociateQueueEmailAddresses") || slices.Contains(names, "UpdateQueueOutboundEmailConfig") {
+		t.Errorf("full queue: writes %q, want all but its email addresses restored", names)
+	}
 }
 
 // TestRestoreQueueEmailUnknown leaves a queue's email settings as they are when its file has no EmailAddresses, and when

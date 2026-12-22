@@ -422,12 +422,12 @@ instance has their email domain set up.
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
-templates made naming those flows, without their wrap-up flow modules), email addresses and then their aliases, the
+templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the
 queues the target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects, then every queue with its quick
 connects and email addresses, flow modules, then the security profiles whole, flows, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
 templates), and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
-its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
+its ID). It first makes the email addresses the target lacks, then restores the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
@@ -493,7 +493,7 @@ can send from (`EmailAddresses`) (https://github.com/sethkor/connect-backup/issu
 From a backup made by this version they're restored, so an address the instance doesn't have refuses `--type queues`
 before anything changes. `--all --create-missing` makes the address, or, where the instance can't (its email domain
 isn't set up), restores the rest without it, names it by its ID and exits non-zero. From an older backup a queue's email
-settings are left as they are, with a warning.
+settings are left as they are, with a warning if it had a default outbound address.
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:SearchEmailAddresses` on the
 instance, `connect:DescribeEmailAddress` on `instance/*/email-address/*` and `connect:ListQueueEmailAddresses` on
@@ -985,8 +985,8 @@ different one, that one is kept, everything else is restored, and the restore fa
 that handles mail sent to an address isn't backed up, so set it on a new address yourself.
 
 With `--all --create-missing`, an address the instance can't make is skipped with a warning, the rest is restored
-without it, and the restore ends in an error naming it. A flow whose content names that address by its ARN can't be
-mapped into another instance then, which stops the restore at that flow. Messages name an address by its backed-up ID,
+without it, and the restore ends in an error naming it. If a flow, flow module or rule names that address, the restore
+is refused instead, naming both, with nothing but email addresses changed: missing ones are made before anything else. Messages name an address by its backed-up ID,
 not the address, though an error from Connect, or about reading the backup's file, may hold it.
 
 #### How are queues restored?
@@ -998,7 +998,8 @@ since are put back. With `--create` it makes a new queue with the backup's setti
 outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
 came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). So must the
 queue's email addresses: its default outbound one is set to the backup's, and those it lacks are added, but none is
-removed, nor a default the backup has none of. A backup without `EmailAddresses` (from before v0.10.0, or the backup
+removed, nor a default the backup has none of. A queue can have 50: one that would end up with more is refused before it's
+changed (by `--all`, restored with its email addresses left as they are, and named at the end). A backup without `EmailAddresses` (from before v0.10.0, or the backup
 couldn't list them) leaves them as they are. If `--create` fails after the queue is made (setting a disabled queue's
 status, or adding its quick connects or email addresses), the error names the new queue's ID: restoring the file again in place would write to
 the backed-up queue, and with `--create` again would fail on the name, so finish the new queue by hand or delete it

@@ -210,6 +210,9 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 		if queueID, err = m.objectID(ctx, Queues, q.QueueId, aws.ToString(q.Name)); err != nil {
 			return err
 		}
+		if email, err = cr.keepQueueEmail(ctx, svc, m, queueID, aws.ToString(q.Name), email); err != nil {
+			return err
+		}
 		if _, err := svc.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{
 			InstanceId: in, QueueId: queueID, Name: q.Name, Description: q.Description,
 		}); err != nil {

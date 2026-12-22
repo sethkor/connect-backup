@@ -5,6 +5,7 @@ package connect_backup
 // its ID, never the address, as they do phone numbers.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -294,7 +295,54 @@ func (cr *ConnectRestore) restoreEmailAlias(ctx context.Context, svc ConnectAPI,
 	return nil
 }
 
-// maxQueueEmailAddresses is the most email addresses AssociateQueueEmailAddresses takes in one call
+// checkUnmadeAddresses refuses a whole-backup restore when a flow, flow module or rule names an email address the
+// instance couldn't make, before anything but email addresses has changed: it would fail there, partway.
+func (cr *ConnectRestore) checkUnmadeAddresses(ctx context.Context, m *mapper) error {
+	x, err := m.sourceIndex(ctx, EmailAddresses)
+	if err != nil {
+		return err
+	}
+	var unmade []string
+	for _, r := range x.list {
+		found, err := m.find(ctx, EmailAddresses, r)
+		if err != nil {
+			return err
+		}
+		if !found {
+			unmade = append(unmade, r.id)
+		}
+	}
+	if len(unmade) == 0 {
+		return nil
+	}
+	var named []string
+	for _, element := range []ConnectElement{Flows, FlowModules, Rules} {
+		x, err := m.sourceIndex(ctx, element)
+		if err != nil {
+			return err
+		}
+		for _, r := range x.list {
+			data, err := cr.readSource(ctx, r.source)
+			if err != nil {
+				return err
+			}
+			for _, id := range unmade {
+				if bytes.Contains(data, []byte(id)) {
+					named = append(named, fmt.Sprintf("%s %s names the one with backup ID %s", elementLabel(element),
+						refName(element, r.name, r.id), id))
+				}
+			}
+		}
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: email addresses the backup's content names couldn't be made, so nothing but email addresses "+
+		"was restored: %s (%s)", ErrUnmapped, strings.Join(named, ", "), strings.Join(m.skipped, "; "))
+}
+
+// maxQueueEmailAddresses is the most email addresses a queue can have, its default outbound one included, and the most
+// AssociateQueueEmailAddresses takes in one call
 const maxQueueEmailAddresses = 50
 
 // queueEmail is the email addresses to give a queue, by the instance's IDs: its default outbound one, nil for none, and
@@ -358,6 +406,40 @@ func (cr *ConnectRestore) mapQueueEmail(ctx context.Context, m *mapper, b queueB
 		}
 	}
 	return out, errors.Join(errs...)
+}
+
+// keepQueueEmail adds to email the addresses the queue has now, so that none is lost: whether Connect keeps an old
+// default outbound address on the queue when another takes its place isn't documented. It's called before the queue is
+// changed, and refuses more addresses than a queue can have; a whole-backup restore then leaves the queue's as they are,
+// naming it.
+func (cr *ConnectRestore) keepQueueEmail(ctx context.Context, svc ConnectAPI, m *mapper, queueID *string, name string, email queueEmail) (queueEmail, error) {
+	if email.outbound == nil && len(email.others) == 0 {
+		return email, nil
+	}
+	current, err := listQueueEmailAddresses(ctx, svc, cr.ConnectInstanceId, queueID)
+	if err != nil {
+		return queueEmail{}, fmt.Errorf("queue %q: %w", name, err)
+	}
+	all := slices.Clone(email.others)
+	for _, c := range current {
+		all = append(all, aws.ToString(c.Id))
+	}
+	total := 0
+	var outbound []string
+	if email.outbound != nil {
+		outbound, total = []string{*email.outbound}, 1
+	}
+	email.others = setDifference(all, outbound)
+	if total += len(email.others); total > maxQueueEmailAddresses {
+		err := fmt.Errorf("queue %q would have %d email addresses, the backup's and those added since, and can have %d: "+
+			"take some off it first", name, total, maxQueueEmailAddresses)
+		if !cr.all {
+			return queueEmail{}, err
+		}
+		m.skip(fmt.Errorf("%w; its email addresses are left as they are", err))
+		return queueEmail{}, nil
+	}
+	return email, nil
 }
 
 // restoreQueueEmail makes email.outbound the queue's default outbound address, when the backup has one, and associates
