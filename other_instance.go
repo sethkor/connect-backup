@@ -80,7 +80,12 @@ func (cr *ConnectRestore) sourceInstance(ctx context.Context) (string, error) {
 	var instance types.Instance
 	err = cr.readJSON(ctx, joinSource(c.backupRoot(), "common", "instance.json"), &instance)
 	if isForbidden(err) {
-		// Also S3's answer for a missing object, to a role that may not list the bucket
+		// Also S3's answer for a missing object, to a role that may not list the bucket. The types a whole-backup restore
+		// keeps to their own instance aren't let through unchecked.
+		if sameInstanceOnly[cr.Element] {
+			return "", fmt.Errorf("could not tell which instance the backup came from: %w: let the role read "+
+				"common/instance.json, or give --into-another-instance to restore without the check", err)
+		}
 		log.Printf("Could not read the backup's common/instance.json, so which instance it came from isn't checked: %v", err)
 		return "", nil
 	}

@@ -399,9 +399,10 @@ Region or another (https://github.com/sethkor/connect-backup/issues/128). It tel
 A restore into another instance needs `--into-another-instance`, with `--type` or `--all`: objects of the same name
 there are overwritten, so without the flag a mistaken `--instance` is refused before anything changes. A `--dry-run`
 goes ahead without it, and says the restore will need it. The instance's own Lambda functions, Lex bots and attributes
-are refused in another instance even with the flag. A file that names no instance, where the backup's
-`common/instance.json` is missing or can't be read either (the restore warns if it may not read it), is taken to be from
-`--instance`, and isn't refused.
+are refused in another instance even with the flag. A file that names no instance, in a backup with no
+`common/instance.json`, is taken to be from `--instance`, and isn't refused. So is one where S3 denies reading
+`common/instance.json`, with a warning, but storage configs, approved origins and security keys are then refused without
+the flag. Any other failure to read it refuses the restore.
 
 - **The same instance:** objects are named by their backed-up IDs, as they always were.
 - **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up

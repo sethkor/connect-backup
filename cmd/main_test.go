@@ -657,6 +657,25 @@ func TestRunRestore(t *testing.T) {
 	}
 }
 
+// TestRunRestoreIntoAnotherInstance checks --into-another-instance reaches the restore: without it, one into another
+// instance is refused before Connect is called; with it, --create makes the flow there
+func TestRunRestoreIntoAnotherInstance(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "flow.json")
+	if err := os.WriteFile(source, []byte(`{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/`+testInstanceID+
+		`/contact-flow/`+testFlowID+`","Id":"`+testFlowID+`","Name":"example-flow","Type":"CONTACT_FLOW","Content":"{}"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--instance", "11111111-1111-1111-1111-111111111111", "restore", "--type", "flows", "--create", "copy"}
+	r := newTestRun()
+	if code := r.run(append(args, source)...); code != 1 || len(r.connect.calls) > 0 {
+		t.Errorf("without the flag: exit %d with calls %q, want 1 and none", code, r.connect.calls)
+	}
+	r = newTestRun()
+	if code := r.run(append(args, "--into-another-instance", source)...); code != 0 || len(r.connect.inputs) == 0 {
+		t.Errorf("with the flag: exit %d with calls %q, want 0 and the flow made", code, r.connect.calls)
+	}
+}
+
 // TestRunRenameFlows checks rename-flows renames the demo flows, or every flow with --all-flows, with the prefix
 func TestRunRenameFlows(t *testing.T) {
 	tests := []struct {
@@ -737,9 +756,6 @@ func TestRunFailures(t *testing.T) {
 		{"flow by name fails", []string{"--instance", testInstanceID, "backup", "--flow-name", "example-flow"}, nil,
 			map[string]error{"DescribeContactFlow": errBoom}},
 		{"restore source missing", []string{"restore", "--type", "flows", missing}, nil, nil},
-		{"restore into another instance without --into-another-instance", []string{"--instance",
-			"11111111-1111-1111-1111-111111111111", "restore", "--type", "flows",
-			filepath.Join("..", "testdata", "golden", testInstanceID, "flows", "example-flow.json")}, nil, nil},
 		{"rename on an unknown instance", []string{"rename-flows"}, nil, map[string]error{"DescribeInstance": errBoom}},
 		{"a rename fails", []string{"rename-flows"}, nil, map[string]error{"UpdateContactFlowName": errBoom}},
 	}

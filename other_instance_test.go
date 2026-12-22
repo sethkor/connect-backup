@@ -1,8 +1,10 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 )
 
 // TestRestoreIntoAnotherInstanceNeedsFlag checks a restore into another instance than the backup's is refused, with
@@ -140,5 +144,42 @@ func TestRestoreBackupInstanceByID(t *testing.T) {
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: dir, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrOtherInstance) || len(target.writes) > 0 {
 		t.Errorf("RestoreBackup() = %v with writes %q, want ErrOtherInstance and none", err, target.writeNames())
+	}
+}
+
+// deniedInstance is an S3 holding the golden backup's approved origins and predefined attribute, that denies reading
+// common/instance.json
+type deniedInstance struct{ S3API }
+
+func (deniedInstance) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	key := aws.ToString(in.Key)
+	if strings.HasSuffix(key, "/common/instance.json") {
+		return nil, &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"}
+	}
+	data, err := os.ReadFile(filepath.Join(goldenBackup, filepath.FromSlash(strings.TrimPrefix(key, "backup/"))))
+	if err != nil {
+		return nil, err
+	}
+	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(data))}, nil
+}
+
+// TestSourceInstanceDenied checks a file that names no instance, where S3 denies the backup's instance.json: the types
+// kept to their own instance are refused, and others go through unchecked
+func TestSourceInstanceDenied(t *testing.T) {
+	for _, tt := range []struct {
+		element ConnectElement
+		key     string
+		refused bool
+	}{
+		{ApprovedOrigins, "common/approved-origins.json", true},
+		{SecurityKeys, "common/security-keys.json", true},
+		{StorageConfigs, "common/instance-storage-configs.json", true},
+		{PredefinedAttributes, "predefined-attributes/example-language.json", false},
+	} {
+		cr := ConnectRestore{Source: "s3://" + testBucket + "/backup/" + tt.key, Element: tt.element, S3Svc: deniedInstance{}}
+		got, err := cr.sourceInstance(context.Background())
+		if got != "" || (err != nil) != tt.refused {
+			t.Errorf("%s: sourceInstance() = %q, %v, want refused %v", tt.element, got, err, tt.refused)
+		}
 	}
 }
