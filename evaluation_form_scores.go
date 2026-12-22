@@ -18,9 +18,13 @@ import (
 // and leave a zero out of the request, so a form with an option scored 0 (a "No" answer, typically) can't be written
 // back as it was described. sendZeroScores puts the zeros back into the request body: the score of every answer
 // option the body has none for, in a form whose scoring is enabled and not points-based (where options carry a
-// PointsConfiguration instead). Whether Connect takes a score on options in every other mode (SECTION_ONLY included)
-// isn't checked against a real instance: if it didn't, it would refuse the form, naming the field, rather than store
-// it wrong. https://github.com/sethkor/connect-backup/issues/199
+// PointsConfiguration instead). The integration tests check that Connect takes them in both other modes, QUESTION_ONLY
+// and SECTION_ONLY. https://github.com/sethkor/connect-backup/issues/199
+//
+// A section's or question's weight of 0 is left out the same way, and is put back where it can only be a 0: on one
+// whose siblings (the sections, or questions, beside it) have weights, but for one excluded from scoring and a text
+// or date question, which has no score to weigh. The API reference gives Weight as optional, with no range: the
+// integration tests check that Connect takes a 0, but whether it tells one from a missing weight isn't known.
 
 // scoresOptions reports whether the answer options of a form with scoring strategy s need a score each
 func scoresOptions(s *types.EvaluationFormScoringStrategy) bool {
@@ -29,7 +33,8 @@ func scoresOptions(s *types.EvaluationFormScoringStrategy) bool {
 }
 
 // sendZeroScores is a request option for CreateEvaluationForm and UpdateEvaluationForm: it adds "Score": 0 to every
-// answer option the request's body has no score for. Use it only for a form scoresOptions is true for.
+// answer option the request's body has no score for, and "Weight": 0 to every item that needs one. Use it only for a
+// form scoresOptions is true for.
 func sendZeroScores(o *connect.Options) {
 	o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
 		return stack.Build.Add(middleware.BuildMiddlewareFunc("connectBackupZeroScores",
@@ -59,7 +64,7 @@ func sendZeroScores(o *connect.Options) {
 
 // addZeroScores adds "Score": 0 to each answer option in body, an evaluation form request's JSON, that has no
 // score or points: the options of every single-select, multi-select and numeric question in its items, sections
-// included
+// included; and "Weight": 0 to each section and question with none whose siblings have one (addItemWeights)
 func addZeroScores(body []byte) ([]byte, error) {
 	// Numbers pass through as they were written, and text isn't HTML-escaped
 	var form map[string]any
@@ -81,6 +86,8 @@ func addZeroScores(body []byte) ([]byte, error) {
 // addItemScores is addZeroScores for items, a form's or a section's items
 func addItemScores(items any) {
 	list, _ := items.([]any)
+	addItemWeights(list, "Section")
+	addItemWeights(list, "Question")
 	for _, item := range list {
 		m, _ := item.(map[string]any)
 		if section, ok := m["Section"].(map[string]any); ok {
@@ -102,6 +109,35 @@ func addItemScores(items any) {
 					option["Score"] = 0
 				}
 			}
+		}
+	}
+}
+
+// addItemWeights adds "Weight": 0 to the items of kind ("Section" or "Question") in list that have no weight, when
+// another of that kind in list has one: one excluded from scoring, or a question with no score, is left alone
+func addItemWeights(list []any, kind string) {
+	var unweighted []map[string]any
+	weighted := false
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		v, ok := m[kind].(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, ok := v["Weight"]; ok {
+			weighted = true
+			continue
+		}
+		scoring, _ := v["ScoringConfiguration"].(map[string]any) // a question's
+		if v["IsExcludedFromScoring"] == true || scoring["IsExcludedFromScoring"] == true || v["QuestionType"] == string(types.EvaluationFormQuestionTypeText) ||
+			v["QuestionType"] == string(types.EvaluationFormQuestionTypeDatetime) {
+			continue
+		}
+		unweighted = append(unweighted, v)
+	}
+	if weighted {
+		for _, v := range unweighted {
+			v["Weight"] = 0
 		}
 	}
 }

@@ -178,5 +178,9 @@ func (f *fakeConnect) UpdateViewMetadata(_ context.Context, in *connect.UpdateVi
 
 func (f *fakeConnect) UpdateViewContent(_ context.Context, in *connect.UpdateViewContentInput, _ ...func(*connect.Options)) (*connect.UpdateViewContentOutput, error) {
 	f.calls = append(f.calls, in)
+	// "UpdateViewContent SAVED" fails the call that saves content alone
+	if err := f.errs["UpdateViewContent "+string(in.Status)]; err != nil {
+		return nil, err
+	}
 	return &connect.UpdateViewContentOutput{}, f.errs["UpdateViewContent"]
 }

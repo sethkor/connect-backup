@@ -262,6 +262,9 @@ func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.isMadeFrom(id, cr.Source) {
+		return nil // just made from this file (restore --all --create-missing), with everything
+	}
 	current, err := svc.DescribePrompt(ctx, &connect.DescribePromptInput{InstanceId: cr.ConnectInstanceId, PromptId: id})
 	if err != nil {
 		return fmt.Errorf("could not describe prompt %q: %w", name, err)
@@ -310,7 +313,7 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 	if !ok {
 		return "", fmt.Errorf("source %s isn't a prompt's .json file", cr.Source)
 	}
-	files, err := cr.listFiles(ctx, folder)
+	files, err := cr.listFiles(ctx, folder, stem+".")
 	if err != nil {
 		return "", fmt.Errorf("could not list %s for the prompt's audio: %w", folder, err)
 	}
@@ -336,13 +339,14 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 	}
 }
 
-// listFiles lists the names of the files in a backup folder (or s3:// prefix), without the folder
-func (cr *ConnectRestore) listFiles(ctx context.Context, folder string) ([]string, error) {
+// listFiles lists the names of the files in a backup folder (or s3:// prefix) that start with start, without the
+// folder. S3 is asked for those alone, so restoring many prompts doesn't list the whole folder for each.
+func (cr *ConnectRestore) listFiles(ctx context.Context, folder, start string) ([]string, error) {
 	var names []string
 	if bucket, key, ok := s3Object(folder); ok {
 		prefix, _ := cleanS3Key(key + "/")
 		p := s3.NewListObjectsV2Paginator(cr.s3API(), &s3.ListObjectsV2Input{
-			Bucket: aws.String(bucket), Prefix: aws.String(prefix), Delimiter: aws.String("/"),
+			Bucket: aws.String(bucket), Prefix: aws.String(prefix + start), Delimiter: aws.String("/"),
 		})
 		for p.HasMorePages() {
 			page, err := p.NextPage(ctx)
@@ -360,7 +364,7 @@ func (cr *ConnectRestore) listFiles(ctx context.Context, folder string) ([]strin
 		return nil, err
 	}
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), start) {
 			names = append(names, e.Name())
 		}
 	}
@@ -368,7 +372,7 @@ func (cr *ConnectRestore) listFiles(ctx context.Context, folder string) ([]strin
 }
 
 // samePromptAudio reports whether the prompt id's audio in the instance is the backup's, byte for byte. A prompt with
-// no audio to download (one a dry run would have made) differs.
+// no audio to download differs.
 func (cr *ConnectRestore) samePromptAudio(ctx context.Context, svc ConnectAPI, id *string, audioSource string) (bool, error) {
 	out, err := svc.GetPromptFile(ctx, &connect.GetPromptFileInput{InstanceId: cr.ConnectInstanceId, PromptId: id})
 	if err != nil {
@@ -389,7 +393,8 @@ func (cr *ConnectRestore) samePromptAudio(ctx context.Context, svc ConnectAPI, i
 }
 
 // promptAudioURL is the S3 URI of the backup's audio object (s3://bucket/key), for Connect to read: only an S3 backup
-// has one
+// has one. Connect takes an S3Uri of up to 2,000 characters, more than one can have: S3 caps a bucket's name at 63
+// characters and a key at 1,024 bytes.
 func (cr *ConnectRestore) promptAudioURL(name, audioSource string) (string, error) {
 	bucket, key, ok := s3Object(audioSource)
 	if !ok {

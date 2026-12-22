@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -84,7 +85,9 @@ func (cb ConnectBackup) backupEvaluationForm(ctx context.Context, v types.Evalua
 // of the form (Connect locks a version once it's activated), activated when the backed-up version was the active one,
 // then its tags. With --create, a new form is made under the new title. In another instance the form restored over is
 // the one of its title there (remap.go), and the users its review notifications go to are mapped by name. A form
-// whose backed-up version was a draft leaves the target's active version, if it has one, active.
+// whose backed-up version was a draft leaves the target's active version, if it has one, active. A form that already
+// has the backed-up version's content, active as it was, gets no new version, and one whose unlocked draft the restore
+// overwrites is named in a warning: the backup of an active version doesn't hold the draft.
 func (cr *ConnectRestore) restoreEvaluationForm(ctx context.Context) error {
 	var f types.EvaluationForm
 	if err := cr.readJSON(ctx, cr.Source, &f); err != nil {
@@ -113,6 +116,7 @@ func (cr *ConnectRestore) restoreEvaluationForm(ctx context.Context) error {
 			Items: f.Items, ScoringStrategy: f.ScoringStrategy, AutoEvaluationConfiguration: f.AutoEvaluationConfiguration,
 			LanguageConfiguration: f.LanguageConfiguration, ReviewConfiguration: review,
 			TargetConfiguration: f.TargetConfiguration, AIVersion: f.AIVersion, Tags: restoredTags(f.Tags),
+			AsDraft: !active,
 		}, scores...)
 		if err != nil {
 			return fmt.Errorf("could not create evaluation form: %w", err)
@@ -144,24 +148,103 @@ func (cr *ConnectRestore) restoreEvaluationForm(ctx context.Context) error {
 	if latest.EvaluationForm == nil {
 		return fmt.Errorf("could not describe evaluation form %q: Connect returned no evaluation form", title)
 	}
-	updated, err := svc.UpdateEvaluationForm(ctx, &connect.UpdateEvaluationFormInput{
-		InstanceId: cr.ConnectInstanceId, EvaluationFormId: id,
-		EvaluationFormVersion: latest.EvaluationForm.EvaluationFormVersion,
-		CreateNewVersion:      aws.Bool(latest.EvaluationForm.Locked),
-		Title:                 f.Title, Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy,
-		AutoEvaluationConfiguration: f.AutoEvaluationConfiguration, LanguageConfiguration: f.LanguageConfiguration,
-		ReviewConfiguration: review, TargetConfiguration: f.TargetConfiguration, AIVersion: f.AIVersion,
-	}, scores...)
+	want := f
+	want.ReviewConfiguration = review
+	same, err := sameEvaluationForm(want, *latest.EvaluationForm)
 	if err != nil {
-		return fmt.Errorf("could not update evaluation form %q: %w", title, err)
+		return fmt.Errorf("evaluation form %q: %w", title, err)
 	}
-	if active {
-		if err := cr.activateEvaluationForm(ctx, svc, id, updated.EvaluationFormVersion, title); err != nil {
+	if !same && active && latest.EvaluationForm.Status != types.EvaluationFormVersionStatusActive {
+		// The active version may be an older one, under a draft
+		if same, err = cr.sameActiveVersion(ctx, svc, id, want); err != nil {
+			return fmt.Errorf("evaluation form %q: %w", title, err)
+		}
+	}
+	if !same {
+		if err := cr.updateEvaluationForm(ctx, svc, m, id, want, *latest.EvaluationForm, scores); err != nil {
 			return err
 		}
 	}
 	if err := cr.restoreTags(ctx, svc, f.EvaluationFormArn, id, f.Tags); err != nil {
 		return fmt.Errorf("evaluation form %q: %w", title, err)
+	}
+	return nil
+}
+
+// sameEvaluationForm reports whether current, a version of the form in the instance, has all a restore would send from
+// the backed-up version want, and its status
+func sameEvaluationForm(want, current types.EvaluationForm) (bool, error) {
+	if want.Status != current.Status {
+		return false, nil
+	}
+	var written [2][]byte
+	for i, f := range []types.EvaluationForm{want, current} {
+		var err error
+		if written[i], err = encodeBackup(types.EvaluationForm{
+			Title: f.Title, Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy,
+			AutoEvaluationConfiguration: f.AutoEvaluationConfiguration, LanguageConfiguration: f.LanguageConfiguration,
+			ReviewConfiguration: f.ReviewConfiguration, TargetConfiguration: f.TargetConfiguration, AIVersion: f.AIVersion,
+		}); err != nil {
+			return false, err
+		}
+	}
+	return bytes.Equal(written[0], written[1]), nil
+}
+
+// sameActiveVersion reports whether the form id's active version, which only the forms' list names, is the backed-up
+// version want
+func (cr *ConnectRestore) sameActiveVersion(ctx context.Context, svc ConnectAPI, id *string, want types.EvaluationForm) (bool, error) {
+	var version *int32
+	if err := eachPage(ctx, connect.NewListEvaluationFormsPaginator(svc, &connect.ListEvaluationFormsInput{
+		InstanceId: cr.ConnectInstanceId,
+	}), func(o *connect.ListEvaluationFormsOutput) {
+		for _, v := range o.EvaluationFormSummaryList {
+			if aws.ToString(v.EvaluationFormId) == aws.ToString(id) {
+				version = v.ActiveVersion
+			}
+		}
+	}); err != nil {
+		return false, fmt.Errorf("could not list evaluation forms, to find its active version: %w", err)
+	}
+	if version == nil {
+		return false, nil
+	}
+	out, err := svc.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+		InstanceId: cr.ConnectInstanceId, EvaluationFormId: id, EvaluationFormVersion: version,
+	})
+	if err != nil {
+		return false, fmt.Errorf("could not describe its active version, %d: %w", *version, err)
+	}
+	if out.EvaluationForm == nil {
+		return false, fmt.Errorf("could not describe its active version, %d: Connect returned no evaluation form", *version)
+	}
+	return sameEvaluationForm(want, *out.EvaluationForm)
+}
+
+// updateEvaluationForm puts the backed-up version f on the form id, whose latest version is latest: as a new version
+// when that's locked, else over it, then activates it when f was the active version. Whether Connect would make a new
+// version from an unlocked one isn't documented, so an unlocked draft is overwritten, with a warning unless it's the
+// backed-up draft's own version, in the instance it came from (another's version numbers have nothing to do with it).
+func (cr *ConnectRestore) updateEvaluationForm(ctx context.Context, svc ConnectAPI, m *mapper, id *string, f,
+	latest types.EvaluationForm, scores []func(*connect.Options)) error {
+	title, active := aws.ToString(f.Title), f.Status == types.EvaluationFormVersionStatusActive
+	if !latest.Locked && (active || !m.sameInstance() || latest.EvaluationFormVersion != f.EvaluationFormVersion) {
+		m.warn("evaluation form %q: its draft, version %d, isn't in the backup and is overwritten", title,
+			latest.EvaluationFormVersion)
+	}
+	updated, err := svc.UpdateEvaluationForm(ctx, &connect.UpdateEvaluationFormInput{
+		InstanceId: cr.ConnectInstanceId, EvaluationFormId: id,
+		EvaluationFormVersion: latest.EvaluationFormVersion,
+		CreateNewVersion:      aws.Bool(latest.Locked), AsDraft: !active,
+		Title: f.Title, Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy,
+		AutoEvaluationConfiguration: f.AutoEvaluationConfiguration, LanguageConfiguration: f.LanguageConfiguration,
+		ReviewConfiguration: f.ReviewConfiguration, TargetConfiguration: f.TargetConfiguration, AIVersion: f.AIVersion,
+	}, scores...)
+	if err != nil {
+		return fmt.Errorf("could not update evaluation form %q: %w", title, err)
+	}
+	if active {
+		return cr.activateEvaluationForm(ctx, svc, id, updated.EvaluationFormVersion, title)
 	}
 	return nil
 }
