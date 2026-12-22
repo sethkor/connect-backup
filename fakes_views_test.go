@@ -158,3 +158,25 @@ func (f *fakeConnect) ListViewVersions(_ context.Context, in *connect.ListViewVe
 	}
 	return &connect.ListViewVersionsOutput{ViewVersionSummaryList: page, NextToken: next}, nil
 }
+
+// testNewViewID is the ID CreateView gives the view it makes
+const testNewViewID = "00000000-0000-0000-0000-0000000000c9"
+
+func (f *fakeConnect) CreateView(_ context.Context, in *connect.CreateViewInput, _ ...func(*connect.Options)) (*connect.CreateViewOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateView"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateViewOutput{View: &types.View{Id: aws.String(testNewViewID),
+		Arn: aws.String(testInstanceArn + "/view/" + testNewViewID), Name: in.Name}}, nil
+}
+
+func (f *fakeConnect) UpdateViewMetadata(_ context.Context, in *connect.UpdateViewMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateViewMetadataOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateViewMetadataOutput{}, f.errs["UpdateViewMetadata"]
+}
+
+func (f *fakeConnect) UpdateViewContent(_ context.Context, in *connect.UpdateViewContentInput, _ ...func(*connect.Options)) (*connect.UpdateViewContentOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateViewContentOutput{}, f.errs["UpdateViewContent"]
+}

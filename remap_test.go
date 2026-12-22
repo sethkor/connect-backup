@@ -59,7 +59,8 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 // prompt can be made only from a backup in S3: TestRestorePromptCreate)
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
-		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, EvaluationForms, Rules}
+		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
+		EvaluationForms, Rules}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -93,7 +94,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateQueueName", "AssociateQueueQuickConnects", "UpdateRoutingProfileName", "AssociateRoutingProfileQueues",
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
-		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule"} {
+		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent",
+		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -106,6 +108,10 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
 			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
 		}
+	}
+	// Task templates are restored once the flows they name are published
+	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdateTaskTemplate"); i > j {
+		t.Errorf("task template restored before the flows: %q", names)
 	}
 	// Flows are published last, but for the phone numbers routed to them
 	if i, j := slices.Index(names, "UpdateContactFlowContent"), slices.Index(names, "UpdatePhoneNumberMetadata"); i > j {
@@ -141,6 +147,11 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 				aws.ToString(in.ManualAssignmentQueueConfigs[0].QueueReference.QueueId) != targetID(testQueueID)) {
 			t.Errorf("routing profile's manual assignment queues %s, want the target's %s",
 				dump(reflect.ValueOf(in.ManualAssignmentQueueConfigs)), targetID(testQueueID))
+		}
+		if in, ok := w.(*connect.UpdateTaskTemplateInput); ok && aws.ToString(in.TaskTemplateId) == targetID(testTaskTemplateID) &&
+			(aws.ToString(in.ContactFlowId) != targetID(testFlowID) || aws.ToString(in.SelfAssignFlowId) != targetID(testFlowID) ||
+				in.ContactHooks == nil || aws.ToString(in.ContactHooks.WrapUpFlowId) != targetID(testModuleID)) {
+			t.Errorf("task template's flows %s", describeCalls([]any{in}))
 		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
@@ -221,10 +232,11 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
-	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
-		"CreateContactFlow", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect",
-		"CreateQuickConnect", "CreateContactFlowModule", "CreateEvaluationForm", "CreateEvaluationForm", "CreateRule",
-		"CreateRule"}
+	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
+		"CreateView", "CreateView", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
+		"CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
+		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
@@ -265,6 +277,20 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			if !slices.Equal(in.SecurityProfileIds, []string{made["CreateSecurityProfileInput"]}) {
 				t.Errorf("user made with security profiles %q, want the one made, %s", in.SecurityProfileIds,
 					made["CreateSecurityProfileInput"])
+			}
+		case *connect.CreateTaskTemplateInput:
+			// Made naming the flow made just before it (Connect refuses a template naming none), but not the wrap-up
+			// module, made later
+			if aws.ToString(in.Name) == "example-task-template" &&
+				(aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] || in.ContactHooks != nil) {
+				t.Errorf("task template made as %s, want the flow made and no wrap-up module", describeCalls([]any{in}))
+			}
+		case *connect.UpdateTaskTemplateInput:
+			if aws.ToString(in.Name) == "example-task-template" && (aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] ||
+				aws.ToString(in.SelfAssignFlowId) != made["CreateContactFlowInput"] || in.ContactHooks == nil ||
+				aws.ToString(in.ContactHooks.WrapUpFlowId) != made["CreateContactFlowModuleInput"]) {
+				t.Errorf("task template restored as %s, want the flow and module made, %s and %s", describeCalls([]any{in}),
+					made["CreateContactFlowInput"], made["CreateContactFlowModuleInput"])
 			}
 		case *connect.CreateSecurityProfileInput:
 			if len(in.AllowedFlowModules) != 0 {
@@ -416,7 +442,7 @@ func TestRestoreFlowIntoAnotherInstance(t *testing.T) {
 
 // TestMapContent maps the ARNs in a flow's content to the target, and leaves those outside the source instance alone
 func TestMapContent(t *testing.T) {
-	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers)
+	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers, TaskTemplates, Views)
 	target.lambdas = []string{"arn:aws:lambda:eu-west-1:111111111111:function:example-fn"}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: target}
@@ -429,6 +455,8 @@ func TestMapContent(t *testing.T) {
 		src("/queue/agent/" + testUserID),
 		src("/contact-flow/"+testFlowID) + ":$SAVED",
 		src("/phone-number/" + testPhoneID),
+		src("/task-template/" + testTaskTemplateID),
+		src("/view/"+testViewID) + ":$LATEST",
 		src(""),
 		"arn:aws:connect:us-east-1:000000000000:phone-number/" + testPhoneID,
 		"arn:aws:lambda:us-east-1:000000000000:function:example-fn:live",
@@ -440,6 +468,8 @@ func TestMapContent(t *testing.T) {
 		tgt("/queue/agent/" + targetID(testUserID)),
 		tgt("/contact-flow/"+targetID(testFlowID)) + ":$SAVED",
 		tgt("/phone-number/" + targetID(testPhoneID)),
+		tgt("/task-template/" + targetID(testTaskTemplateID)),
+		tgt("/view/"+targetID(testViewID)) + ":$LATEST",
 		targetInstanceArn,
 		"arn:aws:connect:eu-west-1:111111111111:phone-number/" + targetID(testPhoneID),
 		"arn:aws:lambda:eu-west-1:111111111111:function:example-fn:live",
@@ -455,13 +485,13 @@ func TestMapContent(t *testing.T) {
 	}
 
 	// Every ARN that can't be mapped is reported together
-	bad := src("/prompt/"+testPromptID) + " " + src("/task-template/"+testQueueID) +
+	bad := src("/prompt/"+testPromptID) + " " + src("/vocabulary/"+testQueueID) +
 		" arn:aws:lambda:us-east-1:000000000000:function:other-fn"
 	_, err = m.mapContent(context.Background(), &bad)
 	if !errors.Is(err, ErrUnmapped) {
 		t.Fatalf("mapContent() = %v, want ErrUnmapped", err)
 	}
-	for _, want := range []string{"prompts", "task-template", "other-fn"} {
+	for _, want := range []string{"prompts", "vocabulary", "other-fn"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q doesn't name %s", err, want)
 		}
