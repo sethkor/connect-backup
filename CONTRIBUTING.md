@@ -26,8 +26,9 @@ Thanks for your interest in connect-backup.
   Connect calls to `ConnectAPI` (`aws-config.go`), its object types to `buildPrefix`/`buildPrefixList`'s switch
   (`writers.go`; a type missing there fails with "unexpected type passed to writer"), its folder, if it writes one
   file per item, to `FileWriter.init`'s `dirs` (`writers.go`; nothing else creates it), its expected calls to
-  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and README.md's
-  IAM Policy section.
+  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and
+  `docs/iam-policy.md`. What it backs up and how it restores go in `docs/backing-up.md` and `docs/restoring.md`, and
+  anything a user must change in `docs/upgrading.md`; the README stays short.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
   them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,
@@ -212,6 +213,11 @@ number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations
 
 ## Releases
 
+Versions follow [semver](https://semver.org/): in 0.x a minor version may break something and a patch version never
+does; from 1.0 only a major version does. The version number is the breaking-change signal, so nobody writes a separate
+notice in the release notes, which only link to the upgrade notes. What a user has to do about a breaking change goes in
+`docs/upgrading.md`.
+
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
 else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count). It also refuses a commit whose zizmor, CodeQL and
@@ -255,7 +261,7 @@ failed before it, leave it: the next release's pull request brings winget up to 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
-isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
+isn't part of a release: it's built and deployed with the Makefile's SAM targets (`docs/lambda.md`).
 
 The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key
 with write access to this repository alone. Without it the release stops before tagging. Two rulesets cover every tag:
