@@ -19,12 +19,13 @@ your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.12.0 (from v0.11.0)
 Restore puts back the email channel's addresses and each queue's, which v0.10.0 only backs up
-(https://github.com/sethkor/connect-backup/issues/122): `--type email-addresses`, with its queue, and in `--all`.
+(https://github.com/sethkor/connect-backup/issues/122): `--type email-addresses`, `--type queues` for a queue's own, and `--all`.
 
 **Restoring queues.** A queue's email addresses, its default outbound one included, used to be left out without a word.
 From a backup made by v0.10.0 or later they're restored, so an address the instance doesn't have refuses `--type queues`
-before anything changes. `--all --create-missing` makes the address, or, where the instance can't (its email domain
-isn't set up), restores the rest without it, names it by its ID and exits non-zero. From an older backup a queue's email
+before anything changes, and so does `--all` without `--create-missing`. `--all --create-missing` makes the address, or, where the instance can't (its email domain
+isn't set up), restores the rest without it, names it by its ID and exits non-zero; if a flow, flow module or rule
+names that address, `--all` stops there, with nothing but email addresses made. From an older backup a queue's email
 settings are left as they are, with a warning if it had a default outbound address.
 
 **Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`

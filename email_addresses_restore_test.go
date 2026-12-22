@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -240,6 +241,66 @@ func TestRestoreQueueEmail(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: email changes\ngot:  %s\nwant: %s", name, describeCalls(got), describeCalls(want))
 		}
+	}
+}
+
+// TestRestoreQueueEmailNamesLost checks that when a queue's addresses can't be put back after its default was replaced,
+// the error names the old default: Connect may have dropped it, and a second restore wouldn't know of it
+func TestRestoreQueueEmailNamesLost(t *testing.T) {
+	target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
+	old := targetID(testAliasEmailID)
+	target.queueEmail, target.queueDefault = []string{targetID(testOtherEmailID), old}, old
+	target.emailErrs = map[string]error{"AssociateQueueEmailAddresses": errBoom}
+	if err := restoreEmailQueue(t, target); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), old) {
+		t.Errorf("Restore() = %v, want errBoom naming %s", err, old)
+	}
+}
+
+// TestKeepQueueEmailLimit checks a queue with no default outbound address can have one address fewer
+func TestKeepQueueEmailLimit(t *testing.T) {
+	others := make([]string, maxQueueEmailAddresses)
+	for i := range others {
+		others[i] = fmt.Sprintf("33333333-3333-3333-3333-%012d", i)
+	}
+	cr := &ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID)}
+	for _, tt := range []struct {
+		n       int
+		current string // the queue's default outbound address
+		refused bool
+	}{{49, "", false}, {50, "", true}, {50, others[0], false}} {
+		target := targetFrom(t, Queues, EmailAddresses)
+		if tt.current != "" {
+			target.queueEmail, target.queueDefault = []string{tt.current}, tt.current
+		}
+		_, err := cr.keepQueueEmail(context.Background(), target, nil, aws.String(targetID(testQueueID)), "example-queue",
+			queueEmail{others: others[:tt.n]})
+		if (err != nil) != tt.refused {
+			t.Errorf("%d addresses, default %q: %v, want refused %v", tt.n, tt.current, err, tt.refused)
+		}
+	}
+}
+
+// TestRestoreEmailAddressHalfDescribed sends the instance's display name with the backup's description when the backup
+// has no display name
+func TestRestoreEmailAddressHalfDescribed(t *testing.T) {
+	a := testEmailAddresses()[0]
+	name := a.DisplayName
+	a.DisplayName, a.Description = nil, aws.String("backed up")
+	data, err := encodeBackup(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "address.json")
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := &fakeConnect{}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: EmailAddresses, ConnectSvc: dst}
+	_ = cr.Restore(context.Background()) // its alias isn't this test's
+	want := &connect.UpdateEmailAddressMetadataInput{InstanceId: aws.String(testInstanceID), EmailAddressId: a.EmailAddressId,
+		Description: aws.String("backed up"), DisplayName: name}
+	if name == nil || len(dst.calls) == 0 || !reflect.DeepEqual(dst.calls[0], want) {
+		t.Errorf("calls %s, want first %s", describeCalls(dst.calls), describeCalls([]any{want}))
 	}
 }
 

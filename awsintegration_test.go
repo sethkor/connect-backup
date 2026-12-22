@@ -915,6 +915,16 @@ func TestAWSIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if !t.Failed() {
+				return
+			}
+			// Or the next run would take the changed description as the one backed up
+			if _, err := e.connect.UpdateEmailAddressMetadata(context.Background(), &connect.UpdateEmailAddressMetadataInput{
+				InstanceId: in, EmailAddressId: id, Description: want.Description, DisplayName: want.DisplayName}); err != nil {
+				t.Errorf("email address %s keeps the test's description", aws.ToString(id))
+			}
+		})
 		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
 			Element: EmailAddresses, ConnectSvc: e.connect, S3Svc: e.s3}
 		if err := cr.Restore(ctx); err != nil {
@@ -959,27 +969,34 @@ func TestAWSIntegration(t *testing.T) {
 			if err != nil {
 				t.Fatalf("finding the address to delete it: %v", err)
 			}
+			found := false
 			for _, a := range made {
 				if aws.ToString(a.EmailAddress) == address {
+					found = true
 					if _, err := e.connect.DeleteEmailAddress(ctx, &connect.DeleteEmailAddressInput{InstanceId: in,
 						EmailAddressId: a.EmailAddressId}); err != nil {
 						t.Errorf("deleting the address: %v", err)
 					}
 				}
 			}
+			if !found {
+				t.Errorf("%s isn't listed yet, so it's left in the instance: delete it by hand", address)
+			}
 			return
 		}
 		var denied *types.AccessDeniedException
 		if errors.As(err, &denied) {
-			t.Skip("the role is denied connect:CreateEmailAddress")
+			t.Skip("access denied: the role may not call connect:CreateEmailAddress, or that's Connect's answer without the domain")
 		}
 		var apiErr smithy.APIError
 		if !errors.Is(err, errEmailAddressNotMade) || !errors.As(err, &apiErr) {
 			t.Fatalf("restore --create = %v, want Connect's refusal to make the address", err)
 		}
 		t.Logf("Connect refuses it with %s", apiErr.ErrorCode())
-		if c := apiErr.ErrorCode(); strings.Contains(c, "Throttling") || strings.Contains(c, "TooManyRequests") || strings.Contains(c, "Internal") {
-			t.Errorf("%s says nothing about the domain", c)
+		for _, other := range []string{"Throttling", "TooManyRequests", "Internal", "ServiceQuota", "Idempotency", "Duplicate"} {
+			if strings.Contains(apiErr.ErrorCode(), other) {
+				t.Errorf("%s says nothing about the domain", apiErr.ErrorCode())
+			}
 		}
 	})
 
@@ -2604,6 +2621,13 @@ func TestAWSIntegration(t *testing.T) {
 		if vocabulary == "" {
 			without = append(without, string(Vocabularies)+"/", "common/"+string(DefaultVocabularies)+".json")
 		}
+		// The target has no email domain, so it can't be given the source's addresses, and the errors saying so, in a public
+		// log, could hold them
+		email := len(e.keys(t, src+string(EmailAddresses)+"/")) > 0
+		if email {
+			t.Log("the source's email addresses aren't restored into the target")
+			without = append(without, string(EmailAddresses)+"/")
+		}
 		if without != nil {
 			whole = e.copyWithout(t, src, path.Join(e.run, "source-partial", e.source)+"/", without...)
 		}
@@ -2621,10 +2645,9 @@ func TestAWSIntegration(t *testing.T) {
 			if err == nil {
 				break
 			}
-			// The target has no email domain, so it can't be given the source's addresses, when it has any
-			if errors.Is(err, ErrSkipped) && len(e.keys(t, src+string(EmailAddresses)+"/")) > 0 {
-				t.Log("the source has email addresses, so the whole restore may skip them: that something was skipped is " +
-					"passed over")
+			// A queue naming one of the addresses left out is restored without it, and named: nothing else may be skipped
+			if _, list, ok := strings.Cut(err.Error(), "(the rest is restored): "); ok && email && errors.Is(err, ErrSkipped) &&
+				!slices.ContainsFunc(strings.Split(list, "; "), func(s string) bool { return !strings.HasPrefix(s, "an email address of queue ") }) {
 				break
 			}
 			if !errors.As(err, &dup) || try == 6 {
