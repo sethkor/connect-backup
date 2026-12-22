@@ -37,6 +37,12 @@ type fakeTarget struct {
 	promptAudioPath string
 	// authProfileErr, when set, is UpdateAuthenticationProfile's answer
 	authProfileErr error
+	// editVocabulary, when set, changes each answer DescribeVocabulary gives; createVocabularyErr, when set, is
+	// CreateVocabulary's answer; defaultVocabularies are the target's defaults; madeVocabularies those it was asked to make
+	editVocabulary      func(*types.Vocabulary)
+	createVocabularyErr error
+	defaultVocabularies []types.DefaultVocabulary
+	madeVocabularies    []objectRef
 }
 
 func (f *fakeTarget) made() *string {
@@ -698,4 +704,49 @@ func (f *fakeTarget) UpdateEvaluationForm(_ context.Context, in *connect.UpdateE
 func (f *fakeTarget) ActivateEvaluationForm(_ context.Context, in *connect.ActivateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.ActivateEvaluationFormOutput, error) {
 	f.writes = append(f.writes, in)
 	return &connect.ActivateEvaluationFormOutput{}, nil
+}
+
+func (f *fakeTarget) SearchVocabularies(context.Context, *connect.SearchVocabulariesInput, ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error) {
+	return &connect.SearchVocabulariesOutput{VocabularySummaryList: summaries(f, Vocabularies, func(id, arn, name *string) types.VocabularySummary {
+		return types.VocabularySummary{Id: id, Arn: arn, Name: name, State: types.VocabularyStateActive}
+	})}, nil
+}
+
+// DescribeVocabulary gives each of the target's vocabularies, and each it made, the language and content of the
+// fixtures' one of its name, ACTIVE, as editVocabulary changes it
+func (f *fakeTarget) DescribeVocabulary(_ context.Context, in *connect.DescribeVocabularyInput, _ ...func(*connect.Options)) (*connect.DescribeVocabularyOutput, error) {
+	for _, r := range append(append([]objectRef(nil), f.objects[Vocabularies]...), f.madeVocabularies...) {
+		if r.id != aws.ToString(in.VocabularyId) {
+			continue
+		}
+		for _, v := range testVocabularies() {
+			if aws.ToString(v.Name) == r.own {
+				v.Id, v.Arn, v.Tags = aws.String(r.id), aws.String(targetInstanceArn+"/vocabulary/"+r.id), nil
+				if f.editVocabulary != nil {
+					f.editVocabulary(&v)
+				}
+				return &connect.DescribeVocabularyOutput{Vocabulary: &v}, nil
+			}
+		}
+	}
+	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such vocabulary")}
+}
+
+func (f *fakeTarget) CreateVocabulary(_ context.Context, in *connect.CreateVocabularyInput, _ ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error) {
+	if f.createVocabularyErr != nil {
+		return nil, f.createVocabularyErr
+	}
+	f.writes = append(f.writes, in)
+	id := f.made()
+	f.madeVocabularies = append(f.madeVocabularies, objectRef{id: *id, own: aws.ToString(in.VocabularyName)})
+	return &connect.CreateVocabularyOutput{VocabularyId: id, State: types.VocabularyStateCreationInProgress}, nil
+}
+
+func (f *fakeTarget) ListDefaultVocabularies(context.Context, *connect.ListDefaultVocabulariesInput, ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error) {
+	return &connect.ListDefaultVocabulariesOutput{DefaultVocabularyList: f.defaultVocabularies}, nil
+}
+
+func (f *fakeTarget) AssociateDefaultVocabulary(_ context.Context, in *connect.AssociateDefaultVocabularyInput, _ ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.AssociateDefaultVocabularyOutput{}, nil
 }

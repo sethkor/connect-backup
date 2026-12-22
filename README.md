@@ -359,6 +359,9 @@ You can restore AWS Connect elements you have previously backed up:
   evaluation-forms`
 - [X] Rules, their conditions, actions and publish status (not their event source, which Connect can't change in
   place): `--type rules` ([How are rules and evaluation forms restored?](#how-are-rules-and-evaluation-forms-restored))
+- [X] Custom vocabularies (Contact Lens): a missing one made with `--create`, one the instance has checked against the
+  backup, as Connect can't change one: `--type vocabularies`; and each language's default: `--type default-vocabularies`
+  (`common/default-vocabularies.json`) ([How are vocabularies restored?](#how-are-vocabularies-restored))
 - [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
@@ -378,7 +381,7 @@ back. With `--create` the tags are passed to the create call (task templates: ta
 takes no tags); in place they're put on with `TagResource`, once the rest of the object is restored. Restore adds tags
 and changes their values to the backup's, but never removes one. A tag added since the backup, by a tag policy, a cost
 tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's tags alone. Tags AWS
-sets itself (`aws:` keys) are skipped. Prompts get their tags back the same way.
+sets itself (`aws:` keys) are skipped. Prompts and vocabularies get their tags back the same way.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -425,7 +428,7 @@ lacks (made without their quick connects), routing profiles, users, quick connec
 connects, flow modules, then the security profiles whole, flows, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
 templates), and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
-its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
+its ID), and the vocabularies and each language's default. It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
@@ -435,10 +438,11 @@ published (Connect doesn't check saved content), so queues can name their outbou
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
-can't be matched; after that it stops at its first failure, like any restore. The one exception is prompts: a prompt
+can't be matched; after that it stops at its first failure, like any restore. Prompts and vocabularies are the exceptions: a prompt
 whose audio can't be written (from a local folder, or with no audio file in the backup) is skipped with a warning,
 the rest is restored, and the restore exits non-zero listing the skipped prompts
-([How are prompts restored?](#how-are-prompts-restored)).
+([How are prompts restored?](#how-are-prompts-restored)). A vocabulary that can't be restored is skipped the same way
+([How are vocabularies restored?](#how-are-vocabularies-restored)).
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
@@ -488,7 +492,11 @@ The backup now holds custom vocabularies (`vocabularies/`) and each language's d
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListDefaultVocabularies` on
 the instance, and `connect:SearchVocabularies` and `connect:DescribeVocabulary` on `instance/*/vocabulary/*`. Without
 them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated, and
-writes no vocabulary or default. They're backed up only: restore, `--all` included, doesn't put them back yet.
+writes no vocabulary or default.
+
+Restore puts them back: `restore --type vocabularies` and `--type default-vocabularies`, and `restore --all`
+([How are vocabularies restored?](#how-are-vocabularies-restored)). For the role that runs `restore`, the
+[restore IAM table](#iam-policy) lists their actions, needed with `--all` only when the backup holds vocabularies.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
@@ -859,15 +867,15 @@ Lambda): the template leaves it out, since its own bucket is in the same account
 
 Restore and rename-flows aren't in the Lambda's policy.  To run them, add the actions below; restoring a tagged object (a flow, flow
 module, queue, quick connect, routing profile, user, hours of operation, user hierarchy group, agent status, phone
-number, security profile, prompt, task template or view; predefined attributes, the instance-wide files in `common/` and the hierarchy
+number, security profile, prompt, task template, view or vocabulary; predefined attributes, the instance-wide files in `common/` and the hierarchy
 structure have no tags) also needs `connect:TagResource` on that object, in place or with `--create` (Connect checks
 it for tags passed to a create call too). Restore never calls `UntagResource`.
 
 | Command | Actions |
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
-| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
+| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListTaskTemplates`, `connect:ListViews`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, `connect:SearchVocabularies` (on `instance/*/vocabulary/*`), and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
+| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `views`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `task-templates`, `evaluation-forms`, `rules`, `phone-numbers`, `vocabularies`, `default-vocabularies`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
@@ -886,6 +894,8 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
 | `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
 | `restore --type rules` | `connect:UpdateRule` on `instance/*/rule/*`; with `--create`, `connect:CreateRule` |
+| `restore --type vocabularies` | `connect:SearchVocabularies`, `connect:DescribeVocabulary` on `instance/*/vocabulary/*`; with `--create`, `connect:CreateVocabulary` there too |
+| `restore --type default-vocabularies` | `connect:ListDefaultVocabularies`, `connect:AssociateDefaultVocabulary` (only for a language whose default differs) on the instance, and `connect:SearchVocabularies` on `instance/*/vocabulary/*` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the associate only when the backup holds a function the instance lacks, the disassociate only with `--remove-extras`), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -1039,6 +1049,32 @@ anything changes. In the instance the backup came from, everything is sent as it
 objects the restore has just made again (`--all --create-missing`), which become the new ones. `restore --all`
 restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a form
 or rule it has just made with `--create-missing`.
+
+#### How are vocabularies restored?
+Connect can make and delete a custom vocabulary, but not change one. So `--type vocabularies` looks for the
+vocabulary by its ID, or by its name in another instance or when it was made again since, and:
+
+- **The same language and content:** it's left as it is, but for its tags.
+- **Another language or content:** the restore is refused. It never deletes a vocabulary, since the language would have
+  neither until Connect had made the new one, or for good if it couldn't. Delete it yourself and restore again, or
+  keep both with `--create` and another name.
+- **Not there:** the restore is refused, saying to use `--create NAME`, or `--all --create-missing`. A name the
+  instance has already is checked as above, not made twice, so the command can be run again.
+
+Connect takes minutes to make one. The restore waits until it's `ACTIVE`, for up to 20 minutes, and fails with
+Connect's reason if it couldn't be made (`CREATION_FAILED`: delete it before restoring again). After 20 minutes the
+restore fails, but Connect goes on: run it again later to check it.
+
+`--type default-vocabularies` sets each language's default to the backed-up vocabulary, by name in another instance. A
+language the backup has no default for keeps its own, with `--remove-extras` too. If the instance lacks one of the
+vocabularies, nothing is changed.
+
+`restore --all` starts making the missing vocabularies early (with `--create-missing`) and waits for them at the end,
+then sets the defaults. One that differs, or that Connect can't make, is skipped with a warning, the rest is restored,
+and the restore exits non-zero listing it. A default is matched by name alone, so it's set even to a vocabulary whose
+content differs from the backup's.
+
+An instance can have up to 20 vocabularies, and each needs a name of its own.
 
 #### How is proficiency routing restored?
 Predefined attributes are named, with no ID, so `--type predefined-attributes` restores over the attribute of the same

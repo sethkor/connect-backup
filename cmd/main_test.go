@@ -623,17 +623,19 @@ func TestRunRestore(t *testing.T) {
 		{"integration-associations", "integration-associations", "", []string{"ListIntegrationAssociations"}},
 		{"authentication-profiles", "authentication-profiles", "", []string{"ListAuthenticationProfiles"}},
 		{"attached-files-configurations", "attached-files-configurations", "", []string{"ListAttachedFilesConfigurations"}},
+		// The instance has no default vocabularies, so the backed-up list is empty: nothing to set
+		{"default-vocabularies", "default-vocabularies", "", nil},
 	}
 	// The instance-wide types are one file each in common/
 	common := []string{"lambdas", "lex-bots", "lex-v2-bots", "attributes", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
-		"attached-files-configurations"}
+		"attached-files-configurations", "default-vocabularies"}
 	if !slices.Equal(connect_backup.RestoreTypeNames(), []string{"flows", "flows-module", "queues", "quick-connects",
 		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
 		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
 		"agent-statuses", "predefined-attributes", "task-templates", "views", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
-		"attached-files-configurations", "evaluation-forms", "rules"}) {
+		"attached-files-configurations", "evaluation-forms", "rules", "vocabularies", "default-vocabularies"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {

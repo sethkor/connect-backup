@@ -15,6 +15,7 @@ const (
 	testMakingVocabularyID   = "00000000-0000-0000-0000-0000000000e2"
 	testFailedVocabularyID   = "00000000-0000-0000-0000-0000000000e3"
 	testDeletingVocabularyID = "00000000-0000-0000-0000-0000000000e4"
+	testNewVocabularyID      = "00000000-0000-0000-0000-0000000000e5" // the one CreateVocabulary makes
 )
 
 // testVocabularyContent is a vocabulary's content: a table, its columns separated by tabs
@@ -88,12 +89,14 @@ func (f *fakeConnect) SearchVocabularies(_ context.Context, in *connect.SearchVo
 	return &connect.SearchVocabulariesOutput{VocabularySummaryList: page, NextToken: next}, nil
 }
 
-// DescribeVocabulary describes the vocabulary with the ID asked for, as editVocabulary changes it
+// DescribeVocabulary describes the vocabulary with the ID asked for (one CreateVocabulary made is ACTIVE), as
+// editVocabulary changes it
 func (f *fakeConnect) DescribeVocabulary(_ context.Context, in *connect.DescribeVocabularyInput, _ ...func(*connect.Options)) (*connect.DescribeVocabularyOutput, error) {
 	if err := f.errs["DescribeVocabulary"]; err != nil {
 		return nil, err
 	}
-	for _, v := range append(testInactiveVocabularies(), testVocabularies()...) {
+	for _, v := range append(append(testInactiveVocabularies(), testVocabularies()...), testVocabulary(testNewVocabularyID,
+		"example-copy", types.VocabularyLanguageCodeEnAu, types.VocabularyStateActive)) {
 		if aws.ToString(v.Id) == aws.ToString(in.VocabularyId) {
 			out := &connect.DescribeVocabularyOutput{Vocabulary: &v}
 			if f.editVocabulary != nil {
@@ -114,4 +117,16 @@ func (f *fakeConnect) ListDefaultVocabularies(_ context.Context, in *connect.Lis
 		return nil, err
 	}
 	return &connect.ListDefaultVocabulariesOutput{DefaultVocabularyList: page, NextToken: next}, nil
+}
+
+func (f *fakeConnect) CreateVocabulary(_ context.Context, in *connect.CreateVocabularyInput, _ ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.CreateVocabularyOutput{VocabularyId: aws.String(testNewVocabularyID),
+		VocabularyArn: aws.String(testInstanceArn + "/vocabulary/" + testNewVocabularyID),
+		State:         types.VocabularyStateCreationInProgress}, nil
+}
+
+func (f *fakeConnect) AssociateDefaultVocabulary(_ context.Context, in *connect.AssociateDefaultVocabularyInput, _ ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateDefaultVocabularyOutput{}, nil
 }

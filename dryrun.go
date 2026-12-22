@@ -554,3 +554,13 @@ func (d *dryRunConnect) UpdateViewContent(_ context.Context, in *connect.UpdateV
 func (d *dryRunConnect) UpdateViewMetadata(_ context.Context, in *connect.UpdateViewMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateViewMetadataOutput, error) {
 	return dryRun(d, "UpdateViewMetadata", in, &connect.UpdateViewMetadataOutput{})
 }
+
+func (d *dryRunConnect) CreateVocabulary(_ context.Context, in *connect.CreateVocabularyInput, _ ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateVocabulary", in, &connect.CreateVocabularyOutput{VocabularyId: id,
+		VocabularyArn: aws.String("arn:dry-run:" + *id), State: types.VocabularyStateCreationInProgress})
+}
+
+func (d *dryRunConnect) AssociateDefaultVocabulary(_ context.Context, in *connect.AssociateDefaultVocabularyInput, _ ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error) {
+	return dryRun(d, "AssociateDefaultVocabulary", in, &connect.AssociateDefaultVocabularyOutput{})
+}
