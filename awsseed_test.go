@@ -950,7 +950,8 @@ func seedRuleFunction(queueID string) string {
 func optionalSeed(err error) string {
 	var denied *types.AccessDeniedException
 	if errors.As(err, &denied) {
-		return err.Error()
+		// Not the error itself: its message holds the role's ARN, which stays out of the public log
+		return "the test role is denied the call (AccessDeniedException)"
 	}
 	if os.Getenv("CB_AWS_TEST_RULES") == "1" {
 		return ""

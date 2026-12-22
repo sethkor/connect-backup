@@ -360,7 +360,14 @@ func TestAWSIntegration(t *testing.T) {
 			} else if r.TriggerEventSource == nil || r.TriggerEventSource.EventSourceName != seedRuleEvent ||
 				!strings.Contains(aws.ToString(r.Function), s.queueIDs[seedQueue]) || len(r.Actions) != 1 ||
 				r.Actions[0].ActionType != types.ActionTypeAssignContactCategory {
-				t.Errorf("rule: %s", dump(reflect.ValueOf(r)))
+				// Only what's checked: the rest holds ARNs and who changed it
+				var event types.EventSourceName
+				if r.TriggerEventSource != nil {
+					event = r.TriggerEventSource.EventSourceName
+				}
+				t.Errorf("rule: event source %q, %d actions, conditions naming the seeded queue: %v; want %q, one %s action",
+					event, len(r.Actions), strings.Contains(aws.ToString(r.Function), s.queueIDs[seedQueue]),
+					seedRuleEvent, types.ActionTypeAssignContactCategory)
 			}
 		}
 		switch key := string(EvaluationForms) + "/" + safeFileName(s.evaluationFormID); {
@@ -375,7 +382,9 @@ func TestAWSIntegration(t *testing.T) {
 				t.Errorf("evaluation form: %v", err)
 			} else if aws.ToString(f.Title) != seedEvaluationForm || f.Status != types.EvaluationFormVersionStatusActive ||
 				!seededFormItems(f.Items) {
-				t.Errorf("evaluation form: %s", dump(reflect.ValueOf(f)))
+				// Only what's checked: the rest holds ARNs and who changed it
+				t.Errorf("evaluation form: title %q, status %q, seeded items %v; want %q, %q, true", aws.ToString(f.Title),
+					f.Status, seededFormItems(f.Items), seedEvaluationForm, types.EvaluationFormVersionStatusActive)
 			}
 		}
 
@@ -1173,6 +1182,93 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Rules and evaluation forms (https://github.com/sethkor/connect-backup/issues/120): the seeded rule, saved as a
+	// draft, is published again; the seeded form, given a new active version with another description, gets the
+	// backed-up one back as a newer version
+	t.Run("rule restored in place", func(t *testing.T) {
+		if s.ruleSkipped != "" || e.denied[string(Rules)+"/"] {
+			t.Skip("the rule wasn't seeded or backed up (logged above)")
+		}
+		in, id := aws.String(e.source), aws.String(s.ruleID)
+		_, err := e.connect.UpdateRule(ctx, &connect.UpdateRuleInput{
+			InstanceId: in, RuleId: id, Name: aws.String(seedRule), Function: aws.String(seedRuleFunction(s.queueIDs[seedQueue])),
+			Actions: []types.RuleAction{{ActionType: types.ActionTypeAssignContactCategory,
+				AssignContactCategoryAction: &types.AssignContactCategoryActionDefinition{}}},
+			PublishStatus: types.RulePublishStatusDraft,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, Rules, src+string(Rules)+"/"+safeFileName(seedRule), "")
+
+		got, err := e.connect.DescribeRule(ctx, &connect.DescribeRuleInput{InstanceId: in, RuleId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Rule.PublishStatus != types.RulePublishStatusPublished ||
+			!strings.Contains(aws.ToString(got.Rule.Function), s.queueIDs[seedQueue]) {
+			t.Errorf("rule after the restore: %q, conditions naming the seeded queue: %v; want %q, true",
+				got.Rule.PublishStatus, strings.Contains(aws.ToString(got.Rule.Function), s.queueIDs[seedQueue]),
+				types.RulePublishStatusPublished)
+		}
+	})
+
+	t.Run("evaluation form restored in place", func(t *testing.T) {
+		if s.formSkipped != "" || e.denied[string(EvaluationForms)+"/"] {
+			t.Skip("the evaluation form wasn't seeded or backed up (logged above)")
+		}
+		in, id := aws.String(e.source), aws.String(s.evaluationFormID)
+		latest, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := e.connect.UpdateEvaluationForm(ctx, &connect.UpdateEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: latest.EvaluationForm.EvaluationFormVersion,
+			CreateNewVersion: aws.Bool(latest.EvaluationForm.Locked), Title: aws.String(seedEvaluationForm),
+			Description: aws.String("changed by run " + e.run), Items: seedFormItems(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.ActivateEvaluationForm(ctx, &connect.ActivateEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: changed.EvaluationFormVersion,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, EvaluationForms, src+string(EvaluationForms)+"/"+safeFileName(s.evaluationFormID), "")
+
+		var active *int32
+		err = eachPage(ctx, connect.NewListEvaluationFormsPaginator(e.connect, &connect.ListEvaluationFormsInput{InstanceId: in}),
+			func(o *connect.ListEvaluationFormsOutput) {
+				for _, f := range o.EvaluationFormSummaryList {
+					if aws.ToString(f.EvaluationFormId) == s.evaluationFormID {
+						active = f.ActiveVersion
+					}
+				}
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if active == nil || *active <= changed.EvaluationFormVersion {
+			t.Fatalf("active version %v after the restore, want one newer than the changed version %d", active,
+				changed.EvaluationFormVersion)
+		}
+		got, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: active,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := aws.ToString(got.EvaluationForm.Description); d != seedDescription || !seededFormItems(got.EvaluationForm.Items) {
+			t.Errorf("active version's description %q and seeded items %v, want %q and true", d,
+				seededFormItems(got.EvaluationForm.Items), seedDescription)
+		}
+	})
+
 	t.Run("predefined attribute restored in place", func(t *testing.T) {
 		in := aws.String(e.source)
 		// A value is added rather than taken away: the seeded user's proficiency names English
@@ -1917,7 +2013,7 @@ func TestAWSIntegration(t *testing.T) {
 		// Nothing restored names the source instance
 		for _, folder := range []string{"flows/", "flows-module/", "queues/", "quick-connects/", "routing-profiles/",
 			"routing-profile-queues/", "users/", "hours-of-operation/", "user-hierarchy-groups/", "agent-statuses/",
-			"security-profiles/"} {
+			"security-profiles/", "rules/", "evaluation-forms/"} {
 			for _, k := range e.keys(t, dst+folder) {
 				if bytes.Contains(e.get(t, dst+folder+k), []byte(e.source)) {
 					t.Errorf("the target's %s%s names the source instance", folder, k)
