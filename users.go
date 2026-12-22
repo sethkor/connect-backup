@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -22,7 +21,7 @@ type userBackup struct {
 }
 
 func (cb ConnectBackup) backupUsers(ctx context.Context) error {
-	log.Println("Backing up Users")
+	cb.start(Users, "Users")
 	var errs []error
 	err := eachPage(ctx, connect.NewListUsersPaginator(cb.Svc, &connect.ListUsersInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -54,8 +53,8 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 				continue
 			}
 			listErr = wrapf(listErr, "list user %s's proficiencies", id)
-			errs = append(errs, cb.done(Users, errors.Join(listErr,
-				wrapf(withoutPath(cb.TheWriter.write(b)), "write user %s", id))))
+			errs = append(errs, cb.item(Users, errors.Join(listErr,
+				wrapf(withoutPath(cb.TheWriter.write(b)), "write user %s", id)), "user %s", id))
 		}
 	})
 

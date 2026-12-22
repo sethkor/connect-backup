@@ -14,7 +14,7 @@ import (
 )
 
 func (cb ConnectBackup) backupLambdas(ctx context.Context) error {
-	log.Println("Backing up Lambdas")
+	cb.start(Lambdas, "Lambdas")
 
 	var allOutputs lambdaStrings
 	err := eachPage(ctx, connect.NewListLambdaFunctionsPaginator(cb.Svc, &connect.ListLambdaFunctionsInput{
@@ -31,7 +31,7 @@ func (cb ConnectBackup) backupLambdas(ctx context.Context) error {
 }
 
 func (cb ConnectBackup) backupLex(ctx context.Context) error {
-	log.Println("Backing up Lex Bots")
+	cb.start(LexBots, "Lex Bots")
 
 	// ListLexBots returns Lex V1 bots only
 	var allOutputs []types.LexBot
@@ -72,7 +72,7 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 }
 
 func (cb ConnectBackup) backupInstance(ctx context.Context) error {
-	log.Println("Backing up Instance")
+	cb.start(Instance, "Instance")
 
 	result, err := cb.Svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -86,7 +86,7 @@ func (cb ConnectBackup) backupInstance(ctx context.Context) error {
 }
 
 func (cb ConnectBackup) backupInstanceAttributes(ctx context.Context) error {
-	log.Println("Backing up Instance Attributes")
+	cb.start(Attributes, "Instance Attributes")
 
 	var allOutputs []types.Attribute
 	err := eachPage(ctx, connect.NewListInstanceAttributesPaginator(cb.Svc, &connect.ListInstanceAttributesInput{
@@ -132,10 +132,10 @@ func errAlreadyDone(err error, wantGone bool) bool {
 
 // restoreAssociations gives the instance the backed-up associations of one kind (what, as "Lambda function"), matched
 // by key: it associates each backed-up one Connect doesn't list. Each listed one the backup doesn't hold (an extra,
-// added since the backup) is kept, and logged, unless removeExtras (restore --remove-extras) is set: then it's
+// added since the backup) is kept, and logged, unless cr.RemoveExtras (restore --remove-extras) is set: then it's
 // disassociated, after the associations, so the instance ends exactly as backed up. One that fails is logged and the
 // rest still go ahead; every failure is returned.
-func restoreAssociations[T any](what string, backedUp, current []T, key func(T) string, removeExtras bool,
+func restoreAssociations[T any](cr *ConnectRestore, what string, backedUp, current []T, key func(T) string,
 	associate, disassociate func(T) error) error {
 	have := map[string]bool{}
 	for _, c := range current {
@@ -149,7 +149,7 @@ func restoreAssociations[T any](what string, backedUp, current []T, key func(T) 
 		if have[k] {
 			continue
 		}
-		log.Printf("Associating %s %s", what, k)
+		cr.progressf("Associating %s %s", what, k)
 		if err := associate(b); err != nil && !errAlreadyDone(err, false) {
 			log.Printf("Warning: could not associate %s %s: %v", what, k, err)
 			errs = append(errs, fmt.Errorf("could not associate %s %s: %w", what, k, err))
@@ -160,11 +160,11 @@ func restoreAssociations[T any](what string, backedUp, current []T, key func(T) 
 		if want[k] {
 			continue
 		}
-		if !removeExtras {
+		if !cr.RemoveExtras {
 			log.Printf("Kept %s %s: the backup doesn't hold it (--remove-extras would disassociate it)", what, k)
 			continue
 		}
-		log.Printf("Disassociating %s %s: the backup doesn't hold it", what, k)
+		cr.progressf("Disassociating %s %s: the backup doesn't hold it", what, k)
 		if err := disassociate(c); err != nil && !errAlreadyDone(err, true) {
 			log.Printf("Warning: could not disassociate %s %s: %v", what, k, err)
 			errs = append(errs, fmt.Errorf("could not disassociate %s %s: %w", what, k, err))
@@ -257,8 +257,7 @@ func (cr *ConnectRestore) restoreLambdas(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("could not list Lambda functions: %w", err)
 	}
-	return restoreAssociations("Lambda function", backedUp, current, func(f string) string { return f },
-		cr.RemoveExtras,
+	return restoreAssociations(cr, "Lambda function", backedUp, current, func(f string) string { return f },
 		func(f string) error {
 			_, err := svc.AssociateLambdaFunction(ctx, &connect.AssociateLambdaFunctionInput{
 				InstanceId: cr.ConnectInstanceId, FunctionArn: aws.String(f),
@@ -295,8 +294,8 @@ func (cr *ConnectRestore) restoreLexBots(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("could not list Lex bots: %w", err)
 	}
-	return restoreAssociations("Lex V1 bot", backedUp, current,
-		func(b types.LexBot) string { return aws.ToString(b.Name) + " in " + aws.ToString(b.LexRegion) }, cr.RemoveExtras,
+	return restoreAssociations(cr, "Lex V1 bot", backedUp, current,
+		func(b types.LexBot) string { return aws.ToString(b.Name) + " in " + aws.ToString(b.LexRegion) },
 		func(b types.LexBot) error {
 			_, err := svc.AssociateLexBot(ctx, &connect.AssociateLexBotInput{
 				InstanceId: cr.ConnectInstanceId, LexBot: &types.LexBot{Name: b.Name, LexRegion: b.LexRegion},
@@ -337,8 +336,8 @@ func (cr *ConnectRestore) restoreLexV2Bots(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("could not list Lex V2 bots: %w", err)
 	}
-	return restoreAssociations("Lex V2 bot", backedUp, current,
-		func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) }, cr.RemoveExtras,
+	return restoreAssociations(cr, "Lex V2 bot", backedUp, current,
+		func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) },
 		func(b types.LexV2Bot) error {
 			_, err := svc.AssociateBot(ctx, &connect.AssociateBotInput{
 				InstanceId: cr.ConnectInstanceId, LexV2Bot: &types.LexV2Bot{AliasArn: b.AliasArn},
@@ -384,7 +383,7 @@ func (cr *ConnectRestore) restoreAttributes(ctx context.Context) error {
 		if now, ok := current[a.AttributeType]; ok && now == aws.ToString(a.Value) {
 			continue
 		}
-		log.Printf("Setting instance attribute %s to %s", a.AttributeType, aws.ToString(a.Value))
+		cr.progressf("Setting instance attribute %s to %s", a.AttributeType, aws.ToString(a.Value))
 		if _, err := svc.UpdateInstanceAttribute(ctx, &connect.UpdateInstanceAttributeInput{
 			InstanceId: cr.ConnectInstanceId, AttributeType: a.AttributeType, Value: a.Value,
 		}); err != nil {

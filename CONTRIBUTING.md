@@ -29,6 +29,12 @@ Thanks for your interest in connect-backup.
   `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and
   `docs/iam-policy.md`. What it backs up and how it restores go in `docs/backing-up.md` and `docs/restoring.md`, and
   anything a user must change in `docs/upgrading.md`; the README stays short.
+- **A backup says what it's doing through its reporter** (`reporter.go`), never `log` or `fmt`. A new type calls
+  `cb.start` first, then for each item one of `cb.wrote` (its write's result), `cb.describeFailed`, `cb.skipf` or
+  `cb.item`, or `cb.done` for a type with one file and for a failed list: they count it for the summary too. `cb.warnf`
+  is for what `--quiet` must still show. A restore's progress goes to `cr.progressf`, its warnings to `log` or the
+  mapper's `warn`. All of it may end up in logs, so name users, phone numbers and email addresses by ID, and never print
+  a prompt's URL.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
   them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,

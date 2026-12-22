@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -15,7 +14,7 @@ import (
 // instance's own statuses (Available, of type ROUTABLE, and Offline, of type OFFLINE) are backed up too: their Type
 // lets a restore tell them from the CUSTOM ones it can create
 func (cb ConnectBackup) backupAgentStatuses(ctx context.Context) error {
-	log.Println("Backing up Agent Statuses")
+	cb.start(AgentStatuses, "Agent Statuses")
 	var errs []error
 	err := eachPage(ctx, connect.NewListAgentStatusesPaginator(cb.Svc, &connect.ListAgentStatusesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -43,7 +42,7 @@ func (cb ConnectBackup) backupAgentStatus(ctx context.Context, v types.AgentStat
 	if result.AgentStatus == nil || result.AgentStatus.Name == nil {
 		return cb.done(AgentStatuses, fmt.Errorf("describe agent status %q: Connect returned no agent status", name))
 	}
-	return cb.done(AgentStatuses, wrapf(cb.TheWriter.write(*result.AgentStatus), "write agent status %q", name))
+	return cb.wrote(AgentStatuses, cb.TheWriter.write(*result.AgentStatus), "agent status %q", name)
 }
 
 // systemAgentStatus reports whether an agent status of type t is the instance's own, which restore can't make or change

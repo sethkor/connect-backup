@@ -96,7 +96,7 @@ func (cb ConnectBackup) emailAddressIndex(ctx context.Context) (map[string]*stri
 
 // backupEmailAddresses writes each email address, with its tags and alias, to one file named for the address
 func (cb ConnectBackup) backupEmailAddresses(ctx context.Context) error {
-	log.Println("Backing up Email Addresses")
+	cb.start(EmailAddresses, "Email Addresses")
 	listed, err := searchEmailAddresses(ctx, cb.Svc, cb.ConnectInstance.Id)
 	if err != nil {
 		return cb.done(EmailAddresses, err)
@@ -114,7 +114,7 @@ func (cb ConnectBackup) backupEmailAddresses(ctx context.Context) error {
 			errs = append(errs, cb.describeFailed(EmailAddresses, err, "email address %s", id))
 			continue
 		}
-		errs = append(errs, cb.done(EmailAddresses, wrapf(withoutPath(cb.TheWriter.write(emailAddressBackup{
+		errs = append(errs, cb.wrote(EmailAddresses, withoutPath(cb.TheWriter.write(emailAddressBackup{
 			AliasConfigurations: d.AliasConfigurations,
 			CreateTimestamp:     d.CreateTimestamp,
 			Description:         d.Description,
@@ -124,7 +124,7 @@ func (cb ConnectBackup) backupEmailAddresses(ctx context.Context) error {
 			EmailAddressId:      d.EmailAddressId,
 			ModifiedTimestamp:   d.ModifiedTimestamp,
 			Tags:                d.Tags,
-		})), "write email address %s", id)))
+		})), "email address %s", id))
 	}
 	return errors.Join(errs...)
 }

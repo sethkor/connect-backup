@@ -32,7 +32,7 @@ const viewSaved = ":$SAVED"
 // backupViews describes every customer-managed view (step-by-step guides and the like; Connect's own views are the
 // same in every instance) and writes each to its own file, named for the view
 func (cb ConnectBackup) backupViews(ctx context.Context) error {
-	log.Println("Backing up Views")
+	cb.start(Views, "Views")
 	var errs []error
 	err := eachPage(ctx, connect.NewListViewsPaginator(cb.Svc, &connect.ListViewsInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -85,11 +85,11 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 		publishedErr = fmt.Errorf("view %q has versions, so it was published, but describing its published content "+
 			"failed: %w", name, refused)
 	} else if refused != nil && listErr == nil {
-		log.Printf("View %q: taken as never published, as Connect gave no published content (%s)", name,
+		cb.infof("View %q: taken as never published, as Connect gave no published content (%s)", name,
 			refused.ErrorCode())
 	}
-	return cb.done(Views, errors.Join(publishedErr, wrapf(listErr, "list view %q's versions", name),
-		wrapf(cb.TheWriter.write(b), "write view %q", name)))
+	return cb.item(Views, errors.Join(publishedErr, wrapf(listErr, "list view %q's versions", name),
+		wrapf(cb.TheWriter.write(b), "write view %q", name)), "view %q", name)
 }
 
 // publishedView is the view's latest published content ($LATEST). For a view never published it's nil, with Connect's

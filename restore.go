@@ -44,6 +44,9 @@ type ConnectRestore struct {
 	// had, to make the version again, and then its current content again. Without it such a version is reported and
 	// left out. Contacts reaching the flow meanwhile run the old content.
 	RepublishVersions bool
+	// Reporter takes the restore's progress. Nil logs it as plain lines, through the log package, which warnings, what's
+	// skipped and a dry run's output don't depend on: they're printed whatever Reporter is.
+	Reporter Reporter
 
 	// all is set for a whole-backup restore, whose Source is the backup's folder; stub has a create make the object
 	// with only what it needs to exist (RestoreBackup restores the rest in place after)

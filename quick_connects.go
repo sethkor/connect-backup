@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -15,7 +14,7 @@ import (
 // its destination (a user, a queue, a phone number or a flow) and the flow it uses are only in the describe's
 // answer, not the list's
 func (cb ConnectBackup) backupQuickConnects(ctx context.Context) error {
-	log.Println("Backing up QuickConnects")
+	cb.start(QuickConnects, "QuickConnects")
 	var errs []error
 	err := eachPage(ctx, connect.NewListQuickConnectsPaginator(cb.Svc, &connect.ListQuickConnectsInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -43,7 +42,7 @@ func (cb ConnectBackup) backupQuickConnect(ctx context.Context, v types.QuickCon
 	if result.QuickConnect == nil || result.QuickConnect.Name == nil {
 		return cb.done(QuickConnects, fmt.Errorf("describe quick connect %q: Connect returned no quick connect", name))
 	}
-	return cb.done(QuickConnects, wrapf(cb.TheWriter.write(*result.QuickConnect), "write quick connect %q", name))
+	return cb.wrote(QuickConnects, cb.TheWriter.write(*result.QuickConnect), "quick connect %q", name)
 }
 
 // restoreQuickConnect restores a quick connect file (as DescribeQuickConnect gives it) in place, by the quick connect's

@@ -5,7 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
+	"log/slog"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -28,14 +29,17 @@ type ConnectBackup struct {
 	RawFlow         bool
 	AllVersions     bool // back up every published version of each flow and flow module, not only those aliased
 	ConnectInstance types.Instance
-	// tally counts the files written and failed per resource type, for the summary Backup logs. Nil is fine: the
+	// Reporter takes the backup's progress and summary. Nil logs them as plain lines, through the log package.
+	Reporter Reporter
+	// tally counts the files written and failed per resource type, for the summary Backup reports. Nil is fine: the
 	// backup functions then count nothing.
 	tally *tally
 }
 
 // tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module version left
-// out of its flow's file counts as skipped too.
+// out of its flow's file counts as skipped too. It's safe for concurrent use.
 type tally struct {
+	mu      sync.Mutex
 	order   []ConnectElement
 	written map[ConnectElement]int
 	failed  map[ConnectElement]int
@@ -46,46 +50,90 @@ func newTally() *tally {
 	return &tally{written: map[ConnectElement]int{}, failed: map[ConnectElement]int{}, skipped: map[ConnectElement]int{}}
 }
 
-func (t *tally) count(kind ConnectElement, counts map[ConnectElement]int) {
+func (t *tally) count(kind ConnectElement, o outcome) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.written[kind] == 0 && t.failed[kind] == 0 && t.skipped[kind] == 0 {
 		t.order = append(t.order, kind)
 	}
-	counts[kind]++
+	switch o {
+	case written:
+		t.written[kind]++
+	case failed:
+		t.failed[kind]++
+	case skipped:
+		t.skipped[kind]++
+	}
 }
 
-func (t *tally) add(kind ConnectElement, err error) {
+// of is kind's counts
+func (t *tally) of(kind ConnectElement) (written, failed, skipped int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.written[kind], t.failed[kind], t.skipped[kind]
+}
+
+// each calls fn with each resource type's counts, in the order they were backed up
+func (t *tally) each(fn func(kind ConnectElement, written, failed, skipped int)) {
 	if t == nil {
 		return
 	}
-	if err != nil {
-		t.count(kind, t.failed)
-	} else {
-		t.count(kind, t.written)
-	}
-}
-
-func (t *tally) skip(kind ConnectElement) {
-	if t == nil {
-		return
-	}
-	t.count(kind, t.skipped)
-}
-
-// log prints the summary: written and failed per resource type, in the order they were backed up
-func (t *tally) log() {
-	if t == nil || len(t.order) == 0 {
-		return
-	}
-	log.Println("Summary: written, failed and skipped per resource type")
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	for _, kind := range t.order {
-		log.Printf("  %-30s %5d written %5d failed %5d skipped", kind, t.written[kind], t.failed[kind], t.skipped[kind])
+		fn(kind, t.written[kind], t.failed[kind], t.skipped[kind])
 	}
 }
 
-// done counts one item of kind, written or failed, and returns err
-func (cb ConnectBackup) done(kind ConnectElement, err error) error {
-	cb.tally.add(kind, err)
+// start reports that the backup of a resource type starts
+func (cb ConnectBackup) start(kind ConnectElement, title string) {
+	reporterOr(cb.Reporter).start(kind, title)
+}
+
+// infof reports progress, warnf something the user should look at. Neither may name a user, phone number or email
+// address but by ID (reporter.go).
+func (cb ConnectBackup) infof(format string, args ...interface{}) {
+	reporterOr(cb.Reporter).message(slog.LevelInfo, fmt.Sprintf(format, args...))
+}
+
+func (cb ConnectBackup) warnf(format string, args ...interface{}) {
+	reporterOr(cb.Reporter).message(slog.LevelWarn, fmt.Sprintf(format, args...))
+}
+
+// finish reports the summary
+func (cb ConnectBackup) finish() { reporterOr(cb.Reporter).summary(cb.tally) }
+
+// item counts and reports one item of kind, written or failed, and returns err. format names the item, for the report
+// of one written: a user, phone number or email address by its ID.
+func (cb ConnectBackup) item(kind ConnectElement, err error, format string, args ...interface{}) error {
+	o, text := written, ""
+	if err != nil {
+		o, text = failed, "Failed: "+err.Error()
+	} else {
+		text = "Wrote " + fmt.Sprintf(format, args...)
+	}
+	cb.tally.count(kind, o)
+	reporterOr(cb.Reporter).item(kind, o, text)
 	return err
+}
+
+// wrote is item for an item that's just been written, err being the write's: it's wrapped with what wasn't written
+func (cb ConnectBackup) wrote(kind ConnectElement, err error, format string, args ...interface{}) error {
+	return cb.item(kind, wrapf(err, "write "+format, args...), format, args...)
+}
+
+// done is item for a type with one file, or a failure that's no one item's (its list's)
+func (cb ConnectBackup) done(kind ConnectElement, err error) error {
+	return cb.item(kind, err, "%s", kind)
+}
+
+// skipf counts and reports one item of kind skipped; format says what, and why
+func (cb ConnectBackup) skipf(kind ConnectElement, format string, args ...interface{}) {
+	cb.tally.count(kind, skipped)
+	reporterOr(cb.Reporter).item(kind, skipped, "Skipped "+fmt.Sprintf(format, args...))
 }
 
 // expected reports whether a describe error is an expected state rather than a failure: a flow that was saved but
@@ -107,8 +155,7 @@ func expected(err error) bool {
 func (cb ConnectBackup) describeFailed(kind ConnectElement, err error, format string, args ...interface{}) error {
 	what := fmt.Sprintf(format, args...)
 	if expected(err) {
-		cb.tally.skip(kind)
-		log.Printf("Skipped %s: %v", what, err)
+		cb.skipf(kind, "%s: %v", what, err)
 		return nil
 	}
 	return cb.done(kind, fmt.Errorf("%s: %w", what, err))
@@ -167,10 +214,18 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 	)
 }
 
+// prepare readies the writer for instance id, its warnings going to the backup's reporter
+func (cb ConnectBackup) prepare(id string) error {
+	if w, ok := cb.TheWriter.(interface{ setReporter(Reporter) }); ok {
+		w.setReporter(cb.Reporter)
+	}
+	return cb.TheWriter.init(id)
+}
+
 // backupOneInstance prepares the writer for instance id, then backs it up
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
-	if err := cb.TheWriter.init(aws.ToString(id)); err != nil {
+	if err := cb.prepare(aws.ToString(id)); err != nil {
 		return wrapf(err, "instance %s: prepare the destination", aws.ToString(id))
 	}
 	return wrapf(cb.backupItems(ctx), "instance %s", aws.ToString(id))
@@ -178,12 +233,12 @@ func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error
 
 // Backup backs up the instance whose ID ConnectInstance holds, or every instance in the account and region when the ID
 // is empty. It goes on past failures and returns them all, joined; an instance ID that isn't found is an error.
-// It logs a summary at the end: the files written and failed per resource type.
+// It reports a summary at the end: the files written and failed per resource type.
 func (cb ConnectBackup) Backup(ctx context.Context) error {
 	if cb.tally == nil {
 		cb.tally = newTally()
 	}
-	defer cb.tally.log()
+	defer cb.finish()
 
 	want := aws.ToString(cb.ConnectInstance.Id)
 	var errs []error
@@ -194,7 +249,7 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 				continue
 			}
 			found = true
-			log.Println("Backing up instance " + aws.ToString(v.InstanceAlias) + ", " + aws.ToString(v.Id))
+			cb.infof("Backing up instance %s, %s", aws.ToString(v.InstanceAlias), aws.ToString(v.Id))
 			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
 		}
 	})

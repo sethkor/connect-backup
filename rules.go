@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -16,7 +15,7 @@ import (
 // conditions and its actions) and writes each to its own file, named for the rule. ListRules is called without an
 // event source or publish status, so it lists every rule, drafts included, whatever its event source.
 func (cb ConnectBackup) backupRules(ctx context.Context) error {
-	log.Println("Backing up Rules")
+	cb.start(Rules, "Rules")
 	var errs []error
 	err := eachPage(ctx, connect.NewListRulesPaginator(cb.Svc, &connect.ListRulesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -44,7 +43,7 @@ func (cb ConnectBackup) backupRule(ctx context.Context, v types.RuleSummary) err
 	if result.Rule == nil || result.Rule.Name == nil {
 		return cb.done(Rules, fmt.Errorf("describe rule %q: Connect returned no rule", name))
 	}
-	return cb.done(Rules, wrapf(cb.TheWriter.write(*result.Rule), "write rule %q", name))
+	return cb.wrote(Rules, cb.TheWriter.write(*result.Rule), "rule %q", name)
 }
 
 // restoreRule restores a rule file: its conditions, actions and publish status, then its tags. With --create, a new

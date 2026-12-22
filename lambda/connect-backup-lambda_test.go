@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -368,6 +371,50 @@ func TestHandleErrors(t *testing.T) {
 				t.Errorf("handle() = %v, want it to wrap %v", err, errBoom)
 			}
 		})
+	}
+}
+
+// TestHandleLogsJSON checks an invocation logs JSON lines alone: a failure at error level, one summary with its counts,
+// and no line for each item written
+func TestHandleLogsJSON(t *testing.T) {
+	clearEnv(t)
+	var out bytes.Buffer
+	old := logger
+	logger = slog.New(slog.NewJSONHandler(&out, nil))
+	t.Cleanup(func() { logger = old })
+
+	th := newTestHandler()
+	th.connect.errs = map[string]error{"ListQueues": errBoom}
+	if _, err := th.handle(Request{S3DestURL: "s3://" + testBucket}); !errors.Is(err, errBoom) {
+		t.Fatalf("handle() = %v, want it to wrap %v", err, errBoom)
+	}
+	var failures, summaries int
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var r struct {
+			Level, Msg, Type, Outcome string
+			Failed                    int
+			Types                     map[string]map[string]int
+		}
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("line %q isn't JSON of the shape wanted: %v", line, err)
+		}
+		switch {
+		case r.Outcome == "written":
+			t.Errorf("a written item is logged: %s", line)
+		case r.Outcome == "failed":
+			failures++
+			if r.Level != "ERROR" || r.Type != "queues" || !strings.Contains(r.Msg, errBoom.Error()) {
+				t.Errorf("failure logged as %s", line)
+			}
+		case r.Msg == "Summary":
+			summaries++
+			if r.Failed != 1 || r.Types["queues"]["failed"] != 1 || r.Types["flows"]["written"] != 1 {
+				t.Errorf("summary %s, want 1 queues failure and 1 flow written", line)
+			}
+		}
+	}
+	if failures != 1 || summaries != 1 {
+		t.Errorf("%d failures and %d summaries logged, want 1 of each:\n%s", failures, summaries, out.String())
 	}
 }
 

@@ -188,10 +188,29 @@ To stdout only the flow is printed, unless `--versions` is given.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
+## Output
+stdout is only for what you asked for: the backup's JSON (without `--file` or `--s3`), what `restore --dry-run` would do
+and the flows `rename-flows` would rename. Everything else goes to stderr:
+
+- By default, a backup with `--file` or `--s3`, in a terminal, shows its progress in one line per resource type, rewritten
+  in place, then a summary of what was written, failed and skipped per type. With stderr elsewhere (a pipe, a file, cron,
+  CI), and for a backup to stdout, it prints a plain line for each type instead, then the same summary.
+- `--quiet` prints only warnings and errors. It says nothing of items skipped in an expected state
+  ([below](#when-something-fails)), so no output doesn't mean nothing was skipped: the other modes list them.
+- `--verbose` logs a structured line (`key=value`) for each item written, skipped or failed, and the summary as one
+  line.
+
+`restore` and `rename-flows` print plain lines by default, in a terminal too. The two flags apply to their progress only:
+a restore's warnings, what it skipped or kept, and a dry run's output are printed, as plain lines, whichever you give.
+The exit status is the same in every mode.
+
+Go callers choose with `ConnectBackup.Reporter` and `ConnectRestore.Reporter` (`QuietReporter`, `TerminalReporter`,
+`SlogReporter`); unset, plain lines go through the `log` package.
+
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
-At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
-every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
+At the end it prints a summary on stderr (files written, failed and skipped per resource type; not with `--quiet`) and,
+if anything failed, every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
 address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an
 item deleted between being listed and described, a vocabulary or traffic distribution group that isn't `ACTIVE`, and
 Connect refusing an instance the list of those groups or its cross-region routing (features it doesn't have) are logged,

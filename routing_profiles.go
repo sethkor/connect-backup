@@ -13,7 +13,7 @@ import (
 )
 
 func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
-	log.Println("Backing up Routing Profiles")
+	cb.start(RoutingProfiles, "Routing Profiles")
 	var errs []error
 	err := eachPage(ctx, connect.NewListRoutingProfilesPaginator(cb.Svc, &connect.ListRoutingProfilesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -51,17 +51,19 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 				continue
 			}
 			if err == nil {
-				errs = append(errs, cb.done(RoutingProfiles,
-					wrapf(cb.TheWriter.write(*result.RoutingProfile), "write routing profile %q", name)))
+				errs = append(errs, cb.wrote(RoutingProfiles,
+					cb.TheWriter.write(*result.RoutingProfile), "routing profile %q", name))
 			}
 			if queuesErr == nil {
 				queuesErr = wrapf(cb.TheWriter.writeList(id, queues), "write routing profile queues")
 			}
-			errs = append(errs, wrapf(cb.done(RoutingProfileQueues, queuesErr), "routing profile %q", name))
+			errs = append(errs, cb.item(RoutingProfileQueues, wrapf(queuesErr, "routing profile %q", name),
+				"routing profile %q's queues", name))
 			if manualErr == nil {
 				manualErr = wrapf(cb.TheWriter.writeList(id, manual), "write routing profile manual assignment queues")
 			}
-			errs = append(errs, wrapf(cb.done(RoutingProfileManualQueues, manualErr), "routing profile %q", name))
+			errs = append(errs, cb.item(RoutingProfileManualQueues, wrapf(manualErr, "routing profile %q", name),
+				"routing profile %q's manual assignment queues", name))
 		}
 	})
 
@@ -79,7 +81,7 @@ type backupRoutingProfileQueueSummary struct {
 // routingProfileQueues lists a routing profile's queues, every page of them, which go to one file named for the
 // profile's ID
 func (cb ConnectBackup) routingProfileQueues(ctx context.Context, routingProfileId string) ([]types.RoutingProfileQueueConfigSummary, error) {
-	log.Println("Backing up Routing Profile Queues")
+	cb.start(RoutingProfileQueues, "Routing Profile Queues")
 	var all []types.RoutingProfileQueueConfigSummary
 	err := eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(cb.Svc, &connect.ListRoutingProfileQueuesInput{
 		InstanceId:       cb.ConnectInstance.Id,

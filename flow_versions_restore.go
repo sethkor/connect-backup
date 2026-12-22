@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"reflect"
 	"slices"
 	"strconv"
@@ -881,7 +880,7 @@ func (cr *ConnectRestore) redoStep(ctx context.Context, m *mapper) error {
 		}
 	}
 	if len(again) > 0 && !cr.DryRun {
-		log.Printf("Restored %d objects again, with the flow versions and aliases they name", len(again))
+		cr.progressf("Restored %d objects again, with the flow versions and aliases they name", len(again))
 	}
 	return nil
 }

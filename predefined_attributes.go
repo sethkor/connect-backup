@@ -34,7 +34,7 @@ type predefinedAttributeValues struct {
 // backupPredefinedAttributes describes every predefined attribute (proficiency routing's attributes, which users'
 // proficiencies name) and writes each to its own file, named for the attribute
 func (cb ConnectBackup) backupPredefinedAttributes(ctx context.Context) error {
-	log.Println("Backing up Predefined Attributes")
+	cb.start(PredefinedAttributes, "Predefined Attributes")
 	var errs []error
 	err := eachPage(ctx, connect.NewListPredefinedAttributesPaginator(cb.Svc, &connect.ListPredefinedAttributesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -79,7 +79,7 @@ func (cb ConnectBackup) backupPredefinedAttribute(ctx context.Context, name stri
 		return cb.done(PredefinedAttributes,
 			fmt.Errorf("predefined attribute %q: values of a kind this version can't back up (%T)", name, v))
 	}
-	return cb.done(PredefinedAttributes, wrapf(cb.TheWriter.write(b), "write predefined attribute %q", name))
+	return cb.wrote(PredefinedAttributes, cb.TheWriter.write(b), "predefined attribute %q", name)
 }
 
 // awsManagedPrefix starts the names of the predefined attributes Connect makes itself

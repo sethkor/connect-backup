@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strconv"
 
@@ -129,7 +128,7 @@ func isAccessDenied(err error) bool {
 // backupFlowVersions writes each flow's aliases and versions. A role without the calls' permissions fails once, not
 // once per flow: the first denied call ends it.
 func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
-	log.Println("Backing up Flow versions and aliases")
+	cb.start(FlowVersions, "Flow versions and aliases")
 	calls := cb.flowVersionCalls()
 	var errs []error
 	denied := false
@@ -141,7 +140,7 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 			}
 			err := backupVersionsOf(ctx, cb, calls, v.Id, v.Arn, v.Name)
 			if denied = isAccessDenied(err); denied {
-				log.Printf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
+				cb.warnf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
 					calls.label)
 			}
 			errs = append(errs, err)
@@ -155,7 +154,7 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 
 // backupFlowModuleVersions is backupFlowVersions for flow modules
 func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
-	log.Println("Backing up Flow Module versions and aliases")
+	cb.start(FlowModuleVersions, "Flow Module versions and aliases")
 	calls := cb.flowModuleVersionCalls()
 	var errs []error
 	denied := false
@@ -167,7 +166,7 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 			}
 			err := backupVersionsOf(ctx, cb, calls, v.Id, v.Arn, v.Name)
 			if denied = isAccessDenied(err); denied {
-				log.Printf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
+				cb.warnf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
 					calls.label)
 			}
 			errs = append(errs, err)
@@ -212,8 +211,7 @@ func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c version
 		v, err := c.describe(ctx, qualified(id, n))
 		switch {
 		case err != nil && expected(err):
-			cb.tally.skip(c.kind)
-			log.Printf("Skipped version %d of %s: %v", n, label, err)
+			cb.skipf(c.kind, "version %d of %s: %v", n, label, err)
 			continue
 		case err != nil:
 			return cb.done(c.kind, fmt.Errorf("describe version %d of %s: %w", n, label, err))
@@ -225,6 +223,6 @@ func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c version
 	if len(aliases) == 0 && len(versions) == 0 {
 		return nil
 	}
-	return cb.done(c.kind, wrapf(cb.TheWriter.write(c.backup(id, arn, name, aliases, versions)),
-		"write %s's versions and aliases", label))
+	return cb.wrote(c.kind, cb.TheWriter.write(c.backup(id, arn, name, aliases, versions)),
+		"%s's versions and aliases", label)
 }

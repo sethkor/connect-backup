@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
+	"log/slog"
 	"net/url"
 	"os"
 	"path"
@@ -55,6 +55,8 @@ type StdoutWriter struct {
 type BaseWriter struct {
 	path      string
 	separator string
+	// reporter takes the writer's warnings: the backup's, set before init
+	reporter Reporter
 }
 
 const (
@@ -63,6 +65,8 @@ const (
 	//pathSeparator = string(os.PathSeparator)
 	jsonExtn = ".json"
 )
+
+func (w *BaseWriter) setReporter(r Reporter) { w.reporter = r }
 
 func buildPrefix(separator string, result interface{}) (string, error) {
 
@@ -198,7 +202,8 @@ func (fw *FileWriter) init(instance string) error {
 	// MkdirAll leaves a folder that already exists as it is, so tighten one an older version made 0744
 	for _, dir := range dirs {
 		if err := tighten(fw.path+dir, backupDirMode); err != nil {
-			log.Println("Could not set mode " + backupDirMode.String() + " on " + fw.path + dir + ": " + err.Error())
+			reporterOr(fw.reporter).message(slog.LevelWarn,
+				"Could not set mode "+backupDirMode.String()+" on "+fw.path+dir+": "+err.Error())
 		}
 	}
 	return nil
@@ -223,17 +228,17 @@ func tighten(name string, mode os.FileMode) error {
 }
 
 // writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so a file an older version
-// wrote 0644 is tightened before its new content goes in. A failure is logged once per process with the folder, not the
-// file: file names hold usernames.
-func writeFile(fileName string, data []byte) error {
+// wrote 0644 is tightened before its new content goes in. A failure is reported to r once per process with the folder,
+// not the file: file names hold usernames.
+func writeFile(fileName string, data []byte, r Reporter) error {
 	if err := tighten(fileName, backupFileMode); err != nil && fileModeFailureLogged.CompareAndSwap(false, true) {
 		reason := err
 		var pathErr *fs.PathError
 		if errors.As(err, &pathErr) {
 			reason = pathErr.Err // its Path is the file's
 		}
-		log.Println("Could not set mode " + backupFileMode.String() + " on backup files in " + filepath.Dir(fileName) +
-			" (logged once, the backup goes on): " + reason.Error())
+		reporterOr(r).message(slog.LevelWarn, "Could not set mode "+backupFileMode.String()+" on backup files in "+
+			filepath.Dir(fileName)+" (logged once, the backup goes on): "+reason.Error())
 	}
 	return os.WriteFile(fileName, data, backupFileMode)
 }
@@ -261,7 +266,7 @@ func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
 		return err
 	}
 
-	return writeFile(fileName, json)
+	return writeFile(fileName, json, fw.reporter)
 }
 
 func (fw *FileWriter) writeList(name string, result interface{}) error {
@@ -290,7 +295,7 @@ func (fw *FileWriter) write(result interface{}) error {
 
 // writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
 func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
-	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data)
+	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data, fw.reporter)
 }
 
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
@@ -303,7 +308,7 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 		return err
 	}
 
-	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes())
+	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes(), fw.reporter)
 }
 
 // s3API returns the S3 client to write with: S3Client when set, otherwise one made from Config

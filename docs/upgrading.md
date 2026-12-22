@@ -45,6 +45,12 @@ ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRou
 backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated. An instance with
 no traffic distribution groups needs only `connect:ListTrafficDistributionGroups`, but it does need that one.
 
+**Output** ([Output](backing-up.md#output), https://github.com/sethkor/connect-backup/issues/64).
+- A backup to a file or S3 in a terminal shows a progress line in place of a line per type. To stdout, or with stderr
+  going to a file or a pipe, its lines are as before.  `--quiet` leaves only warnings and errors.
+- The Lambda's log lines are JSON, and its summary is one line: change any metric filter, alarm or query that matches the
+  old text.  Each failed item now has a line of its own, at level `ERROR`.
+
 ## To v0.11.0 (from v0.10.1)
 **Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
 makes no new version of it. A task template restored into another instance names that instance's quick connects in its

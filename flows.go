@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,7 +13,7 @@ import (
 )
 
 func (cb ConnectBackup) backupFlowModules(ctx context.Context) error {
-	log.Println("Backing up Flow Modules")
+	cb.start(FlowModules, "Flow Modules")
 	var errs []error
 	err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(cb.Svc, &connect.ListContactFlowModulesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -32,13 +31,13 @@ func (cb ConnectBackup) backupFlowModules(ctx context.Context) error {
 				continue
 			}
 
-			errs = append(errs, cb.done(FlowModules,
-				wrapf(cb.TheWriter.write(*result.ContactFlowModule), "write flow module %q", name)))
+			errs = append(errs, cb.wrote(FlowModules,
+				cb.TheWriter.write(*result.ContactFlowModule), "flow module %q", name))
 
 			if cb.RawFlow {
-				errs = append(errs, cb.done(FlowsRaw, wrapf(cb.TheWriter.writeFlowString(
+				errs = append(errs, cb.wrote(FlowsRaw, cb.TheWriter.writeFlowString(
 					aws.ToString(result.ContactFlowModule.Name), aws.ToString(result.ContactFlowModule.Content)),
-					"write raw flow module %q", name)))
+					"raw flow module %q", name))
 			}
 
 		}
@@ -70,18 +69,18 @@ func (cb ConnectBackup) describeFlow(ctx context.Context, v types.ContactFlowSum
 
 // writeFlow writes a described flow, and its raw form with RawFlow
 func (cb ConnectBackup) writeFlow(flow *types.ContactFlow, name string) error {
-	errs := []error{cb.done(Flows, wrapf(cb.TheWriter.write(*flow), "write flow %q", name))}
+	errs := []error{cb.wrote(Flows, cb.TheWriter.write(*flow), "flow %q", name)}
 
 	if cb.RawFlow {
-		errs = append(errs, cb.done(FlowsRaw, wrapf(cb.TheWriter.writeFlowString(
+		errs = append(errs, cb.wrote(FlowsRaw, cb.TheWriter.writeFlowString(
 			aws.ToString(flow.Name), aws.ToString(flow.Content)),
-			"write raw flow %q", name)))
+			"raw flow %q", name))
 	}
 	return errors.Join(errs...)
 }
 
 func (cb ConnectBackup) backupFlows(ctx context.Context) error {
-	log.Println("Backing up Flows")
+	cb.start(Flows, "Flows")
 	var errs []error
 	err := eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -105,17 +104,17 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 	if cb.tally == nil {
 		cb.tally = newTally()
 	}
-	defer cb.tally.log()
+	defer cb.finish()
 
 	id := aws.ToString(cb.ConnectInstance.Id)
 	if id == "" {
 		return errors.New("backing up a flow by name needs an instance ID")
 	}
-	if err := cb.TheWriter.init(id); err != nil {
+	if err := cb.prepare(id); err != nil {
 		return wrapf(err, "instance %s: prepare the destination", id)
 	}
 
-	log.Println("Backing up Flow " + name)
+	cb.infof("Backing up Flow %s", name)
 	foundFlow := false
 	var errs []error
 	err := eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{
@@ -134,7 +133,7 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 			}
 			errs = append(errs, cb.writeFlow(result.ContactFlow, name))
 			if _, stdout := cb.TheWriter.(*StdoutWriter); stdout && !cb.AllVersions {
-				log.Println("The flow's versions and aliases aren't printed: use --versions, --file or --s3 for them")
+				cb.warnf("The flow's versions and aliases aren't printed: use --versions, --file or --s3 for them")
 				continue
 			}
 			errs = append(errs, backupVersionsOf(ctx, cb, cb.flowVersionCalls(), v.Id, v.Arn, v.Name))
@@ -196,7 +195,7 @@ func (cb ConnectBackup) ApplyRenameFlows(ctx context.Context, renames []FlowRena
 			errs = append(errs, wrapf(err, "rename flow %q (ID %s)", r.From, r.ID))
 			continue
 		}
-		log.Println("Renamed from " + r.From + " to " + r.To)
+		cb.infof("Renamed from %s to %s", r.From, r.To)
 	}
 	return errors.Join(errs...)
 }
