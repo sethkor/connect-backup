@@ -436,6 +436,24 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		}
 		return nil
 	},
+	// The fresh instance holds each vocabulary with the same content: in place, only its tags are put back
+	Vocabularies: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, v := range testVocabularies() {
+			if aws.ToString(v.Name)+jsonExtn != file {
+				continue
+			}
+			if newName != "" {
+				return []interface{}{&connect.CreateVocabularyInput{InstanceId: aws.String(testInstanceID),
+					VocabularyName: aws.String(newName), LanguageCode: v.LanguageCode, Content: v.Content, Tags: v.Tags}}
+			}
+			if v.Tags == nil {
+				return nil
+			}
+			return []interface{}{&connect.TagResourceInput{ResourceArn: v.Arn, Tags: v.Tags}}
+		}
+		t.Fatalf("no vocabulary in the source for %s", file)
+		return nil
+	},
 	PredefinedAttributes: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
 		for _, a := range testPredefinedAttributes() {
 			if aws.ToString(a.Name)+jsonExtn != file {
@@ -714,7 +732,7 @@ var restoreFiles = map[ConnectElement]string{
 
 func init() {
 	for _, e := range []ConnectElement{StorageConfigs, ApprovedOrigins, SecurityKeys, IntegrationAssociations,
-		AuthenticationProfiles, AttachedFilesConfigurations} {
+		AuthenticationProfiles, AttachedFilesConfigurations, DefaultVocabularies} {
 		restoreFiles[e] = filepath.Join("common", string(e)+".json")
 		noCreate[e] = true
 	}

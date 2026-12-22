@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -113,6 +114,8 @@ type fakeConnect struct {
 	// noTaskTemplate and noView make GetTaskTemplate and DescribeView answer without one (fakes_task_templates_test.go,
 	// fakes_views_test.go)
 	noTaskTemplate, noView bool
+	// editVocabulary, when set, changes each answer DescribeVocabulary gives (fakes_vocabularies_test.go)
+	editVocabulary func(*connect.DescribeVocabularyOutput)
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and
