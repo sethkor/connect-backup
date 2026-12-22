@@ -15,7 +15,8 @@ const (
 )
 
 // testTaskTemplates are the fake instance's task templates, as GetTaskTemplate answers for them: an active one naming
-// the flow, with fields, constraints, a default and tags, and an inactive one with a field alone
+// the flow (and the flow module, as its wrap-up hook), with fields, constraints, a default and tags, and an inactive
+// one with a field alone
 func testTaskTemplates() []*connect.GetTaskTemplateOutput {
 	note := &types.TaskTemplateFieldIdentifier{Name: aws.String("note")}
 	return []*connect.GetTaskTemplateOutput{
@@ -26,6 +27,9 @@ func testTaskTemplates() []*connect.GetTaskTemplateOutput {
 			Name:          aws.String("example-task-template"),
 			Description:   aws.String("example task template description"),
 			ContactFlowId: aws.String(testFlowID),
+			// A flow and, for the wrap-up hook, a flow module: so its restore maps both
+			SelfAssignFlowId: aws.String(testFlowID),
+			ContactHooks:     &types.TaskTemplateContactHooks{WrapUpFlowId: aws.String(testModuleID)},
 			Constraints: &types.TaskTemplateConstraints{
 				RequiredFields: []types.RequiredFieldInfo{{Id: note}},
 			},

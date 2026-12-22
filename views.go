@@ -174,7 +174,11 @@ func (cr *ConnectRestore) restoreView(ctx context.Context) error {
 		if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
 			InstanceId: cr.ConnectInstanceId, ViewId: id, Content: c.content, Status: c.status,
 		}); err != nil {
-			return fmt.Errorf("could not update view content (%s): %w", c.status, err)
+			err = fmt.Errorf("could not update view content (%s): %w", c.status, err)
+			if cr.NewName != "" {
+				return fmt.Errorf("view %q made: %w", cr.NewName, err)
+			}
+			return err
 		}
 	}
 	if cr.NewName != "" {

@@ -74,8 +74,9 @@ func (cb ConnectBackup) backupTaskTemplate(ctx context.Context, v types.TaskTemp
 
 // restoreTaskTemplate restores a task template file (as GetTaskTemplate gives it) in place, by the template's ID (in
 // another instance, the template of its name there), or with --create as a new template of that name: its
-// description, fields, their defaults and constraints, status and the flows it names, which are mapped to the
-// instance restored into (remap.go), so they must exist there. Its tags are added last (tags.go). A whole-backup
+// description, fields, their defaults and constraints, status, and the flows (its flow and self-assign flow) and flow
+// module (its wrap-up hook) it names, which are mapped to the instance restored into (remap.go), so they must exist
+// there. A field's default is copied as it is. Its tags are added last (tags.go). A whole-backup
 // restore makes a missing template first without its flows (a stub), so flows can name it, and restores it in place
 // once the flows are published.
 func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
@@ -94,17 +95,18 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 	var hooks *types.TaskTemplateContactHooks
 	if !cr.stub {
 		var errs []error
-		ref := func(id *string) *string {
+		ref := func(element ConnectElement, id *string) *string {
 			if id == nil {
 				return nil
 			}
-			mapped, err := m.refID(ctx, Flows, id, "")
+			mapped, err := m.refID(ctx, element, id, "")
 			errs = append(errs, err)
 			return mapped
 		}
-		flow, selfAssign = ref(b.ContactFlowId), ref(b.SelfAssignFlowId)
+		flow, selfAssign = ref(Flows, b.ContactFlowId), ref(Flows, b.SelfAssignFlowId)
 		if b.ContactHooks != nil {
-			hooks = &types.TaskTemplateContactHooks{WrapUpFlowId: ref(b.ContactHooks.WrapUpFlowId)}
+			// Connect's WrapUpFlowId names a flow module, despite its name
+			hooks = &types.TaskTemplateContactHooks{WrapUpFlowId: ref(FlowModules, b.ContactHooks.WrapUpFlowId)}
 		}
 		if err := errors.Join(errs...); err != nil {
 			return fmt.Errorf("could not map task template %q to instance %s: %w", name,

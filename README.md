@@ -165,8 +165,8 @@ non-zero.
 - [X] Predefined Attributes (proficiency routing's attributes, which proficiencies name): one file each in
   `predefined-attributes/`, as `DescribePredefinedAttribute` gives it, its values under `Values.StringList`
 - [X] Task Templates, active and inactive: one file each in `task-templates/`, as `GetTaskTemplate` gives it, with its
-  fields, their defaults and constraints, the flows it names (`ContactFlowId`, `SelfAssignFlowId`,
-  `ContactHooks`) and its tags
+  fields, their defaults and constraints, the flows it names (`ContactFlowId`, `SelfAssignFlowId`), the flow module
+  its wrap-up hook runs (`ContactHooks.WrapUpFlowId`) and its tags
 - [X] Views (customer-managed ones, such as step-by-step guides; Connect's own are the same in every instance): one
   file each in `views/`, with the view's newest content (saved or published) as `DescribeView` gives it for
   `<view ID>:$SAVED`; when that's only saved (its `Status` is `SAVED`), the content last published, as `DescribeView`
@@ -329,7 +329,7 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers, security profiles, task templates and views get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+agent statuses, phone numbers, security profiles, task templates and views get their tags back, as the restore's last step: passed to the create call with `--create` (task templates: tagged once made, as Connect's create takes no tags), and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 Prompts get their tags back the same way.
@@ -942,17 +942,21 @@ as they are, with a warning. From S3, a restore that may not list the bucket get
 #### How are task templates and views restored?
 A task template restores in place by its ID (in another instance, the template of its name there), or with
 `--create NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names
-(its flow, self-assign flow and wrap-up flow), each mapped to the flow of the same name in the instance restored into,
-which must exist there. The backup's fields are sent as the whole list. Connect's
+(its flow and self-assign flow) and the flow module its wrap-up hook runs, each mapped to the flow or module of the same
+name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a field's
+default value is sent as it is, unmapped. Connect's
 create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
 without its flows right after the flows it names are made (saved), so a flow can name the template, and restores it
 whole once those flows are published.
 
 A view restores its name, description and content (its template and actions; Connect works out the input schema),
 with its status: a published view is published, a saved one saved. A view published and then edited and saved has its
-published content (`Published` in its file) published first and the edits saved over it, so it gets both back. Its
-versions aren't restored: Connect numbers each version as it's made. A view refers to nothing restore maps, but a flow
-can name a view or a task template by ARN: in another instance those ARNs are mapped to the objects of the same name.
+published content (`Published` in its file) published first and the edits saved over it, so it gets both back (if the
+second call fails, the view holds the published content alone until the restore runs again). Its versions aren't
+restored: Connect numbers each version as it's made. A view refers to nothing restore maps, but a flow can name a view
+or a task template by ARN: in another instance those ARNs are mapped to the objects of the same name, a view's version
+qualifier (`:$LATEST`, `:2`) kept as it is, so a flow naming a numbered version of a view that restore made, or that
+the other instance numbers differently, can fail to publish: point it at `$LATEST`.
 
 #### How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

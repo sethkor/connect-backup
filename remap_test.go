@@ -146,9 +146,10 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 			t.Errorf("routing profile's manual assignment queues %s, want the target's %s",
 				dump(reflect.ValueOf(in.ManualAssignmentQueueConfigs)), targetID(testQueueID))
 		}
-		if in, ok := w.(*connect.UpdateTaskTemplateInput); ok && in.ContactFlowId != nil &&
-			aws.ToString(in.ContactFlowId) != targetID(testFlowID) {
-			t.Errorf("task template's flow %s, want the target's %s", aws.ToString(in.ContactFlowId), targetID(testFlowID))
+		if in, ok := w.(*connect.UpdateTaskTemplateInput); ok && aws.ToString(in.TaskTemplateId) == targetID(testTaskTemplateID) &&
+			(aws.ToString(in.ContactFlowId) != targetID(testFlowID) || aws.ToString(in.SelfAssignFlowId) != targetID(testFlowID) ||
+				in.ContactHooks == nil || aws.ToString(in.ContactHooks.WrapUpFlowId) != targetID(testModuleID)) {
+			t.Errorf("task template's flows %s", describeCalls([]any{in}))
 		}
 		if in, ok := w.(*connect.AssociateQueueQuickConnectsInput); ok {
 			want := []string{targetID(testQuickID), targetID(testQueueQuickID)}
@@ -239,9 +240,11 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 				t.Errorf("task template %q made naming flows, before they're published", aws.ToString(in.Name))
 			}
 		case *connect.UpdateTaskTemplateInput:
-			if in.ContactFlowId != nil && aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] {
-				t.Errorf("task template restored with flow %s, want the one made, %s", aws.ToString(in.ContactFlowId),
-					made["CreateContactFlowInput"])
+			if aws.ToString(in.Name) == "example-task-template" && (aws.ToString(in.ContactFlowId) != made["CreateContactFlowInput"] ||
+				aws.ToString(in.SelfAssignFlowId) != made["CreateContactFlowInput"] || in.ContactHooks == nil ||
+				aws.ToString(in.ContactHooks.WrapUpFlowId) != made["CreateContactFlowModuleInput"]) {
+				t.Errorf("task template restored as %s, want the flow and module made, %s and %s", describeCalls([]any{in}),
+					made["CreateContactFlowInput"], made["CreateContactFlowModuleInput"])
 			}
 		case *connect.CreateSecurityProfileInput:
 			if len(in.AllowedFlowModules) != 0 {
@@ -378,7 +381,7 @@ func TestRestoreFlowIntoAnotherInstance(t *testing.T) {
 
 // TestMapContent maps the ARNs in a flow's content to the target, and leaves those outside the source instance alone
 func TestMapContent(t *testing.T) {
-	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers)
+	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers, TaskTemplates, Views)
 	target.lambdas = []string{"arn:aws:lambda:eu-west-1:111111111111:function:example-fn"}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: target}
@@ -391,6 +394,8 @@ func TestMapContent(t *testing.T) {
 		src("/queue/agent/" + testUserID),
 		src("/contact-flow/"+testFlowID) + ":$SAVED",
 		src("/phone-number/" + testPhoneID),
+		src("/task-template/" + testTaskTemplateID),
+		src("/view/"+testViewID) + ":$LATEST",
 		src(""),
 		"arn:aws:connect:us-east-1:000000000000:phone-number/" + testPhoneID,
 		"arn:aws:lambda:us-east-1:000000000000:function:example-fn:live",
@@ -402,6 +407,8 @@ func TestMapContent(t *testing.T) {
 		tgt("/queue/agent/" + targetID(testUserID)),
 		tgt("/contact-flow/"+targetID(testFlowID)) + ":$SAVED",
 		tgt("/phone-number/" + targetID(testPhoneID)),
+		tgt("/task-template/" + targetID(testTaskTemplateID)),
+		tgt("/view/"+targetID(testViewID)) + ":$LATEST",
 		targetInstanceArn,
 		"arn:aws:connect:eu-west-1:111111111111:phone-number/" + targetID(testPhoneID),
 		"arn:aws:lambda:eu-west-1:111111111111:function:example-fn:live",
@@ -417,13 +424,13 @@ func TestMapContent(t *testing.T) {
 	}
 
 	// Every ARN that can't be mapped is reported together
-	bad := src("/prompt/"+testPromptID) + " " + src("/task-template/"+testQueueID) +
+	bad := src("/prompt/"+testPromptID) + " " + src("/vocabulary/"+testQueueID) +
 		" arn:aws:lambda:us-east-1:000000000000:function:other-fn"
 	_, err = m.mapContent(context.Background(), &bad)
 	if !errors.Is(err, ErrUnmapped) {
 		t.Fatalf("mapContent() = %v, want ErrUnmapped", err)
 	}
-	for _, want := range []string{"prompts", "task-template", "other-fn"} {
+	for _, want := range []string{"prompts", "vocabulary", "other-fn"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q doesn't name %s", err, want)
 		}

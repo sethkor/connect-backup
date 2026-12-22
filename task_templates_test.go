@@ -84,7 +84,7 @@ func TestBackupTaskTemplateDeleted(t *testing.T) {
 // any change, naming the flow.
 func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
 	source := filepath.Join(goldenBackup, string(TaskTemplates), "example-task-template.json")
-	target := targetFrom(t, TaskTemplates, Flows)
+	target := targetFrom(t, TaskTemplates, Flows, FlowModules)
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: TaskTemplates,
 		ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
@@ -94,12 +94,14 @@ func TestRestoreTaskTemplateIntoAnotherInstance(t *testing.T) {
 		t.Fatalf("calls %q, want the template updated and tagged", names)
 	}
 	in := target.writes[0].(*connect.UpdateTaskTemplateInput)
-	if aws.ToString(in.TaskTemplateId) != targetID(testTaskTemplateID) || aws.ToString(in.ContactFlowId) != targetID(testFlowID) {
-		t.Errorf("updated template %s naming flow %s, want the target's %s and %s", aws.ToString(in.TaskTemplateId),
-			aws.ToString(in.ContactFlowId), targetID(testTaskTemplateID), targetID(testFlowID))
+	if aws.ToString(in.TaskTemplateId) != targetID(testTaskTemplateID) || aws.ToString(in.ContactFlowId) != targetID(testFlowID) ||
+		aws.ToString(in.SelfAssignFlowId) != targetID(testFlowID) || in.ContactHooks == nil ||
+		aws.ToString(in.ContactHooks.WrapUpFlowId) != targetID(testModuleID) {
+		t.Errorf("updated as %s, want the target's template %s naming its flow %s and module %s", describeCalls([]any{in}),
+			targetID(testTaskTemplateID), targetID(testFlowID), targetID(testModuleID))
 	}
 
-	noFlow := targetFrom(t, TaskTemplates)
+	noFlow := targetFrom(t, TaskTemplates, FlowModules)
 	cr.ConnectSvc = noFlow
 	err := cr.Restore(context.Background())
 	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "example-flow") {
