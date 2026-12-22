@@ -168,9 +168,10 @@ non-zero.
   fields, their defaults and constraints, the flows it names (`ContactFlowId`, `SelfAssignFlowId`,
   `ContactHooks`) and its tags
 - [X] Views (customer-managed ones, such as step-by-step guides; Connect's own are the same in every instance): one
-  file each in `views/`, with the view's newest content (saved or published) as `DescribeView` gives it for
-  `<view ID>:$SAVED`; when that's only saved (its `Status` is `SAVED`), the content last published, as `DescribeView`
-  gives it, under `Published` (left out for a view never published); and its versions under `Versions`, as
+  file each in `views/`, with the view's newest content: when that's the content last published, as `DescribeView`
+  gives it for the view's ID (its `Status` is `PUBLISHED`); when it's only saved, as `DescribeView` gives it for
+  `<view ID>:$SAVED` (its `Status` is `SAVED`), with the content last published under `Published` (left out for a
+  view never published); and its versions under `Versions`, as
   `ListViewVersions` gives them (`[]` when it has none; left out when they couldn't be listed, the view then counted
   as failed)
 - [X] User Hierarchy Groups

@@ -5,17 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
-// viewBackup is one customer-managed view's backup file: the view's newest content as DescribeView gives it for
-// <ID>:$SAVED (Connect updates $SAVED on every save and every publish), its members at the top of the file; when that
-// content is only saved, the content last published, as DescribeView gives it for the ID alone ($LATEST), under
-// Published (left out for a view never published); and its versions (ListViewVersions, every page; "[]" when it has
-// none) under Versions, left out when they couldn't be listed.
+// viewBackup is one customer-managed view's backup file, its members at the top of the file: the view's newest
+// content, as DescribeView gives it for the ID alone ($LATEST, status PUBLISHED) when that's the content last
+// published, or for <ID>:$SAVED (status SAVED: Connect updates $SAVED on every save and every publish, and gives it as
+// SAVED even when it's what was published, as the integration run showed) when it's only saved; then, for that, the
+// content last published under Published (left out for a view never published); and its versions (ListViewVersions,
+// every page; "[]" when it has none) under Versions, left out when they couldn't be listed.
 type viewBackup struct {
 	types.View
 	Published *types.View
@@ -45,7 +47,8 @@ func (cb ConnectBackup) backupViews(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// backupView describes one listed view's newest content, and when that's only saved its published content too, lists
+// backupView describes one listed view's newest content and its published content, keeping the latter alone when they
+// match (viewBackup), lists
 // its versions and writes it. A view whose versions can't be listed is still written, without them, and counted as
 // failed; one deleted since it was listed is skipped.
 func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) error {
@@ -61,11 +64,13 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 		return cb.done(Views, fmt.Errorf("describe view %q: Connect returned no view", name))
 	}
 	b := viewBackup{View: *result.View}
-	if b.Status != types.ViewStatusPublished {
-		published, err := cb.publishedView(ctx, v.Id)
-		if err != nil {
-			return cb.describeFailed(Views, err, "describe view %q's published content", name)
-		}
+	published, err := cb.publishedView(ctx, v.Id)
+	if err != nil {
+		return cb.describeFailed(Views, err, "describe view %q's published content", name)
+	}
+	if published != nil && sameContent(published.Content, b.Content) {
+		b.View = *published
+	} else {
 		b.Published = published
 	}
 	listErr := cb.viewVersions(ctx, v.Id, &b)
@@ -90,6 +95,12 @@ func (cb ConnectBackup) publishedView(ctx context.Context, id *string) (*types.V
 		return nil, err
 	}
 	return result.View, nil
+}
+
+// sameContent reports whether two views' contents hold the same template and actions
+func sameContent(a, b *types.ViewContent) bool {
+	return a != nil && b != nil && aws.ToString(a.Template) == aws.ToString(b.Template) &&
+		slices.Equal(a.Actions, b.Actions)
 }
 
 // viewVersions lists the view's versions, every page, into b. On a failure b gets none.

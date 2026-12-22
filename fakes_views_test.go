@@ -48,18 +48,34 @@ func testFakeViews() []fakeView {
 	published.ViewContentSha256 = aws.String("0000000000000000000000000000000000000000000000000000000000000000")
 	editedPublished := view(testEditedViewID, "example-edited-view", "example-edited-view", types.ViewStatusPublished, 0)
 	return []fakeView{
-		{saved: published, published: &published},
+		{saved: savedAs(published), published: &published},
 		{saved: view(testSavedViewID, "example-saved-view", "example-saved-view", types.ViewStatusSaved, 0)},
 		{saved: view(testEditedViewID, "example-edited-view", "example-edited-view draft", types.ViewStatusSaved, 0),
 			published: &editedPublished},
 	}
 }
 
-// testViews are the fake instance's views as their newest content gives them
+// savedAs is a published view as Connect gives it for <ID>:$SAVED: its status is SAVED
+func savedAs(v types.View) types.View {
+	v.Status = types.ViewStatusSaved
+	return v
+}
+
+// file is the view at the top of its backup file, and the published content under Published: the published view
+// alone when its content is the newest
+func (v fakeView) file() (types.View, *types.View) {
+	if v.published != nil && sameContent(v.published.Content, v.saved.Content) {
+		return *v.published, nil
+	}
+	return v.saved, v.published
+}
+
+// testViews are the fake instance's views as their backup files give them
 func testViews() []types.View {
 	var views []types.View
 	for _, v := range testFakeViews() {
-		views = append(views, v.saved)
+		view, _ := v.file()
+		views = append(views, view)
 	}
 	return views
 }
