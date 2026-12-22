@@ -182,12 +182,16 @@ func (cr *ConnectRestore) checkVocabulary(ctx context.Context, svc ConnectAPI, b
 		return err
 	}
 	// Connect needn't give the content of one that's still being made
-	if v.LanguageCode != b.LanguageCode ||
-		(v.State == types.VocabularyStateActive && !sameVocabularyContent(v.Content, b.Content)) {
-		return fmt.Errorf("instance %s's vocabulary %q differs from the backup's (its language is %s, the backup's %s), "+
-			"and Connect can't change a vocabulary: delete it there and restore it again to have the backup's, or "+
-			"restore the backup's beside it under another name with --type %s --create", aws.ToString(cr.ConnectInstanceId),
-			name, v.LanguageCode, b.LanguageCode, Vocabularies)
+	differs := ""
+	if v.LanguageCode != b.LanguageCode {
+		differs = fmt.Sprintf("its language is %s, the backup's %s", v.LanguageCode, b.LanguageCode)
+	} else if v.State == types.VocabularyStateActive && !sameVocabularyContent(v.Content, b.Content) {
+		differs = "its content isn't the same"
+	}
+	if differs != "" {
+		return fmt.Errorf("instance %s's vocabulary %q differs from the backup's (%s), and Connect can't change a "+
+			"vocabulary: delete it there and restore it again to have the backup's, or restore the backup's beside it "+
+			"under another name with --type %s --create", aws.ToString(cr.ConnectInstanceId), name, differs, Vocabularies)
 	}
 	return cr.restoreTags(ctx, svc, b.Arn, id, b.Tags)
 }

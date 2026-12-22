@@ -124,7 +124,7 @@ func TestRestoreVocabularyInPlace(t *testing.T) {
 		}, ""},
 		"other content": {func(v *types.Vocabulary) {
 			v.Content = aws.String(*v.Content + "Another\t\t\tAnother\n")
-		}, "Connect can't change a vocabulary: delete it there"},
+		}, "its content isn't the same), and Connect can't change a vocabulary: delete it there"},
 		"other language": {func(v *types.Vocabulary) {
 			v.LanguageCode = types.VocabularyLanguageCodeEnGb
 		}, "its language is en-GB, the backup's en-AU"},
@@ -252,6 +252,77 @@ func TestRestoreVocabularyWaits(t *testing.T) {
 	}
 }
 
+// TestRestoreVocabularyBeingMade restores over a vocabulary Connect is still making, whose content it doesn't give yet:
+// the restore waits and then compares it, and a dry run does neither
+func TestRestoreVocabularyBeingMade(t *testing.T) {
+	tagged := []interface{}{&connect.TagResourceInput{ResourceArn: aws.String(testInstanceArn + "/vocabulary/" + testVocabularyID),
+		Tags: map[string]string{"team": "example"}}}
+	for name, tt := range map[string]struct {
+		content string // once it's ACTIVE
+		dryRun  bool
+		sleeps  int
+		want    []interface{}
+		wantErr string
+	}{
+		"same content":  {testVocabularyContent, false, 1, tagged, ""},
+		"other content": {"Phrase\nOther\n", false, 1, nil, "its content isn't the same"},
+		"dry run":       {testVocabularyContent, true, 0, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sleeps := 0
+			var out strings.Builder
+			// ACTIVE once the restore has waited
+			fake := &fakeConnect{editVocabulary: func(o *connect.DescribeVocabularyOutput) {
+				o.Vocabulary.Content = aws.String(tt.content)
+				if sleeps == 0 {
+					o.Vocabulary.State, o.Vocabulary.Content = types.VocabularyStateCreationInProgress, nil
+				}
+			}}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: Vocabularies, Source: vocabularyFile,
+				ConnectSvc: fake, DryRun: tt.dryRun, Out: &out, sleep: noSleep(&sleeps)}
+			err := cr.Restore(context.Background())
+			if tt.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Errorf("Restore() = %v, want an error saying %q", err, tt.wantErr)
+			}
+			if sleeps != tt.sleeps {
+				t.Errorf("waited %d times, want %d", sleeps, tt.sleeps)
+			}
+			checkCalls(t, name, fake.calls, tt.want)
+		})
+	}
+}
+
+// TestRestoreBackupWaitsForVocabulariesLast checks a whole-backup restore starts making the vocabularies the instance
+// lacks without waiting, and waits for them only once the rest is restored
+func TestRestoreBackupWaitsForVocabulariesLast(t *testing.T) {
+	target := targetFrom(t, slices.DeleteFunc(append(slices.Clone(restorable), notRestorable...),
+		func(e ConnectElement) bool { return e == Vocabularies })...)
+	var before []string // the changes made when the first wait starts
+	target.editVocabulary = func(v *types.Vocabulary) {
+		if before == nil {
+			v.State = types.VocabularyStateCreationInProgress
+		}
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenBackup, CreateMissing: true,
+		ConnectSvc: target, sleep: func(context.Context, time.Duration) error {
+			before = target.writeNames()
+			return nil
+		}}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(before, " "), "CreateVocabulary"); n != 2 ||
+		!slices.Contains(before, "UpdateContactFlowContent") || slices.Contains(before, "AssociateDefaultVocabulary") {
+		t.Errorf("before the first wait: %q, want both vocabularies made and all but the defaults restored", before)
+	}
+	if names := target.writeNames(); names[len(names)-1] != "AssociateDefaultVocabulary" {
+		t.Errorf("writes %q, want the defaults last", names)
+	}
+}
+
 // TestRestoreVocabularyMissing refuses to restore in place a vocabulary the instance hasn't, saying how to make it
 func TestRestoreVocabularyMissing(t *testing.T) {
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
@@ -342,6 +413,9 @@ func TestRestoreBackupSkipsVocabulary(t *testing.T) {
 			names := tt.target.writeNames()
 			if !slices.Contains(names, "UpdateContactFlowContent") {
 				t.Errorf("the rest wasn't restored: %q", names)
+			}
+			if sleeps != 0 {
+				t.Errorf("waited %d times for vocabularies that aren't being made", sleeps)
 			}
 			if n := strings.Count(strings.Join(names, " "), "AssociateDefaultVocabulary"); n != tt.defaults {
 				t.Errorf("%d defaults set, want %d: %q", n, tt.defaults, names)

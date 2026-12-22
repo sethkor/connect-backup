@@ -232,6 +232,9 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 	// A failure here (a Connect limit, a call the role may not make, a profile the target lacks) is passed over, as a
 	// prompt's audio is: the integration config goes first, and the rest of the backup doesn't depend on it
 	if err := cr.restoreOne(ctx, m, element, source, "", false); err != nil {
+		if ctx.Err() != nil {
+			return err // the restore was stopped
+		}
 		m.skip(err)
 	}
 	return nil

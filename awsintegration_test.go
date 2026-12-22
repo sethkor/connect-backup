@@ -718,8 +718,6 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
-	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
 	t.Run("vocabulary and default restored in place", func(t *testing.T) {
 		if vocabularyErr != nil || s.vocabularySkipped != "" || s.vocabularyState != types.VocabularyStateActive ||
 			s.defaultVocabularySkipped != "" || e.denied[string(Vocabularies)+"/"] ||
@@ -729,10 +727,8 @@ func TestAWSIntegration(t *testing.T) {
 		in := aws.String(e.source)
 		e.restore(t, e.source, Vocabularies, src+string(Vocabularies)+"/"+safeFileName(seedVocabulary), "")
 		// With no vocabulary, the language has no default: the restore sets it again
-		if _, err := e.connect.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
-			InstanceId: in, LanguageCode: seedVocabularyLanguage,
-		}); err != nil {
-			t.Fatal(err)
+		if skipped := clearDefaultVocabulary(t, e, in); skipped != "" {
+			t.Skipf("the default can't be cleared, so its restore isn't checked: %s", skipped)
 		}
 		e.restore(t, e.source, DefaultVocabularies, src+"common/"+string(DefaultVocabularies)+".json", "")
 		if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != s.vocabularyID {
@@ -740,6 +736,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
+	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
 	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
@@ -2365,6 +2363,34 @@ func TestAWSIntegration(t *testing.T) {
 	})
 }
 
+// clearDefaultVocabulary leaves instance in's seedVocabularyLanguage without a default, and waits until Connect lists
+// none, so a restore has one to set. It returns why when the role or the account can't.
+func clearDefaultVocabulary(t *testing.T, e *awsEnv, in *string) string {
+	t.Helper()
+	_, err := e.connect.AssociateDefaultVocabulary(t.Context(), &connect.AssociateDefaultVocabularyInput{
+		InstanceId: in, LanguageCode: seedVocabularyLanguage,
+	})
+	if skipped := optionalSeed(err); skipped != "" {
+		return skipped
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for try := 1; ; try++ {
+		id, err := defaultVocabulary(t.Context(), e.connect, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == "" {
+			return ""
+		}
+		if try == 10 {
+			t.Fatalf("Connect still lists %s's default %d looks after it was cleared", seedVocabularyLanguage, try)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
 // targetVocabulary is the ID of the target's vocabulary of the seeded one's name once it's ACTIVE, with its language's
 // default cleared for the whole-backup restore to set. "" means the restore is to be given no vocabularies: there's
 // none in the backup, or the target's isn't ready. The restore would wait minutes for one, longer than the run has, so
@@ -2377,6 +2403,10 @@ func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
 	}
 	ctx, in := t.Context(), aws.String(e.target)
 	found, err := findVocabulary(ctx, e.connect, in, seedVocabulary)
+	if skipped := optionalSeed(err); skipped != "" {
+		t.Logf("the target's vocabularies can't be listed, so none is restored there or checked: %s", skipped)
+		return ""
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2405,10 +2435,9 @@ func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
 		return ""
 	}
 	if s.defaultVocabularySkipped == "" {
-		if _, err := e.connect.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
-			InstanceId: in, LanguageCode: seedVocabularyLanguage,
-		}); err != nil {
-			t.Fatal(err)
+		if skipped := clearDefaultVocabulary(t, e, in); skipped != "" {
+			t.Logf("the target's default can't be changed, so no vocabulary is restored there or checked: %s", skipped)
+			return ""
 		}
 	}
 	return aws.ToString(found.Id)

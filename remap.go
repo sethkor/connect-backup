@@ -102,7 +102,7 @@ type mapper struct {
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
 	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
-	// couldn't write), for its error at the end
+	// couldn't write, a vocabulary that differs), for its error at the end
 	skipped []string
 	lambdas []string // the Lambda functions associated with the target, once listed
 	listed  bool
@@ -563,7 +563,10 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 		err = eachPage(ctx, connect.NewSearchVocabulariesPaginator(m.svc, &connect.SearchVocabulariesInput{InstanceId: in}),
 			func(o *connect.SearchVocabulariesOutput) {
 				for _, v := range o.VocabularySummaryList {
-					add(v.Id, v.Arn, v.Name)
+					// One being deleted is as good as gone, and mustn't make its replacement's name ambiguous
+					if v.State != types.VocabularyStateDeleteInProgress {
+						add(v.Id, v.Arn, v.Name)
+					}
 				}
 			})
 	default:

@@ -86,8 +86,8 @@ time: every run changes the same instances.
   real-time call analysis, the API reference's example conditions naming the plain queue, assigning its contact
   category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or one Connect
   refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below) says the
-  account has them, which makes a refusal a failure. In the source alone it makes a custom vocabulary
-  (`cbit-vocabulary`), optional in the same way, and its language's default: Connect takes minutes to make one, so it's
+  account has them, which makes a refusal a failure. In the source alone (the target's is made later, below) it makes a
+  custom vocabulary (`cbit-vocabulary`), optional in the same way, and its language's default: Connect takes minutes to make one, so it's
   made once and kept, and the run that makes it skips its checks rather than wait. The seeder finds what's already
   there by name and puts back anything the tests change. It also associates the test function
   `sethkor-connect-test-function`, made outside this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
