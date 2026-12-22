@@ -999,6 +999,7 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 			if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
 				InstanceId: in, TaskTemplateId: id, Name: aws.String(template), Description: aws.String(seedDescription),
 				ContactFlowId: flow, Fields: fields, Status: status,
+				Constraints: &types.TaskTemplateConstraints{}, // Connect refuses none
 			}); err != nil {
 				return fmt.Errorf("%q: %w", template, withProperties(err))
 			}
@@ -1007,6 +1008,7 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 		if _, err := svc.CreateTaskTemplate(ctx, &connect.CreateTaskTemplateInput{
 			InstanceId: in, Name: aws.String(template), Description: aws.String(seedDescription),
 			ContactFlowId: flow, Fields: fields, Status: status,
+			Constraints: &types.TaskTemplateConstraints{}, // Connect refuses none
 		}); err != nil {
 			return fmt.Errorf("%q: %w", template, withProperties(err))
 		}
