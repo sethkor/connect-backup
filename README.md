@@ -10,35 +10,36 @@
 
 A tool to back-up and restore AWS Connect.  You can back-up to file, S3 or just to stdout.
 
+**Upgrading?** A new version can need more IAM permissions, or change an option your scripts use: see
+[what to change for each version](#upgrading).
+
+**On this page:** [Install](#getting-connect-backup) · [Run it as a Lambda](#lambda) ·
+[What's backed up](#what-is-included-in-the-backup) · [Restore](#restoration) ·
+[Restore to another instance](#restoring-to-another-connect-instance) · [Upgrading](#upgrading) ·
+[IAM policy](#iam-policy) · [FAQ](#faq)
+
+## Quick start
+With AWS credentials set up as for the AWS CLI, and [a role that may read your instance](#iam-policy):
+
 ```
-usage: connect-backup [<flags>] <command> [<args> ...]
+# Back up an instance to a folder that exists, or to S3
+connect-backup --instance <instance-id> backup --file ./backups
+connect-backup --instance <instance-id> backup --s3 s3://my-bucket/backups
 
-A tool to backup and restore your AWS Connect instance
+# See what restoring one flow would change, then restore it
+connect-backup --instance <instance-id> restore --type flows --dry-run ./backups/<instance-id>/flows/Sales.json
+connect-backup --instance <instance-id> restore --type flows ./backups/<instance-id>/flows/Sales.json
 
-
-Flags:
-  -h, --[no-]help          Show context-sensitive help (also try --help-long and
-                           --help-man).
-      --profile=PROFILE    AWS credentials/config file profile to use
-      --region=REGION      AWS region
-      --instance=INSTANCE  The AWS Connect instance id to backup
-  -v, --[no-]version       Show application version.
-
-Commands:
-help [<command>...]
-    Show help.
-
-backup [<flags>]
-    Backup your instance
-
-restore [<flags>] <json>
-    Restore a connect component, or with --all a whole backup, into --instance
-    (the instance it came from or another)
-
-rename-flows [<flags>]
-    Rename all demo call flows with a prefix. Defaults to just the AWS Demo
-    flows
+# See what restoring a whole backup into another instance would change
+connect-backup --instance <other-id> restore --all --dry-run s3://my-bucket/backups/<instance-id>
 ```
+
+Without `--instance`, `backup` backs up every instance in the account and Region. `--profile` and `--region` choose the
+AWS profile and Region. The other command is `rename-flows` ([Renaming all the contact
+flows](#renaming-all-the-contact-flows)).
+
+`connect-backup --help` lists the commands, and `connect-backup backup --help` or `connect-backup restore --help` every
+option of one.
 
 ## Getting connect-backup
 Easiest way to install if you're on a Mac or Linux (amd64 or arm64)  is to use [Homebrew](https://brew.sh/)
@@ -56,6 +57,8 @@ trust it, hence `brew trust` (for this cask only; `--tap sethkor/tap` trusts the
 formula? Trust the cask as above and the next `brew update` moves it to the cask; if it has already run without the
 trust, `brew uninstall connect-backup` and install the cask as above. The macOS binary isn't notarised, so the cask
 clears its quarantine flag on install.
+
+`brew upgrade --cask connect-backup` upgrades it. Check [what to change](#upgrading) for the new version first.
 
 On Windows (amd64, 386 or arm64), from the first release after v0.8.0, use [Scoop](https://scoop.sh/). Its bucket is
 in the same repository as the tap:
@@ -531,6 +534,11 @@ make sam-deploy
 
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
+
+### To v0.10.1 (from v0.10.0)
+Nothing to change. Homebrew and winget now point here when they install or upgrade, as do the release notes, and a
+backup or restore that Connect denies a call says where to find the IAM actions this version needs. Coming from v0.9.0
+or older? Read the entries below too: v0.10.0 needs new IAM actions, and `--into-another-instance` for some restores.
 
 ### To v0.10.0 (from v0.9.0)
 The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
