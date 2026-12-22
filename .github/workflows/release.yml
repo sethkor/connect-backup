@@ -82,7 +82,7 @@ jobs:
     uses: $/.github/workflows/ci.yml
 
   # The tag, made with a deploy key: the "release tags: creation" ruleset lets only administrators and deploy keys make
-  # v* tags, so a token with Write here can't tag code of its own for `go install …@latest` (CONTRIBUTING.md,
+  # tags, so a token with Write here can't tag code of its own for `go install …@latest` (CONTRIBUTING.md,
   # Releases). GitHub Actions' own token can't be let past it in a personal account's repository. A job of its own, with
   # no action and no checkout, so nothing else is on the machine that holds the key.
   tag:
