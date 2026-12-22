@@ -2,16 +2,24 @@
 """Check that every link within the documentation resolves: the file is in the repository, and the heading exists.
 
 Reads every tracked Markdown file, and the README and docs/ links in the files that ship them to users (SHIPPED).
-Links to other sites aren't checked. Run it from anywhere in the repository; CI's lint job runs it on every pull
-request. Exits 1 if a link is broken, naming each.
+Links to other sites aren't checked. The headings it knows are the "## Heading" kind, not underlined ones, HTML
+anchors or line numbers (#L3): a link to one of those is reported as broken.
+
+Run it from anywhere in the repository; CI's lint job runs it on every pull request. Exits 1 if a link is broken,
+naming each.
 """
 import os
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 OWN = re.compile(r"https://github\.com/sethkor/connect-backup/blob/master/")
 SHIPPED = [".goreleaser.yml", "permission_hint.go"]
+# `code`, which can wrap onto the next line but not into another paragraph, list item, heading or table row
+CODE = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n\s*(?:\n|[-*+#|>]|\d+[.)]\s)).)*?(?<!`)\1(?!`)", re.S)
+# [text](target), [name]: target and href="target"
+LINK = re.compile(r"""\]\(\s*<?([^)\s>]+)|^ {0,3}\[[^\]]+\]:\s+<?([^\s>]+)|\bhref\s*=\s*["']([^"']+)""", re.M | re.I)
 
 
 def lines(path):
@@ -27,6 +35,15 @@ def lines(path):
                 fence = mark[1]
             else:
                 yield n, line
+
+
+def md_links(path):
+    """Each link in a Markdown file, outside code, with its line number."""
+    kept = dict(lines(path))
+    text = "".join(kept.get(n, "\n") for n in range(1, max(kept, default=0) + 1))
+    text = CODE.sub(lambda m: "\n" * m[0].count("\n"), text)
+    for m in LINK.finditer(text):
+        yield text.count("\n", 0, m.start(m.lastindex)) + 1, m[m.lastindex]
 
 
 def anchors(path):
@@ -56,17 +73,16 @@ def main():
 
     links = []  # (file, line, the link as written, its target from the root)
     for path in sorted(f for f in files if f.endswith(".md")):
-        for n, line in lines(path):
-            line = re.sub(r"(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
-            found = re.findall(r"\]\(\s*<?([^)\s>]+)", line) + re.findall(r"^ {0,3}\[[^\]]+\]:\s+<?([^\s>]+)", line)
-            for link in found:
-                own = OWN.match(link)
-                if own:
-                    links.append((path, n, link, link[own.end():]))
-                elif link.startswith("#"):
-                    links.append((path, n, link, path + link))
-                elif not re.match(r"[a-z][a-z0-9+.-]*:|//", link, re.I):
-                    links.append((path, n, link, os.path.join(os.path.dirname(path), link)))
+        for n, link in md_links(path):
+            own = OWN.match(link)
+            if own:
+                links.append((path, n, link, link[own.end():]))
+            elif link.startswith("#"):
+                links.append((path, n, link, path + link))
+            elif link.startswith("/") and not link.startswith("//"):
+                links.append((path, n, link, link[1:]))  # GitHub reads it from the repository's root
+            elif not re.match(r"[a-z][a-z0-9+.-]*:|//", link, re.I):
+                links.append((path, n, link, os.path.join(os.path.dirname(path), link)))
     for path in SHIPPED:
         before = len(links)
         with open(path, encoding="utf-8") as f:
@@ -79,7 +95,7 @@ def main():
     broken = 0
     for path, n, link, target in links:
         name, _, anchor = target.partition("#")
-        name = os.path.normpath(name)
+        name = os.path.normpath(unquote(name))
         if name not in files and name not in dirs:
             why = "no such file"
         elif anchor and name.endswith(".md") and anchor not in anchors(name):

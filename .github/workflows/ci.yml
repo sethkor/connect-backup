@@ -142,8 +142,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Links within the docs resolve   # always, a documentation-only pull request above all
-        run: python3 .github/scripts/check-doc-links.py
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: env.GO_CHECKS == 'true'
         with:
@@ -155,6 +153,10 @@ jobs:
         if: env.GO_CHECKS == 'true'
         with:
           version: v2.16.0   # .golangci.yml holds the configuration
+      # Always: on a documentation-only pull request above all, and after a failed Go step, so both show in one run
+      - name: Links within the docs resolve
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/check-doc-links.py
 
   govulncheck:
     needs: changes
