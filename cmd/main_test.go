@@ -183,6 +183,10 @@ func (f *fakeConnect) ListTaskTemplates(_ context.Context, _ *connect.ListTaskTe
 	return &connect.ListTaskTemplatesOutput{}, f.call("ListTaskTemplates")
 }
 
+func (f *fakeConnect) SearchEmailAddresses(_ context.Context, _ *connect.SearchEmailAddressesInput, _ ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error) {
+	return &connect.SearchEmailAddressesOutput{}, f.call("SearchEmailAddresses")
+}
+
 func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
 	return &connect.ListViewsOutput{}, f.call("ListViews")
 }

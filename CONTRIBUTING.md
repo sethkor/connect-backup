@@ -127,9 +127,10 @@ pull request, a maintainer reads the code first, since the run gives it the test
   up: their checks are then skipped), for the seeded flow's and module's alias and the version it points at (skipped,
   saying so, where the role is denied seeding or listing them), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), that
-  `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least
-  one, that
+  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), a file
+  for each email address the source has, as Connect lists it, and the plain queue's addresses (skipped, saying so, where
+  the role is denied the calls or the instance has no address), that `common/lambdas.json` names the test function, that
+  `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
@@ -200,6 +201,10 @@ For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connec
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded
 vocabulary has no tags, so it needs no `connect:TagResource`.
+Email addresses aren't seeded: making one needs an email domain set up in the instance. For their checks to run, make
+at least one in the source instance outside this repo, and give the role `connect:SearchEmailAddresses` on the instances,
+`connect:DescribeEmailAddress` on `instance/*/email-address/*` and `connect:ListQueueEmailAddresses` on
+`instance/*/queue/*`.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

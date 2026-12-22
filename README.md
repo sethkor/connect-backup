@@ -167,10 +167,10 @@ the stack.
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
 At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
-every failure with the item it was for (users by ID, never by username). Expected states aren't failures: a flow that
-was saved but never published (the API can't describe it), an item deleted between being listed and described and a
-vocabulary that isn't `ACTIVE` are logged, skipped and counted as skipped. Any failure, a partial one included, makes
-the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
+address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an
+item deleted between being listed and described and a vocabulary that isn't `ACTIVE` are logged, skipped and counted as
+skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too. `restore` stops at its first failure and exits
@@ -230,7 +230,11 @@ non-zero.
   `connect:ListQueueQuickConnects` to your own policy (below): without the first no quick connect is backed up, and
   without the second each queue is written without `QuickConnects` and counted as failed, and the backup reports the
   failures. A queue restores with its quick connects (`--type queues`); one written without them leaves the queue's
-  quick connects as they are.
+  quick connects as they are. The email addresses its agents can send from, its default outbound one included, are
+  under `EmailAddresses`, each with its ID and the address; `[]` for none, and left out when they couldn't be listed.
+- [X] Email Addresses: one file each in `email-addresses/`, named for the address (as `support@example.com.json`), as
+  `DescribeEmailAddress` gives it: its display name, description, tags and alias (the ID of the address that forwards to
+  it). The flow that handles mail sent to an address isn't backed up, nor the instance's email domains.
 - [X] Security Profiles: one file each in `security-profiles/`, with the profile's permissions, applications, flow
   modules and AI agents. Restore them with `restore --type security-profiles` (below).
 - [X] Phone Numbers: one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
@@ -313,6 +317,7 @@ your-connect-backup-workspace
        ├──queues
        ├──security-profiles
        ├──phone-numbers
+       ├──email-addresses
        ├──agent-statuses
        ├──predefined-attributes
        ├──task-templates
@@ -548,6 +553,17 @@ a flow, queue, quick connect or other object in it names a flow's version or ali
 instance is refused, saying it isn't in the backup: take a fresh backup with this version, and restore from that. For
 the role that runs `restore`, the [restore IAM table](#iam-policy) has their rows; `restore --all` needs them when the
 backup has versions or aliases, and otherwise nothing new.
+
+The backup now holds the email channel's addresses (`email-addresses/`), and each queue's file the addresses its agents
+can send from (`EmailAddresses`) (https://github.com/sethkor/connect-backup/issues/122). They're backed up only:
+restore, `--all` included, doesn't put them back yet.
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:SearchEmailAddresses` on the
+instance, `connect:DescribeEmailAddress` on `instance/*/email-address/*` and `connect:ListQueueEmailAddresses` on
+`instance/*/queue/*`. Without them the backup reports the failures and exits non-zero (the Lambda's run errors) until the
+policy is updated: no address is written (without either of the first two), and each queue is written without its
+`EmailAddresses`, which without `connect:ListQueueEmailAddresses` alone counts it as failed. An instance with no email
+addresses needs only `connect:SearchEmailAddresses`.
 
 **Behaviour to know about (changed).**
 - A restore into another instance than the one the backup came from is refused without the new
@@ -821,6 +837,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListRules
                 - connect:ListEvaluationForms
                 - connect:ListDefaultVocabularies
+                - connect:SearchEmailAddresses # needs the instance, and connect:DescribeEmailAddress below
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -890,6 +907,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
             - Effect: Allow
               Action:
                 - connect:ListQueueQuickConnects
+                - connect:ListQueueEmailAddresses
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
             - Effect: Allow
@@ -925,6 +943,11 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeVocabulary
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/vocabulary/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/vocabulary/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeEmailAddress
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/email-address/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/email-address/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

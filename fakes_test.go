@@ -116,6 +116,9 @@ type fakeConnect struct {
 	noTaskTemplate, noView bool
 	// editVocabulary, when set, changes each answer DescribeVocabulary gives (fakes_vocabularies_test.go)
 	editVocabulary func(*connect.DescribeVocabularyOutput)
+	// noEmailAddresses makes SearchEmailAddresses answer with none, and noEmailAddressInAnswer DescribeEmailAddress
+	// answer without one (fakes_email_addresses_test.go)
+	noEmailAddresses, noEmailAddressInAnswer bool
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

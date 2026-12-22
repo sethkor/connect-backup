@@ -92,6 +92,10 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"SearchVocabularies", []string{"vocabularies/"}},
 		{"DescribeVocabulary", []string{"vocabularies/"}},
 		{"ListDefaultVocabularies", []string{"common/default-vocabularies.json"}},
+		// The queues are written without their email addresses (TestBackupQueueEmailAddressesUnknown)
+		{"SearchEmailAddresses", []string{"email-addresses/"}},
+		{"DescribeEmailAddress", []string{"email-addresses/"}},
+		{"ListQueueEmailAddresses", nil},
 		{"ListRules", []string{"rules/"}},
 		{"DescribeRule", []string{"rules/"}},
 		{"ListEvaluationForms", []string{"evaluation-forms/"}},
@@ -176,6 +180,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[Vocabularies], len(testVocabularies()); got != want {
 		t.Errorf("%s failed = %d, want %d", Vocabularies, got, want)
+	}
+	if got, want := cb.tally.failed[EmailAddresses], len(testEmailAddresses()); got != want {
+		t.Errorf("%s failed = %d, want %d", EmailAddresses, got, want)
 	}
 	if got, want := cb.tally.failed[Rules], len(testRules()); got != want {
 		t.Errorf("%s failed = %d, want %d", Rules, got, want)
@@ -496,6 +503,8 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeQueue", notFound, Queues, []string{"queues/"}},
 		// Deleted between being described and its quick connects listed
 		{"ListQueueQuickConnects", notFound, Queues, []string{"queues/"}},
+		// Deleted between its quick connects and its email addresses being listed
+		{"ListQueueEmailAddresses", notFound, Queues, []string{"queues/"}},
 		{"DescribeSecurityProfile", notFound, SecurityProfiles, []string{"security-profiles/"}},
 		// Deleted between being described and its permissions listed
 		{"ListSecurityProfilePermissions", notFound, SecurityProfiles, []string{"security-profiles/"}},
