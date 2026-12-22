@@ -28,8 +28,8 @@ import (
 )
 
 var (
-	// errVersionCycle is a version that can't be made because its content needs an alias or version that can only be
-	// made after it
+	// errVersionCycle is a version whose content needs an alias or version not made yet: tried again once more of its
+	// flow's are, and final when none is (restoreVersions)
 	errVersionCycle = errors.New("flow versions that name each other")
 	// errNotPutBack is a flow or module left with an old version's content: the one failure a restore stops at once for
 	errNotPutBack = errors.New("the current content was NOT put back")
@@ -325,12 +325,14 @@ func (m *mapper) setVersions(srcID string, v *flowVersions) {
 }
 
 // qualifier maps the version number or alias ID q of the backed-up flow or module srcID to the target's, targetID
-// being its flow there. "$LATEST" and the like are the same everywhere. A whole-backup restore maps references before
-// it has restored versions: one whose version or alias the target doesn't have yet is mapped to "", the flow alone,
-// and deferred, for the object to be restored again after (redoStep).
+// being its flow there. "$LATEST" and the like are the same everywhere, and so is every number and ID in the flow it came
+// from, but for a restore that makes versions again: a version naming one of its own flow's names it as made. A
+// whole-backup restore maps references before it has restored versions: one whose version or alias the target doesn't
+// have yet is mapped to "", the flow alone, and deferred, for the object to be restored again after (redoStep).
 func (m *mapper) qualifier(ctx context.Context, element ConnectElement, srcID, targetID, q string) (string, error) {
 	same := m.sameInstance() && srcID == targetID
-	if strings.HasPrefix(q, "$") || (same && !m.versioned) {
+	own := m.flowVersions[srcID]
+	if strings.HasPrefix(q, "$") || (same && !m.versioned && (own == nil || !own.restoring)) {
 		return q, nil
 	}
 	v, err := m.versionsOf(ctx, element, srcID)
@@ -352,6 +354,9 @@ func (m *mapper) qualifier(ctx context.Context, element ConnectElement, srcID, t
 		return out, err
 	}
 	if v.restoring {
+		if why := v.failed[q]; why != nil {
+			return "", unmapped("not restored: %w", why)
+		}
 		return "", unmapped("%w: it's needed before it can be made", errVersionCycle)
 	}
 	if m.versioned && m.restoringVersions && !v.done {
@@ -538,36 +543,54 @@ func (cr *ConnectRestore) restoreFlowVersions(ctx context.Context, element Conne
 }
 
 // restoreVersions restores v's versions and then its aliases into the target flow targetID, once: every one that
-// can't be is in the error, and the rest are restored
+// can't be is in the error, and the rest are restored. A version whose content names another version or alias of its own
+// flow waits until that's made: it's tried again after each round that made or gave up on something, the flow's current
+// content being back on it between rounds, and fails once a round changes nothing.
 func (m *mapper) restoreVersions(ctx context.Context, v *flowVersions, targetID string) error {
 	if v.done {
 		return v.err
 	}
 	outer := m.restoringVersions
 	m.restoringVersions, v.restoring = true, true
-	v.err = m.makeVersions(ctx, v, targetID)
-	if !errors.Is(v.err, errNotPutBack) && ctx.Err() == nil {
-		v.err = errors.Join(v.err, m.restoreAliases(ctx, v, targetID))
+	versions, aliases := v.versions, v.aliases
+	var errs []error
+	for last := false; ; {
+		before := len(versions) + len(aliases)
+		waiting, err := m.makeVersions(ctx, v, targetID, versions, last)
+		errs = append(errs, err)
+		if errors.Is(err, errNotPutBack) || ctx.Err() != nil {
+			break
+		}
+		versions = waiting
+		aliases, err = m.restoreAliases(ctx, v, targetID, aliases, waiting)
+		errs = append(errs, err)
+		if len(waiting) == 0 || ctx.Err() != nil {
+			break
+		}
+		last = len(versions)+len(aliases) == before
 	}
 	// A restore stopped part way hasn't succeeded, whatever it did first
-	v.err = errors.Join(v.err, ctx.Err())
+	v.err = errors.Join(append(errs, ctx.Err())...)
 	m.restoringVersions, v.restoring, v.done = outer, false, true
 	return v.err
 }
 
-// makeVersions matches each backed-up version to one of the target's and makes those it doesn't have
-func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID string) (err error) {
+// makeVersions matches each of versions, v's or those left of them, to one of the target's and makes those it doesn't
+// have. It returns the ones waiting for another version or alias of the flow, which fail instead when last is set.
+func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID string, versions []versionContent, last bool) (waiting []versionContent, err error) {
 	var errs []error
 	fail := func(n int64, err error) {
 		v.failed[strconv.FormatInt(n, 10)] = err
 		errs = append(errs, err)
 	}
 	var missing []versionContent
-	for _, c := range v.versions {
+	for _, c := range versions {
 		_, ok, mapped, err := m.matchVersion(ctx, v, targetID, c.number)
 		switch {
 		case errors.Is(err, errNotPutBack) || ctx.Err() != nil:
-			return err
+			return nil, err
+		case errors.Is(err, errVersionCycle) && !last:
+			waiting = append(waiting, c)
 		case err != nil:
 			fail(c.number, err)
 		case !ok && mapped.content == nil:
@@ -577,7 +600,16 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		}
 	}
 	if len(missing) == 0 {
-		return errors.Join(errs...)
+		return waiting, errors.Join(errs...)
+	}
+	failMissing := func(err error) {
+		for _, c := range missing {
+			fail(c.number, fmt.Errorf("version %d of %s wasn't made: %w", c.number, v.label(), err))
+		}
+	}
+	if err := m.currentAgain(ctx, v, missing); err != nil {
+		failMissing(err)
+		return waiting, errors.Join(errs...)
 	}
 	// Content this restore has just published may take a moment to be what Connect gives: anything older put back
 	// would undo it
@@ -588,7 +620,8 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		err = errors.New("no content in Connect's answer")
 	}
 	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("could not read %s's current content: %w", v.label(), err))...)
+		failMissing(fmt.Errorf("could not read the current content: %w", err))
+		return waiting, errors.Join(errs...)
 	}
 
 	// Unset settings leave a module's as they are, so where any version or the module has some, they're set in all
@@ -615,7 +648,7 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 	var refused error // why the current content can't be published again
 	for _, c := range missing {
 		if ctx.Err() != nil {
-			return errors.Join(append(errs, ctx.Err())...)
+			return waiting, errors.Join(append(errs, ctx.Err())...)
 		}
 		if !sameVersion(live, c) {
 			if !allowed {
@@ -626,7 +659,10 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 			if !published && refused == nil {
 				// The current content is published over itself first: what Connect refuses now (it names something
 				// since deleted, say) couldn't be put back after
-				refused = v.api.publish(ctx, targetID, current)
+				if refused = v.api.publish(ctx, targetID, current); refused == nil {
+					// A later round must read this back, not an old version's content Connect still gives
+					m.publish(&targetID, current)
+				}
 			}
 			if refused != nil {
 				fail(c.number, fmt.Errorf("version %d of %s wasn't made: Connect refuses the flow's current content, so it "+
@@ -659,7 +695,56 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		v.targetContent[*n] = c
 		m.logf("%s: backup version %d → made as version %d", v.label(), c.number, *n)
 	}
-	return errors.Join(errs...)
+	return waiting, errors.Join(errs...)
+}
+
+// currentAgain restores v's flow or module again, in a whole-backup restore, when its current content was restored
+// naming a flow alone, in place of a version or alias made since, and is one of the missing versions' content: that
+// version can then be made of it. redoStep would restore it again later, so this publishes nothing it wouldn't.
+func (m *mapper) currentAgain(ctx context.Context, v *flowVersions, missing []versionContent) error {
+	if len(m.redo) == 0 {
+		return nil
+	}
+	x, err := m.sourceIndex(ctx, v.element)
+	if err != nil {
+		return err
+	}
+	again := redo{v.element, x.byID[v.id].source}
+	i := slices.Index(m.redo, again)
+	if i < 0 {
+		return nil
+	}
+	data, err := m.read(ctx, again.source)
+	if err != nil {
+		return err
+	}
+	var current struct{ Content, Settings *string }
+	if err := json.Unmarshal(data, &current); err != nil {
+		return fmt.Errorf("%s: %w", again.source, err)
+	}
+	// Nothing is made for this: what the missing versions name already is, and anything else can wait for redoStep
+	strict, restoring, deferred := m.strict, m.restoringVersions, m.deferred
+	defer func() { m.strict, m.restoringVersions, m.deferred = strict, restoring, deferred }()
+	m.strict, m.restoringVersions = true, false
+	content, err := m.mapContent(ctx, current.Content)
+	if errors.Is(err, ErrUnmapped) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(missing, func(c versionContent) bool {
+		return sameVersion(c, versionContent{content: content, settings: current.Settings})
+	}) {
+		return nil
+	}
+	m.strict = false
+	m.logf("%s: restored again, with the flow versions and aliases it names", v.label())
+	if err := m.restoreAgain(ctx, again); err != nil {
+		return err
+	}
+	m.redo = slices.Delete(m.redo, i, i+1)
+	return nil
 }
 
 // readBack reads the target flow's current content until it's want, just published: a version is made of whatever is
@@ -705,12 +790,17 @@ func (m *mapper) putBack(ctx context.Context, v *flowVersions, targetID string, 
 }
 
 // restoreAliases points each backed-up alias at the target's version matching the backed-up one, making an alias the
-// flow doesn't have. An alias is where its flow's callers are routed, so each change is printed in a dry run.
-func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID string) error {
+// flow doesn't have. An alias is where its flow's callers are routed, so each change is printed in a dry run. aliases
+// are v's or those left of them: the ones returned are left for when their version, one of waiting, is made.
+func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID string, aliases []flowAlias, waiting []versionContent) (left []flowAlias, err error) {
 	var errs []error
-	for _, a := range v.aliases {
+	for _, a := range aliases {
 		if strings.HasPrefix(a.name, "$") {
 			continue // Connect's own
+		}
+		if slices.ContainsFunc(waiting, func(c versionContent) bool { return c.number == a.version }) {
+			left = append(left, a)
+			continue
 		}
 		t, ok, _, err := m.matchVersion(ctx, v, targetID, a.version)
 		if err != nil || !ok {
@@ -724,7 +814,7 @@ func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID s
 		}
 		have, ok, err := m.targetAlias(ctx, v, targetID, a)
 		if err != nil {
-			return errors.Join(append(errs, err)...)
+			return left, errors.Join(append(errs, err)...)
 		}
 		want := flowAlias{id: have.id, name: a.name, description: a.description, version: t}
 		switch {
@@ -753,7 +843,7 @@ func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID s
 			m.logf("%s: alias %q unchanged, at version %d", v.label(), a.name, t)
 		}
 	}
-	return errors.Join(errs...)
+	return left, errors.Join(errs...)
 }
 
 // versionsStep restores every flow's or module's versions and aliases in a whole-backup restore. One that can't be is

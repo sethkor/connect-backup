@@ -133,9 +133,8 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 	calls := cb.flowVersionCalls()
 	var errs []error
 	denied := false
-	err := eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{
-		InstanceId: cb.ConnectInstance.Id,
-	}), func(o *connect.ListContactFlowsOutput) {
+	pages := connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{InstanceId: cb.ConnectInstance.Id})
+	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowsOutput]{pages, &denied}, func(o *connect.ListContactFlowsOutput) {
 		for _, v := range o.ContactFlowSummaryList {
 			if denied {
 				return
@@ -160,9 +159,8 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 	calls := cb.flowModuleVersionCalls()
 	var errs []error
 	denied := false
-	err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(cb.Svc, &connect.ListContactFlowModulesInput{
-		InstanceId: cb.ConnectInstance.Id,
-	}), func(o *connect.ListContactFlowModulesOutput) {
+	pages := connect.NewListContactFlowModulesPaginator(cb.Svc, &connect.ListContactFlowModulesInput{InstanceId: cb.ConnectInstance.Id})
+	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowModulesOutput]{pages, &denied}, func(o *connect.ListContactFlowModulesOutput) {
 		for _, v := range o.ContactFlowModulesSummaryList {
 			if denied {
 				return
@@ -183,7 +181,7 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 
 // backupVersionsOf writes one flow's or module's aliases and versions. One with neither gets no file. A failed call
 // writes nothing, so the last backup's file isn't replaced by one missing a version; a version deleted since it was
-// listed is left out, logged.
+// listed is left out, logged and counted as skipped.
 func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c versionCalls[A, V], id, arn, name *string) error {
 	label := fmt.Sprintf("%s %q", c.label, aws.ToString(name))
 	aliases, err := c.aliases(ctx, id)
@@ -214,7 +212,8 @@ func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c version
 		v, err := c.describe(ctx, qualified(id, n))
 		switch {
 		case err != nil && expected(err):
-			log.Printf("Left out version %d of %s: %v", n, label, err)
+			cb.tally.skip(c.kind)
+			log.Printf("Skipped version %d of %s: %v", n, label, err)
 			continue
 		case err != nil:
 			return cb.done(c.kind, fmt.Errorf("describe version %d of %s: %w", n, label, err))
