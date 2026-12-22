@@ -149,6 +149,8 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupPredefinedAttributes(ctx),
 		cb.backupTaskTemplates(ctx),
 		cb.backupViews(ctx),
+		cb.backupVocabularies(ctx),
+		cb.backupDefaultVocabularies(ctx),
 		cb.backupPhoneNumbers(ctx),
 		cb.backupRoutingProfile(ctx),
 		cb.backupUserHierarchyGroups(ctx),

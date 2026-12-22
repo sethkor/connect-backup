@@ -101,6 +101,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(TaskTemplates) + separator + safeFileName(*r.Name)
 	case viewBackup:
 		objectPrefix = string(Views) + separator + safeFileName(*r.Name)
+	case types.Vocabulary:
+		objectPrefix = string(Vocabularies) + separator + safeFileName(*r.Name)
 	case types.Rule:
 		objectPrefix = string(Rules) + separator + safeFileName(*r.Name)
 	case types.EvaluationForm:
@@ -129,6 +131,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(AuthenticationProfiles) + jsonExtn
 	case []types.AttachedFilesConfigurationSummary:
 		objectPrefix = common + separator + string(AttachedFilesConfigurations) + jsonExtn
+	case []types.DefaultVocabulary:
+		objectPrefix = common + separator + string(DefaultVocabularies) + jsonExtn
 	default:
 		return "", errors.New("unexpected type passed to writer")
 	}
@@ -171,7 +175,7 @@ func (fw *FileWriter) init(instance string) error {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), common,
+		string(Rules), string(EvaluationForms), string(Vocabularies), common,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {

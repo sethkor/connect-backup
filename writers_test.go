@@ -46,6 +46,7 @@ func TestBuildPrefix(t *testing.T) {
 		{predefinedAttributeBackup{Name: name}, "predefined-attributes/example.json"},
 		{taskTemplateBackup{Name: name}, "task-templates/example.json"},
 		{viewBackup{View: types.View{Name: name}}, "views/example.json"},
+		{types.Vocabulary{Name: name}, "vocabularies/example.json"},
 		{types.Rule{Name: name}, "rules/example.json"},
 		{types.EvaluationForm{EvaluationFormId: aws.String(testEvaluationFormID), Title: name},
 			"evaluation-forms/" + testEvaluationFormID + ".json"},
@@ -63,6 +64,7 @@ func TestBuildPrefix(t *testing.T) {
 		{[]integrationAssociationBackup{}, "common/integration-associations.json"},
 		{[]types.AuthenticationProfile{}, "common/authentication-profiles.json"},
 		{[]types.AttachedFilesConfigurationSummary{}, "common/attached-files-configurations.json"},
+		{[]types.DefaultVocabulary{}, "common/default-vocabularies.json"},
 	}
 	for _, tt := range tests {
 		got, err := buildPrefix("/", tt.in)
@@ -118,7 +120,7 @@ func TestFileWriterInit(t *testing.T) {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), common,
+		string(Rules), string(EvaluationForms), string(Vocabularies), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -308,9 +310,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 21 child folders and the 3 files
-	if checked != 25 {
-		t.Errorf("checked %d paths, want 25", checked)
+	// The instance folder, its 22 child folders and the 3 files
+	if checked != 26 {
+		t.Errorf("checked %d paths, want 26", checked)
 	}
 }
 

@@ -103,6 +103,11 @@ type seeded struct {
 	viewIDs    map[string]string // by name
 	// unseeded holds the optional steps (deniableSeed) the role was denied, by the step's name, with the error
 	unseeded map[string]error
+	// vocabularyID is seedVocabulary's and vocabularyState its state, "" when it couldn't be found or made:
+	// vocabularySkipped then says why. defaultVocabularySkipped says why it isn't its language's default.
+	vocabularyID                                string
+	vocabularyState                             types.VocabularyState
+	vocabularySkipped, defaultVocabularySkipped string
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -952,11 +957,11 @@ func seedRuleFunction(queueID string) string {
 		`"ComparisonValue":"$.ContactLens.RealTimeCall.Queue.QueueId","Negate":false}]}}`
 }
 
-// optionalSeed reports whether err, from seeding a rule or an evaluation form, means the role or the account can't
-// have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
+// optionalSeed reports whether err, from seeding a rule, an evaluation form or a vocabulary, means the role or the
+// account can't have one rather than a failure: its reason, or "" for nil or any other error. Access denied always is. A request
 // Connect refuses (a feature that's off, a quota) is too, unless CB_AWS_TEST_RULES is 1, which says the test account
-// has rules and evaluation forms: then a refused request is a failure, so a mistake in the seeder's own request
-// (its rule function, a form item) can't pass by skipping the checks.
+// has rules, evaluation forms and vocabularies (all Contact Lens): then a refused request is a failure, so a mistake in
+// the seeder's own request (its rule function, a form item) can't pass by skipping the checks.
 func optionalSeed(err error) string {
 	var denied *types.AccessDeniedException
 	if errors.As(err, &denied) {
@@ -1297,4 +1302,95 @@ func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string)
 		InstanceId: in, ViewId: aws.String(s.viewIDs[seedView]), VersionDescription: aws.String(seedDescription),
 	})
 	return err
+}
+
+// Custom vocabularies (https://github.com/sethkor/connect-backup/issues/121): one vocabulary, its language's default.
+// Connect takes minutes to make one and has no call to change one, so it's made once and kept, and the run that makes
+// it doesn't wait: its checks start with the next run. Contact Lens may be off in the test account, and the role may be
+// denied the calls, so it isn't required.
+const (
+	seedVocabulary         = "cbit-vocabulary" // vocabulary names take letters, digits, ".", "_" and "-" only
+	seedVocabularyLanguage = types.VocabularyLanguageCodeEnAu
+	seedVocabularyContent  = "Phrase\tIPA\tSoundsLike\tDisplayAs\nExample-Corp\t\t\tExample Corp\n"
+)
+
+// findVocabulary is instance in's vocabulary named name, nil when there's none
+func findVocabulary(ctx context.Context, svc *connect.Client, in *string, name string) (*types.VocabularySummary, error) {
+	var found *types.VocabularySummary
+	err := eachPage(ctx, connect.NewSearchVocabulariesPaginator(svc, &connect.SearchVocabulariesInput{
+		InstanceId: in, NameStartsWith: aws.String(name),
+	}), func(o *connect.SearchVocabulariesOutput) {
+		for _, v := range o.VocabularySummaryList {
+			if aws.ToString(v.Name) == name {
+				found = &v
+			}
+		}
+	})
+	return found, err
+}
+
+// defaultVocabulary is the ID of instance in's default vocabulary for seedVocabularyLanguage, "" when none is set
+func defaultVocabulary(ctx context.Context, svc *connect.Client, in *string) (string, error) {
+	id := ""
+	err := eachPage(ctx, connect.NewListDefaultVocabulariesPaginator(svc, &connect.ListDefaultVocabulariesInput{
+		InstanceId: in, LanguageCode: seedVocabularyLanguage,
+	}), func(o *connect.ListDefaultVocabulariesOutput) {
+		for _, v := range o.DefaultVocabularyList {
+			if v.LanguageCode == seedVocabularyLanguage {
+				id = aws.ToString(v.VocabularyId)
+			}
+		}
+	})
+	return id, err
+}
+
+// seedVocabularyIn finds the seeded vocabulary, or starts making it, and once it's ACTIVE makes it its language's
+// default. What the role or account can't have is recorded (vocabularySkipped, defaultVocabularySkipped) and isn't an
+// error. An error fails the vocabulary's checks alone, not the run.
+func (s *seeded) seedVocabularyIn(ctx context.Context, svc *connect.Client, in *string) error {
+	err := s.findOrMakeVocabulary(ctx, svc, in)
+	if s.vocabularySkipped = optionalSeed(err); s.vocabularySkipped != "" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seed vocabulary: %w", err)
+	}
+	if s.vocabularyState != types.VocabularyStateActive {
+		return nil // still being made: the tests skip its checks
+	}
+	id, err := defaultVocabulary(ctx, svc, in)
+	if err == nil && id != s.vocabularyID {
+		_, err = svc.AssociateDefaultVocabulary(ctx, &connect.AssociateDefaultVocabularyInput{
+			InstanceId: in, LanguageCode: seedVocabularyLanguage, VocabularyId: aws.String(s.vocabularyID),
+		})
+	}
+	if s.defaultVocabularySkipped = optionalSeed(err); s.defaultVocabularySkipped != "" {
+		return nil
+	}
+	return wrapf(err, "seed default vocabulary")
+}
+
+func (s *seeded) findOrMakeVocabulary(ctx context.Context, svc *connect.Client, in *string) error {
+	found, err := findVocabulary(ctx, svc, in, seedVocabulary)
+	if err != nil {
+		return err
+	}
+	if found != nil {
+		s.vocabularyID, s.vocabularyState = aws.ToString(found.Id), found.State
+		if found.State == types.VocabularyStateCreationFailed {
+			// As a refused request is: skipped, but a failure with CB_AWS_TEST_RULES=1
+			return &types.InvalidRequestException{Message: aws.String(fmt.Sprintf("Connect couldn't make %q (%s): "+
+				"delete it, so the next run makes it again", seedVocabulary, aws.ToString(found.FailureReason)))}
+		}
+		return nil
+	}
+	made, err := svc.CreateVocabulary(ctx, &connect.CreateVocabularyInput{
+		InstanceId: in, VocabularyName: aws.String(seedVocabulary), LanguageCode: seedVocabularyLanguage,
+		Content: aws.String(seedVocabularyContent),
+	})
+	if err != nil {
+		return err
+	}
+	s.vocabularyID, s.vocabularyState = aws.ToString(made.VocabularyId), made.State
+	return nil
 }

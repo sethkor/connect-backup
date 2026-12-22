@@ -164,9 +164,9 @@ the stack.
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
 At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
 every failure with the item it was for (users by ID, never by username). Expected states aren't failures: a flow that
-was saved but never published (the API can't describe it) and an item deleted between being listed and described are
-logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda
-invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+was saved but never published (the API can't describe it), an item deleted between being listed and described and a
+vocabulary that isn't `ACTIVE` are logged, skipped and counted as skipped. Any failure, a partial one included, makes
+the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too. `restore` stops at its first failure and exits
@@ -246,6 +246,12 @@ non-zero.
   `QuestionTypeProperties` as `{"Numeric":{…}}` and the like, as Connect's API sends them). A draft version newer than
   the active one isn't backed up. An item of a kind this version doesn't know fails that form rather than writing it
   without the item. Restore them with `--type evaluation-forms` (below).
+- [X] Custom vocabularies (Contact Lens): one file each in `vocabularies/`, as `DescribeVocabulary` gives it, with its
+  content (the table of phrases, as plain text), language and tags. Only `ACTIVE` ones: one that's still being made (the
+  next backup has it), that Connect couldn't make from its content, or that's being deleted is logged with its state and
+  counted as skipped.
+- [X] The default vocabulary of each language: `common/default-vocabularies.json`, as `ListDefaultVocabularies` gives
+  them, `[]` when none is set
 - [X] Instance
 - [X] Instance Attributes: `common/attributes.json`
 - [X] Lambda Functions ARN: `common/lambdas.json`
@@ -302,6 +308,7 @@ your-connect-backup-workspace
        ├──views
        ├──rules
        ├──evaluation-forms
+       ├──vocabularies
        └──common
 ````
 
@@ -473,6 +480,15 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
+
+### To v0.10.0 (from v0.9.0)
+The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
+(`common/default-vocabularies.json`) (https://github.com/sethkor/connect-backup/issues/121).
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListDefaultVocabularies` on
+the instance, and `connect:SearchVocabularies` and `connect:DescribeVocabulary` on `instance/*/vocabulary/*`. Without
+them the backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated, and
+writes no vocabulary or default. They're backed up only: restore, `--all` included, doesn't put them back yet.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
@@ -732,6 +748,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListAttachedFilesConfigurations
                 - connect:ListRules
                 - connect:ListEvaluationForms
+                - connect:ListDefaultVocabularies
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -826,6 +843,12 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeEvaluationForm
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
+            - Effect: Allow
+              Action:
+                - connect:SearchVocabularies # checked on the vocabularies, not the instance
+                - connect:DescribeVocabulary
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/vocabulary/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/vocabulary/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:
