@@ -2049,8 +2049,8 @@ func TestAWSIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// The target's task template is deleted, so the restore makes it without its flow first and then restores it
-		// whole (issue 119); a role denied that leaves the target's in place
+		// The target's task template is deleted, so the restore makes it naming its flow while that's only saved, and
+		// restores it whole once the flow is published (issue 119); a role denied that leaves the target's in place
 		madeTemplate := false
 		if s.unseeded[seedStepTaskTemplate] == nil && ts.unseeded[seedStepTaskTemplate] == nil &&
 			!e.denied[string(TaskTemplates)+"/"] {

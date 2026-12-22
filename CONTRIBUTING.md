@@ -135,8 +135,9 @@ time: every run changes the same instances.
   (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
   names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
-  profile, deletes the target's queue flow and module and its active task template (which the restore makes without its
-  flow, then restores whole; a role denied the delete leaves it, saying so), runs `restore --all --create-missing` (which tags what it
+  profile, deletes the target's queue flow and module and its active task template (which the restore makes naming its
+  flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
+  so), runs `restore --all --create-missing` (which tags what it
   restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
   source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
