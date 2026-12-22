@@ -138,7 +138,9 @@ time: every run changes the same instances.
   profile, deletes the target's queue flow and module and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
   so), runs `restore --all --create-missing` (which tags what it
-  restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue), backs
+  restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue; a role
+  denied writing rules can't restore any, so unless `CB_AWS_TEST_RULES=1` the restore is given a copy of the backup
+  without `rules/`, in `RUN/source-no-rules/`, saying so, and rules aren't restored or checked), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
   source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
   changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
@@ -158,7 +160,8 @@ that an instance with no numbers must back up with an empty `phone-numbers/`. CI
 environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
 `CB_AWS_TEST_RULES=1` says the test account has rules and evaluation forms (Contact Lens on): the seeder then fails
 when Connect refuses to make the rule or the form, where unset it skips their checks, saying so (access denied is
-skipped either way); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
+skipped either way, but the whole-backup restore then keeps the backup's rules and fails on one the role can't
+write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and

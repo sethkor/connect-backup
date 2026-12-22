@@ -237,6 +237,27 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 	return data
 }
 
+// copyWithout copies the backup under prefix to dest, leaving out the files under folder (a backup folder ending in
+// "/"), and returns dest
+func (e *awsEnv) copyWithout(t *testing.T, prefix, dest, folder string) string {
+	t.Helper()
+	for _, k := range e.keys(t, prefix) {
+		if strings.HasPrefix(k, folder) {
+			continue
+		}
+		if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{
+			Bucket: aws.String(e.bucket), Key: aws.String(dest + k), Body: bytes.NewReader(e.get(t, prefix+k)),
+		}); err != nil {
+			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
+				// Named for the number, which the log never names
+				t.Fatalf("copy a phone number file to %s: %v", dest, err)
+			}
+			t.Fatalf("copy %s to %s: %v", k, dest, err)
+		}
+	}
+	return dest
+}
+
 func (e *awsEnv) restore(t *testing.T, instance string, element ConnectElement, key, newName string) {
 	t.Helper()
 	cr := ConnectRestore{
@@ -2072,8 +2093,15 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
+		// A role denied writing rules can't restore any (the instance's own included), so unless CB_AWS_TEST_RULES says
+		// it should, the restore is given a copy of the backup without its rules
+		whole := src
+		if (s.ruleDenied || ts.ruleDenied) && os.Getenv("CB_AWS_TEST_RULES") != "1" {
+			t.Log("the role is denied writing rules, so the backup's rules aren't restored into the target or checked")
+			whole = e.copyWithout(t, src, path.Join(e.run, "source-no-rules", e.source)+"/", string(Rules)+"/")
+		}
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src, CreateMissing: true,
+			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
 			ConnectSvc: e.connect, S3Svc: e.s3,
 		}
 		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
