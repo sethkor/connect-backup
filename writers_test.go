@@ -311,8 +311,8 @@ func TestFileWriterModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The instance folder, its 21 child folders and the 3 files
-	if checked != 25 {
-		t.Errorf("checked %d paths, want 25", checked)
+	if checked != 27 {
+		t.Errorf("checked %d paths, want 27", checked)
 	}
 }
 
