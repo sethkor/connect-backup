@@ -563,6 +563,16 @@ func (d *dryRunConnect) UpdateViewMetadata(_ context.Context, in *connect.Update
 	return dryRun(d, "UpdateViewMetadata", in, &connect.UpdateViewMetadataOutput{})
 }
 
+func (d *dryRunConnect) CreateVocabulary(_ context.Context, in *connect.CreateVocabularyInput, _ ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateVocabulary", in, &connect.CreateVocabularyOutput{VocabularyId: id,
+		VocabularyArn: aws.String("arn:dry-run:" + *id), State: types.VocabularyStateCreationInProgress})
+}
+
+func (d *dryRunConnect) AssociateDefaultVocabulary(_ context.Context, in *connect.AssociateDefaultVocabularyInput, _ ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error) {
+	return dryRun(d, "AssociateDefaultVocabulary", in, &connect.AssociateDefaultVocabularyOutput{})
+}
+
 // published records the content the dry run would have published on the flow or module id
 func (d *dryRunConnect) published(id *string, c versionContent) {
 	if d.flows == nil {

@@ -120,6 +120,11 @@ type ConnectAPI interface {
 	ListAuthenticationProfiles(context.Context, *connect.ListAuthenticationProfilesInput, ...func(*connect.Options)) (*connect.ListAuthenticationProfilesOutput, error)
 	DescribeAuthenticationProfile(context.Context, *connect.DescribeAuthenticationProfileInput, ...func(*connect.Options)) (*connect.DescribeAuthenticationProfileOutput, error)
 	ListAttachedFilesConfigurations(context.Context, *connect.ListAttachedFilesConfigurationsInput, ...func(*connect.Options)) (*connect.ListAttachedFilesConfigurationsOutput, error)
+	SearchVocabularies(context.Context, *connect.SearchVocabulariesInput, ...func(*connect.Options)) (*connect.SearchVocabulariesOutput, error)
+	DescribeVocabulary(context.Context, *connect.DescribeVocabularyInput, ...func(*connect.Options)) (*connect.DescribeVocabularyOutput, error)
+	ListDefaultVocabularies(context.Context, *connect.ListDefaultVocabulariesInput, ...func(*connect.Options)) (*connect.ListDefaultVocabulariesOutput, error)
+	CreateVocabulary(context.Context, *connect.CreateVocabularyInput, ...func(*connect.Options)) (*connect.CreateVocabularyOutput, error)
+	AssociateDefaultVocabulary(context.Context, *connect.AssociateDefaultVocabularyInput, ...func(*connect.Options)) (*connect.AssociateDefaultVocabularyOutput, error)
 
 	// rename-flows
 	UpdateContactFlowName(context.Context, *connect.UpdateContactFlowNameInput, ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error)

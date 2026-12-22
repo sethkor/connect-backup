@@ -1,0 +1,1 @@
+{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/vocabulary/00000000-0000-0000-0000-0000000000e1","Content":"Phrase\tIPA\tSoundsLike\tDisplayAs\nExample-Corp\t\t\tExample Corp\n","Id":"00000000-0000-0000-0000-0000000000e1","LanguageCode":"fr-FR","Name":"example-french-vocabulary","State":"ACTIVE"}

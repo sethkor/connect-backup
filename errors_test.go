@@ -89,6 +89,9 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeView", []string{"views/"}},
 		// The views are written without their versions (TestBackupViewVersionsUnknown)
 		{"ListViewVersions", nil},
+		{"SearchVocabularies", []string{"vocabularies/"}},
+		{"DescribeVocabulary", []string{"vocabularies/"}},
+		{"ListDefaultVocabularies", []string{"common/default-vocabularies.json"}},
 		{"ListRules", []string{"rules/"}},
 		{"DescribeRule", []string{"rules/"}},
 		{"ListEvaluationForms", []string{"evaluation-forms/"}},
@@ -170,6 +173,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[Views], len(testViews()); got != want {
 		t.Errorf("%s failed = %d, want %d", Views, got, want)
+	}
+	if got, want := cb.tally.failed[Vocabularies], len(testVocabularies()); got != want {
+		t.Errorf("%s failed = %d, want %d", Vocabularies, got, want)
 	}
 	if got, want := cb.tally.failed[Rules], len(testRules()); got != want {
 		t.Errorf("%s failed = %d, want %d", Rules, got, want)
@@ -342,6 +348,23 @@ func TestBackupFlowByName(t *testing.T) {
 	cb = ConnectBackup{Svc: &fakeConnect{}, TheWriter: &FileWriter{BasePath: t.TempDir()}}
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err == nil {
 		t.Error("BackupFlowByName() with no instance ID gave no error")
+	}
+}
+
+// TestBackupFlowByNameToStdout checks a flow printed on its own stays one JSON document: its versions and aliases aren't
+// even listed, unless every version is asked for
+func TestBackupFlowByNameToStdout(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             failing("ListContactFlowAliases", errBoom),
+		TheWriter:       &StdoutWriter{},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
+		t.Errorf("BackupFlowByName() = %v: ListContactFlowAliases was called", err)
+	}
+	cb.AllVersions = true
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errBoom) {
+		t.Errorf("with AllVersions, BackupFlowByName() = %v, want it to wrap %v", err, errBoom)
 	}
 }
 
