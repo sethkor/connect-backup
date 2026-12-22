@@ -97,7 +97,10 @@ type seeded struct {
 	evaluationFormID string            // seedEvaluationForm's
 	// ruleSkipped and formSkipped say why the rule or evaluation form couldn't be seeded (seedRuleIn): "" when it was
 	ruleSkipped, formSkipped string
-	viewIDs                  map[string]string // by name
+	// ruleDenied says the role was denied a rule call the seeder makes: ListRules, or UpdateRule or CreateRule (a role
+	// may list rules but not write them)
+	ruleDenied bool
+	viewIDs    map[string]string // by name
 	// unseeded holds the optional steps (deniableSeed) the role was denied, by the step's name, with the error
 	unseeded map[string]error
 }
@@ -976,6 +979,8 @@ func optionalSeed(err error) string {
 // recorded in ruleSkipped and isn't an error.
 func (s *seeded) seedRuleIn(ctx context.Context, svc *connect.Client, in *string) error {
 	err := s.seedRule(ctx, svc, in)
+	var denied *types.AccessDeniedException
+	s.ruleDenied = errors.As(err, &denied)
 	if reason := optionalSeed(err); reason != "" {
 		s.ruleSkipped = reason
 		return nil
