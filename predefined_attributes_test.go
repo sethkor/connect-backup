@@ -159,7 +159,7 @@ func goldenPredefinedAttribute(name string) string {
 // instance, and refuses, naming --create, when there's none there
 func TestRestorePredefinedAttributeIntoAnotherInstance(t *testing.T) {
 	target := targetFrom(t, PredefinedAttributes)
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPredefinedAttribute("example-language"),
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenPredefinedAttribute("example-language"),
 		Element: PredefinedAttributes, ConnectSvc: target}
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestRestorePredefinedAttributeIntoAnotherInstance(t *testing.T) {
 	}
 
 	empty := targetFrom(t)
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: goldenPredefinedAttribute("example-language"),
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenPredefinedAttribute("example-language"),
 		Element: PredefinedAttributes, ConnectSvc: empty}
 	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "--create") {
 		t.Errorf("Restore() = %v, want ErrUnmapped naming --create", err)

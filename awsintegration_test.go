@@ -92,11 +92,22 @@ const deniedQueueEmail = "the queues' EmailAddresses"
 // its file or folder are skipped, saying so.
 var deniable = map[string]string{
 	// Task templates and views (issue 119): the role may not have been given them yet
-	"connect:ListTaskTemplates":           string(TaskTemplates) + "/",
-	"connect:GetTaskTemplate":             string(TaskTemplates) + "/",
-	"connect:ListViews":                   string(Views) + "/",
-	"connect:DescribeView":                string(Views) + "/",
-	"connect:ListViewVersions":            string(Views) + "/",
+	"connect:ListTaskTemplates": string(TaskTemplates) + "/",
+	"connect:GetTaskTemplate":   string(TaskTemplates) + "/",
+	"connect:ListViews":         string(Views) + "/",
+	"connect:DescribeView":      string(Views) + "/",
+	"connect:ListViewVersions":  string(Views) + "/",
+	// Vocabularies (issue 121): the role may not have been given them yet
+	"connect:SearchVocabularies":      string(Vocabularies) + "/",
+	"connect:DescribeVocabulary":      string(Vocabularies) + "/",
+	"connect:ListDefaultVocabularies": "common/" + string(DefaultVocabularies) + ".json",
+
+	// Flow and module versions and aliases (issue 123): the role may not have been given them yet
+	"connect:ListContactFlowAliases":        string(FlowVersions) + "/",
+	"connect:ListContactFlowVersions":       string(FlowVersions) + "/",
+	"connect:ListContactFlowModuleAliases":  string(FlowModuleVersions) + "/",
+	"connect:ListContactFlowModuleVersions": string(FlowModuleVersions) + "/",
+
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
@@ -247,12 +258,12 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 	return data
 }
 
-// copyWithout copies the backup under prefix to dest, leaving out the files under folder (a backup folder ending in
-// "/"), and returns dest
-func (e *awsEnv) copyWithout(t *testing.T, prefix, dest, folder string) string {
+// copyWithout copies the backup under prefix to dest, leaving out each of without (a backup folder ending in "/", or a
+// file), and returns dest
+func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...string) string {
 	t.Helper()
 	for _, k := range e.keys(t, prefix) {
-		if strings.HasPrefix(k, folder) {
+		if slices.ContainsFunc(without, func(w string) bool { return strings.HasPrefix(k, w) }) {
 			continue
 		}
 		if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{
@@ -294,6 +305,7 @@ func TestAWSIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	vocabularyErr := s.seedVocabularyIn(ctx, e.connect, aws.String(e.source))
 	src := e.backup(t, "source", e.source)
 
 	t.Run("backup holds every seeded object", func(t *testing.T) {
@@ -601,6 +613,61 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Flow and flow module versions and aliases (https://github.com/sethkor/connect-backup/issues/123)
+	t.Run("flow versions and aliases backed up", func(t *testing.T) {
+		if err := s.unseeded[seedStepFlowVersions]; err != nil || e.denied[string(FlowVersions)+"/"] {
+			t.Skipf("the role is denied seeding or backing up flow versions and aliases (seeding: %v)", err)
+		}
+		var b flowVersionsBackup
+		decode(t, e.get(t, src+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
+		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias ||
+			aws.ToInt64(b.Aliases[0].Version) != 1 || aws.ToString(b.Aliases[0].AliasDescription) != seedDescription {
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
+		}
+		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
+		}
+		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("version 1's logic: %v, want %v", got, want)
+		}
+		// The flow's own file holds its current content, not the version's
+		if got, want := flowLogic(t, e.get(t, src+"flows/"+safeFileName(seedVersionedFlow))), contentLogic(t, latestFlowContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("the flow's current logic: %v, want %v", got, want)
+		}
+
+		// Every version, of this flow alone
+		dest := url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "versions")}
+		cb := ConnectBackup{Svc: e.connect, TheWriter: &S3Writer{Destination: dest, Config: e.cfg, S3Client: e.s3},
+			ConnectInstance: types.Instance{Id: aws.String(e.source)}, AllVersions: true}
+		if err := cb.BackupFlowByName(ctx, seedVersionedFlow); err != nil {
+			if isAccessDenied(err) {
+				t.Skip("the role is denied listing flow versions, so the backup of every version isn't checked")
+			}
+			t.Fatal(err)
+		}
+		var all flowVersionsBackup
+		decode(t, e.get(t, path.Join(e.run, "versions", e.source, "flow-versions", safeFileName(seedVersionedFlow))), &all)
+		if len(all.Versions) < 1 || aws.ToInt64(all.Versions[0].Version) != 1 {
+			t.Errorf("a backup of every version holds %d versions, want version 1 at least", len(all.Versions))
+		}
+	})
+	t.Run("flow module versions and aliases backed up", func(t *testing.T) {
+		if err := s.unseeded[seedStepModuleVersions]; err != nil || e.denied[string(FlowModuleVersions)+"/"] {
+			t.Skipf("the role is denied seeding or backing up flow module versions and aliases (seeding: %v)", err)
+		}
+		var b flowModuleVersionsBackup
+		decode(t, e.get(t, src+"flow-module-versions/"+safeFileName(seedModule)), &b)
+		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || aws.ToInt64(b.Aliases[0].Version) != 1 {
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
+		}
+		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
+		}
+		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, moduleContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("version 1's logic: %v, want %v", got, want)
+		}
+	})
+
 	// Task templates and views (https://github.com/sethkor/connect-backup/issues/119)
 	t.Run("task templates and views backed up", func(t *testing.T) {
 		keys := e.keys(t, src)
@@ -681,6 +748,66 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Skip("neither task templates nor views could be seeded and backed up")
+		}
+	})
+
+	// Vocabularies (https://github.com/sethkor/connect-backup/issues/121): the seeded one, with its content, and its
+	// language's default
+	t.Run("vocabulary backed up", func(t *testing.T) {
+		switch {
+		case vocabularyErr != nil:
+			t.Fatal(vocabularyErr)
+		case s.vocabularySkipped != "":
+			t.Skipf("the vocabulary couldn't be seeded: %s", s.vocabularySkipped)
+		case s.vocabularyState != types.VocabularyStateActive:
+			t.Skipf("the seeded vocabulary is %s, not ACTIVE yet: a later run checks it", s.vocabularyState)
+		case e.denied[string(Vocabularies)+"/"]:
+			t.Skip("the role is denied backing up vocabularies")
+		}
+		var v types.Vocabulary
+		if err := decodeBackup(e.get(t, src+"vocabularies/"+safeFileName(seedVocabulary)), &v); err != nil {
+			t.Fatal(err)
+		}
+		if aws.ToString(v.Id) != s.vocabularyID || v.LanguageCode != seedVocabularyLanguage ||
+			strings.TrimRight(aws.ToString(v.Content), "\n") != strings.TrimRight(seedVocabularyContent, "\n") {
+			t.Errorf("vocabulary %q: language %s, content %q; want the seeded one's ID, %s and %q", seedVocabulary,
+				v.LanguageCode, aws.ToString(v.Content), seedVocabularyLanguage, seedVocabularyContent)
+		}
+
+		if s.defaultVocabularySkipped != "" {
+			t.Skipf("the vocabulary is backed up; the default couldn't be set, so it isn't checked: %s",
+				s.defaultVocabularySkipped)
+		}
+		if e.denied["common/"+string(DefaultVocabularies)+".json"] {
+			t.Skip("the vocabulary is backed up; the role is denied listing the defaults, so they aren't checked")
+		}
+		var defaults []types.DefaultVocabulary
+		if err := decodeBackup(e.get(t, src+"common/"+string(DefaultVocabularies)+".json"), &defaults); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(defaults, func(d types.DefaultVocabulary) bool {
+			return d.LanguageCode == seedVocabularyLanguage && aws.ToString(d.VocabularyId) == s.vocabularyID &&
+				aws.ToString(d.VocabularyName) == seedVocabulary
+		}) {
+			t.Errorf("%d default vocabularies, none of them %q for %s", len(defaults), seedVocabulary, seedVocabularyLanguage)
+		}
+	})
+
+	t.Run("vocabulary and default restored in place", func(t *testing.T) {
+		if vocabularyErr != nil || s.vocabularySkipped != "" || s.vocabularyState != types.VocabularyStateActive ||
+			s.defaultVocabularySkipped != "" || e.denied[string(Vocabularies)+"/"] ||
+			e.denied["common/"+string(DefaultVocabularies)+".json"] {
+			t.Skip("the vocabulary and its language's default weren't both seeded and backed up")
+		}
+		in := aws.String(e.source)
+		e.restore(t, e.source, Vocabularies, src+string(Vocabularies)+"/"+safeFileName(seedVocabulary), "")
+		// With no vocabulary, the language has no default: the restore sets it again
+		if skipped := clearDefaultVocabulary(t, e, in); skipped != "" {
+			t.Skipf("the default can't be cleared, so its restore isn't checked: %s", skipped)
+		}
+		e.restore(t, e.source, DefaultVocabularies, src+"common/"+string(DefaultVocabularies)+".json", "")
+		if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != s.vocabularyID {
+			t.Errorf("%s's default after the restore: %q, %v; want %s", seedVocabularyLanguage, id, err, s.vocabularyID)
 		}
 	})
 
@@ -2039,7 +2166,7 @@ func TestAWSIntegration(t *testing.T) {
 		key := "flows/" + safeFileName(seedPlainFlow)
 		// Connect may take a moment to free a deleted flow's name
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + src + key,
 			Element: Flows, NewName: seedPlainFlow, ConnectSvc: e.connect, S3Svc: e.s3,
 		}
 		for try := 1; ; try++ {
@@ -2095,8 +2222,22 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// Whether Connect deletes a module or flow that has an alias isn't known: one it keeps is restored in place
 		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
-			t.Fatal(err)
+			if ts.unseeded[seedStepModuleVersions] != nil {
+				t.Fatal(err)
+			}
+			t.Logf("the target's flow module, which has a version and an alias, wasn't deleted: %v", err)
+		}
+		// The target's versioned flow is deleted, so the restore makes it, its version from content that isn't its
+		// current one, and its alias (issue 123)
+		flowVersions := s.unseeded[seedStepFlowVersions] == nil && !e.denied[string(FlowVersions)+"/"]
+		if flowVersions && ts.unseeded[seedStepFlowVersions] == nil {
+			if _, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{
+				InstanceId: in, ContactFlowId: aws.String(ts.flowIDs[seedVersionedFlow]),
+			}); err != nil {
+				t.Logf("the target's versioned flow wasn't deleted: %v", err)
+			}
 		}
 		// The target's custom agent status gets another description, which the restore puts back
 		if _, err := e.connect.UpdateAgentStatus(ctx, &connect.UpdateAgentStatusInput{
@@ -2148,13 +2289,24 @@ func TestAWSIntegration(t *testing.T) {
 		// A role denied writing rules can't restore any (the instance's own included), so unless CB_AWS_TEST_RULES says
 		// it should, the restore is given a copy of the backup without its rules
 		whole := src
+		var without []string
 		if (s.ruleDenied || ts.ruleDenied) && os.Getenv("CB_AWS_TEST_RULES") != "1" {
 			t.Log("the role is denied writing rules, so the backup's rules aren't restored into the target or checked")
-			whole = e.copyWithout(t, src, path.Join(e.run, "source-no-rules", e.source)+"/", string(Rules)+"/")
+			without = append(without, string(Rules)+"/")
+		}
+		vocabulary := targetVocabulary(t, e, s, src)
+		if vocabulary == "" {
+			without = append(without, string(Vocabularies)+"/", "common/"+string(DefaultVocabularies)+".json")
+		}
+		if without != nil {
+			whole = e.copyWithout(t, src, path.Join(e.run, "source-partial", e.source)+"/", without...)
 		}
 		cr := ConnectRestore{
-			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
-			ConnectSvc: e.connect, S3Svc: e.s3,
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole,
+			CreateMissing: true,
+			// A second try finds the flows the first made, and may have to make their versions
+			RepublishVersions: true,
+			ConnectSvc:        e.connect, S3Svc: e.s3,
 		}
 		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
 		for try := 1; ; try++ {
@@ -2170,6 +2322,44 @@ func TestAWSIntegration(t *testing.T) {
 		}
 
 		dst := e.backup(t, "target-all", e.target)
+		if vocabulary != "" {
+			var v types.Vocabulary
+			decode(t, e.get(t, dst+string(Vocabularies)+"/"+safeFileName(seedVocabulary)), &v)
+			if !sameVocabularyContent(v.Content, aws.String(seedVocabularyContent)) {
+				t.Errorf("target's vocabulary has content %q, want the source's", aws.ToString(v.Content))
+			}
+			if s.defaultVocabularySkipped == "" && !e.denied["common/"+string(DefaultVocabularies)+".json"] {
+				if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != vocabulary {
+					t.Errorf("the target's default vocabulary is %q, %v; want its own %s", id, err, vocabulary)
+				}
+			}
+		}
+		if flowVersions && !e.denied[string(FlowVersions)+"/"] {
+			var b flowVersionsBackup
+			decode(t, e.get(t, dst+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
+			if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || len(b.Versions) != 1 ||
+				aws.ToInt64(b.Aliases[0].Version) != aws.ToInt64(b.Versions[0].Version) {
+				t.Fatalf("the target's versioned flow has %s, want the alias %s and its version", dump(reflect.ValueOf(b)), seedFlowAlias)
+			}
+			if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
+				t.Errorf("the target's version's logic: %v, want the source's %v", got, want)
+			}
+			// The current content was put back after the version was made of the older
+			if got, want := flowLogic(t, e.get(t, dst+"flows/"+safeFileName(seedVersionedFlow))), contentLogic(t, latestFlowContent); !reflect.DeepEqual(got, want) {
+				t.Errorf("the target's versioned flow is left with the logic %v, want the current %v", got, want)
+			}
+		} else {
+			t.Log("the role is denied seeding or backing up flow versions and aliases, so their restore isn't checked")
+		}
+		if s.unseeded[seedStepModuleVersions] == nil && !e.denied[string(FlowModuleVersions)+"/"] {
+			var b flowModuleVersionsBackup
+			decode(t, e.get(t, dst+"flow-module-versions/"+safeFileName(seedModule)), &b)
+			if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || len(b.Versions) != 1 {
+				t.Errorf("the target's module has %s, want the alias %s and its version", dump(reflect.ValueOf(b)), seedFlowAlias)
+			}
+		} else {
+			t.Log("the role is denied seeding or backing up flow module versions and aliases, so their restore isn't checked")
+		}
 		// The task template names the target's plain flow; the views have their seeded status and content
 		if s.unseeded[seedStepTaskTemplate] == nil && !e.denied[string(TaskTemplates)+"/"] {
 			var tt taskTemplateBackup
@@ -2328,6 +2518,87 @@ func TestAWSIntegration(t *testing.T) {
 				"error %v, the one it hadn't associated after: %v; want no error and associated", mixedErr, has)
 		}
 	})
+}
+
+// clearDefaultVocabulary leaves instance in's seedVocabularyLanguage without a default, and waits until Connect lists
+// none, so a restore has one to set. It returns why when the role or the account can't.
+func clearDefaultVocabulary(t *testing.T, e *awsEnv, in *string) string {
+	t.Helper()
+	_, err := e.connect.AssociateDefaultVocabulary(t.Context(), &connect.AssociateDefaultVocabularyInput{
+		InstanceId: in, LanguageCode: seedVocabularyLanguage,
+	})
+	if skipped := optionalSeed(err); skipped != "" {
+		return skipped
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for try := 1; ; try++ {
+		id, err := defaultVocabulary(t.Context(), e.connect, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == "" {
+			return ""
+		}
+		if try == 10 {
+			t.Fatalf("Connect still lists %s's default %d looks after it was cleared", seedVocabularyLanguage, try)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// targetVocabulary is the ID of the target's vocabulary of the seeded one's name once it's ACTIVE, with its language's
+// default cleared for the whole-backup restore to set. "" means the restore is to be given no vocabularies: there's
+// none in the backup, or the target's isn't ready. The restore would wait minutes for one, longer than the run has, so
+// a target without one has it made as the restore's first step makes it, without waiting, and later runs find it.
+func targetVocabulary(t *testing.T, e *awsEnv, s *seeded, src string) string {
+	t.Helper()
+	if s.vocabularySkipped != "" || s.vocabularyState != types.VocabularyStateActive || e.denied[string(Vocabularies)+"/"] {
+		t.Log("no vocabulary is backed up, so none is restored into the target or checked")
+		return ""
+	}
+	ctx, in := t.Context(), aws.String(e.target)
+	found, err := findVocabulary(ctx, e.connect, in, seedVocabulary)
+	if skipped := optionalSeed(err); skipped != "" {
+		t.Logf("the target's vocabularies can't be listed, so none is restored there or checked: %s", skipped)
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == nil {
+		cr := ConnectRestore{
+			ConnectInstanceId: in, IntoAnotherInstance: true, Config: e.cfg, Element: Vocabularies, NewName: seedVocabulary,
+			stub:       true,
+			Source:     "s3://" + e.bucket + "/" + src + string(Vocabularies) + "/" + safeFileName(seedVocabulary),
+			ConnectSvc: e.connect, S3Svc: e.s3,
+		}
+		err := cr.Restore(ctx)
+		if skipped := optionalSeed(err); skipped != "" {
+			t.Logf("the target can't have a vocabulary, so none is restored there or checked: %s", skipped)
+		} else if err != nil {
+			t.Errorf("make the target's vocabulary: %v", err)
+		} else {
+			t.Log("Connect is making the target's vocabulary: a later run restores over it and checks it")
+		}
+		return ""
+	}
+	if found.State != types.VocabularyStateActive {
+		if found.State == types.VocabularyStateCreationFailed {
+			t.Errorf("Connect couldn't make the target's %q (%s): delete it, so the next run makes it again",
+				seedVocabulary, aws.ToString(found.FailureReason))
+		}
+		t.Logf("the target's vocabulary is %s, so none is restored there or checked", found.State)
+		return ""
+	}
+	if s.defaultVocabularySkipped == "" {
+		if skipped := clearDefaultVocabulary(t, e, in); skipped != "" {
+			t.Logf("the target's default can't be changed, so no vocabulary is restored there or checked: %s", skipped)
+			return ""
+		}
+	}
+	return aws.ToString(found.Id)
 }
 
 // aliasIDs are the IDs of an email address's aliases

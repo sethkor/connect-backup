@@ -126,6 +126,7 @@ Resources:
                 - connect:ListAttachedFilesConfigurations
                 - connect:ListRules
                 - connect:ListEvaluationForms
+                - connect:ListDefaultVocabularies
                 - connect:SearchEmailAddresses # needs the instance, and connect:DescribeEmailAddress below
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
@@ -136,12 +137,16 @@ Resources:
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlow
+                - connect:DescribeContactFlow # a flow's versions too, as <flow ID>:<version>
+                - connect:ListContactFlowAliases
+                - connect:ListContactFlowVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlowModule
+                - connect:DescribeContactFlowModule # a module's versions too
+                - connect:ListContactFlowModuleAliases
+                - connect:ListContactFlowModuleVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
             - Effect: Allow
@@ -222,6 +227,12 @@ Resources:
                 - connect:DescribeEvaluationForm
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
+            - Effect: Allow
+              Action:
+                - connect:SearchVocabularies # checked on the vocabularies, not the instance
+                - connect:DescribeVocabulary
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/vocabulary/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/vocabulary/*"
             - Effect: Allow
               Action:
                 - connect:DescribeEmailAddress
