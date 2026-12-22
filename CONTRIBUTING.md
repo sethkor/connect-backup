@@ -180,7 +180,7 @@ number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations
 
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
-else, any other branch, or a version that isn't above the last tag. It also refuses a commit whose zizmor, CodeQL and
+else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count). It also refuses a commit whose zizmor, CodeQL and
 Integration (AWS) runs on `master` haven't all finished successfully (for Integration (AWS), the run of that commit
 or of the `master` commit it differs from only in `*.md` files, since a docs-only push skips it); one still running
 fails it too, so release once it passes. `.github/scripts/release-gate.sh sethkor/connect-backup <full SHA>` runs the
