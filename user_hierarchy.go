@@ -11,15 +11,55 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
+// sameNamedGroup is a hierarchy group whose name another group has too, under another parent. Its file (writers.go) is
+// named file: its name and ID, as the other's has the name alone.
+type sameNamedGroup struct {
+	types.HierarchyGroup
+	file string
+}
+
+// hierarchyGroupFiles is each of groups as it's to be written. A file is named for its group, but Connect lets groups
+// under different parents share a name: the one with the lowest ID keeps the file named for the name alone, whatever
+// order Connect lists them in, and each of the others is a sameNamedGroup. listed is every group the instance has, by
+// ID, those that couldn't be described included: one of them keeps its file from the last backup.
+func hierarchyGroupFiles(groups []types.HierarchyGroup, listed map[string]string) []any {
+	lowest := map[string]string{}
+	for id, name := range listed {
+		if l, ok := lowest[name]; !ok || id < l {
+			lowest[name] = id
+		}
+	}
+	files := make([]any, len(groups))
+	for i, g := range groups {
+		name, id := aws.ToString(g.Name), aws.ToString(g.Id)
+		if id == lowest[name] {
+			files[i] = g
+			continue
+		}
+		// A group may really be named "Team~<id>": its file is its own
+		file := name + "~" + id
+		for lowest[file] != "" {
+			file += "~" + id
+		}
+		files[i] = sameNamedGroup{g, file}
+	}
+	return files
+}
+
+// backupUserHierarchyGroups writes each hierarchy group to a file, once all are described: a file's name depends on
+// whether another group has the group's name (hierarchyGroupFiles)
 func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 	log.Println("Backing up user Hierarchy Groups")
 	var errs []error
+	var groups []types.HierarchyGroup
+	listed := map[string]string{} // names by ID
 	err := eachPage(ctx, connect.NewListUserHierarchyGroupsPaginator(cb.Svc, &connect.ListUserHierarchyGroupsInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}), func(output *connect.ListUserHierarchyGroupsOutput) {
 
 		for _, v := range output.UserHierarchyGroupSummaryList {
 			name := aws.ToString(v.Name)
+			listed[aws.ToString(v.Id)] = name
 
 			result, err := cb.Svc.DescribeUserHierarchyGroup(ctx, &connect.DescribeUserHierarchyGroupInput{
 				InstanceId:       cb.ConnectInstance.Id,
@@ -30,11 +70,14 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 				errs = append(errs, cb.describeFailed(UserHierarchyGroups, err, "describe user hierarchy group %q", name))
 				continue
 			}
-			errs = append(errs, cb.done(UserHierarchyGroups,
-				wrapf(cb.TheWriter.write(*result.HierarchyGroup), "write user hierarchy group %q", name)))
-
+			groups = append(groups, *result.HierarchyGroup)
+			listed[aws.ToString(v.Id)] = aws.ToString(result.HierarchyGroup.Name) // renamed since it was listed, perhaps
 		}
 	})
+	for i, file := range hierarchyGroupFiles(groups, listed) {
+		errs = append(errs, cb.done(UserHierarchyGroups,
+			wrapf(cb.TheWriter.write(file), "write user hierarchy group %q", aws.ToString(groups[i].Name))))
+	}
 	if err != nil {
 		errs = append(errs, cb.done(UserHierarchyGroups, wrapf(err, "list user hierarchy groups")))
 	}

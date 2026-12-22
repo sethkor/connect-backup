@@ -153,6 +153,9 @@ func boolSetting(name string, event *bool, env string) bool {
 func runBackup(ctx context.Context, cb connect_backup.ConnectBackup) (Response, error) {
 	if err := cb.Backup(ctx); err != nil {
 		log.Println("There was an error performing the backup")
+		if hint := connect_backup.PermissionHint(err, ""); hint != "" {
+			log.Println(hint)
+		}
 		return Response{Answer: "There was an error performing the backup"}, err
 	}
 

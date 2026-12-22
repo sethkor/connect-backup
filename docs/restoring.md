@@ -1,0 +1,496 @@
+# Restoring
+[← README](../README.md)
+
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+
+## Restoration
+You can restore AWS Connect elements you have previously backed up:
+
+- [X] **Published Call Flows** (The AWS API restricts this to published flows only): `--type flows`
+- [X] **Flow Modules:** `--type flows-module`
+- [X] **Flow and flow module versions and aliases**, on a flow or module the instance has: `--type flow-versions` and
+  `--type flow-module-versions` ([How are flow versions and aliases
+  restored?](#how-are-flow-versions-and-aliases-restored))
+- [X] **Queues** including their quick connects: `--type queues`
+- [X] **Quick Connects**, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
+  `--type quick-connects`
+- [X] **Routing Profiles** including Routing Profile Queues, the agent availability timer and the manual assignment queues
+  (associated where the profile lacks them; none removed): `--type routing-profiles`
+- [X] **User Data** (except Passwords), with the user's proficiencies (missing ones associated, the rest given the backup's
+  level; none removed): `--type users`
+- [X] **Predefined Attributes**, their values, purposes and configuration, matched by name in any instance (read-only ones
+  left alone): `--type predefined-attributes`
+- [X] **Task Templates**, with their fields, defaults, constraints, status and the flows they name: `--type task-templates`
+- [X] **Views** (customer-managed), their name, description and content, saved or published as backed up (not their
+  versions): `--type views`
+- [X] **Hours of Operation**, with their overrides and the hours they inherit from or pass on to: `--type hours-of-operation`
+- [X] **User Hierarchy Structure** (its level names): `--type user-hierarchy-structures`
+- [X] **User Hierarchy Groups:** `--type user-hierarchy-groups`
+- [X] **Prompts**, with their audio: `--type prompts` (new audio only from a backup in S3: see
+  [How are prompts restored?](#how-are-prompts-restored))
+- [X] **Security Profiles**, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
+- [X] **Phone Numbers**, only into the instance that has claimed the number: their description, the flow they're routed to and their tags (restore never claims
+  or releases a number): `--type phone-numbers`
+- [X] **Agent Statuses**, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
+- [X] **Evaluation forms**, as a new version, activated when the backed-up version was the active one: `--type
+  evaluation-forms`
+- [X] **Rules**, their conditions, actions and publish status (not their event source, which Connect can't change in
+  place): `--type rules` ([How are rules and evaluation forms restored?](#how-are-rules-and-evaluation-forms-restored))
+- [X] **Custom vocabularies** (Contact Lens): a missing one made with `--create`, one the instance has checked against the
+  backup, as Connect can't change one: `--type vocabularies`; and each language's default: `--type default-vocabularies`
+  (`common/default-vocabularies.json`) ([How are vocabularies restored?](#how-are-vocabularies-restored))
+- [X] **The instance's Lambda functions, Lex bots and attributes**, in place only, from their file in `common/`:
+  `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
+  (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
+- [X] **The instance's integration config**, into the instance it came from or another, each from its file in `common/`:
+  `--type instance-storage-configs`, `--type approved-origins`, `--type security-keys`, `--type
+  integration-associations` (with their use cases), `--type authentication-profiles` and `--type
+  attached-files-configurations` ([How is the instance's integration config
+  restored?](#how-is-the-instances-integration-config-restored))
+
+Associations the instance has and the backup doesn't (Lambda functions, Lex bots, approved origins, security keys,
+integration associations and their use cases: added since the backup) are kept, and logged; `--remove-extras` removes
+them, so the instance ends exactly as backed up.
+
+Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
+agent statuses, phone numbers, security profiles, prompts, task templates, views, evaluation forms, rules and
+vocabularies get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
+new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
+Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
+tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's
+tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
+
+`--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
+backed-up folder is backup only for now.
+
+The `--create` flg will allow you to create a new element, rather than overwriting the existing one.
+
+If you choose to restore with a new call flow name via `--create` you can only do this once for the new name.  If you wish
+to overwrite this new flow with another restore then omit `--create` like a normal overwrite restoration.
+
+When restoring Users, in order for the restoration to be reflected in the AWS Connect Console, you must refresh the 
+User Management screen.  This is due to the console using the listing on this screen as a cache to the underlying data.
+
+You can use the restore function for a user to update the users first/last name by editing the json backup file.  You can't
+do this via the AWS Connect Console at all.
+
+If you use the `--create` flag when restoring a user a new user will be created with the user id passed with the `--create`
+flag.  The password will be set to a very random long string (64chars, Caps and Upper case, Symbols and Numbers included)
+Which won't be returned.  You will have to instruct the user to go through the password reset process to reset it.  If the
+user already exists the user will not be recreated or updated.
+
+## Restoring to another connect instance
+Restore writes into `--instance`, the instance the backup came from or any other, in this account or another, in this
+Region or another (https://github.com/sethkor/connect-backup/issues/128). It tells which from the ARNs in the backup.
+
+A restore into another instance needs `--into-another-instance`, with `--type` or `--all`: objects of the same name
+there are overwritten, so without the flag a mistaken `--instance` is refused before anything changes. A `--dry-run`
+goes ahead without it, and says the restore will need it. The instance's own Lambda functions, Lex bots and attributes
+are refused in another instance even with the flag. A file that names no instance, in a backup with no
+`common/instance.json`, is taken to be from `--instance`, and isn't refused. So is one where S3 denies reading
+`common/instance.json`, with a warning, but storage configs, approved origins and security keys are then refused without
+the flag. Any other failure to read it refuses the restore.
+
+- **The same instance:** objects are named by their backed-up IDs, as they always were.
+- **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up
+  object's name is read from the backup (so a single file is restored from its place in a whole backup, folder or S3
+  prefix); the target's objects are listed. A hierarchy group is matched by its path of names from the top level, a
+  phone number by the number. In flow and module content, every ARN of the backed-up instance's objects is rewritten
+  to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
+  function's in the backup's account and Region to the function of the same name in the target's account and Region,
+  which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
+  A flow or module named with a version number or an alias (`<flow>:2`, `<flow>:<alias ID>`) is mapped to the target
+  flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
+
+A name the target has no object for, or has more than one of (or that the backup has twice), is refused before
+anything changes, and every one is named. Restore never claims a phone number, and a number can be claimed by only
+one instance, so a phone number, a queue with an outbound caller ID number, or a flow naming a number, can't be
+restored into another instance unless the number has moved there.
+
+`restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
+it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
+(structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
+templates made naming those flows, without their wrap-up flow modules), the queues the target
+lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
+connects, flow modules, flows, module and flow versions and aliases, the task templates whole (once the flows they name
+are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
+templates), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
+published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
+default. It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
+for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
+say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
+keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
+`--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
+bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
+published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
+other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
+has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
+name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
+can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't
+tell that the role lacks an action that makes one, such as `connect:TagResource`: that stops the restore at the first
+object needing it, with what was restored before it left changed. Prompts, vocabularies and flow versions
+are the exceptions: a prompt whose audio can't be written (from a local folder, or with no audio file in the backup) is
+skipped with a warning, the rest is restored, and the restore exits non-zero listing the skipped prompts
+([How are prompts restored?](#how-are-prompts-restored)). A vocabulary that can't be restored is skipped the same way
+([How are vocabularies restored?](#how-are-vocabularies-restored)). Flow versions and aliases, restored once the flows
+are published, are passed over the same way when they can't be; an object naming one that isn't there refuses the
+restore ([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
+
+`--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
+(`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
+
+Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
+lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
+only. Names, email addresses and phone numbers in a user's details are shown as `(redacted)` in a dry run's calls.
+Treat the logs of a restore as holding personal data.
+
+```
+connect-backup --instance <target-id> restore --all --dry-run s3://my-bucket/backups/<source-id>
+connect-backup --instance <target-id> restore --into-another-instance --all --create-missing s3://my-bucket/backups/<source-id>
+connect-backup --instance <target-id> restore --into-another-instance --type flows s3://my-bucket/backups/<source-id>/flows/Sales.json
+```
+
+Prompts are restored with their audio from a backup in S3: `--type prompts --create` makes one the target lacks, and
+`restore --all --create-missing` makes every missing prompt before the flows that play them. From a local folder
+Connect can't be given new audio, so `restore --all` skips each prompt whose audio would have to be written (and one
+it would make), with a warning naming it, restores the rest and exits non-zero; a flow that plays a skipped prompt
+then needs it in the target first. Restore from the backup in S3 (`aws s3 sync` the folder up first) to restore them
+too; see [How are prompts restored?](#how-are-prompts-restored).
+
+## How are routing profile queues restored?
+With their routing profile: restoring `routing-profiles/<name>.json` also reads the profile's queues from
+`routing-profile-queues/<routing-profile-id>.json` in the same backup (folder or S3 prefix), so restore from a whole
+backup, not a lone copy of the profile's file. Restore reads both before it changes anything. It lists the profile's
+queues, associates those the backup holds that it doesn't have and updates the priority and delay of the rest; queues
+added since the backup are left.
+
+## How are flow modules restored?
+From a module's file in `flows-module/`; a file that isn't a module's (a flow's, say) is refused before any change. In
+place, by the module's ID, restore puts back its name, description and state (active or archived) with
+`UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
+backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
+backup's content, description, settings and external invocation setting, archived if the backup is. The external
+invocation setting isn't restored in place (Connect has no call to change it). Its versions and aliases are restored
+separately ([below](#how-are-flow-versions-and-aliases-restored)).
+What the content refers to by ARN (prompts, queues, Lambda functions) must exist in the instance; in another
+instance it's matched by name ([Restoring to another connect instance](#restoring-to-another-connect-instance)).
+
+## How are flow versions and aliases restored?
+From a flow's file in `flow-versions/`, or a module's in `flow-module-versions/`, onto the flow or module, which must
+exist (restore it first; `restore --all` does). What's said of flows here goes for modules too.
+
+**Versions.** Connect numbers versions itself, never changes one, and makes one only from the content the flow has
+published at that moment. So restore first looks for each backed-up version among the flow's own: by number in the flow
+it came from, by content elsewhere (the editor's layout is ignored). One it finds isn't made again, so restoring twice
+adds nothing. One it doesn't find gets the next number, not its old one.
+
+**Republishing.** Making an old version again means publishing its old content on the flow, making the version, and
+publishing the current content again. **Contacts that reach the flow in those seconds run the old content.** So:
+
+- on a flow the instance already had, restore does that only with `--republish-versions`. Without it, a version is made
+  only if its content is what the flow has now; any other is left out with its aliases, the rest is restored, and the
+  restore exits non-zero naming them.
+- on a flow this same `restore --all --create-missing` made, it always does: nothing used the flow before. If such a
+  restore stops partway, run it again with `--republish-versions`: the flow is no longer new to it.
+- the current content is read first and published over itself, so one Connect no longer accepts (it names something
+  since deleted, say) is found before any old content is. It's put back, and read back, whatever fails after, Ctrl-C
+  included, with several tries. If that still fails, the restore stops and says which flow is running old content: publish its current
+  content at once (`restore --type flows` with its file, or the flow editor).
+
+Limits: a restore that's killed outright (`kill -9`, a lost machine) in those seconds leaves the old content live;
+an edit someone else publishes in them is overwritten; and a draft saved on the flow and not published is likely lost,
+as with any restore of a flow. Use `--republish-versions` when the flow is quiet.
+
+**Aliases.** Each backed-up alias is pointed at the flow's version matching the one it had, by its own number there. An
+alias is matched by ID in the flow it came from, else by name, and made if the flow has none. **An alias is live
+routing: moving one changes what its callers reach**, with or without `--republish-versions`, so run `--dry-run` first: it prints
+each alias's change (`alias "live" changed: version 7 → 5`). The numbers a dry run gives versions it would make are
+estimates.
+
+A version whose content names another version or alias of its own flow is made after it, naming it by its new number or
+ID where it was made again. Versions are then made in rounds, with the flow's current content put back after each: each
+extra round publishes the current content twice more (over itself first, then after the old content).
+
+Versions and aliases the flow has and the backup doesn't are left alone.
+
+**In `restore --all`,** versions and aliases go after the flows are published. A queue, quick connect, flow or other
+object that names one the instance doesn't have yet names the flow alone until then, and is restored again after. If
+the version or alias can't be restored, the restore is refused before anything changes, saying why. Two cases are
+passed over instead, and named at the end, with the object left naming the flow alone: versions that name each other,
+in one flow (or one that names itself, or an alias pointing at it) or between two flows whose versions each name the
+other's, where the instance doesn't have them; and one that Connect refuses to make once the restore is under way.
+
+## How are phone numbers restored?
+In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:
+in the instance the backup came from, by its ID, or else by the number itself (released and claimed again since, it
+has a new ID); in another, by the number. Restore puts back its
+description and the flow it's routed to (that flow must exist in the instance: by ID, or by name in another), and adds
+its tags. It never claims or releases a number, so a number the instance hasn't claimed (released, or moved to another
+instance, since the backup) is refused before any change (skipped, by `--all`), and so is `--create`. Messages name a
+number by its backed-up ID, not the number, and leave the number out of its file's name. A backup with no description, or routed to no flow, leaves the number's description, or
+flow, as it is.
+
+## How are queues restored?
+From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. One without `QuickConnects`
+(the backup couldn't list them) restores everything else and leaves the queue's quick connects as they are. In place, by the queue's ID,
+restore puts back the name, description, hours of operation, maximum contacts, outbound caller ID and outbound flow,
+and status, then makes the queue's quick connects the backed-up ones: those added since are removed and those removed
+since are put back. With `--create` it makes a new queue with the backup's settings and quick connects. The hours, the
+outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
+came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). The
+outbound email config isn't restored. If `--create` fails after the queue is made (setting a disabled queue's status,
+or adding its quick connects), the error names the new queue's ID: restoring the file again in place would write to
+the backed-up queue, and with `--create` again would fail on the name, so finish the new queue by hand or delete it
+first.
+A routing profile's `--create` says the same when adding its queues fails.
+
+## How are quick connects restored?
+From a quick connect file (as `DescribeQuickConnect` gives it). In place, by the quick connect's ID, restore puts back
+the name, description and configuration: its type, its destination (a user, a queue, a phone number or a flow) and the
+flow it uses. With `--create` it makes a new quick connect with the backup's description and configuration. The user,
+queue and flow must exist in the instance: by ID in the instance the backup came from, by name in another
+([Restoring to another connect instance](#restoring-to-another-connect-instance)); a phone number is restored as it is.
+Which queues offer the quick connect is restored with the queues (`--type queues`).
+
+## How are hours of operation restored?
+From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is
+refused: back up again). In place, the hours get the backup's name, description, time zone and weekly hours, and end
+with exactly the backup's overrides: one the backup doesn't hold is deleted, one that differs is updated, one that's
+gone is made again (with a new ID), and one that matches is left alone. The hours they inherit from (their parents)
+and the hours that inherit from them (their children) are linked and unlinked to match the backup, so restoring one
+hours file can change another's parents. With `--create`, new hours are made under the new name with the backup's
+overrides and parents; the children stay with the hours they were backed up from. The parents and children are matched
+by ID in the instance the backup came from and by name in another, the overrides by ID or else by name (so one made
+again is updated, not made again, by the next restore). A description added since the backup is kept: Connect's update
+leaves out what the backup doesn't hold.
+
+## How are security profiles restored?
+From a profile's file in `security-profiles/` (written by v0.6.0 or later, with every list; a file missing one is
+refused). In place, restore reads the profile and its lists first and sends `UpdateSecurityProfile` only with what
+differs from the backup: its description, permissions, applications, flow modules, AI agents, access control tags,
+tag and hierarchy restricted resources, access control hierarchy group and granular access control. Lists are compared
+in any order, and one that differs is replaced whole (emptied, if the backup's is empty); a profile that matches the
+backup isn't written at all. The description, hierarchy group and granular access control are put back only when the
+backup holds them. Connect can't rename a profile, so it keeps the instance's name, and a profile AWS manages (type
+`AWS_MANAGED`) is left as it is, never restored or copied. With `--create`, a new profile is made with everything the backup holds. The flow
+modules and the hierarchy group must exist in the instance: by ID in the instance the backup came from, by name in
+another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). AI agents are named by
+their ARN, which isn't the instance's, so they're sent as backed up: into another account or Region, Connect refuses an
+agent that isn't there, and the restore stops at that profile (`restore --all` by then has restored everything but
+that profile, any security profiles after it, the phone numbers, the vocabularies and each language's default one).
+
+## How are agent statuses restored?
+From a status's file in `agent-statuses/`. Only a custom status (type `CUSTOM`) is restored: the instance's own
+Available and Offline can't be made or changed this way, so their files are skipped, with a message. In place, the
+status gets the backup's name, description, state (enabled or disabled) and display order with `UpdateAgentStatus`;
+with `--create`, a new status is made with them. In another instance the status restored over is the one of its name
+there ([Restoring to another connect instance](#restoring-to-another-connect-instance)). Connect can't delete an agent
+status, so one made by mistake can only be disabled.
+
+## How are rules and evaluation forms restored?
+An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
+version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and activates
+it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it has one,
+active. A form whose active version has the backed-up active version's content already gets no new version, and a newer
+draft of it is left alone. Otherwise an unlocked latest draft is overwritten, with a warning (`--dry-run` prints it too)
+unless it's the backed-up version itself, in the instance it came from: the backup doesn't hold that draft. With
+`--create`, a new form is made under the new title (and activated likewise). In another instance the
+form restored over is the one of the same title there, and the users its review notifications go to are mapped by name.
+An answer option scored 0 in a scored form is sent with its score of 0, which the AWS SDK would otherwise leave out
+(Connect then refuses the form: "Answer options must define a score"), and so is a section's or question's weight of 0
+where those beside it have weights. Two forms may share a title. In the instance the backup came from, `restore --all`
+matches each by its ID, and never takes one for the other when one is gone. In another instance, where only the title
+could tell them apart, it refuses them, unless `--create-missing` is given: then a form there of that title is restored
+over with the first of them, and the others are made. If the instance has several of that title, it's refused: so
+a second such restore is too, once the first has made them.
+
+`--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
+Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
+backed-up event source). In another instance the rule restored over is the one of the same name there, and what it
+names by ID is mapped by name: the flow a task action starts, the users a notification goes to (and those it
+excludes), the form an automated evaluation submits, and each ID in its conditions (Connect's rules language names
+queues, routing profiles, task templates and the like by ID), found by looking it up among the backup's objects. An ID
+in the conditions that's no backed-up object's (a value that merely looks like an ID, say), a Cases action (its template and fields aren't backed up), an information extraction or an
+event source that's a third-party integration (with `--create`) can't be mapped, and refuses the restore before
+anything changes. In the instance the backup came from, everything is sent as it was backed up, but for the IDs of
+objects the restore has just made again (`--all --create-missing`), which become the new ones. `restore --all`
+restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a
+prompt, form or rule it has just made with `--create-missing`.
+
+## How are vocabularies restored?
+Connect can make and delete a custom vocabulary, but not change one. So `--type vocabularies` looks for the
+vocabulary by its ID, or by its name in another instance or when it was made again since, and:
+
+- **The same language and content:** it's left as it is, but for its tags.
+- **Another language or content:** the restore is refused. It never deletes a vocabulary, since the language would have
+  neither until Connect had made the new one, or for good if it couldn't. Delete it yourself and restore again, or
+  keep both with `--create` and another name.
+- **Not there:** the restore is refused, saying to use `--create NAME`, or `--all --create-missing`. A name the
+  instance has already is checked as above, not made twice, so the command can be run again.
+
+Connect takes minutes to make one. The restore waits until it's `ACTIVE`, for up to 20 minutes, and fails with
+Connect's reason if it couldn't be made (`CREATION_FAILED`: delete it before restoring again). After 20 minutes the
+restore fails, but Connect goes on: run it again later to check it.
+
+`--type default-vocabularies` sets each language's default to the backed-up vocabulary, by name in another instance. A
+language the backup has no default for keeps its own, with `--remove-extras` too. If the instance lacks one of the
+vocabularies, nothing is changed.
+
+`restore --all` starts making the missing vocabularies early (with `--create-missing`) and waits for them at the end,
+then sets the defaults. One that differs, or that Connect can't make, is skipped with a warning, the rest is restored,
+and the restore exits non-zero listing it. A default is matched by name alone, so it's set even to a vocabulary whose
+content differs from the backup's.
+
+An instance can have up to 20 vocabularies, and each needs a name of its own.
+
+## How is proficiency routing restored?
+Predefined attributes are named, with no ID, so `--type predefined-attributes` restores over the attribute of the same
+name, in this instance or another, and refuses one the instance hasn't (`--create NAME`, or `--all --create-missing`,
+makes it). Its values are replaced by the backup's whole list. A read-only attribute is left alone, and so is one of
+Connect's own (named `connect:…`, such as `connect:Language`), which every instance has and Connect won't let a
+customer change.
+
+A user's proficiencies name attributes and values by name, so they need no mapping, but the instance needs the
+attributes (`restore --all` restores them first). The user's proficiencies are listed: those it lacks are associated
+and the rest given the backup's level; one it has that the backup doesn't is left. A user file from an older version,
+without `Proficiencies`, leaves them as they are.
+
+A routing profile's agent availability timer is set from its file, when the file has one. Its manual assignment queues
+(`routing-profile-manual-assignment-queues/`) are matched by name like its other queues; those it lacks are associated,
+and none are removed. A backup without that file (one older than v0.9.0, or one whose list of them failed) leaves them
+as they are, with a warning. From S3, a restore that may not list the bucket gets
+403 for a missing file, so a file it can't read is taken as missing too; one the bucket's list shows is there is
+refused instead, before any change.
+
+## How are task templates and views restored?
+A task template restores in place by its ID (in another instance, the template of its name there), or with
+`--create NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names
+(its flow and self-assign flow) and the flow module its wrap-up hook runs, each mapped to the flow or module of the same
+name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a default
+quick connect (the ID or ARN in a `QUICK_CONNECT` field's default value) is mapped to the one of the same name, or left
+out with a warning when there's none, and any other default is sent as it is. Constraint and default lists the backup
+lacks are sent empty, as Connect
+refuses them missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
+right after the flows it names are made (saved), naming them but not its wrap-up module (Connect refuses a template
+naming no flow), so a flow can name the template, and restores it whole once those flows are published and the
+modules made.
+
+A view restores its name, description and content (its template and actions; Connect works out the input schema),
+with its status, from the top of its file: a published view (`Status: PUBLISHED`, its newest content the published
+one) is published, and a view only saved (`Status: SAVED`) is saved. A view published and then edited and saved has
+its published content (`Published` in its file) published first and the edits saved over it, so it gets both back (if the
+second call fails, the view holds the published content alone until the restore runs again). Its versions aren't
+restored: Connect numbers each version as it's made. A view refers to nothing restore maps, but a flow can name a view
+or a task template by ARN: in another instance those ARNs are mapped to the objects of the same name, a view's version
+qualifier (`:$LATEST`, `:2`) kept as it is, so a flow naming a numbered version of a view that restore made, or that
+the other instance numbers differently, can fail to publish: point it at `$LATEST`.
+
+## How are the instance's Lambda functions, Lex bots and attributes restored?
+In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
+copy; a file named otherwise, such as `lex-bots.json` given for `--type lex-v2-bots`, is refused before any call). The
+files don't name the instance, so the restore reads `common/instance.json` beside the file and refuses one backed up
+from another instance than `--instance`, or one without it: nothing in them is matched by ID, so another instance's
+backup would replace this one's functions, bots and attributes. Each Lambda function or Lex bot the backup holds that
+Connect doesn't list is associated; one Connect lists that the backup doesn't hold is kept, unless you pass
+`--remove-extras`. One already associated, or already gone, counts as done. With `--remove-extras`, missing ones are associated
+before extras are disassociated, so flows keep working during a swap; an instance at Connect's limit on functions or
+bots refuses the new ones, and a second run associates them once the first has disassociated the extras. A Lex V1 bot is matched by name and Region, a V2 bot by alias ARN. Only the attributes
+whose value differs from the backup's are updated. One that fails, such as an attribute your role may not change (the
+calling ones, say: `INBOUND_CALLS`, `OUTBOUND_CALLS`, `EARLY_MEDIA`, `MULTI_PARTY_CONFERENCE` and
+`HIGH_VOLUME_OUTBOUND`) or one not available in the account or Region, is logged as a warning and skipped, as is an
+association that fails; the rest still go ahead, and the restore then exits non-zero naming each one it couldn't
+restore. The functions and bots belong to the account and Region, so restore puts back the ARNs and names the backup
+holds, and only into the instance the backup came from: another instance's backup is refused, since these files
+name the instance's own settings, with nothing matched by name (they aren't part of `restore --all` either).
+
+Since v0.9.0 a function or bot the instance lists that the backup doesn't hold (an extra, added since the backup) is
+kept, and logged as kept; `--remove-extras` disassociates it, so the instance ends exactly as the backup holds it.
+Before v0.9.0 extras were always disassociated, so restoring an older file could disassociate a function or bot a flow
+added since then uses.
+
+## How is the instance's integration config restored?
+Each type from its own file in `common/`, named as the backup names it (`--create` is refused, and a file named
+otherwise, or that isn't a list, is refused before any call). Unlike the Lambda functions, Lex bots and attributes,
+these restore into any instance (another one with `--into-another-instance`): nothing in them is matched by the backed-up instance's IDs, but for authentication
+profiles. One that fails is logged as a warning and skipped, and the rest still go ahead; the restore then exits
+non-zero naming each one it couldn't restore. In `restore --all` a type whose restore fails or is refused (Connect's
+limit on security keys, a call the role may not make, a profile or bucket the target lacks) is passed over, the rest
+of the backup is restored, and the restore exits non-zero naming it, as for prompts.
+
+- **Approved origins** and **security keys** (matched by the key's PEM, not its association ID) are associated where the
+  instance lacks them. Connect holds at most two security keys: an instance at the limit refuses a new one until an
+  extra is removed (`--remove-extras` disassociates extras after the associations, so a second run then succeeds).
+  `restore --all` restores them only into the instance the backup came from; `--type`, with
+  `--into-another-instance`, restores them into any.
+- **Integration associations** are matched by type and integration ARN; a missing one is created with the backed-up
+  source application name, URL and type, and each gets its backed-up use cases, matched by type. With
+  `--remove-extras` an extra use case is deleted, and an extra association has its use cases deleted, then itself.
+  Connect may refuse to create some integration types through its API (ones the console sets up with other services):
+  those are logged and skipped. An association backed up without its use cases (they couldn't be listed) keeps the
+  instance's. The integration ARNs are the account's: restoring into another account or Region names the backup's.
+- **Authentication profiles** can't be made or deleted (Connect has no call for it), so each backed-up one is matched
+  to the instance's profile with its ID, or in another instance the one of its name; a profile with neither refuses
+  the restore before any change, naming them all. Only a profile whose settings differ is updated (name, description,
+  allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
+  duration). Only the settings the backup holds are compared and sent: one it leaves out, or an empty IP range list,
+  stays as the instance has it. A backed-up IP range list is added to the instance's, so a range allowed or blocked
+  since the backup is kept; with `--remove-extras` it replaces the instance's list. Two exceptions keep access from
+  changing by surprise: an instance with no allowed ranges (every address allowed) is left so, unless
+  `--remove-extras` is given, when the backed-up list is put in place; and a backed-up allowed range the instance now
+  blocks isn't added back to its allowed list.
+- **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
+  differ.
+- **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A
+  backed-up config the instance has already (the same in all but its association ID) is left alone; one it hasn't
+  replaces the instance's config of the same storage type (S3, Kinesis stream, Firehose), or is associated where there's
+  none. Switching a resource type to another storage type (contact trace records from a Kinesis stream to Firehose,
+  say) is left to the console: Connect may refuse the second config. A Kinesis video stream config that differs is
+  skipped, logged: Connect lists its prefix with the instance's alias added and adds it again to a prefix it's given,
+  so it can't be sent back unchanged. A config the backup doesn't hold is never disassociated, `--remove-extras` or not:
+  that would stop recordings or records being kept. **The buckets and streams must exist first:** before any change,
+  restore checks each bucket, Kinesis stream and Firehose stream a change names (`HeadBucket`, `DescribeStreamSummary`,
+  `DescribeDeliveryStream`), and refuses the restore, naming every one that doesn't exist. A check that can't tell
+  (access denied, a bucket in another Region) is logged and left to Connect. A KMS key a config names isn't checked: Connect refuses one that doesn't exist
+  or that it may not use. `restore --all` restores storage configs only into the instance the backup came from.
+
+## How are prompts restored?
+A prompt's file in `prompts/` is restored with its audio, the file beside it of the same name (`<name>.wav`, or the
+extension Connect stored it with). In place, restore reads the prompt and downloads its audio first, and `UpdatePrompt`
+sends only what differs: the name, the description and the audio, compared byte for byte. A prompt that matches the
+backup isn't written at all. With `--create` a new prompt is made, with the backup's audio. Into another instance the
+prompt restored over is the one of its name there.
+
+Connect takes a prompt's audio only from S3. The `CreatePrompt` API reference describes `S3Uri` as "The URI for the
+S3 bucket where the prompt is stored. You can provide S3 pre-signed URLs returned by the GetPromptFile API instead of
+providing S3 URIs." So new audio is given to Connect as the S3 URI of the backup's own audio object
+(`s3://bucket/prefix/<instance-id>/prompts/<name>.wav`). Restoring new audio, or making a prompt with `--create` or
+`--all --create-missing`, therefore needs the backup in S3.
+
+The credentials running the restore need `s3:GetObject` on the backup's prompt audio objects. No bucket policy for
+Connect is needed when the bucket is in the instance's own account: the integration test restores a prompt's audio
+from a test bucket whose policy grants Connect nothing, so Connect reads the object with the caller's own S3 access.
+For an SSE-KMS bucket the credentials presumably also need `kms:Decrypt` on the bucket's key; that's inferred, not
+verified. A bucket in another account or another Region is untested.
+
+From a local folder, `--type prompts` refuses a prompt whose audio differs from the instance's, before
+any change, asking for the backup in S3 (`aws s3 sync` the folder up first); one whose audio matches restores from
+anywhere. `restore --all` from a local folder skips such a prompt instead, and one `--create-missing` would make, with
+a warning naming it, and restores everything else; it then exits non-zero, listing every prompt skipped. It skips a
+prompt with no audio file in the backup the same way, from S3 too (its backup couldn't download the audio). Anything that
+names a prompt it didn't make (a flow, in another instance) can't be matched, and the restore refuses it before any
+change, as for any object missing from the target. A
+backup to stdout, or one made before v0.6.0, holds no audio, so its prompts can't be restored. With `--all`, an old
+`prompts/prompts.json` list left in the folder is skipped.
+
+## How is the user hierarchy restored?
+In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
+place: a level the backup doesn't hold is removed, which Connect refuses while the level has groups, and a backup with
+no levels is refused rather than remove the hierarchy. `--create` doesn't apply to it. `--type user-hierarchy-groups`
+restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
+another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
+structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
+with `--create-missing` makes a group whose parent was deleted again, then the group under it). The parent is named by
+ID in the instance the backup came from and by its path of names in another. A user's group is restored with the user.
+
+## Why can't I restore a user's hierarchy group to none?
+The AWS API doesn't accept an empty or nil value for this currently

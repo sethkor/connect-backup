@@ -13,7 +13,7 @@ tab, **Report a vulnerability**). Please don't open a public issue or pull reque
 Include what you can: the version (`connect-backup --version`, or the release the Lambda was built from), whether it
 was the command line or the Lambda, the steps to reproduce, and what an attacker gains (for example: backup data
 written somewhere it shouldn't be, or readable by someone it shouldn't be, a restore that changes something other
-than what was asked, or more AWS permissions used than the README's IAM policy needs). Leave out real credentials,
+than what was asked, or more AWS permissions used than `docs/iam-policy.md` lists). Leave out real credentials,
 account IDs, instance IDs, bucket names and any data from a backup.
 
 ## What to expect
