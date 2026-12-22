@@ -67,7 +67,8 @@ jobs:
           tag=$VERSION
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$tag' isn't a version like v1.2.3"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then fail "$tag already exists"; fi
-          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          # Only vX.Y.Z tags count: the 2020 tag v.0.0.18 sorts above every one of them.
+          last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
           if [ -n "$last" ] && [ "$(printf '%s\n%s\n' "$last" "$tag" | sort -V | tail -1)" != "$tag" ]; then
             fail "$tag isn't above the last tag, $last"
           fi
@@ -116,7 +117,7 @@ jobs:
           cd "$RUNNER_TEMP/repo"
           git fetch -q --depth=1 "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           tags=$(git ls-remote --tags --refs "git@github.com:$GITHUB_REPOSITORY.git" 'v*')
-          last=$({ cut -d/ -f3 <<<"$tags"; echo "$TAG"; } | sort -V | tail -1)
+          last=$({ cut -d/ -f3 <<<"$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; echo "$TAG"; } | sort -V | tail -1)
           [ "$last" = "$TAG" ] || fail "$TAG isn't above the last tag, $last: release again with the next version"
           git push "git@github.com:$GITHUB_REPOSITORY.git" "$GITHUB_SHA:refs/tags/$TAG"
 
@@ -152,7 +153,7 @@ jobs:
         run: |
           fail() { echo "::error::$*"; exit 1; }
           [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
-          last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
           [ "$last" = "$TAG" ] || fail "$TAG isn't the highest version tag ($last is): release again with the next version"
           [ "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA" ] || fail "$TAG isn't on $GITHUB_SHA"
           # The list has drafts too, which reading one release by its tag leaves out.
