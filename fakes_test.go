@@ -106,6 +106,9 @@ type fakeConnect struct {
 	// set, are the values it gives every attribute (fakes_predefined_attributes_test.go)
 	noPredefinedAttribute     bool
 	predefinedAttributeValues types.PredefinedAttributeValues
+	// noTaskTemplate and noView make GetTaskTemplate and DescribeView answer without one (fakes_task_templates_test.go,
+	// fakes_views_test.go)
+	noTaskTemplate, noView bool
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

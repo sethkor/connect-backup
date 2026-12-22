@@ -79,12 +79,15 @@ time: every run changes the same instances.
   one that refers to nothing), a flow module, a security profile with two permissions, a custom agent status (Connect
   can't delete one, only disable it, so it's made once and kept) and proficiency routing: a predefined attribute
   (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
-  assignment queue (the plain queue, for chat), and, where the role and the account allow (Contact Lens may be off), a
-  rule (`cbit-rule`: real-time call analysis, the API reference's example conditions naming the plain queue, assigning
-  its contact category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or
-  one Connect refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below)
-  says the account has them, which makes a refusal a failure. The seeder finds what's already there by name and puts
-  back anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
+  assignment queue (the plain queue, for chat), an active task template naming the plain flow, with a text field, an
+  inactive one, and three views: one published (with a version), one only saved, and one published and then edited
+  and saved (the role may be denied the task templates or the views: those steps are then left out and their checks
+  skipped, saying so), and, where the role and the account allow (Contact Lens may be off), a rule (`cbit-rule`:
+  real-time call analysis, the API reference's example conditions naming the plain queue, assigning its contact
+  category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or one Connect
+  refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below) says the
+  account has them, which makes a refusal a failure. The seeder finds what's already there by name and puts back
+  anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
   `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or remove that policy only for that
@@ -98,10 +101,12 @@ time: every run changes the same instances.
   claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
-  agent's proficiency and the routing profile's timer and manual assignment queue, for the rule's event source,
-  conditions and action and the evaluation form's active version with its question (each skipped, saying so, where it
-  couldn't be seeded or the role is denied its list or describe call), that `common/lambdas.json` names the
-  test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
+  agent's proficiency and the routing profile's timer and manual assignment queue, for the task templates' status,
+  flow and field and each view's status, content, published content and versions (the role may be denied backing them
+  up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
+  active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
+  or describe call), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
+  Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`

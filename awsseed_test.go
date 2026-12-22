@@ -97,6 +97,9 @@ type seeded struct {
 	evaluationFormID string            // seedEvaluationForm's
 	// ruleSkipped and formSkipped say why the rule or evaluation form couldn't be seeded (seedRuleIn): "" when it was
 	ruleSkipped, formSkipped string
+	viewIDs                  map[string]string // by name
+	// unseeded holds the optional steps (deniableSeed) the role was denied, by the step's name, with the error
+	unseeded map[string]error
 }
 
 // plainFlowContent is a flow that refers to nothing in its instance, so it can be restored into another one
@@ -124,7 +127,7 @@ const moduleContent = `{"Version":"2019-10-30","StartAction":"end","Actions":[` 
 // seedInstance converges instance id to the seeded state
 func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded, error) {
 	s := &seeded{queueIDs: map[string]string{}, queueARNs: map[string]string{}, flowIDs: map[string]string{},
-		quickConnectIDs: map[string]string{}}
+		quickConnectIDs: map[string]string{}, viewIDs: map[string]string{}, unseeded: map[string]error{}}
 	in := aws.String(id)
 	steps := []struct {
 		what string
@@ -141,6 +144,10 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"quick connects", func() error { return s.seedQuickConnects(ctx, svc, in) }},
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
+		{seedStepTaskTemplate, func() error {
+			return s.deniableSeed(seedStepTaskTemplate, s.seedTaskTemplate(ctx, svc, in))
+		}},
+		{seedStepViews, func() error { return s.deniableSeed(seedStepViews, s.seedViews(ctx, svc, in)) }},
 		{"security profile", func() error { return seedSecurityProfile(ctx, svc, in) }},
 		{"agent status", func() error { return s.seedAgentStatusIn(ctx, svc, in) }},
 		{"rule", func() error { return s.seedRuleIn(ctx, svc, in) }},
@@ -1085,4 +1092,175 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 		return fmt.Errorf("activate: %w", err)
 	}
 	return nil
+}
+
+// Task templates and views (https://github.com/sethkor/connect-backup/issues/119): an active task template naming the
+// plain flow, with a text field, and an inactive one; and three views: one published (with a version), one only saved,
+// and one published and then edited and saved. Their steps are optional: the role may be denied them.
+const (
+	seedTaskTemplate         = seedPrefix + "task template"
+	seedInactiveTaskTemplate = seedPrefix + "inactive task template"
+	seedTaskField            = seedPrefix + "note"
+	seedView                 = seedPrefix + "view"
+	seedSavedView            = seedPrefix + "saved view"
+	seedEditedView           = seedPrefix + "edited view"
+	seedStepTaskTemplate     = "task templates"
+	seedStepViews            = "views"
+)
+
+// seedViewTemplate is a view with one button, whose action is the view's one action, under title
+func seedViewTemplate(title string) *types.ViewInputContent {
+	return &types.ViewInputContent{
+		Template: aws.String(`{"Head":{"Title":"` + title + `","Configuration":{"Layout":{"Columns":["12"]}}},` +
+			`"Body":[{"_id":"button","Type":"Button","Props":{"Action":"Skip"},"Content":["Skip"]}]}`),
+		Actions: []string{"Skip"},
+	}
+}
+
+// seedViewContent is every seeded view's content, and seedEditedContent the edited view's saved, unpublished content
+var (
+	seedViewContent   = seedViewTemplate("cbit view")
+	seedEditedContent = seedViewTemplate("cbit view edited")
+)
+
+// withProperties adds the properties a PropertyValidationException names to err, whose message leaves them out
+func withProperties(err error) error {
+	var invalid *types.PropertyValidationException
+	if !errors.As(err, &invalid) {
+		return err
+	}
+	var props []string
+	for _, p := range invalid.PropertyList {
+		props = append(props, fmt.Sprintf("%s (%s): %s", aws.ToString(p.PropertyPath), p.Reason, aws.ToString(p.Message)))
+	}
+	return fmt.Errorf("%w: %s", err, strings.Join(props, "; "))
+}
+
+// deniableSeed records an optional step the role is denied (AccessDeniedException) in unseeded, so the tests skip its
+// checks, and returns any other error
+func (s *seeded) deniableSeed(what string, err error) error {
+	var denied *types.AccessDeniedException
+	if errors.As(err, &denied) {
+		// Not the error itself: its message holds the role's ARN, which stays out of the public log
+		s.unseeded[what] = errors.New("the test role is denied the call (AccessDeniedException)")
+		return nil
+	}
+	return err
+}
+
+// Connect refuses a task template without constraints and defaults, with any of their lists missing, or with no
+// required field: the Name field is required, as the console makes it
+var (
+	noConstraints = &types.TaskTemplateConstraints{InvisibleFields: []types.InvisibleFieldInfo{},
+		ReadOnlyFields: []types.ReadOnlyFieldInfo{},
+		RequiredFields: []types.RequiredFieldInfo{{Id: &types.TaskTemplateFieldIdentifier{Name: aws.String("Name")}}}}
+	noDefaults = &types.TaskTemplateDefaults{DefaultFieldValues: []types.TaskTemplateDefaultFieldValue{}}
+)
+
+// seedTaskTemplate makes the two task templates, or sets back their description, flow, fields and status
+func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *string) error {
+	ids := map[string]*string{}
+	err := eachPage(ctx, connect.NewListTaskTemplatesPaginator(svc, &connect.ListTaskTemplatesInput{InstanceId: in}),
+		func(o *connect.ListTaskTemplatesOutput) {
+			for _, t := range o.TaskTemplates {
+				ids[aws.ToString(t.Name)] = t.Id
+			}
+		})
+	if err != nil {
+		return err
+	}
+	name := &types.TaskTemplateFieldIdentifier{Name: aws.String("Name")}
+	for template, active := range map[string]bool{seedTaskTemplate: true, seedInactiveTaskTemplate: false} {
+		fields := []types.TaskTemplateField{{Id: name, Type: types.TaskTemplateFieldTypeName}}
+		// Connect needs a flow (or a quick connect field) on every template, inactive too
+		flow, status := aws.String(s.flowIDs[seedPlainFlow]), types.TaskTemplateStatusInactive
+		if active {
+			fields = append(fields, types.TaskTemplateField{Id: &types.TaskTemplateFieldIdentifier{
+				Name: aws.String(seedTaskField)}, Type: types.TaskTemplateFieldTypeText, Description: aws.String(seedDescription)})
+			status = types.TaskTemplateStatusActive
+		}
+		if id := ids[template]; id != nil {
+			if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
+				InstanceId: in, TaskTemplateId: id, Name: aws.String(template), Description: aws.String(seedDescription),
+				ContactFlowId: flow, Fields: fields, Status: status,
+				Constraints: noConstraints, Defaults: noDefaults,
+			}); err != nil {
+				return fmt.Errorf("%q: %w", template, withProperties(err))
+			}
+			continue
+		}
+		if _, err := svc.CreateTaskTemplate(ctx, &connect.CreateTaskTemplateInput{
+			InstanceId: in, Name: aws.String(template), Description: aws.String(seedDescription),
+			ContactFlowId: flow, Fields: fields, Status: status,
+			Constraints: noConstraints, Defaults: noDefaults,
+		}); err != nil {
+			return fmt.Errorf("%q: %w", template, withProperties(err))
+		}
+	}
+	return nil
+}
+
+// seedViews makes the three views, or sets back their content and status, and gives the published one a version if
+// it has none
+func (s *seeded) seedViews(ctx context.Context, svc *connect.Client, in *string) error {
+	ids := map[string]string{}
+	err := eachPage(ctx, connect.NewListViewsPaginator(svc, &connect.ListViewsInput{
+		InstanceId: in, Type: types.ViewTypeCustomerManaged,
+	}), func(o *connect.ListViewsOutput) {
+		for _, v := range o.ViewsSummaryList {
+			ids[aws.ToString(v.Name)] = aws.ToString(v.Id)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for _, v := range []struct {
+		name   string
+		status types.ViewStatus
+		edited bool // saved again, unpublished, with seedEditedContent
+	}{
+		{seedView, types.ViewStatusPublished, false},
+		{seedSavedView, types.ViewStatusSaved, false},
+		{seedEditedView, types.ViewStatusPublished, true},
+	} {
+		id := ids[v.name]
+		if id != "" {
+			if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
+				InstanceId: in, ViewId: aws.String(id), Content: seedViewContent, Status: v.status,
+			}); err != nil {
+				return fmt.Errorf("%q: %w", v.name, withProperties(err))
+			}
+		} else {
+			out, err := svc.CreateView(ctx, &connect.CreateViewInput{
+				InstanceId: in, Name: aws.String(v.name), Description: aws.String(seedDescription),
+				Content: seedViewContent, Status: v.status,
+			})
+			if err != nil {
+				return fmt.Errorf("%q: %w", v.name, withProperties(err))
+			}
+			if out.View == nil {
+				return fmt.Errorf("%q: Connect returned no view", v.name)
+			}
+			id = aws.ToString(out.View.Id)
+		}
+		s.viewIDs[v.name] = id
+		if v.edited {
+			if _, err := svc.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
+				InstanceId: in, ViewId: aws.String(id), Content: seedEditedContent, Status: types.ViewStatusSaved,
+			}); err != nil {
+				return fmt.Errorf("%q: %w", v.name, withProperties(err))
+			}
+		}
+	}
+	versions := 0
+	err = eachPage(ctx, connect.NewListViewVersionsPaginator(svc, &connect.ListViewVersionsInput{
+		InstanceId: in, ViewId: aws.String(s.viewIDs[seedView]),
+	}), func(o *connect.ListViewVersionsOutput) { versions += len(o.ViewVersionSummaryList) })
+	if err != nil || versions > 0 {
+		return err
+	}
+	_, err = svc.CreateViewVersion(ctx, &connect.CreateViewVersionInput{
+		InstanceId: in, ViewId: aws.String(s.viewIDs[seedView]), VersionDescription: aws.String(seedDescription),
+	})
+	return err
 }

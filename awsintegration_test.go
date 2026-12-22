@@ -77,7 +77,8 @@ type awsEnv struct {
 	s3             *s3.Client
 	bucket, run    string
 	source, target string // instance IDs
-	// denied holds the common/ files a backup couldn't write because the role is denied their list call (deniable)
+	// denied holds the common/ files (and folders) a backup couldn't write because the role is denied their call
+	// (deniable)
 	denied map[string]bool
 }
 
@@ -87,6 +88,12 @@ type awsEnv struct {
 // yet (https://github.com/sethkor/connect-backup/issues/120). A backup denied one of these goes on, and the checks of
 // its file or folder are skipped, saying so.
 var deniable = map[string]string{
+	// Task templates and views (issue 119): the role may not have been given them yet
+	"connect:ListTaskTemplates":           string(TaskTemplates) + "/",
+	"connect:GetTaskTemplate":             string(TaskTemplates) + "/",
+	"connect:ListViews":                   string(Views) + "/",
+	"connect:DescribeView":                string(Views) + "/",
+	"connect:ListViewVersions":            string(Views) + "/",
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
@@ -179,7 +186,7 @@ func (e *awsEnv) backup(t *testing.T, name, instance string) string {
 		for _, leaf := range leafErrors(err) {
 			if file := deniedFile(leaf); file != "" {
 				if !e.denied[file] {
-					t.Logf("the role is denied the list call for %s: its checks are skipped", file)
+					t.Logf("the role is denied the call for %s: its checks are skipped", file)
 				}
 				e.denied[file] = true
 				continue
@@ -555,6 +562,89 @@ func TestAWSIntegration(t *testing.T) {
 					t.Errorf("%s doesn't name %q", file, n)
 				}
 			}
+		}
+	})
+
+	// Task templates and views (https://github.com/sethkor/connect-backup/issues/119)
+	t.Run("task templates and views backed up", func(t *testing.T) {
+		keys := e.keys(t, src)
+		checked := 0
+		if err := s.unseeded[seedStepTaskTemplate]; err != nil {
+			t.Logf("the role is denied seeding the task templates, so their checks are skipped: %v", err)
+		} else if e.denied[string(TaskTemplates)+"/"] {
+			t.Log("the role is denied backing up task templates, so their checks are skipped")
+		} else {
+			for name, active := range map[string]bool{seedTaskTemplate: true, seedInactiveTaskTemplate: false} {
+				key := "task-templates/" + safeFileName(name)
+				if !slices.Contains(keys, key) {
+					t.Errorf("no %s in the backup", key)
+					continue
+				}
+				checked++
+				var tt taskTemplateBackup
+				if err := decodeBackup(e.get(t, src+key), &tt); err != nil {
+					t.Errorf("task template %q: %v", name, err)
+					continue
+				}
+				if !active {
+					if tt.Status != types.TaskTemplateStatusInactive {
+						t.Errorf("task template %q: status %s, want INACTIVE", name, tt.Status)
+					}
+					continue
+				}
+				hasField := slices.ContainsFunc(tt.Fields, func(f types.TaskTemplateField) bool {
+					return f.Id != nil && aws.ToString(f.Id.Name) == seedTaskField && f.Type == types.TaskTemplateFieldTypeText
+				})
+				if aws.ToString(tt.ContactFlowId) != s.flowIDs[seedPlainFlow] ||
+					tt.Status != types.TaskTemplateStatusActive || !hasField {
+					t.Errorf("task template %q: flow %q, status %s, fields %+v; want the plain flow's ID, ACTIVE and a "+
+						"%s text field", name, aws.ToString(tt.ContactFlowId), tt.Status, tt.Fields, seedTaskField)
+				}
+			}
+		}
+		if err := s.unseeded[seedStepViews]; err != nil {
+			t.Logf("the role is denied seeding the views, so their checks are skipped: %v", err)
+		} else if e.denied[string(Views)+"/"] {
+			t.Log("the role is denied backing up views, so their checks are skipped")
+		} else {
+			for _, want := range []struct {
+				name      string
+				status    types.ViewStatus
+				content   *types.ViewInputContent
+				published *types.ViewInputContent // under Published
+			}{
+				{seedView, types.ViewStatusPublished, seedViewContent, nil},
+				{seedSavedView, types.ViewStatusSaved, seedViewContent, nil},
+				{seedEditedView, types.ViewStatusSaved, seedEditedContent, seedViewContent},
+			} {
+				key := "views/" + safeFileName(want.name)
+				if !slices.Contains(keys, key) {
+					t.Errorf("no %s in the backup", key)
+					continue
+				}
+				checked++
+				var v viewBackup
+				if err := decodeBackup(e.get(t, src+key), &v); err != nil {
+					t.Errorf("view %q: %v", want.name, err)
+					continue
+				}
+				if v.Status != want.status || !sameViewContent(v.Content, want.content) || v.Versions == nil {
+					t.Errorf("view %q: status %s, content %+v, versions %+v; want %s, the seeded content and its "+
+						"versions", want.name, v.Status, v.Content, v.Versions, want.status)
+				}
+				if want.published == nil && v.Published != nil {
+					t.Errorf("view %q has Published (%+v), want none", want.name, v.Published.Content)
+				}
+				if want.published != nil && (v.Published == nil || !sameViewContent(v.Published.Content, want.published)) {
+					t.Errorf("view %q's published content: %+v, want the seeded one", want.name, v.Published)
+				}
+				if want.name == seedView && len(v.Versions) == 0 {
+					t.Errorf("view %q has no versions, want the seeded one", want.name)
+				}
+			}
+		}
+		if checked == 0 {
+			t.Skip("neither task templates nor views could be seeded and backed up")
 		}
 	})
 
@@ -2225,6 +2315,17 @@ func contentLogic(t *testing.T, content string) map[string]any {
 		t.Fatalf("content: %v", err)
 	}
 	return map[string]any{"StartAction": c["StartAction"], "Actions": c["Actions"]}
+}
+
+// sameViewContent reports whether a view's content holds the template (as JSON: Connect may write it its own way) and
+// actions seeded
+func sameViewContent(got *types.ViewContent, want *types.ViewInputContent) bool {
+	if got == nil || want == nil || !slices.Equal(got.Actions, want.Actions) {
+		return false
+	}
+	var g, w any
+	return json.Unmarshal([]byte(aws.ToString(got.Template)), &g) == nil &&
+		json.Unmarshal([]byte(aws.ToString(want.Template)), &w) == nil && reflect.DeepEqual(g, w)
 }
 
 // seededFormItems reports whether items are seedFormItems as Connect gives them back: a section holding the
