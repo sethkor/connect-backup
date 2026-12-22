@@ -518,6 +518,25 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+Where an entry says to deploy the new `lambda/template.yaml`, that's for a backup scheduled as a [Lambda](#lambda). From
+your clone, with the `env-local.mk` you first deployed it with, check out the version and deploy it again, which updates
+the function's code and its permissions together:
+
+```
+git fetch --tags
+git checkout vX.Y.Z
+make lambda
+make sam-deploy
+```
+
+A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
+your role is made some other way, add the entry's actions to that role instead.
+
+### To v0.10.1 (from v0.10.0)
+Nothing to change. Homebrew and winget now point here when they install or upgrade, as do the release notes, and a
+backup or restore that Connect denies a call says where to find the IAM actions this version needs. Coming from v0.9.0
+or older? Read the entries below too: v0.10.0 needs new IAM actions, and `--into-another-instance` for some restores.
+
 ### To v0.10.0 (from v0.9.0)
 The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
 (`common/default-vocabularies.json`) (https://github.com/sethkor/connect-backup/issues/121).
