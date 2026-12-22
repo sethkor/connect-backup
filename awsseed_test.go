@@ -997,12 +997,12 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 	name := &types.TaskTemplateFieldIdentifier{Name: aws.String("Name")}
 	for template, active := range map[string]bool{seedTaskTemplate: true, seedInactiveTaskTemplate: false} {
 		fields := []types.TaskTemplateField{{Id: name, Type: types.TaskTemplateFieldTypeName}}
-		var flow *string
-		status := types.TaskTemplateStatusInactive
+		// Connect needs a flow (or a quick connect field) on every template, inactive too
+		flow, status := aws.String(s.flowIDs[seedPlainFlow]), types.TaskTemplateStatusInactive
 		if active {
 			fields = append(fields, types.TaskTemplateField{Id: &types.TaskTemplateFieldIdentifier{
 				Name: aws.String(seedTaskField)}, Type: types.TaskTemplateFieldTypeText, Description: aws.String(seedDescription)})
-			flow, status = aws.String(s.flowIDs[seedPlainFlow]), types.TaskTemplateStatusActive
+			status = types.TaskTemplateStatusActive
 		}
 		if id := ids[template]; id != nil {
 			if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
