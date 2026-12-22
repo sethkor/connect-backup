@@ -141,7 +141,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
   description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
   value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
-  back as a newer active version), each where it was seeded, the custom agent status (its description and state;
+  back as a newer active version; a scored draft with a weight of 0 is also made with `--create`, restored in place,
+  activated and deleted, once with weights on its questions and once on its sections), each where it was seeded, the custom agent status (its description and state;
   Available and Offline are left alone), the seeded security profile (its description and permissions), the active
   task template (its description and status), the edited view (its published content changed: the restore publishes
   the backup's and saves the edits over it) and the seeded hours of operation (their description, an override
@@ -197,7 +198,9 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
 seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
-`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so.
+`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so. The
+scored drafts the tests make are deleted with it too: without it their checks fail, and the next run, which can't delete
+the ones left, skips every evaluation form check.
 For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded

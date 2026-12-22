@@ -17,6 +17,16 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.11.0 (from v0.10.1)
+**Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
+makes no new version of it. A task template restored into another instance names that instance's quick connects in its
+fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed when the view
+has versions but Connect won't describe its published content: it's written without that content, as before, but the
+backup now exits non-zero.
+
+**IAM.** An in-place restore of an evaluation form whose latest version isn't active also needs
+`connect:ListEvaluationForms` on the instance, to find the active one.
+
 ## To v0.10.1 (from v0.10.0)
 Nothing to change. Homebrew and winget now point here when they install or upgrade, as do the release notes, and when
 Connect denies a call during a backup, restore or rename, the tool says where to find the IAM actions this version
