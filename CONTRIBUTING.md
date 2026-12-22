@@ -180,7 +180,9 @@ write); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` 
 the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
-`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
+`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
+seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
+`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on
