@@ -237,8 +237,8 @@ number by its backed-up ID, not the number, and leave the number out of its file
 flow, as it is.
 
 ## How are email addresses restored?
-From an email address file, in place, to the address of the same ID in the instance the backup came from, or the same
-address in another. Restore puts back its display name and description (one the backup has none of is left as it is),
+From an email address file, in place, to the address of the same ID in the instance the backup came from (or, if it was
+deleted and made again, the same address), or the same address in another. Restore puts back its display name and description (one the backup has none of is left as it is),
 its alias and its tags. With `--create ADDRESS` it makes a new address with them, whose email domain must be set up in
 the instance first: Connect refuses it otherwise, and the error says so. An alias serves one address, so it goes with the
 backed-up address only, not with one made under another. An address has one alias at most: when the instance's has a
@@ -259,7 +259,7 @@ since are put back. With `--create` it makes a new queue with the backup's setti
 outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
 came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). So must the
 queue's email addresses: its default outbound one is set to the backup's, and those it lacks are added, but none is
-removed, nor a default the backup has none of. A queue can have 50: one that would end up with more is refused before it's
+removed, nor a default the backup has none of. A queue can have 50, or 49 with no default outbound one: one that would end up with more is refused before it's
 changed (by `--all`, restored with its email addresses left as they are, and named at the end). A backup without `EmailAddresses` (from before v0.10.0, or the backup
 couldn't list them) leaves them as they are. If `--create` fails after the queue is made (setting a disabled queue's
 status, or adding its quick connects or email addresses), the error names the new queue's ID: restoring the file again in place would write to
