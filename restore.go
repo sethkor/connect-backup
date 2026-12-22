@@ -71,7 +71,7 @@ func (cr *ConnectRestore) s3API() S3API {
 var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, RoutingProfiles, Users, HoursOfOperation,
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, StorageConfigs, ApprovedOrigins, SecurityKeys,
-	IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations}
+	IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -136,6 +136,10 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreAuthenticationProfiles(ctx)
 	case AttachedFilesConfigurations:
 		return cr.restoreAttachedFilesConfigurations(ctx)
+	case EvaluationForms:
+		return cr.restoreEvaluationForm(ctx)
+	case Rules:
+		return cr.restoreRule(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

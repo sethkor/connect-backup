@@ -616,7 +616,8 @@ func TestRunRestore(t *testing.T) {
 		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
 		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
 		"agent-statuses", "predefined-attributes", "instance-storage-configs", "approved-origins", "security-keys",
-		"integration-associations", "authentication-profiles", "attached-files-configurations"}) {
+		"integration-associations", "authentication-profiles", "attached-files-configurations", "evaluation-forms",
+		"rules"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {

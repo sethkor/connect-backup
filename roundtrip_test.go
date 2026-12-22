@@ -454,6 +454,65 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		t.Fatalf("no predefined attribute in the source for %s", file)
 		return nil
 	},
+	Rules: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, r := range testRules() {
+			if aws.ToString(r.Name)+jsonExtn != file {
+				continue
+			}
+			id := aws.String(testInstanceID)
+			if newName != "" {
+				return []interface{}{&connect.CreateRuleInput{InstanceId: id, Name: aws.String(newName),
+					TriggerEventSource: r.TriggerEventSource, Function: r.Function, Actions: r.Actions,
+					PublishStatus: r.PublishStatus, PreEvaluationFilters: r.PreEvaluationFilters, Tags: restoredTags(r.Tags)}}
+			}
+			calls := []interface{}{&connect.UpdateRuleInput{InstanceId: id, RuleId: r.RuleId, Name: r.Name,
+				Function: r.Function, Actions: r.Actions, PublishStatus: r.PublishStatus,
+				PreEvaluationFilters: r.PreEvaluationFilters}}
+			if r.Tags != nil {
+				calls = append(calls, &connect.TagResourceInput{ResourceArn: r.RuleArn, Tags: restoredTags(r.Tags)})
+			}
+			return calls
+		}
+		t.Fatalf("no rule in the source for %s", file)
+		return nil
+	},
+	// The active form is restored over the source's latest version, a draft (version 2, which isn't locked), and that
+	// version activated; the form never activated is restored over its one draft version and stays a draft
+	EvaluationForms: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, f := range []types.EvaluationForm{testEvaluationForm(1), testDraftEvaluationForm()} {
+			if aws.ToString(f.EvaluationFormId)+jsonExtn != file {
+				continue
+			}
+			id := aws.String(testInstanceID)
+			active := f.Status == types.EvaluationFormVersionStatusActive
+			if newName != "" {
+				calls := []interface{}{&connect.CreateEvaluationFormInput{InstanceId: id, Title: aws.String(newName),
+					Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy, Tags: restoredTags(f.Tags)}}
+				if active {
+					calls = append(calls, &connect.ActivateEvaluationFormInput{InstanceId: id,
+						EvaluationFormId: aws.String(testNewEvaluationFormID), EvaluationFormVersion: 1})
+				}
+				return calls
+			}
+			latest := int32(1)
+			if active {
+				latest = 2
+			}
+			calls := []interface{}{&connect.UpdateEvaluationFormInput{InstanceId: id, EvaluationFormId: f.EvaluationFormId,
+				EvaluationFormVersion: latest, CreateNewVersion: aws.Bool(false), Title: f.Title,
+				Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy}}
+			if active {
+				calls = append(calls, &connect.ActivateEvaluationFormInput{InstanceId: id,
+					EvaluationFormId: f.EvaluationFormId, EvaluationFormVersion: latest})
+			}
+			if f.Tags != nil {
+				calls = append(calls, &connect.TagResourceInput{ResourceArn: f.EvaluationFormArn, Tags: restoredTags(f.Tags)})
+			}
+			return calls
+		}
+		t.Fatalf("no evaluation form in the source for %s", file)
+		return nil
+	},
 }
 
 // tagged is the TagResource call an in-place restore makes for the object at arn: the source's tags, less AWS's own

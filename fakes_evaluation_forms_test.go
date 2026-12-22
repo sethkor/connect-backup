@@ -147,3 +147,32 @@ func (f *fakeConnect) DescribeEvaluationForm(_ context.Context, in *connect.Desc
 	}
 	return &connect.DescribeEvaluationFormOutput{EvaluationForm: &form}, nil
 }
+
+// testNewEvaluationFormID is the ID CreateEvaluationForm gives the form it makes
+const testNewEvaluationFormID = "00000000-0000-0000-0000-000000000125"
+
+func (f *fakeConnect) CreateEvaluationForm(_ context.Context, in *connect.CreateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.CreateEvaluationFormOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateEvaluationForm"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateEvaluationFormOutput{EvaluationFormId: aws.String(testNewEvaluationFormID)}, nil
+}
+
+// UpdateEvaluationForm answers with the version it changed: the next one when it makes a new version
+func (f *fakeConnect) UpdateEvaluationForm(_ context.Context, in *connect.UpdateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.UpdateEvaluationFormOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["UpdateEvaluationForm"]; err != nil {
+		return nil, err
+	}
+	version := in.EvaluationFormVersion
+	if aws.ToBool(in.CreateNewVersion) {
+		version++
+	}
+	return &connect.UpdateEvaluationFormOutput{EvaluationFormId: in.EvaluationFormId, EvaluationFormVersion: version}, nil
+}
+
+func (f *fakeConnect) ActivateEvaluationForm(_ context.Context, in *connect.ActivateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.ActivateEvaluationFormOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.ActivateEvaluationFormOutput{}, f.errs["ActivateEvaluationForm"]
+}

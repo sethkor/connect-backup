@@ -1,6 +1,8 @@
 package connect_backup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -239,5 +242,80 @@ func TestEvaluationFormUnionsRoundTrip(t *testing.T) {
 		if err := decodeBackup([]byte(bad), &types.EvaluationForm{}); err == nil {
 			t.Errorf("decodeBackup(%s) gave no error", bad)
 		}
+	}
+}
+
+// TestRestoreEvaluationFormIntoAnotherInstance restores the active form over the target's of its title: a new version
+// of the target's (its latest is locked), with the review notification's user mapped, then activated and tagged
+func TestRestoreEvaluationFormIntoAnotherInstance(t *testing.T) {
+	source := copyBackupWith(t, EvaluationForms, testEvaluationFormID, func(f *types.EvaluationForm) {
+		f.ReviewConfiguration = &types.EvaluationReviewConfiguration{EligibilityDays: 7,
+			ReviewNotificationRecipients: []types.EvaluationReviewNotificationRecipient{{
+				Type:  types.EvaluationReviewNotificationRecipientTypeUserId,
+				Value: &types.EvaluationReviewNotificationRecipientValue{UserId: aws.String(testUserID)}}}}
+	})
+	target := targetFrom(t, EvaluationForms, Users)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: EvaluationForms,
+		ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := target.writeNames(); !slices.Equal(names, []string{"UpdateEvaluationForm", "ActivateEvaluationForm",
+		"TagResource"}) {
+		t.Fatalf("calls %q, want the form updated, activated and tagged", names)
+	}
+	noSourceIDs(t, target.writes)
+	in := target.writes[0].(*connect.UpdateEvaluationFormInput)
+	if aws.ToString(in.EvaluationFormId) != targetID(testEvaluationFormID) || in.EvaluationFormVersion != 1 ||
+		!aws.ToBool(in.CreateNewVersion) {
+		t.Errorf("updated form %s version %d (new version %v), want a new version of the target's %s version 1",
+			aws.ToString(in.EvaluationFormId), in.EvaluationFormVersion, aws.ToBool(in.CreateNewVersion),
+			targetID(testEvaluationFormID))
+	}
+	if !reflect.DeepEqual(in.Items, testEvaluationForm(1).Items) {
+		t.Errorf("form's items %s, want the backup's", dump(reflect.ValueOf(in.Items)))
+	}
+	if got := aws.ToString(in.ReviewConfiguration.ReviewNotificationRecipients[0].Value.UserId); got != targetID(testUserID) {
+		t.Errorf("review notification goes to user %s, want the target's %s", got, targetID(testUserID))
+	}
+	if a := target.writes[1].(*connect.ActivateEvaluationFormInput); a.EvaluationFormVersion != 2 {
+		t.Errorf("activated version %d, want the new version, 2", a.EvaluationFormVersion)
+	}
+}
+
+// TestRestoreEvaluationFormFails checks a failed update activates nothing, a failed activation is returned naming the
+// form and version, and a form the target hasn't is refused, saying to use --create
+func TestRestoreEvaluationFormFails(t *testing.T) {
+	source := filepath.Join(goldenBackup, string(EvaluationForms), testEvaluationFormID+jsonExtn)
+	for _, tt := range []struct{ method, want string }{
+		{"UpdateEvaluationForm", "could not update evaluation form"},
+		{"ActivateEvaluationForm", `could not activate evaluation form "example-evaluation-form" version 2`},
+	} {
+		dst := failing(tt.method, errBoom)
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: EvaluationForms,
+			ConnectSvc: dst}
+		err := cr.Restore(context.Background())
+		if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s fails: Restore() = %v, want %q", tt.method, err, tt.want)
+		}
+		for _, c := range dst.calls {
+			if _, ok := c.(*connect.TagResourceInput); ok {
+				t.Errorf("%s fails: tagged anyway", tt.method)
+			}
+			if _, ok := c.(*connect.ActivateEvaluationFormInput); ok && tt.method == "UpdateEvaluationForm" {
+				t.Error("activated after the update failed")
+			}
+		}
+	}
+
+	empty := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: source, Element: EvaluationForms,
+		ConnectSvc: empty}
+	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) ||
+		!strings.Contains(err.Error(), `--create "example-evaluation-form"`) {
+		t.Errorf("Restore() = %v, want ErrUnmapped saying to use --create", err)
+	}
+	if len(empty.writes) != 0 {
+		t.Errorf("changed the instance: %q", empty.writeNames())
 	}
 }

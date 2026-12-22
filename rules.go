@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -44,4 +45,206 @@ func (cb ConnectBackup) backupRule(ctx context.Context, v types.RuleSummary) err
 		return cb.done(Rules, fmt.Errorf("describe rule %q: Connect returned no rule", name))
 	}
 	return cb.done(Rules, wrapf(cb.TheWriter.write(*result.Rule), "write rule %q", name))
+}
+
+// restoreRule restores a rule file: its conditions, actions and publish status, then its tags. With --create, a new
+// rule is made under the new name, with the backed-up event source. In another instance the rule restored over is the
+// one of its name there (remap.go), and what the rule names by ID is mapped to the target's object of the same name: a
+// task action's flow, a notification's users, an automated evaluation's form, and each ID in its conditions (a queue,
+// say) that's a backed-up object's. A reference restore can't map (a Cases template or field, a third-party event
+// source's integration, an ID in the conditions the backup has no object for, such as a task template's) refuses the
+// restore before anything changes. Connect can't change an existing rule's event source, so an in-place restore keeps
+// the target rule's.
+func (cr *ConnectRestore) restoreRule(ctx context.Context) error {
+	var r types.Rule
+	if err := cr.readJSON(ctx, cr.Source, &r); err != nil {
+		return err
+	}
+	if r.RuleId == nil || r.Name == nil {
+		return errors.New("no RuleId and Name in rule source " + cr.Source)
+	}
+	m := cr.mapper(r.RuleArn)
+	svc := cr.connectAPI()
+
+	function, err := m.mapRuleFunction(ctx, r.Function)
+	if err != nil {
+		return fmt.Errorf("rule %q: %w", *r.Name, err)
+	}
+	actions, err := m.mapRuleActions(ctx, r.Actions)
+	if err != nil {
+		return fmt.Errorf("rule %q: %w", *r.Name, err)
+	}
+
+	if cr.NewName != "" {
+		trigger := r.TriggerEventSource
+		if trigger != nil && trigger.IntegrationAssociationId != nil && !m.sameInstance() {
+			return fmt.Errorf("rule %q: %w: its event source is integration association %s, which restore can't map "+
+				"into another instance", *r.Name, ErrUnmapped, *trigger.IntegrationAssociationId)
+		}
+		created, err := svc.CreateRule(ctx, &connect.CreateRuleInput{
+			InstanceId: cr.ConnectInstanceId, Name: aws.String(cr.NewName), TriggerEventSource: trigger,
+			Function: function, Actions: actions, PublishStatus: r.PublishStatus,
+			PreEvaluationFilters: r.PreEvaluationFilters, Tags: restoredTags(r.Tags),
+		})
+		if err != nil {
+			return fmt.Errorf("could not create rule: %w", err)
+		}
+		m.made(Rules, objectRef{id: *r.RuleId, name: cr.NewName, own: cr.NewName}, created.RuleId)
+		return nil
+	}
+
+	id, err := m.objectID(ctx, Rules, r.RuleId, *r.Name)
+	if err != nil {
+		return err
+	}
+	if m.madeNow[Rules][aws.ToString(id)] {
+		return nil // made by this restore's create pass (restore --all --create-missing), with everything
+	}
+	if _, err := svc.UpdateRule(ctx, &connect.UpdateRuleInput{
+		InstanceId: cr.ConnectInstanceId, RuleId: id, Name: r.Name, Function: function, Actions: actions,
+		PublishStatus: r.PublishStatus, PreEvaluationFilters: r.PreEvaluationFilters,
+	}); err != nil {
+		return fmt.Errorf("could not update rule %q: %w", *r.Name, err)
+	}
+	if err := cr.restoreTags(ctx, svc, r.RuleArn, id, r.Tags); err != nil {
+		return fmt.Errorf("rule %q: %w", *r.Name, err)
+	}
+	return nil
+}
+
+// ruleFunctionRefs are the types an ID in a rule's conditions is looked for among, in the backup, to map it into
+// another instance
+var ruleFunctionRefs = []ConnectElement{Queues, RoutingProfiles, Users, UserHierarchyGroups, Flows, FlowModules,
+	HoursOfOperation, QuickConnects, SecurityProfiles, AgentStatuses, Prompts, PhoneNumbers, EvaluationForms, Rules}
+
+// bareIDPattern is an ID as Connect gives its objects', anywhere in a rule's conditions
+var bareIDPattern = regexp.MustCompile(uuidPart)
+
+// mapRuleFunction maps a rule's conditions (Connect's Rules Function language, a JSON string) into the target: their
+// ARNs as a flow's content's are (mapContent), and each ID that stands alone (a queue's, in a condition on the
+// contact's queue) to the target's object of the same name, found by looking the ID up in the backup's objects
+// (ruleFunctionRefs). In the instance the backup came from, an ID is changed only for an object this restore made
+// again. An ID the backup has no object for can't be mapped into another instance, and refuses the restore, naming it:
+// a task template's, say, which this version doesn't back up.
+func (m *mapper) mapRuleFunction(ctx context.Context, function *string) (*string, error) {
+	mapped, err := m.mapContent(ctx, function)
+	if err != nil || mapped == nil {
+		return mapped, err
+	}
+	s := *mapped
+	var errs []error
+	var out []byte
+	last := 0
+	for _, loc := range bareIDPattern.FindAllStringIndex(s, -1) {
+		// An ID inside an ARN (after its "/" or ":") was mapped with the ARN
+		if loc[0] > 0 && (s[loc[0]-1] == '/' || s[loc[0]-1] == ':') {
+			continue
+		}
+		id, err := m.mapBareID(ctx, s[loc[0]:loc[1]])
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out = append(out, s[last:loc[0]]...)
+		out = append(out, id...)
+		last = loc[1]
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	out = append(out, s[last:]...)
+	return aws.String(string(out)), nil
+}
+
+// mapBareID is the target's ID for id, an ID in a rule's conditions (mapRuleFunction)
+func (m *mapper) mapBareID(ctx context.Context, id string) (string, error) {
+	for _, element := range ruleFunctionRefs {
+		if made, ok := m.created[element][id]; ok {
+			return made, nil
+		}
+	}
+	if m.sameInstance() {
+		return id, nil
+	}
+	if id == m.source.id {
+		return m.target.id, nil
+	}
+	for _, element := range ruleFunctionRefs {
+		x, err := m.sourceIndex(ctx, element)
+		if err != nil {
+			return "", err
+		}
+		if _, ok := x.byID[id]; ok {
+			mapped, err := m.refID(ctx, element, aws.String(id), "")
+			if err != nil {
+				return "", err
+			}
+			return *mapped, nil
+		}
+	}
+	return "", fmt.Errorf("%w: its conditions name %s, which is no object's in the backup, so it can't be matched "+
+		"in instance %s", ErrUnmapped, id, m.target.id)
+}
+
+// mapRuleActions maps the IDs a rule's actions name into the target: a task action's flow, a notification's users
+// and an automated evaluation's form. A Cases action (a template, fields, an SLA's field) or an information extraction
+// can't be mapped into another instance, and refuses the restore.
+func (m *mapper) mapRuleActions(ctx context.Context, actions []types.RuleAction) ([]types.RuleAction, error) {
+	if actions == nil {
+		return nil, nil
+	}
+	out := make([]types.RuleAction, len(actions))
+	var errs []error
+	for i, a := range actions {
+		if t := a.TaskAction; t != nil {
+			c := *t
+			flow, err := m.refID(ctx, Flows, c.ContactFlowId, "")
+			errs = append(errs, err)
+			c.ContactFlowId = flow
+			a.TaskAction = &c
+		}
+		if n := a.SendNotificationAction; n != nil {
+			c := *n
+			var err1, err2 error
+			c.Recipient, err1 = m.mapRecipient(ctx, c.Recipient)
+			c.Exclusion, err2 = m.mapRecipient(ctx, c.Exclusion)
+			errs = append(errs, err1, err2)
+			a.SendNotificationAction = &c
+		}
+		if n := a.SendInAppNotificationAction; n != nil {
+			c := *n
+			var err1, err2 error
+			c.Recipient, err1 = m.mapRecipient(ctx, c.Recipient)
+			c.Exclusion, err2 = m.mapRecipient(ctx, c.Exclusion)
+			errs = append(errs, err1, err2)
+			a.SendInAppNotificationAction = &c
+		}
+		if e := a.SubmitAutoEvaluationAction; e != nil {
+			c := *e
+			form, err := m.refID(ctx, EvaluationForms, c.EvaluationFormId, "")
+			errs = append(errs, err)
+			c.EvaluationFormId = form
+			a.SubmitAutoEvaluationAction = &c
+		}
+		if !m.sameInstance() && (a.CreateCaseAction != nil || a.UpdateCaseAction != nil ||
+			(a.AssignSlaAction != nil && a.AssignSlaAction.CaseSlaConfiguration != nil) ||
+			(a.ExtractInformationAction != nil && len(a.ExtractInformationAction.RulesExtractionDefinitions) > 0)) {
+			errs = append(errs, fmt.Errorf("%w: its %s action names Cases templates or fields, or extraction "+
+				"definitions, which restore doesn't back up, so it can't be matched in instance %s", ErrUnmapped,
+				a.ActionType, m.target.id))
+		}
+		out[i] = a
+	}
+	return out, errors.Join(errs...)
+}
+
+// mapRecipient maps a notification's users into the target; their user tags are kept as they are
+func (m *mapper) mapRecipient(ctx context.Context, r *types.NotificationRecipientType) (*types.NotificationRecipientType, error) {
+	if r == nil {
+		return nil, nil
+	}
+	c := *r
+	ids, err := m.refIDs(ctx, Users, c.UserIds)
+	c.UserIds = ids
+	return &c, err
 }

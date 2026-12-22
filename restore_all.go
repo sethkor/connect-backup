@@ -38,7 +38,9 @@ type backupStep struct {
 // either, and go before the queues that can name them. Security profiles are made without their flow modules before
 // anything refers to them, and restored whole once the modules exist. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
-// connects exist. Phone numbers go last, routed to their flows once those are published; one the instance hasn't
+// connects exist. Evaluation forms (whose review notifications name users) and then rules (whose actions name flows,
+// users and evaluation forms, and whose conditions name queues and the like) go once the flows are published. Phone
+// numbers go last, routed to their flows once those are published; one the instance hasn't
 // claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type
 // from its file in common/ (integrationSteps).
 var backupSteps = []backupStep{
@@ -65,6 +67,8 @@ var backupSteps = []backupStep{
 	{element: FlowModules, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: Flows, restore: true},
+	{element: EvaluationForms, create: true, restore: true},
+	{element: Rules, create: true, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
 }
 

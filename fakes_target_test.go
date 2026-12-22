@@ -612,3 +612,50 @@ func (f *fakeTarget) UpdateAttachedFilesConfiguration(_ context.Context, in *con
 	f.writes = append(f.writes, in)
 	return &connect.UpdateAttachedFilesConfigurationOutput{}, nil
 }
+
+// The target's rules and evaluation forms, listed by name and title. Each form is described as at version 1, active
+// (so locked): restoring over it makes a new version.
+func (f *fakeTarget) ListRules(context.Context, *connect.ListRulesInput, ...func(*connect.Options)) (*connect.ListRulesOutput, error) {
+	return &connect.ListRulesOutput{RuleSummaryList: summaries(f, Rules, func(id, arn, name *string) types.RuleSummary {
+		return types.RuleSummary{RuleId: id, RuleArn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) CreateRule(_ context.Context, in *connect.CreateRuleInput, _ ...func(*connect.Options)) (*connect.CreateRuleOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateRuleOutput{RuleId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateRule(_ context.Context, in *connect.UpdateRuleInput, _ ...func(*connect.Options)) (*connect.UpdateRuleOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateRuleOutput{}, nil
+}
+
+func (f *fakeTarget) ListEvaluationForms(context.Context, *connect.ListEvaluationFormsInput, ...func(*connect.Options)) (*connect.ListEvaluationFormsOutput, error) {
+	return &connect.ListEvaluationFormsOutput{EvaluationFormSummaryList: summaries(f, EvaluationForms,
+		func(id, arn, name *string) types.EvaluationFormSummary {
+			return types.EvaluationFormSummary{EvaluationFormId: id, EvaluationFormArn: arn, Title: name,
+				ActiveVersion: aws.Int32(1), LatestVersion: 1}
+		})}, nil
+}
+
+func (f *fakeTarget) DescribeEvaluationForm(_ context.Context, in *connect.DescribeEvaluationFormInput, _ ...func(*connect.Options)) (*connect.DescribeEvaluationFormOutput, error) {
+	return &connect.DescribeEvaluationFormOutput{EvaluationForm: &types.EvaluationForm{EvaluationFormId: in.EvaluationFormId,
+		EvaluationFormVersion: 1, Locked: true, Status: types.EvaluationFormVersionStatusActive}}, nil
+}
+
+func (f *fakeTarget) CreateEvaluationForm(_ context.Context, in *connect.CreateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.CreateEvaluationFormOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateEvaluationFormOutput{EvaluationFormId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateEvaluationForm(_ context.Context, in *connect.UpdateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.UpdateEvaluationFormOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateEvaluationFormOutput{EvaluationFormId: in.EvaluationFormId,
+		EvaluationFormVersion: in.EvaluationFormVersion + 1}, nil
+}
+
+func (f *fakeTarget) ActivateEvaluationForm(_ context.Context, in *connect.ActivateEvaluationFormInput, _ ...func(*connect.Options)) (*connect.ActivateEvaluationFormOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.ActivateEvaluationFormOutput{}, nil
+}

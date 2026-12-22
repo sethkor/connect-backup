@@ -110,7 +110,9 @@ time: every run changes the same instances.
   feature, so that file isn't required); restore a routing profile (a queue, its agent availability timer and its
   manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
   description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
-  value added), the custom agent status (its description and state; Available and Offline are left alone), the seeded
+  value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
+  back as a newer active version), each where it was seeded, the custom agent status (its description and state;
+  Available and Offline are left alone), the seeded
   security profile (its description and permissions) and the seeded hours of operation (their description, an override
   changed and one added, the child hours unlinked), the test function (unlinked) and `AUTO_RESOLVE_BEST_VOICES`
   (flipped: the role is denied the attributes that take or place calls, which the test leaves alone) in place after
@@ -149,7 +151,10 @@ environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), e
 `CB_AWS_TEST_RULES=1` says the test account has rules and evaluation forms (Contact Lens on): the seeder then fails
 when Connect refuses to make the rule or the form, where unset it skips their checks, saying so (access denied is
 skipped either way); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
-the account's support is confirmed.
+the account's support is confirmed. For the rule and evaluation form checks to run, the role needs
+`connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
+`connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
+`connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

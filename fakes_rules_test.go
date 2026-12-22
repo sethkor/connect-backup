@@ -104,3 +104,19 @@ func (f *fakeConnect) DescribeRule(_ context.Context, in *connect.DescribeRuleIn
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such rule")}
 }
+
+// testNewRuleID is the ID CreateRule gives the rule it makes
+const testNewRuleID = "00000000-0000-0000-0000-000000000124"
+
+func (f *fakeConnect) CreateRule(_ context.Context, in *connect.CreateRuleInput, _ ...func(*connect.Options)) (*connect.CreateRuleOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateRule"]; err != nil {
+		return nil, err
+	}
+	return &connect.CreateRuleOutput{RuleId: aws.String(testNewRuleID)}, nil
+}
+
+func (f *fakeConnect) UpdateRule(_ context.Context, in *connect.UpdateRuleInput, _ ...func(*connect.Options)) (*connect.UpdateRuleOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateRuleOutput{}, f.errs["UpdateRule"]
+}

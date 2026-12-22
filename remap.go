@@ -98,6 +98,9 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
+	// pass needn't restore again
+	madeNow map[ConnectElement]map[string]bool
 	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
 	// couldn't write), for its error at the end
 	skipped []string
@@ -157,6 +160,13 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 		m.created[element] = map[string]string{}
 	}
 	m.created[element][r.id] = *id
+	if m.madeNow == nil {
+		m.madeNow = map[ConnectElement]map[string]bool{}
+	}
+	if m.madeNow[element] == nil {
+		m.madeNow[element] = map[string]bool{}
+	}
+	m.madeNow[element][*id] = true
 	if x := m.targets[element]; x != nil {
 		x.add(objectRef{id: *id, name: r.name, own: r.own})
 	}
@@ -345,6 +355,9 @@ var backupRefFields = map[ConnectElement]refFields{
 	PredefinedAttributes: {"", "Name", "", "Name"},
 	PhoneNumbers:         {"PhoneNumber", "PhoneNumberId", "PhoneNumberArn", "PhoneNumber"},
 	UserHierarchyGroups:  {"", "Id", "Arn", "Name"},
+	Rules:                {"", "RuleId", "RuleArn", "Name"},
+	// An evaluation form is matched by its title
+	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -514,6 +527,20 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			})
 	case UserHierarchyGroups:
 		err = m.listGroups(ctx, x)
+	case Rules:
+		err = eachPage(ctx, connect.NewListRulesPaginator(m.svc, &connect.ListRulesInput{InstanceId: in}),
+			func(o *connect.ListRulesOutput) {
+				for _, v := range o.RuleSummaryList {
+					add(v.RuleId, v.RuleArn, v.Name)
+				}
+			})
+	case EvaluationForms:
+		err = eachPage(ctx, connect.NewListEvaluationFormsPaginator(m.svc, &connect.ListEvaluationFormsInput{InstanceId: in}),
+			func(o *connect.ListEvaluationFormsOutput) {
+				for _, v := range o.EvaluationFormSummaryList {
+					add(v.EvaluationFormId, v.EvaluationFormArn, v.Title)
+				}
+			})
 	default:
 		return nil, fmt.Errorf("%s can't be matched by name", element)
 	}
@@ -586,6 +613,8 @@ var arnTypes = map[string]ConnectElement{
 	"security-profile":     SecurityProfiles,
 	"agent-group":          UserHierarchyGroups,
 	"agent-state":          AgentStatuses,
+	"rule":                 Rules,
+	"evaluation-form":      EvaluationForms,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
 	"phone-number": PhoneNumbers,
 }

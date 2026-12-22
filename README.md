@@ -208,13 +208,13 @@ non-zero.
   (below): without them the backup reports the failures.
 - [X] Rules (Contact Lens rules and the other event sources' rules, drafts included): one file each in `rules/`, as
   `DescribeRule` gives it: its event source, its conditions (`Function`, as Connect holds it), its actions (the flow
-  a task action starts, the users a notification goes to, by ID) and tags
+  a task action starts, the users a notification goes to, by ID) and tags. Restore them with `--type rules` (below).
 - [X] Evaluation forms: one file each in `evaluation-forms/`, named for the form's ID (titles needn't be unique), as
   `DescribeEvaluationForm` gives its active version (its latest, a draft, if it was never activated): its sections and
   questions under `Items`, each an object named for its kind (`{"Section":{…}}`, `{"Question":{…}}`, and a question's
   `QuestionTypeProperties` as `{"Numeric":{…}}` and the like, as Connect's API sends them). A draft version newer than
   the active one isn't backed up. An item of a kind this version doesn't know fails that form rather than writing it
-  without the item.
+  without the item. Restore them with `--type evaluation-forms` (below).
 - [X] Instance
 - [X] Instance Attributes: `common/attributes.json`
 - [X] Lambda Functions ARN: `common/lambdas.json`
@@ -312,6 +312,10 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] Phone Numbers, in place only: their description, the flow they're routed to and their tags (restore never claims
   or releases a number): `--type phone-numbers`
 - [X] Agent Statuses, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
+- [X] Evaluation forms, as a new version, activated when the backed-up version was the active one: `--type
+  evaluation-forms`
+- [X] Rules, their conditions, actions and publish status (not their event source, which Connect can't change in
+  place): `--type rules` ([How are rules and evaluation forms restored?](#how-are-rules-and-evaluation-forms-restored))
 - [X] The instance's Lambda functions, Lex bots and attributes, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
@@ -326,10 +330,11 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers and security profiles get their tags back, as the restore's last step: passed to the create call with `--create`, and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
-never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
-holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
-Prompts get their tags back the same way.
+agent statuses, phone numbers, security profiles, evaluation forms and rules get their tags back. With `--create` the
+tags are passed to the create call; in place they're put on with `TagResource`, once the rest of the object is
+restored. Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the
+backup, by a tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves
+the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped. Prompts get their tags back the same way.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -372,8 +377,8 @@ restored into another instance unless the number has moved there.
 it came from) in dependency order: agent statuses (the custom ones), predefined attributes, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
-connects, flow modules, then the security profiles whole, flows, and last phone
-numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
+connects, flow modules, then the security profiles whole, flows, evaluation forms, rules (whose actions and conditions
+name flows, users, forms and queues), and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
 its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs when the target is another instance, or the backup doesn't say which it came from: those would point it at the backed-up instance's buckets
 and streams, so restore them there with `--type instance-storage-configs`. Not the instance's own Lambda functions, Lex
@@ -471,7 +476,11 @@ rows: restoring a backup taken with this version needs them, and restoring any r
 (older backups' included) needs `connect:UpdateRoutingProfileAgentAvailabilityTimer`.
 
 The backup now holds rules and evaluation forms (https://github.com/sethkor/connect-backup/issues/120): one file each in
-`rules/` and `evaluation-forms/`.
+`rules/` and `evaluation-forms/`. Restore puts them back: `restore --type evaluation-forms` and `--type rules`, and
+`restore --all` after the flows ([How are rules and evaluation forms
+restored?](#how-are-rules-and-evaluation-forms-restored)). For the role that runs `restore`, the
+[restore IAM table](#iam-policy) lists their actions; restoring into another instance or with `--all` also needs
+`connect:ListEvaluationForms` and `connect:ListRules`.
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListRules` and
 `connect:ListEvaluationForms` on the instance, `connect:DescribeRule` on `instance/*/rule/*` and
@@ -759,8 +768,8 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | Command | Actions |
 |---|---|
 | `restore` from S3 | `s3:GetObject` on the backup's objects; into another instance or with `--all`, `s3:ListBucket` on the backup's prefix too |
-| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
-| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
+| `restore` into another instance, or with `--all` | `connect:DescribeInstance`, and to match names the list of each type the restored objects refer to: `connect:ListHoursOfOperations`, `connect:ListQueues`, `connect:ListContactFlows`, `connect:ListContactFlowModules`, `connect:ListRoutingProfiles`, `connect:ListSecurityProfiles`, `connect:ListPrompts`, `connect:ListQuickConnects`, `connect:ListUsers`, `connect:ListAgentStatuses`, `connect:ListPredefinedAttributes`, `connect:ListPhoneNumbersV2` (on `phone-number/*` too), `connect:ListUserHierarchyGroups` with `connect:DescribeUserHierarchyGroup`, `connect:ListEvaluationForms`, `connect:ListRules`, and `connect:ListLambdaFunctions` for Lambda ARNs in flow content |
+| `restore --all` | the actions of the types it restores (`instance-storage-configs` into the same instance only, `approved-origins`, `security-keys`, `integration-associations`, `authentication-profiles`, `attached-files-configurations`, `agent-statuses`, `predefined-attributes`, `hours-of-operation`, `prompts`, `user-hierarchy-structures`, `user-hierarchy-groups`, `security-profiles`, `queues`, `routing-profiles`, `users`, `quick-connects`, `flows-module`, `flows`, `evaluation-forms`, `rules`, `phone-numbers`) below, with `--create-missing` their `--create` ones too; not the Lambda functions', Lex bots' and attributes' |
 | `restore --type flows` | `connect:UpdateContactFlowContent`; with `--create`, `connect:CreateContactFlow` |
 | `restore --type flows-module` | `connect:UpdateContactFlowModuleContent`, `connect:UpdateContactFlowModuleMetadata`; with `--create`, `connect:CreateContactFlowModule` and `connect:UpdateContactFlowModuleMetadata` (for an archived module) |
 | `restore --type queues` | `connect:UpdateQueueName`, `connect:UpdateQueueHoursOfOperation`, `connect:UpdateQueueMaxContacts`, `connect:UpdateQueueOutboundCallerConfig`, `connect:UpdateQueueStatus`, `connect:ListQueueQuickConnects`, `connect:AssociateQueueQuickConnects`, `connect:DisassociateQueueQuickConnects`; with `--create`, `connect:CreateQueue`, `connect:UpdateQueueStatus` (for a disabled queue) and `connect:AssociateQueueQuickConnects` |
@@ -775,6 +784,8 @@ or with `--create` (Connect checks it for tags passed to a create call too). Res
 | `restore --type phone-numbers` | `connect:ListPhoneNumbersV2` (on the instance and `phone-number/*`, to check the instance holds the number), `connect:UpdatePhoneNumberMetadata` (when the backup has a description) on `phone-number/*`, `connect:AssociatePhoneNumberContactFlow` (when it's routed to a flow) on the instance, the number and the flow, and `connect:TagResource` on `phone-number/*` for a tagged number; no `--create` |
 | `restore --type predefined-attributes` | `connect:ListPredefinedAttributes` (to find the attribute by name), `connect:UpdatePredefinedAttribute`; with `--create`, `connect:CreatePredefinedAttribute` |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
+| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
+| `restore --type rules` | `connect:UpdateRule` on `instance/*/rule/*`; with `--create`, `connect:CreateRule` |
 | `restore --type lambdas` | `connect:ListLambdaFunctions`, `connect:AssociateLambdaFunction`, `connect:DisassociateLambdaFunction` (the associate only when the backup holds a function the instance lacks, the disassociate only with `--remove-extras`), with `lambda:AddPermission` and `lambda:RemovePermission` on the functions for `connect.amazonaws.com` (Connect changes each function's resource policy as the caller) |
 | `restore --type lex-bots` | `connect:ListLexBots`, `connect:AssociateLexBot`, `connect:DisassociateLexBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with at least `lex:GetBot` and `iam:PutRolePolicy` on Connect's service-linked role (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
 | `restore --type lex-v2-bots` | `connect:ListBots`, `connect:AssociateBot`, `connect:DisassociateBot` (the associate only when the backup holds a bot the instance lacks, the disassociate only with `--remove-extras`), with `lex:DescribeBotAlias`, `lex:CreateResourcePolicy`, `lex:UpdateResourcePolicy`, `lex:DeleteResourcePolicy` and `iam:PutRolePolicy` on Connect's service-linked role, at least (and `iam:CreateServiceLinkedRole` if the instance has none yet), as the Connect console needs |
@@ -905,6 +916,27 @@ status gets the backup's name, description, state (enabled or disabled) and disp
 with `--create`, a new status is made with them. In another instance the status restored over is the one of its name
 there ([Restoring to another connect instance](#restoring-to-another-connect-instance)). Connect can't delete an agent
 status, so one made by mistake can only be disabled.
+
+#### How are rules and evaluation forms restored?
+An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
+version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and
+activates it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it
+has one, active. Every restore of a form makes a new version. With `--create`, a new form is made under the new title
+(and activated likewise). In another instance the form restored over is the one of the same title there, and the
+users its review notifications go to are mapped by name.
+
+`--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
+Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
+backed-up event source). In another instance the rule restored over is the one of the same name there, and what it
+names by ID is mapped by name: the flow a task action starts, the users a notification goes to (and those it
+excludes), the form an automated evaluation submits, and each ID in its conditions (Connect's rules language names
+queues, routing profiles and the like by ID), found by looking it up among the backup's objects. An ID in the
+conditions that's no backed-up object's (a task template's, which this version doesn't back up, or a value that
+merely looks like an ID), a Cases action (its template and fields aren't backed up), an information extraction or an
+event source that's a third-party integration (with `--create`) can't be mapped, and refuses the restore before
+anything changes. In the instance the backup came from, everything is sent as it was backed up. `restore --all`
+restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a form
+or rule it has just made with `--create-missing`.
 
 #### How is proficiency routing restored?
 Predefined attributes are named, with no ID, so `--type predefined-attributes` restores over the attribute of the same
