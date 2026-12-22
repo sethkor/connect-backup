@@ -105,7 +105,8 @@ time: every run changes the same instances.
   flow and field and each view's status, content, published content and versions (the role may be denied backing them
   up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
+  or describe call), a file for each active traffic distribution group the source has, with its distribution and users
+  (skipped, saying so, where the role is denied the calls or the instance has none), that `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots
   Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
@@ -166,6 +167,9 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
+Traffic distribution groups aren't seeded: they need an instance with a replica (Connect Global Resiliency), which the
+test instances aren't. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
+check there are none; without it that check is skipped, saying so.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

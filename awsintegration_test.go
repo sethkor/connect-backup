@@ -97,10 +97,16 @@ var deniable = map[string]string{
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
-	"connect:ListRules":                   string(Rules) + "/",
-	"connect:DescribeRule":                string(Rules) + "/",
-	"connect:ListEvaluationForms":         string(EvaluationForms) + "/",
-	"connect:DescribeEvaluationForm":      string(EvaluationForms) + "/",
+	// Global Resiliency (issue 126): the role may not have been given it yet
+	"connect:ListTrafficDistributionGroups":     string(TrafficDistributionGroups) + "/",
+	"connect:DescribeTrafficDistributionGroup":  string(TrafficDistributionGroups) + "/",
+	"connect:GetTrafficDistribution":            string(TrafficDistributionGroups) + "/",
+	"connect:ListTrafficDistributionGroupUsers": string(TrafficDistributionGroups) + "/",
+	"connect:GetCrossRegionRouting":             "common/" + string(CrossRegionRouting) + ".json",
+	"connect:ListRules":                         string(Rules) + "/",
+	"connect:DescribeRule":                      string(Rules) + "/",
+	"connect:ListEvaluationForms":               string(EvaluationForms) + "/",
+	"connect:DescribeEvaluationForm":            string(EvaluationForms) + "/",
 }
 
 // leafErrors flattens err's joined errors, each leaf keeping the messages wrapped around it alone
@@ -668,6 +674,49 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Skip("neither task templates nor views could be seeded and backed up")
+		}
+	})
+
+	// Traffic distribution groups aren't seeded: they need an instance with a replica (Global Resiliency), which the test
+	// instances aren't. Any the source has are checked against Connect.
+	t.Run("traffic distribution groups backed up", func(t *testing.T) {
+		if e.denied[string(TrafficDistributionGroups)+"/"] {
+			t.Skip("the role is denied backing up traffic distribution groups")
+		}
+		var groups []types.TrafficDistributionGroupSummary
+		err := eachPage(ctx, connect.NewListTrafficDistributionGroupsPaginator(e.connect,
+			&connect.ListTrafficDistributionGroupsInput{InstanceId: aws.String(e.source)}),
+			func(o *connect.ListTrafficDistributionGroupsOutput) {
+				for _, g := range o.TrafficDistributionGroupSummaryList {
+					if g.Status == types.TrafficDistributionGroupStatusActive {
+						groups = append(groups, g)
+					}
+				}
+			})
+		refused := err != nil && notAvailable(err)
+		if err != nil && !refused {
+			t.Fatal(err)
+		}
+		if files := e.keys(t, src+string(TrafficDistributionGroups)+"/"); len(files) != len(groups) {
+			t.Errorf("%d traffic distribution group files in the backup, want one for each of the instance's %d active ones",
+				len(files), len(groups))
+		}
+		if refused {
+			t.Skipf("Connect refuses the list, so only that the backup has no groups is checked: %v", err)
+		}
+		if len(groups) == 0 {
+			t.Skip("the source instance has no traffic distribution groups: only that its backup has none is checked")
+		}
+		for _, g := range groups {
+			var got trafficDistributionGroupBackup
+			if err := decodeBackup(e.get(t, src+string(TrafficDistributionGroups)+"/"+safeFileName(aws.ToString(g.Name))), &got); err != nil {
+				t.Errorf("traffic distribution group %q: %v", aws.ToString(g.Name), err)
+				continue
+			}
+			if got.TrafficDistributionGroup == nil || aws.ToString(got.TrafficDistributionGroup.Id) != aws.ToString(g.Id) ||
+				got.TrafficDistribution == nil || got.TrafficDistribution.TelephonyConfig == nil || got.Users == nil {
+				t.Errorf("traffic distribution group %q: the file doesn't hold it, its distribution and its users", aws.ToString(g.Name))
+			}
 		}
 	})
 

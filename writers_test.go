@@ -51,6 +51,9 @@ func TestBuildPrefix(t *testing.T) {
 			"evaluation-forms/" + testEvaluationFormID + ".json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
 			"phone-numbers/+10000000000.json"},
+		{trafficDistributionGroupBackup{TrafficDistributionGroup: &types.TrafficDistributionGroup{Name: name}},
+			"traffic-distribution-groups/example.json"},
+		{crossRegionRouting{}, "common/cross-region-routing.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -118,7 +121,7 @@ func TestFileWriterInit(t *testing.T) {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), common,
+		string(Rules), string(EvaluationForms), string(TrafficDistributionGroups), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -308,9 +311,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 21 child folders and the 3 files
-	if checked != 25 {
-		t.Errorf("checked %d paths, want 25", checked)
+	// The instance folder, its 22 child folders and the 3 files
+	if checked != 26 {
+		t.Errorf("checked %d paths, want 26", checked)
 	}
 }
 

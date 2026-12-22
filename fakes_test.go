@@ -109,6 +109,8 @@ type fakeConnect struct {
 	// noTaskTemplate and noView make GetTaskTemplate and DescribeView answer without one (fakes_task_templates_test.go,
 	// fakes_views_test.go)
 	noTaskTemplate, noView bool
+	// traffic is how the Global Resiliency calls differ from their defaults (fakes_traffic_distribution_test.go)
+	traffic fakeTraffic
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

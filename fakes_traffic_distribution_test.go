@@ -1,0 +1,145 @@
+package connect_backup
+
+import (
+	"context"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+)
+
+const (
+	testDefaultTDGID = "00000000-0000-0000-0000-0000000000d0"
+	testTDGID        = "00000000-0000-0000-0000-0000000000d1"
+	testTDGArnPrefix = "arn:aws:connect:us-east-1:000000000000:traffic-distribution-group/"
+)
+
+// fakeTraffic is how the fake's Global Resiliency differs from the default, which has testTrafficGroups and one
+// isolated Region
+type fakeTraffic struct {
+	// noGroups makes ListTrafficDistributionGroups answer with none, as for an instance with no replica
+	noGroups bool
+	// noGroupInAnswer makes DescribeTrafficDistributionGroup answer without one
+	noGroupInAnswer bool
+	// status, when set, is every group's status in place of ACTIVE
+	status types.TrafficDistributionGroupStatus
+	// noIsolatedRegions makes GetCrossRegionRouting answer with no Regions
+	noIsolatedRegions bool
+}
+
+// testTrafficGroups are the instance's groups: the default one its replication made, and one more
+func testTrafficGroups() []types.TrafficDistributionGroup {
+	return []types.TrafficDistributionGroup{
+		{
+			Arn: aws.String(testTDGArnPrefix + testDefaultTDGID), Id: aws.String(testDefaultTDGID),
+			InstanceArn: aws.String(testInstanceArn), IsDefault: true, Name: aws.String("example-default-group"),
+			Status: types.TrafficDistributionGroupStatusActive,
+		},
+		{
+			Arn: aws.String(testTDGArnPrefix + testTDGID), Description: aws.String("example group description"),
+			Id: aws.String(testTDGID), InstanceArn: aws.String(testInstanceArn), Name: aws.String("example-group"),
+			Status: types.TrafficDistributionGroupStatusActive, Tags: map[string]string{"team": "example"},
+		},
+	}
+}
+
+// ListTrafficDistributionGroups lists the groups one to a page, so the backup must follow NextToken
+func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, in *connect.ListTrafficDistributionGroupsInput, _ ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error) {
+	if err := f.errs["ListTrafficDistributionGroups"]; err != nil {
+		return nil, err
+	}
+	// Without the instance's ID, Connect lists every instance's groups
+	if f.traffic.noGroups || aws.ToString(in.InstanceId) != testInstanceID {
+		return &connect.ListTrafficDistributionGroupsOutput{}, nil
+	}
+	var pages [][]types.TrafficDistributionGroupSummary
+	for _, g := range testTrafficGroups() {
+		pages = append(pages, []types.TrafficDistributionGroupSummary{{Arn: g.Arn, Id: g.Id, InstanceArn: g.InstanceArn,
+			IsDefault: g.IsDefault, Name: g.Name, Status: g.Status}})
+	}
+	page, next, err := pageOf(pages, in.NextToken)
+	if err != nil {
+		return nil, err
+	}
+	return &connect.ListTrafficDistributionGroupsOutput{TrafficDistributionGroupSummaryList: page, NextToken: next}, nil
+}
+
+// trafficGroup is the group whose ARN is id. An ID isn't found, as in the replica's Region.
+func trafficGroup(id *string) (types.TrafficDistributionGroup, error) {
+	for _, g := range testTrafficGroups() {
+		if aws.ToString(g.Arn) == aws.ToString(id) {
+			return g, nil
+		}
+	}
+	return types.TrafficDistributionGroup{}, &types.ResourceNotFoundException{
+		Message: aws.String("fake: no traffic distribution group with that ARN")}
+}
+
+func (f *fakeConnect) DescribeTrafficDistributionGroup(_ context.Context, in *connect.DescribeTrafficDistributionGroupInput, _ ...func(*connect.Options)) (*connect.DescribeTrafficDistributionGroupOutput, error) {
+	if err := f.errs["DescribeTrafficDistributionGroup"]; err != nil {
+		return nil, err
+	}
+	if f.traffic.noGroupInAnswer {
+		return &connect.DescribeTrafficDistributionGroupOutput{}, nil
+	}
+	g, err := trafficGroup(in.TrafficDistributionGroupId)
+	if err != nil {
+		return nil, err
+	}
+	if f.traffic.status != "" {
+		g.Status = f.traffic.status
+	}
+	return &connect.DescribeTrafficDistributionGroupOutput{TrafficDistributionGroup: &g}, nil
+}
+
+// GetTrafficDistribution gives every group the same distribution
+func (f *fakeConnect) GetTrafficDistribution(_ context.Context, in *connect.GetTrafficDistributionInput, _ ...func(*connect.Options)) (*connect.GetTrafficDistributionOutput, error) {
+	if err := f.errs["GetTrafficDistribution"]; err != nil {
+		return nil, err
+	}
+	g, err := trafficGroup(in.Id)
+	if err != nil {
+		return nil, err
+	}
+	east, west := aws.String("us-east-1"), aws.String("us-west-2")
+	return &connect.GetTrafficDistributionOutput{
+		AgentConfig:      &types.AgentConfig{Distributions: []types.Distribution{{Percentage: 60, Region: east}, {Percentage: 40, Region: west}}},
+		Arn:              g.Arn,
+		Id:               g.Id,
+		LastFailoverTime: aws.Time(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
+		SignInConfig:     &types.SignInConfig{Distributions: []types.SignInDistribution{{Enabled: true, Region: east}, {Region: west}}},
+		TelephonyConfig:  &types.TelephonyConfig{Distributions: []types.Distribution{{Percentage: 100, Region: east}, {Region: west}}},
+	}, nil
+}
+
+// ListTrafficDistributionGroupUsers gives the default group no users and the other two, one to a page
+func (f *fakeConnect) ListTrafficDistributionGroupUsers(_ context.Context, in *connect.ListTrafficDistributionGroupUsersInput, _ ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupUsersOutput, error) {
+	if err := f.errs["ListTrafficDistributionGroupUsers"]; err != nil {
+		return nil, err
+	}
+	g, err := trafficGroup(in.TrafficDistributionGroupId)
+	if err != nil {
+		return nil, err
+	}
+	if g.IsDefault {
+		return &connect.ListTrafficDistributionGroupUsersOutput{}, nil
+	}
+	page, next, err := pageOf([][]types.TrafficDistributionGroupUserSummary{
+		{{UserId: aws.String(testUserID)}}, {{UserId: aws.String("00000000-0000-0000-0000-0000000000d2")}},
+	}, in.NextToken)
+	if err != nil {
+		return nil, err
+	}
+	return &connect.ListTrafficDistributionGroupUsersOutput{TrafficDistributionGroupUserSummaryList: page, NextToken: next}, nil
+}
+
+func (f *fakeConnect) GetCrossRegionRouting(_ context.Context, _ *connect.GetCrossRegionRoutingInput, _ ...func(*connect.Options)) (*connect.GetCrossRegionRoutingOutput, error) {
+	if err := f.errs["GetCrossRegionRouting"]; err != nil {
+		return nil, err
+	}
+	if f.traffic.noIsolatedRegions {
+		return &connect.GetCrossRegionRoutingOutput{}, nil
+	}
+	return &connect.GetCrossRegionRoutingOutput{IsolatedRegions: []string{"us-west-2"}}, nil
+}

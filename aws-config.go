@@ -117,6 +117,12 @@ type ConnectAPI interface {
 	DescribeAuthenticationProfile(context.Context, *connect.DescribeAuthenticationProfileInput, ...func(*connect.Options)) (*connect.DescribeAuthenticationProfileOutput, error)
 	ListAttachedFilesConfigurations(context.Context, *connect.ListAttachedFilesConfigurationsInput, ...func(*connect.Options)) (*connect.ListAttachedFilesConfigurationsOutput, error)
 
+	ListTrafficDistributionGroups(context.Context, *connect.ListTrafficDistributionGroupsInput, ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error)
+	DescribeTrafficDistributionGroup(context.Context, *connect.DescribeTrafficDistributionGroupInput, ...func(*connect.Options)) (*connect.DescribeTrafficDistributionGroupOutput, error)
+	GetTrafficDistribution(context.Context, *connect.GetTrafficDistributionInput, ...func(*connect.Options)) (*connect.GetTrafficDistributionOutput, error)
+	ListTrafficDistributionGroupUsers(context.Context, *connect.ListTrafficDistributionGroupUsersInput, ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupUsersOutput, error)
+	GetCrossRegionRouting(context.Context, *connect.GetCrossRegionRoutingInput, ...func(*connect.Options)) (*connect.GetCrossRegionRoutingOutput, error)
+
 	// rename-flows
 	UpdateContactFlowName(context.Context, *connect.UpdateContactFlowNameInput, ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error)
 
