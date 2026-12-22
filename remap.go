@@ -115,6 +115,8 @@ type mapper struct {
 	versioned, versionsRestored, restoringVersions, strict bool
 	deferred, republish                                    bool
 	redo                                                   []redo
+	// published is the content this restore has put on each target flow and module, by ID
+	published map[string]versionContent
 
 	listed bool
 	read   func(ctx context.Context, source string) ([]byte, error)

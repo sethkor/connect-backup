@@ -2180,7 +2180,7 @@ func TestAWSIntegration(t *testing.T) {
 			ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + whole, CreateMissing: true,
 			// A second try finds the flows the first made, and may have to make their versions
 			RepublishVersions: true,
-			ConnectSvc: e.connect, S3Svc: e.s3,
+			ConnectSvc:        e.connect, S3Svc: e.s3,
 		}
 		// Connect may take a moment to free a deleted flow's name; a restore run again finds what the last try made
 		for try := 1; ; try++ {

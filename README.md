@@ -431,8 +431,8 @@ it came from) in dependency order: agent statuses (the custom ones), predefined 
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), the queues the target
 lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
-connects, flow modules, then the security profiles whole, flows, the task templates whole (once the flows they name
-are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
+connects, flow modules, then the security profiles whole, flows, module and flow versions and aliases, the task templates whole
+(once the flows they name are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
 templates), and last phone numbers, each routed to its flow once the flows are published (a number the target hasn't claimed is skipped, named by
 its ID). It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
@@ -444,7 +444,7 @@ published (Connect doesn't check saved content), so queues can name their outbou
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
-can't be matched; after that it stops at its first failure, like any restore. The one exception is prompts: a prompt
+can't be matched; after that it stops at its first failure, like any restore. The exceptions are flow versions (below) and prompts: a prompt
 whose audio can't be written (from a local folder, or with no audio file in the backup) is skipped with a warning,
 the rest is restored, and the restore exits non-zero listing the skipped prompts
 ([How are prompts restored?](#how-are-prompts-restored)). Flow versions and aliases, restored once the flows are
@@ -991,8 +991,9 @@ publishing the current content again. **Contacts that reach the flow in those se
   restore exits non-zero naming them.
 - on a flow this same `restore --all --create-missing` made, it always does: nothing used the flow before. If such a
   restore stops partway, run it again with `--republish-versions`: the flow is no longer new to it.
-- the current content is read before anything is published, and put back whatever fails after, Ctrl-C included, with
-  several tries. If that still fails, the restore stops and says which flow is running old content: publish its current
+- the current content is read first and published over itself, so one Connect no longer accepts (it names something
+  since deleted, say) is found before any old content is. It's put back, and read back, whatever fails after, Ctrl-C
+  included, with several tries. If that still fails, the restore stops and says which flow is running old content: publish its current
   content at once (`restore --type flows` with its file, or the flow editor).
 
 Limits: a restore that's killed outright (`kill -9`, a lost machine) in those seconds leaves the old content live;
@@ -1010,9 +1011,10 @@ Versions and aliases the flow has and the backup doesn't are left alone.
 **In `restore --all`,** versions and aliases go after the flows are published. A queue, quick connect, flow or other
 object that names one the instance doesn't have yet names the flow alone until then, and is restored again after. If
 the version or alias can't be restored, the restore is refused before anything changes, saying why. Two cases are
-passed over instead, and named at the end, with the object left naming the flow alone: flow versions whose content
-names each other's (or their own) aliases or versions in a loop, where the instance has none of them; and one that
-Connect refuses to make once the restore is under way.
+passed over instead, and named at the end, with the object left naming the flow alone: a version whose content names an
+alias or version of its own flow, or of a flow whose versions name this one's, where the instance doesn't have it; and
+one that Connect refuses to make once the restore is under way. A version left out because its flow's current content
+named an alias the same restore made only later is made by running the restore again.
 
 #### How are phone numbers restored?
 In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:

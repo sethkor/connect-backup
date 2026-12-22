@@ -118,7 +118,8 @@ func TestRestoreFlowVersionsLiveFlow(t *testing.T) {
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"UpdateContactFlowContent", "CreateContactFlowVersion", "UpdateContactFlowContent",
+	// The current content is published over itself first, and again last
+	want := []string{"UpdateContactFlowContent", "UpdateContactFlowContent", "CreateContactFlowVersion", "UpdateContactFlowContent",
 		"CreateContactFlowVersion", "UpdateContactFlowContent", "CreateContactFlowAlias", "CreateContactFlowAlias"}
 	if got := target.writeNames(); !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
@@ -155,6 +156,9 @@ func TestRestoreFlowVersionsCurrentContent(t *testing.T) {
 func TestRestoreFlowVersionsPutBack(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	made := false
 	for _, tt := range []struct {
 		name    string
 		err     func(call any) error
@@ -175,11 +179,28 @@ func TestRestoreFlowVersionsPutBack(t *testing.T) {
 			return nil
 		}, context.Canceled, testFlowContent},
 		{"not put back", func(call any) error {
+			switch in := call.(type) {
+			case *connect.CreateContactFlowVersionInput:
+				made = true
+			case *connect.UpdateContactFlowContentInput:
+				if made && aws.ToString(in.Content) == testFlowContent {
+					return errBoom
+				}
+			}
+			return nil
+		}, errNotPutBack, testVersionContent(3)},
+		{"current content refused", func(call any) error {
 			if in, ok := call.(*connect.UpdateContactFlowContentInput); ok && aws.ToString(in.Content) == testFlowContent {
 				return errBoom
 			}
 			return nil
-		}, errNotPutBack, testVersionContent(3)},
+		}, errBoom, testFlowContent},
+		{"cancelled during the put-back", func(call any) error {
+			if in, ok := call.(*connect.UpdateContactFlowContentInput); ok && aws.ToString(in.Content) == testVersionContent(3) {
+				cancel2()
+			}
+			return nil
+		}, context.Canceled, testFlowContent},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			target := targetFrom(t, Flows)
@@ -188,6 +209,9 @@ func TestRestoreFlowVersionsPutBack(t *testing.T) {
 			target.versionErr = tt.err
 			if tt.name == "cancelled" {
 				runCtx = ctx
+			}
+			if tt.name == "cancelled during the put-back" {
+				runCtx = ctx2
 			}
 			cr := flowVersionsRestore(target, true)
 			if err := cr.Restore(runCtx); !errors.Is(err, tt.wantErr) {
@@ -309,4 +333,88 @@ func TestRestoreBackupVersionCycle(t *testing.T) {
 		t.Errorf("the queue's outbound flow is %s, want the flow alone", flow)
 	}
 	wantAliases(t, target.versionsOf(&flow), map[string]int64{"next": 1})
+}
+
+// TestRestoreModuleVersionsSettings checks a module with no settings has none again after a version with some is made
+func TestRestoreModuleVersionsSettings(t *testing.T) {
+	root := goldenEdited(t, map[string][2]string{"flow-module-versions/example-module.json": {`"Settings":"{}"`,
+		`"Settings":"{\"x\":1}"`}})
+	target := targetFrom(t, FlowModules)
+	v := target.versionsOf(aws.String(targetID(testModuleID)))
+	v.versions, v.aliases = nil, nil
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Element: FlowModuleVersions, ConnectSvc: target,
+		Source: filepath.Join(root, "flow-module-versions", "example-module.json"), RepublishVersions: true}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(v.versions[0].settings); got != `{"x":1}` {
+		t.Errorf("the version was made with settings %s, want the backup's", got)
+	}
+	if c, s := aws.ToString(v.current.content), aws.ToString(v.current.settings); c != testFlowContent || s != "{}" {
+		t.Errorf("the module is left with content %s and settings %s, want its own and none", c, s)
+	}
+	wantAliases(t, v, map[string]int64{"live": 1})
+}
+
+// TestRestoreFlowVersionsStale checks a version isn't made while Connect still gives the content before it
+func TestRestoreFlowVersionsStale(t *testing.T) {
+	target := targetFrom(t, Flows)
+	v := emptyVersions(target)
+	target.staleReads = 2
+	cr := flowVersionsRestore(target, true)
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range []int64{2, 3} {
+		if got := aws.ToString(v.versions[i].content); got != testVersionContent(n) {
+			t.Errorf("version %d made of %s, want the backup's version %d", i+1, got, n)
+		}
+	}
+}
+
+// TestRestoreBackupVersionNeedsAnother checks a module's version whose content names a flow's alias is made after that
+// alias, though modules' versions are restored first
+func TestRestoreBackupVersionNeedsAnother(t *testing.T) {
+	root := goldenEdited(t, map[string][2]string{"flow-module-versions/example-module.json": {`\"StartAction\":\"v2\"`,
+		`\"StartAction\":\"` + testInstanceArn + "/contact-flow/" + testFlowID + ":" + testAliasID + `\"`}})
+	target := targetFrom(t, notRestorable...)
+	target.objects[HoursOfOperation] = []objectRef{{id: targetID(testChildHoursID), name: "example-child-hours", own: "example-child-hours"}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target, CreateMissing: true}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var alias, content string
+	for _, v := range target.flows {
+		for _, a := range v.aliases {
+			if a.name == "live" && len(v.versions) == 2 {
+				alias = a.id
+			}
+		}
+		if len(v.versions) == 1 {
+			content = aws.ToString(v.versions[0].content)
+		}
+	}
+	if alias == "" || !strings.Contains(content, ":"+alias+`"`) {
+		t.Errorf("the module's version holds %s, want the alias made, %q", content, alias)
+	}
+}
+
+// TestRestoreBackupMixedFailures checks a queue naming an alias that only needs --republish-versions still refuses the
+// restore, where another version of the same flow can never be made
+func TestRestoreBackupMixedFailures(t *testing.T) {
+	self := testInstanceArn + "/contact-flow/" + testFlowID + ":" + testAliasID
+	next := [2]string{aliasedQueue[0], strings.Replace(aliasedQueue[1], testAliasID, testNextAliasID, 1)}
+	root := goldenEdited(t, map[string][2]string{
+		"queues/example-queue.json":       next,
+		"flow-versions/example-flow.json": {`\"StartAction\":\"v2\"`, `\"StartAction\":\"` + self + `\"`},
+	})
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	emptyVersions(target)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrUnmapped) || errors.Is(err, errVersionCycle) {
+		t.Errorf("RestoreBackup() = %v, want ErrUnmapped for the alias next alone", err)
+	}
+	if len(target.writes) != 0 {
+		t.Errorf("changed the instance: %q", target.writeNames())
+	}
 }

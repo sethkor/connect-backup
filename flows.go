@@ -251,6 +251,7 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("could not restore contact flow: %w", err)
 	}
+	m.publish(id, versionContent{content: content})
 	return wrapf(cr.restoreTags(ctx, connectSvc, theFlow.Arn, id, theFlow.Tags), "flow %q", aws.ToString(theFlow.Name))
 }
 
@@ -356,5 +357,6 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 			return err
 		}
 	}
+	mp.publish(moduleID, versionContent{content: content, settings: m.Settings})
 	return wrapf(cr.restoreTags(ctx, connectSvc, m.Arn, moduleID, m.Tags), "flow module %q", aws.ToString(m.Name))
 }

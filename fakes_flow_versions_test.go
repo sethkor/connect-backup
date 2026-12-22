@@ -156,6 +156,8 @@ type fakeVersions struct {
 	current  versionContent
 	versions []versionContent
 	aliases  []flowAlias
+	before   versionContent // the content stale reads give
+	stale    int
 }
 
 // The target flows' own numbers for the backup's versions 2 and 3, and its aliases' IDs
@@ -193,7 +195,11 @@ func (f *fakeTarget) publish(call any, id *string, c versionContent) error {
 		}
 	}
 	c.sha = aws.String("sha of " + aws.ToString(c.content))
-	f.versionsOf(id).current = c
+	v := f.versionsOf(id)
+	if c.settings == nil {
+		c.settings = v.current.settings // left as they are
+	}
+	v.before, v.current, v.stale = v.current, c, f.staleReads
 	return nil
 }
 
@@ -201,6 +207,10 @@ func (f *fakeTarget) publish(call any, id *string, c versionContent) error {
 func (f *fakeTarget) describe(id *string) (versionContent, error) {
 	flow, q, ok := strings.Cut(aws.ToString(id), ":")
 	v := f.versionsOf(&flow)
+	if !ok && v.stale > 0 {
+		v.stale--
+		return v.before, nil
+	}
 	if !ok {
 		return v.current, nil
 	}

@@ -36,6 +36,8 @@ type fakeTarget struct {
 	flows map[string]*fakeVersions
 	// versionErr, when set, is asked for each call that publishes a flow or module or makes a version of one
 	versionErr func(call any) error
+	// staleReads is how many reads after each publish still give the content before it
+	staleReads int
 	// promptAudioPath, when set, is the path on testAudioHost every prompt's audio is served from (fakeAudioServer),
 	// in place of the golden backup's audio
 	promptAudioPath string

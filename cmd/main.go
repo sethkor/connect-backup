@@ -208,7 +208,7 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			RemoveExtras:      *c.removeExtras,
 			RepublishVersions: *c.republish,
 		}
-		if *c.republish {
+		if *c.republish || *c.createMissing {
 			// Ctrl-C ends the restore once a flow with an old version's content has its current content back
 			var stop context.CancelFunc
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

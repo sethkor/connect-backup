@@ -88,6 +88,8 @@ type flowVersions struct {
 	matching        map[int64]bool // the versions being matched, to stop at a loop
 	restoring, done bool
 	err             error // the restore's result, once done
+	// failed is why a backed-up version or alias wasn't restored, by its number or alias ID
+	failed map[string]error
 }
 
 func (v *flowVersions) label() string { return fmt.Sprintf("%s %q", elementLabel(v.element), v.name) }
@@ -278,7 +280,7 @@ func (m *mapper) newFlowVersions(element ConnectElement, data []byte) (*flowVers
 		return nil, err
 	}
 	v := &flowVersions{api: m.versionAPI(element), element: element, id: r.id, name: r.name, numbers: map[int64]int64{},
-		targetContent: map[int64]versionContent{}, matching: map[int64]bool{}}
+		targetContent: map[int64]versionContent{}, matching: map[int64]bool{}, failed: map[string]error{}}
 	v.aliases, v.versions, err = v.api.decode(data)
 	return v, err
 }
@@ -304,6 +306,14 @@ func (m *mapper) versionsOf(ctx context.Context, element ConnectElement, srcID s
 	}
 	m.setVersions(srcID, v)
 	return v, nil
+}
+
+// publish records content this restore has put on the target flow or module id
+func (m *mapper) publish(id *string, c versionContent) {
+	if m.published == nil {
+		m.published = map[string]versionContent{}
+	}
+	m.published[aws.ToString(id)] = c
 }
 
 func (m *mapper) setVersions(srcID string, v *flowVersions) {
@@ -358,11 +368,15 @@ func (m *mapper) qualifier(ctx context.Context, element ConnectElement, srcID, t
 	if v.err == nil {
 		return "", unmapped("instance %s doesn't have it: restore the flow's --type %s file first", m.target.id, versionKind(element))
 	}
-	err = unmapped("not restored: %w", v.err)
+	why := v.failed[q]
+	if why == nil {
+		why = v.err
+	}
+	err = unmapped("not restored: %w", why)
 	// The check pass (a dry run, which has an output) refuses the whole restore for this, before anything has changed,
 	// unless the version can never be made. Once objects are being changed, what names it is restored naming the flow
 	// alone, and that's reported at the end.
-	if m.strict || (m.out != nil && !errors.Is(v.err, errVersionCycle)) {
+	if m.strict || (m.out != nil && !errors.Is(why, errVersionCycle)) {
 		return "", err
 	}
 	m.skip(fmt.Errorf("left naming the flow's current content, not the version or alias backed up: %w", err))
@@ -529,6 +543,8 @@ func (m *mapper) restoreVersions(ctx context.Context, v *flowVersions, targetID 
 	if !errors.Is(v.err, errNotPutBack) && ctx.Err() == nil {
 		v.err = errors.Join(v.err, m.restoreAliases(ctx, v, targetID))
 	}
+	// A restore stopped part way hasn't succeeded, whatever it did first
+	v.err = errors.Join(v.err, ctx.Err())
 	m.restoringVersions, v.restoring, v.done = outer, false, true
 	return v.err
 }
@@ -536,6 +552,10 @@ func (m *mapper) restoreVersions(ctx context.Context, v *flowVersions, targetID 
 // makeVersions matches each backed-up version to one of the target's and makes those it doesn't have
 func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID string) (err error) {
 	var errs []error
+	fail := func(n int64, err error) {
+		v.failed[strconv.FormatInt(n, 10)] = err
+		errs = append(errs, err)
+	}
 	var missing []versionContent
 	for _, c := range v.versions {
 		_, ok, mapped, err := m.matchVersion(ctx, v, targetID, c.number)
@@ -543,9 +563,9 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		case errors.Is(err, errNotPutBack) || ctx.Err() != nil:
 			return err
 		case err != nil:
-			errs = append(errs, err)
+			fail(c.number, err)
 		case !ok && mapped.content == nil:
-			errs = append(errs, fmt.Errorf("version %d of %s has no content in the backup", c.number, v.label()))
+			fail(c.number, fmt.Errorf("version %d of %s has no content in the backup", c.number, v.label()))
 		case !ok:
 			missing = append(missing, mapped)
 		}
@@ -553,41 +573,69 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 	if len(missing) == 0 {
 		return errors.Join(errs...)
 	}
-	current, err := v.api.describe(ctx, targetID)
-	if err == nil && current.content == nil {
+	// Content this restore has just published may take a moment to be what Connect gives: anything older put back
+	// would undo it
+	var current versionContent
+	if put, ok := m.published[targetID]; ok {
+		current, err = m.readBack(ctx, v, targetID, put)
+	} else if current, err = v.api.describe(ctx, targetID); err == nil && current.content == nil {
 		err = errors.New("Connect returned no content")
 	}
 	if err != nil {
 		return errors.Join(append(errs, fmt.Errorf("could not read %s's current content: %w", v.label(), err))...)
 	}
 
+	// Unset settings leave a module's as they are, so where any version or the module has some, they're set in all
+	empty := func(c versionContent) bool { return sameJSON(c.settings, nil) }
+	if !empty(current) || slices.ContainsFunc(missing, func(c versionContent) bool { return !empty(c) }) {
+		if aws.ToString(current.settings) == "" {
+			current.settings = aws.String("{}")
+		}
+		for i := range missing {
+			if aws.ToString(missing[i].settings) == "" {
+				missing[i].settings = aws.String("{}")
+			}
+		}
+	}
+
 	live, published := current, false
 	// Whatever happens below, the current content goes back, even when the restore is cancelled
 	defer func() {
-		if published && !sameVersion(live, current) {
+		if published && (aws.ToString(live.content) != aws.ToString(current.content) || !sameVersion(live, current)) {
 			err = errors.Join(err, m.putBack(context.WithoutCancel(ctx), v, targetID, current))
 		}
 	}()
 	allowed := m.republish || m.madeNow[v.element][targetID]
+	var refused error // why the current content can't be published again
 	for _, c := range missing {
 		if ctx.Err() != nil {
 			return errors.Join(append(errs, ctx.Err())...)
 		}
 		if !sameVersion(live, c) {
 			if !allowed {
-				errs = append(errs, fmt.Errorf("version %d of %s isn't in instance %s, and making it means publishing its "+
+				fail(c.number, fmt.Errorf("version %d of %s isn't in instance %s, and making it means publishing its "+
 					"content on the flow for a moment: use --republish-versions to allow that", c.number, v.label(), m.target.id))
+				continue
+			}
+			if !published && refused == nil {
+				// The current content is published over itself first: what Connect refuses now (it names something
+				// since deleted, say) couldn't be put back after
+				refused = v.api.publish(ctx, targetID, current)
+			}
+			if refused != nil {
+				fail(c.number, fmt.Errorf("version %d of %s wasn't made: Connect refuses the flow's current content, so it "+
+					"couldn't be put back after: %w", c.number, v.label(), refused))
 				continue
 			}
 			// Unknown until it's read back: a failed call may have published it
 			live, published = versionContent{}, true
 			if err := v.api.publish(ctx, targetID, c); err != nil {
-				errs = append(errs, fmt.Errorf("could not publish version %d of %s to make it again: %w", c.number, v.label(), err))
+				fail(c.number, fmt.Errorf("could not publish version %d of %s to make it again: %w", c.number, v.label(), err))
 				continue
 			}
 			got, err := m.readBack(ctx, v, targetID, c)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("version %d of %s wasn't made: %w", c.number, v.label(), err))
+				fail(c.number, fmt.Errorf("version %d of %s wasn't made: %w", c.number, v.label(), err))
 				continue
 			}
 			live = got
@@ -597,7 +645,7 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 			err = errors.New("Connect returned no version number")
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("could not make version %d of %s: %w", c.number, v.label(), err))
+			fail(c.number, fmt.Errorf("could not make version %d of %s: %w", c.number, v.label(), err))
 			continue
 		}
 		v.numbers[c.number] = *n
@@ -613,7 +661,8 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 func (m *mapper) readBack(ctx context.Context, v *flowVersions, targetID string, want versionContent) (versionContent, error) {
 	for try := 1; ; try++ {
 		got, err := v.api.describe(ctx, targetID)
-		if err == nil && sameVersion(got, want) {
+		// Settings published unset leave a module's as they were
+		if err == nil && (sameVersion(got, want) || (want.settings == nil && sameJSON(got.content, want.content))) {
 			return got, nil
 		}
 		if err == nil {
@@ -637,7 +686,10 @@ func (m *mapper) putBack(ctx context.Context, v *flowVersions, targetID string, 
 		if try > 1 {
 			time.Sleep(versionWait)
 		}
-		if err = v.api.publish(ctx, targetID, current); err == nil {
+		if err = v.api.publish(ctx, targetID, current); err != nil {
+			continue
+		}
+		if _, err = m.readBack(ctx, v, targetID, current); err == nil {
 			return nil
 		}
 	}
@@ -656,7 +708,12 @@ func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID s
 		}
 		t, ok, _, err := m.matchVersion(ctx, v, targetID, a.version)
 		if err != nil || !ok {
-			errs = append(errs, fmt.Errorf("alias %q of %s not restored: its version, %d, isn't", a.name, v.label(), a.version))
+			why := fmt.Errorf("alias %q of %s not restored: its version, %d, isn't", a.name, v.label(), a.version)
+			errs = append(errs, why)
+			if cause := v.failed[strconv.FormatInt(a.version, 10)]; cause != nil {
+				why = fmt.Errorf("%w: %w", why, cause)
+			}
+			v.failed[a.id] = why
 			continue
 		}
 		have, ok, err := m.targetAlias(ctx, v, targetID, a)
@@ -671,7 +728,8 @@ func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID s
 				err = errors.New("Connect returned no alias ID")
 			}
 			if err != nil {
-				errs = append(errs, fmt.Errorf("could not make alias %q of %s: %w", a.name, v.label(), err))
+				v.failed[a.id] = fmt.Errorf("could not make alias %q of %s: %w", a.name, v.label(), err)
+				errs = append(errs, v.failed[a.id])
 				continue
 			}
 			want.id = *id
@@ -680,7 +738,8 @@ func (m *mapper) restoreAliases(ctx context.Context, v *flowVersions, targetID s
 		case have.version != t || have.name != a.name ||
 			(a.description != nil && aws.ToString(a.description) != aws.ToString(have.description)):
 			if err := v.api.updateAlias(ctx, targetID, want); err != nil {
-				errs = append(errs, fmt.Errorf("could not update alias %q of %s: %w", a.name, v.label(), err))
+				v.failed[a.id] = fmt.Errorf("could not update alias %q of %s: %w", a.name, v.label(), err)
+				errs = append(errs, v.failed[a.id])
 				continue
 			}
 			m.logf("%s: alias %q changed: version %d → %d", v.label(), a.name, have.version, t)
