@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -19,9 +20,12 @@ func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContact
 	}}}, nil
 }
 
-func (f *fakeConnect) DescribeContactFlow(_ context.Context, _ *connect.DescribeContactFlowInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error) {
-	if err := f.errs["DescribeContactFlow"]; err != nil {
+func (f *fakeConnect) DescribeContactFlow(_ context.Context, in *connect.DescribeContactFlowInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error) {
+	if err := f.errs["DescribeContactFlow"]; err != nil && !strings.Contains(aws.ToString(in.ContactFlowId), ":") {
 		return nil, err
+	}
+	if v, err := f.flowVersion(aws.ToString(in.ContactFlowId)); v != nil || err != nil {
+		return &connect.DescribeContactFlowOutput{ContactFlow: v}, err
 	}
 	if f.flow != nil {
 		return &connect.DescribeContactFlowOutput{ContactFlow: f.flow}, nil
@@ -40,9 +44,12 @@ func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListC
 	}}}, nil
 }
 
-func (f *fakeConnect) DescribeContactFlowModule(_ context.Context, _ *connect.DescribeContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowModuleOutput, error) {
-	if err := f.errs["DescribeContactFlowModule"]; err != nil {
+func (f *fakeConnect) DescribeContactFlowModule(_ context.Context, in *connect.DescribeContactFlowModuleInput, _ ...func(*connect.Options)) (*connect.DescribeContactFlowModuleOutput, error) {
+	if err := f.errs["DescribeContactFlowModule"]; err != nil && !strings.Contains(aws.ToString(in.ContactFlowModuleId), ":") {
 		return nil, err
+	}
+	if v, err := f.moduleVersion(aws.ToString(in.ContactFlowModuleId)); v != nil || err != nil {
+		return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: v}, err
 	}
 	if f.flowModule != nil {
 		return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: f.flowModule}, nil

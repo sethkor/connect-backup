@@ -95,9 +95,16 @@ var deniable = map[string]string{
 	"connect:DescribeView":      string(Views) + "/",
 	"connect:ListViewVersions":  string(Views) + "/",
 	// Vocabularies (issue 121): the role may not have been given them yet
-	"connect:SearchVocabularies":          string(Vocabularies) + "/",
-	"connect:DescribeVocabulary":          string(Vocabularies) + "/",
-	"connect:ListDefaultVocabularies":     "common/" + string(DefaultVocabularies) + ".json",
+	"connect:SearchVocabularies":      string(Vocabularies) + "/",
+	"connect:DescribeVocabulary":      string(Vocabularies) + "/",
+	"connect:ListDefaultVocabularies": "common/" + string(DefaultVocabularies) + ".json",
+
+	// Flow and module versions and aliases (issue 123): the role may not have been given them yet
+	"connect:ListContactFlowAliases":        string(FlowVersions) + "/",
+	"connect:ListContactFlowVersions":       string(FlowVersions) + "/",
+	"connect:ListContactFlowModuleAliases":  string(FlowModuleVersions) + "/",
+	"connect:ListContactFlowModuleVersions": string(FlowModuleVersions) + "/",
+
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
@@ -590,6 +597,61 @@ func TestAWSIntegration(t *testing.T) {
 					t.Errorf("%s doesn't name %q", file, n)
 				}
 			}
+		}
+	})
+
+	// Flow and flow module versions and aliases (https://github.com/sethkor/connect-backup/issues/123)
+	t.Run("flow versions and aliases backed up", func(t *testing.T) {
+		if err := s.unseeded[seedStepFlowVersions]; err != nil || e.denied[string(FlowVersions)+"/"] {
+			t.Skipf("the role is denied seeding or backing up flow versions and aliases (seeding: %v)", err)
+		}
+		var b flowVersionsBackup
+		decode(t, e.get(t, src+"flow-versions/"+safeFileName(seedVersionedFlow)), &b)
+		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias ||
+			aws.ToInt64(b.Aliases[0].Version) != 1 || aws.ToString(b.Aliases[0].AliasDescription) != seedDescription {
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
+		}
+		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
+		}
+		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, plainFlowContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("version 1's logic: %v, want %v", got, want)
+		}
+		// The flow's own file holds its current content, not the version's
+		if got, want := flowLogic(t, e.get(t, src+"flows/"+safeFileName(seedVersionedFlow))), contentLogic(t, latestFlowContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("the flow's current logic: %v, want %v", got, want)
+		}
+
+		// Every version, of this flow alone
+		dest := url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "versions")}
+		cb := ConnectBackup{Svc: e.connect, TheWriter: &S3Writer{Destination: dest, Config: e.cfg, S3Client: e.s3},
+			ConnectInstance: types.Instance{Id: aws.String(e.source)}, AllVersions: true}
+		if err := cb.BackupFlowByName(ctx, seedVersionedFlow); err != nil {
+			if isAccessDenied(err) {
+				t.Skip("the role is denied listing flow versions, so the backup of every version isn't checked")
+			}
+			t.Fatal(err)
+		}
+		var all flowVersionsBackup
+		decode(t, e.get(t, path.Join(e.run, "versions", e.source, "flow-versions", safeFileName(seedVersionedFlow))), &all)
+		if len(all.Versions) < 1 || aws.ToInt64(all.Versions[0].Version) != 1 {
+			t.Errorf("a backup of every version holds %d versions, want version 1 at least", len(all.Versions))
+		}
+	})
+	t.Run("flow module versions and aliases backed up", func(t *testing.T) {
+		if err := s.unseeded[seedStepModuleVersions]; err != nil || e.denied[string(FlowModuleVersions)+"/"] {
+			t.Skipf("the role is denied seeding or backing up flow module versions and aliases (seeding: %v)", err)
+		}
+		var b flowModuleVersionsBackup
+		decode(t, e.get(t, src+"flow-module-versions/"+safeFileName(seedModule)), &b)
+		if len(b.Aliases) != 1 || aws.ToString(b.Aliases[0].AliasName) != seedFlowAlias || aws.ToInt64(b.Aliases[0].Version) != 1 {
+			t.Errorf("aliases: %s, want %s at version 1", dump(reflect.ValueOf(b.Aliases)), seedFlowAlias)
+		}
+		if len(b.Versions) != 1 || aws.ToInt64(b.Versions[0].Version) != 1 {
+			t.Fatalf("versions: %s, want version 1", dump(reflect.ValueOf(b.Versions)))
+		}
+		if got, want := contentLogic(t, aws.ToString(b.Versions[0].Content)), contentLogic(t, moduleContent); !reflect.DeepEqual(got, want) {
+			t.Errorf("version 1's logic: %v, want %v", got, want)
 		}
 	})
 

@@ -136,6 +136,10 @@ You can either set environment variables for the lambda or trigger the lambda wi
 `FlowsRaw`, which is  boolean and doesn't need quotes, follows the same logic as `--flows-raw` on the command line (see below) where the contact flow is also written 
 to it's own file in S3 with pretty print json.  If the value is omitted it is treated as false.
 
+`Versions`, also a boolean, follows `--versions` on the command line: every published version of each flow and flow
+module is saved, not only those an alias points at.  If it's omitted, the environment variable `VERSIONS` is used, and
+if that isn't set either it's false.
+
 `BucketOwnerFullControl`, also a boolean, follows `--bucket-owner-full-control` on the command line (see
 [Writing to another account's bucket](#writing-to-another-accounts-bucket)).  If it's omitted, the environment variable
 `BUCKET_OWNER_FULL_CONTROL` is used, and if that isn't set either it's false.
@@ -176,6 +180,12 @@ non-zero.
 - [X] Published Call Flows (The AWS API restricts this to published flows only)
 - [X] Raw Call flows as json objects without AWS Connect provisioning metadata
 - [X] Flow Modules
+- [X] Flow and flow module aliases and published versions: one file in `flow-versions/` for each flow, and in
+  `flow-module-versions/` for each module, that has any, holding its aliases under `Aliases`, as
+  `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
+  each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). A flow
+  with neither has no file, and the flows' and modules' own files hold their current content, as before. Backup only
+  for now: `restore` doesn't take them.
 - [X] Routing Profiles including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as
@@ -291,6 +301,8 @@ your-connect-backup-workspace
        ├──flows
        ├──flows-module
        ├──flows-raw
+       ├──flow-versions
+       ├──flow-module-versions
        ├──routing-profiles
        ├──routing-profile-queues
        ├──routing-profile-manual-assignment-queues
@@ -325,7 +337,8 @@ and a trailing `/` is kept, so `s3://bucket/prefix/a.json/` asks for `prefix/a.j
 
 If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
 The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
-`--s3`).
+`--s3`), and so are its aliases and versions (`flow-versions/<name>.json`), when it has any.
+To stdout only the flow is printed, unless `--versions` is given.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
@@ -497,6 +510,20 @@ writes no vocabulary or default.
 Restore puts them back: `restore --type vocabularies` and `--type default-vocabularies`, and `restore --all`
 ([How are vocabularies restored?](#how-are-vocabularies-restored)). For the role that runs `restore`, the
 [restore IAM table](#iam-policy) lists their actions, needed with `--all` only when the backup holds vocabularies.
+
+The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
+`flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
+version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, but
+to stdout prints the flow alone, as before, unless `--versions` is given. A backup makes one more call for each flow and
+module, and one for each version saved: with hundreds of flows, check the Lambda still finishes within its `Timeout`
+(300 seconds in the template). A backup deletes nothing, so in a folder or prefix used again, the file of a flow whose
+last alias has since been deleted stays.
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListContactFlowAliases` and
+`connect:ListContactFlowVersions` on `instance/*/contact-flow/*`, and `connect:ListContactFlowModuleAliases` and
+`connect:ListContactFlowModuleVersions` on `instance/*/flow-module/*` (the two version lists only for `--versions`).
+Without them everything else is backed up, no versions or aliases are written, and the backup reports one failure for
+flows and one for modules and exits non-zero (the Lambda's run errors) until the policy is updated.
 
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
@@ -766,12 +793,16 @@ Lambda): the template leaves it out, since its own bucket is in the same account
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlow
+                - connect:DescribeContactFlow # a flow's versions too, as <flow ID>:<version>
+                - connect:ListContactFlowAliases
+                - connect:ListContactFlowVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
             - Effect: Allow
               Action:
-                - connect:DescribeContactFlowModule
+                - connect:DescribeContactFlowModule # a module's versions too
+                - connect:ListContactFlowModuleAliases
+                - connect:ListContactFlowModuleVersions # only for a backup of every version (--versions)
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
             - Effect: Allow

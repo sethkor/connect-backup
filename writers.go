@@ -73,6 +73,10 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(Flows) + separator + safeFileName(*r.Name)
 	case types.ContactFlowModule:
 		objectPrefix = string(FlowModules) + separator + safeFileName(*r.Name)
+	case flowVersionsBackup:
+		objectPrefix = string(FlowVersions) + separator + safeFileName(*r.Name)
+	case flowModuleVersionsBackup:
+		objectPrefix = string(FlowModuleVersions) + separator + safeFileName(*r.Name)
 	case types.RoutingProfile:
 		objectPrefix = string(RoutingProfiles) + separator + safeFileName(*r.Name)
 	case backupRoutingProfileQueueSummary:
@@ -175,7 +179,8 @@ func (fw *FileWriter) init(instance string) error {
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
-		string(Rules), string(EvaluationForms), string(Vocabularies), common,
+		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
+		string(FlowModuleVersions), common,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {

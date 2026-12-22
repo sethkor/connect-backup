@@ -97,7 +97,10 @@ pull request, a maintainer reads the code first, since the run gives it the test
   assignment queue (the plain queue, for chat), an active task template naming the plain flow, with a text field, an
   inactive one, and three views: one published (with a version), one only saved, and one published and then edited
   and saved (the role may be denied the task templates or the views: those steps are then left out and their checks
-  skipped, saying so), and, where the role and the account allow (Contact Lens may be off), a rule (`cbit-rule`:
+  skipped, saying so), a flow published, made a version and published again with other content, and a version of the
+  flow module, each with the alias `cbit-live` at that version (left out the same way for a role denied
+  `connect:CreateContactFlowVersion`, `connect:CreateContactFlowAlias` or their `ContactFlowModule` equivalents, or
+  the lists of either), and, where the role and the account allow (Contact Lens may be off), a rule (`cbit-rule`:
   real-time call analysis, the API reference's example conditions naming the plain queue, assigning its contact
   category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or one Connect
   refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below) says the
@@ -121,7 +124,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
   agent's proficiency and the routing profile's timer and manual assignment queue, for the task templates' status,
   flow and field and each view's status, content, published content and versions (the role may be denied backing them
-  up: their checks are then skipped), for the rule's event source, conditions and action and the evaluation form's
+  up: their checks are then skipped), for the seeded flow's and module's alias and the version it points at (skipped,
+  saying so, where the role is denied seeding or listing them), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
   or describe call), for the vocabulary's language and content and its language's default (skipped the same way), that
   `common/lambdas.json` names the test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least

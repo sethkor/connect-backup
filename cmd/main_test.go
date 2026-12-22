@@ -131,6 +131,16 @@ func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickC
 	return &connect.ListQuickConnectsOutput{}, f.call("ListQuickConnects")
 }
 
+// The flows have no aliases and one version, which only a backup of every version lists
+func (f *fakeConnect) ListContactFlowAliases(_ context.Context, _ *connect.ListContactFlowAliasesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error) {
+	return &connect.ListContactFlowAliasesOutput{}, f.call("ListContactFlowAliases")
+}
+
+func (f *fakeConnect) ListContactFlowVersions(_ context.Context, _ *connect.ListContactFlowVersionsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error) {
+	return &connect.ListContactFlowVersionsOutput{ContactFlowVersionSummaryList: []types.ContactFlowVersionSummary{
+		{Version: aws.Int64(1)}}}, f.call("ListContactFlowVersions")
+}
+
 func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
 	return &connect.ListContactFlowModulesOutput{}, f.call("ListContactFlowModules")
 }
@@ -492,6 +502,23 @@ func TestRunBackupFlowsRaw(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	wantFiles(t, filepath.Join(dir, testInstanceID), "flows/example-flow.json", "flows-raw/example-flow.json")
+}
+
+// TestRunBackupVersions checks --versions adds each flow's versions, which a flow with no alias otherwise has no file of
+func TestRunBackupVersions(t *testing.T) {
+	for _, versions := range []bool{false, true} {
+		dir := t.TempDir()
+		args := []string{"--instance", testInstanceID, "backup", "--file", dir}
+		if versions {
+			args = append(args, "--versions")
+		}
+		if code := newTestRun().run(args...); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if files := filesIn(t, filepath.Join(dir, testInstanceID, "flow-versions")); (len(files) > 0) != versions {
+			t.Errorf("--versions %v: flow-versions holds %q", versions, files)
+		}
+	}
 }
 
 // TestRunBackupToS3 checks backup --s3 puts every object under the URL's bucket and prefix, with the ACL only when
