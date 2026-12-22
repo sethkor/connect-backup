@@ -51,7 +51,11 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"GetPromptFile", []string{"prompts/example-prompt.wav"}},
 		{"DescribeContactFlow", []string{"flows/", "flows-raw/example-flow.json"}},
 		// The phone numbers' flow names come from the same list: they're written without them
-		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json"}},
+		{"ListContactFlows", []string{"flows/", "flows-raw/example-flow.json", "flow-versions/"}},
+		{"ListContactFlowAliases", []string{"flow-versions/"}},
+		{"DescribeContactFlow version", []string{"flow-versions/"}},
+		{"ListContactFlowModuleAliases", []string{"flow-module-versions/"}},
+		{"DescribeContactFlowModule version", []string{"flow-module-versions/"}},
 		{"DescribeContactFlowModule", []string{"flows-module/", "flows-raw/example-module.json"}},
 		{"DescribeUser", []string{"users/"}},
 		// The user is written without its proficiencies (TestBackupUserProficienciesUnknown)
@@ -85,6 +89,9 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeView", []string{"views/"}},
 		// The views are written without their versions (TestBackupViewVersionsUnknown)
 		{"ListViewVersions", nil},
+		{"SearchVocabularies", []string{"vocabularies/"}},
+		{"DescribeVocabulary", []string{"vocabularies/"}},
+		{"ListDefaultVocabularies", []string{"common/default-vocabularies.json"}},
 		{"ListRules", []string{"rules/"}},
 		{"DescribeRule", []string{"rules/"}},
 		{"ListEvaluationForms", []string{"evaluation-forms/"}},
@@ -146,7 +153,8 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		t.Errorf("error %q has no failed evaluation form write: the backup stopped early", err)
 	}
 	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues,
-		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users} {
+		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users,
+		FlowVersions, FlowModuleVersions} {
 		if cb.tally.failed[kind] != 1 || cb.tally.written[kind] != 0 {
 			t.Errorf("%s: %d written, %d failed, want 0 and 1", kind, cb.tally.written[kind], cb.tally.failed[kind])
 		}
@@ -165,6 +173,9 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 	}
 	if got, want := cb.tally.failed[Views], len(testViews()); got != want {
 		t.Errorf("%s failed = %d, want %d", Views, got, want)
+	}
+	if got, want := cb.tally.failed[Vocabularies], len(testVocabularies()); got != want {
+		t.Errorf("%s failed = %d, want %d", Vocabularies, got, want)
 	}
 	if got, want := cb.tally.failed[Rules], len(testRules()); got != want {
 		t.Errorf("%s failed = %d, want %d", Rules, got, want)
@@ -282,7 +293,7 @@ func TestBackupRoutingProfileQueuesPaged(t *testing.T) {
 		TheWriter:       fw,
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}
-	if err := cb.backupRoutingProfileQueues(context.Background(), testProfileID); err != nil {
+	if err := cb.backupRoutingProfile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, testInstanceID, "routing-profile-queues", testProfileID+".json"))
@@ -310,7 +321,8 @@ func TestBackupFlowByName(t *testing.T) {
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
 		t.Fatalf("BackupFlowByName(example-flow) = %v", err)
 	}
-	want := []string{testInstanceID + "/flows-raw/example-flow.json", testInstanceID + "/flows/example-flow.json"}
+	want := []string{testInstanceID + "/flow-versions/example-flow.json",
+		testInstanceID + "/flows-raw/example-flow.json", testInstanceID + "/flows/example-flow.json"}
 	if got := listFiles(t, out); !slices.Equal(got, want) {
 		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
 	}
@@ -339,6 +351,23 @@ func TestBackupFlowByName(t *testing.T) {
 	}
 }
 
+// TestBackupFlowByNameToStdout checks a flow printed on its own stays one JSON document: its versions and aliases aren't
+// even listed, unless every version is asked for
+func TestBackupFlowByNameToStdout(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             failing("ListContactFlowAliases", errBoom),
+		TheWriter:       &StdoutWriter{},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
+		t.Errorf("BackupFlowByName() = %v: ListContactFlowAliases was called", err)
+	}
+	cb.AllVersions = true
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errBoom) {
+		t.Errorf("with AllVersions, BackupFlowByName() = %v, want it to wrap %v", err, errBoom)
+	}
+}
+
 // TestBackupFlowByNameS3 checks the flow's key is under the destination's prefix and instance, not at the bucket root,
 // without the caller preparing the writer
 func TestBackupFlowByNameS3(t *testing.T) {
@@ -355,7 +384,8 @@ func TestBackupFlowByNameS3(t *testing.T) {
 	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
 		t.Fatalf("BackupFlowByName(example-flow) = %v", err)
 	}
-	want := []string{"prefix/" + testInstanceID + "/flows/example-flow.json"}
+	want := []string{"prefix/" + testInstanceID + "/flows/example-flow.json",
+		"prefix/" + testInstanceID + "/flow-versions/example-flow.json"}
 	if got := fake.keys(); !slices.Equal(got, want) {
 		t.Errorf("keys = %q, want %q", got, want)
 	}
@@ -445,12 +475,20 @@ func TestBackupSkipsExpectedStates(t *testing.T) {
 		{"DescribeContactFlow", notPublished, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlow", notFound, Flows, []string{"flows/", "flows-raw/example-flow.json"}},
 		{"DescribeContactFlowModule", notFound, FlowModules, []string{"flows-module/", "flows-raw/example-module.json"}},
+		// Deleted between being listed and its aliases listed
+		{"ListContactFlowAliases", notFound, FlowVersions, []string{"flow-versions/"}},
+		{"ListContactFlowModuleAliases", notFound, FlowModuleVersions, []string{"flow-module-versions/"}},
 		{"DescribeUser", notFound, Users, []string{"users/"}},
 		// Deleted between being described and its proficiencies listed
 		{"ListUserProficiencies", notFound, Users, []string{"users/"}},
 		{"DescribeUserHierarchyGroup", notFound, UserHierarchyGroups, []string{"user-hierarchy-groups/"}},
 		{"DescribeRoutingProfile", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
 			"routing-profile-manual-assignment-queues/"}},
+		// Deleted between being described and its queues listed: no part of it is written, as restore needs all of it
+		{"ListRoutingProfileQueues", notFound, RoutingProfiles, []string{"routing-profiles/", "routing-profile-queues/",
+			"routing-profile-manual-assignment-queues/"}},
+		{"ListRoutingProfileManualAssignmentQueues", notFound, RoutingProfiles, []string{"routing-profiles/",
+			"routing-profile-queues/", "routing-profile-manual-assignment-queues/"}},
 		{"DescribeHoursOfOperation", notFound, HoursOfOperation, []string{"hours-of-operation/"}},
 		// Deleted between being described and their overrides or child hours listed
 		{"ListHoursOfOperationOverrides", notFound, HoursOfOperation, []string{"hours-of-operation/"}},

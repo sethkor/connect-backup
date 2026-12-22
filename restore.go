@@ -8,7 +8,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -38,9 +40,16 @@ type ConnectRestore struct {
 	// matched, and overwritten, by name. Without it that's refused with ErrOtherInstance (a dry run goes ahead).
 	IntoAnotherInstance bool
 
+	// RepublishVersions lets a restore of flow versions publish an old version's content on a flow the instance already
+	// had, to make the version again, and then its current content again. Without it such a version is reported and
+	// left out. Contacts reaching the flow meanwhile run the old content.
+	RepublishVersions bool
+
 	// all is set for a whole-backup restore, whose Source is the backup's folder; stub has a create make the object
 	// with only what it needs to exist (RestoreBackup restores the rest in place after)
 	all, stub bool
+	// sleep, when set, replaces sleepContext as the wait between looks at a vocabulary Connect is making (tests)
+	sleep func(context.Context, time.Duration) error
 	// checking is set for the silent dry run a whole-backup restore makes before it changes anything
 	checking bool
 	// m maps the backup's IDs to the instance's (remap.go); svc is the Connect client, made once
@@ -76,7 +85,8 @@ func (cr *ConnectRestore) s3API() S3API {
 var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, RoutingProfiles, Users, HoursOfOperation,
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
-	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules}
+	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
+	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -103,6 +113,10 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreFlow(ctx)
 	case FlowModules:
 		return cr.restoreFlowModule(ctx)
+	case FlowVersions:
+		return cr.restoreFlowVersions(ctx, Flows)
+	case FlowModuleVersions:
+		return cr.restoreFlowVersions(ctx, FlowModules)
 	case Queues:
 		return cr.restoreQueue(ctx)
 	case QuickConnects:
@@ -155,6 +169,10 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreEvaluationForm(ctx)
 	case Rules:
 		return cr.restoreRule(ctx)
+	case Vocabularies:
+		return cr.restoreVocabulary(ctx)
+	case DefaultVocabularies:
+		return cr.restoreDefaultVocabularies(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,
@@ -198,8 +216,49 @@ func cleanS3Key(key string) (string, bool) {
 	return cleaned, true
 }
 
+// hiddenNumberError is an error with a phone number taken out of its text
+type hiddenNumberError struct {
+	error
+	text string
+}
+
+func (e hiddenNumberError) Error() string { return e.text }
+func (e hiddenNumberError) Unwrap() error { return e.error }
+
+// phoneDigits is a run of digits long enough to be a phone number's
+var phoneDigits = regexp.MustCompile(`[0-9]{5,}`)
+
+// hideNumber is err, from reading a phone number's backup file, source, without the number in its text: the file is
+// named for it, so the path and S3's own messages hold it
+func hideNumber(source string, err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	// Either separator: a Windows path has both, and an s3:// source only "/"
+	for _, number := range phoneDigits.FindAllString(source[strings.LastIndexAny(source, `/\`)+1:], -1) {
+		text = strings.ReplaceAll(text, number, "(number)")
+	}
+	return hiddenNumberError{err, text}
+}
+
+// sourceError is err, from reading source, with the number hidden (hideNumber) when source is a phone number's file: one
+// in phone-numbers/, or the one being restored, wherever it was copied to
+func (cr *ConnectRestore) sourceError(source string, err error) error {
+	i := max(strings.LastIndexAny(source, `/\`), 0)
+	if strings.HasSuffix(source[:i], string(PhoneNumbers)) || cr.Element == PhoneNumbers && source == cr.Source {
+		return hideNumber(source, err)
+	}
+	return err
+}
+
 // readSource reads a backup file: an s3:// object, its key cleaned (cleanS3Key), or otherwise a file
 func (cr *ConnectRestore) readSource(ctx context.Context, source string) ([]byte, error) {
+	data, err := cr.readFile(ctx, source)
+	return data, cr.sourceError(source, err)
+}
+
+func (cr *ConnectRestore) readFile(ctx context.Context, source string) ([]byte, error) {
 	if bucket, key, ok := s3Object(source); ok {
 		key, ok = cleanS3Key(key)
 		if !ok {
@@ -235,7 +294,7 @@ func (cr *ConnectRestore) readJSON(ctx context.Context, source string, destinati
 		return err
 	}
 	if err := decodeBackup(data, destination); err != nil {
-		return fmt.Errorf("could not unmarshal json source %s: %w", source, err)
+		return cr.sourceError(source, fmt.Errorf("could not unmarshal json source %s: %w", source, err))
 	}
 	return nil
 }

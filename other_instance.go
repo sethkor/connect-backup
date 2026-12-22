@@ -69,6 +69,12 @@ func (cr *ConnectRestore) sourceInstance(ctx context.Context) (string, error) {
 		if id := fileInstance(file); id != "" {
 			return id, nil
 		}
+		// A flow versions file whose flow was listed without an ARN: its versions, a list, have it (restoreFlowVersions)
+		if o, ok := file.(map[string]any); ok && (cr.Element == FlowVersions || cr.Element == FlowModuleVersions) {
+			if id := fileInstance(o["Versions"]); id != "" {
+				return id, nil
+			}
+		}
 	}
 	// A relative path may not name the backup's folder (a file given from inside common/)
 	c := *cr

@@ -370,3 +370,70 @@ func TestRestoreBackupSkipsUnclaimedNumber(t *testing.T) {
 		t.Errorf("writes %q, want everything but the phone number restored", names)
 	}
 }
+
+// TestRestorePhoneNumberClaimedAgain restores, into the instance the backup came from, a number released and claimed
+// again since: it has a new ID, and is found by the number
+func TestRestorePhoneNumberClaimedAgain(t *testing.T) {
+	target := targetFrom(t, PhoneNumbers)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: goldenPhoneNumber, Element: PhoneNumbers,
+		ConnectSvc: target}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow", "TagResource"}; !slices.Equal(target.writeNames(), want) {
+		t.Fatalf("calls %q, want %q", target.writeNames(), want)
+	}
+	if in := target.writes[0].(*connect.UpdatePhoneNumberMetadataInput); aws.ToString(in.PhoneNumberId) != targetID(testPhoneID) {
+		t.Errorf("described number %s, want the one claimed again, %s", aws.ToString(in.PhoneNumberId), targetID(testPhoneID))
+	}
+	if in := target.writes[1].(*connect.AssociatePhoneNumberContactFlowInput); aws.ToString(in.PhoneNumberId) != targetID(testPhoneID) ||
+		aws.ToString(in.ContactFlowId) != testFlowID {
+		t.Errorf("routed %s, want the number claimed again to the backed-up flow", describeCalls([]any{in}))
+	}
+}
+
+// TestPhoneNumberFileErrorsHideTheNumber checks an error reading a phone number's file, a local one or in S3, on its
+// own or in a whole-backup restore, doesn't show the number its path holds, and still tells a missing file
+func TestPhoneNumberFileErrorsHideTheNumber(t *testing.T) {
+	digits := strings.TrimPrefix(testPhoneNumber, "+")
+	restore := func(source string, element ConnectElement) error {
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: element,
+			ConnectSvc: &fakeConnect{}, S3Svc: newFakeS3()}
+		if element == "" {
+			cr.ConnectInstanceId, cr.IntoAnotherInstance = aws.String(targetInstanceID), true
+			cr.ConnectSvc = targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+			return cr.RestoreBackup(context.Background())
+		}
+		return cr.Restore(context.Background())
+	}
+	backupWith := func(file string) string {
+		root := copyGoldenBackup(t)
+		if err := os.WriteFile(filepath.Join(root, string(PhoneNumbers), testPhoneNumber+jsonExtn), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	folder := filepath.Join(t.TempDir(), string(PhoneNumbers))
+	for name, tt := range map[string]struct {
+		err     error
+		missing bool
+	}{
+		"missing file":          {restore(filepath.Join(folder, testPhoneNumber+jsonExtn), PhoneNumbers), true},
+		"missing object":        {restore("s3://"+testBucket+"/phone-numbers/"+testPhoneNumber+jsonExtn, PhoneNumbers), true},
+		"not JSON":              {restore(filepath.Join(backupWith("{"), string(PhoneNumbers), testPhoneNumber+jsonExtn), PhoneNumbers), false},
+		"copied elsewhere":      {restore(filepath.Join(t.TempDir(), testPhoneNumber+" copy"+jsonExtn), PhoneNumbers), true},
+		"no folder":             {restore(testPhoneNumber+jsonExtn, PhoneNumbers), true},
+		"no number in it --all": {restore(backupWith("{}"), ""), false},
+	} {
+		if tt.err == nil {
+			t.Errorf("%s: no error", name)
+			continue
+		}
+		if strings.Contains(tt.err.Error(), digits) || !strings.Contains(tt.err.Error(), "(number)") {
+			t.Errorf("%s: error %q, want one without the number", name, tt.err)
+		}
+		if isNotFound(tt.err) != tt.missing {
+			t.Errorf("%s: isNotFound(%v) = %v, want %v", name, tt.err, !tt.missing, tt.missing)
+		}
+	}
+}

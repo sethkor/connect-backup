@@ -21,6 +21,15 @@ import (
 // (https://github.com/sethkor/connect-backup/issues/167): one file (its own ARN says where it came from, or for the
 // integration config the backup's instance.json) and a whole backup
 func TestRestoreIntoAnotherInstanceNeedsFlag(t *testing.T) {
+	// On its own, away from the backup's instance.json
+	noARNVersions := filepath.Join(t.TempDir(), "x", "flow-versions", "example-flow.json")
+	if err := os.MkdirAll(filepath.Dir(noARNVersions), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(noARNVersions, []byte(`{"Id":"`+testFlowID+`","Name":"example-flow","Aliases":[],"Versions":[{"Arn":"`+
+		testInstanceArn+`/contact-flow/`+testFlowID+`","Version":1,"Content":"{}"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		name    string
 		element ConnectElement // "" for the whole backup
@@ -28,6 +37,10 @@ func TestRestoreIntoAnotherInstanceNeedsFlag(t *testing.T) {
 		target  string
 	}{
 		{"flow", Flows, filepath.Join(goldenBackup, "flows", "example-flow.json"), targetInstanceID},
+		{"flow versions", FlowVersions, filepath.Join(goldenBackup, "flow-versions", "example-flow.json"), targetInstanceID},
+		{"flow versions, the ARN only in a version", FlowVersions, noARNVersions, targetInstanceID},
+		{"vocabulary", Vocabularies, filepath.Join(goldenBackup, "vocabularies", "example-vocabulary.json"), targetInstanceID},
+		{"default vocabularies", DefaultVocabularies, filepath.Join(goldenBackup, "common", "default-vocabularies.json"), targetInstanceID},
 		{"flow, by the target's ARN", Flows, filepath.Join(goldenBackup, "flows", "example-flow.json"), targetInstanceArn},
 		{"phone number", PhoneNumbers, goldenPhoneNumber, targetInstanceID},
 		{"approved origins", ApprovedOrigins, filepath.Join(goldenBackup, "common", "approved-origins.json"), targetInstanceID},
