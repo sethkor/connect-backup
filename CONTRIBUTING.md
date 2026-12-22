@@ -223,6 +223,8 @@ at least one, with a description, in the source instance outside this repo, and 
 `connect:AssociateEmailAddressAlias` and `connect:TagResource` on `instance/*/email-address/*`, and
 `connect:ListQueueEmailAddresses` on `instance/*/queue/*` (with `connect:AssociateQueueEmailAddresses` and
 `connect:UpdateQueueOutboundEmailConfig` if a seeded queue is given an address).
+The check that Connect makes no address on a domain that isn't set up needs only `connect:CreateEmailAddress` (and, in
+case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAddress`).
 Traffic distribution groups aren't seeded: they need an instance with a replica (Connect Global Resiliency), which the
 test instances aren't. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
 check there are none; without it that check is skipped, saying so.

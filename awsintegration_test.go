@@ -41,6 +41,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -981,6 +982,53 @@ func TestAWSIntegration(t *testing.T) {
 			aws.ToString(got.DisplayName) != aws.ToString(want.DisplayName) ||
 			!reflect.DeepEqual(aliasIDs(got.AliasConfigurations), aliasIDs(want.AliasConfigurations)) {
 			t.Errorf("email address %s isn't as backed up after the restore", aws.ToString(id))
+		}
+	})
+
+	// What Connect answers for a domain the instance hasn't set up isn't documented. Restore takes any refusal as an
+	// address it couldn't make, which a whole-backup restore goes on without. The domain is one nobody can own.
+	t.Run("email address not made without its domain", func(t *testing.T) {
+		in := aws.String(e.source)
+		address := "restore-" + e.run + "@connect-backup.example.com"
+		data, err := encodeBackup(emailAddressBackup{EmailAddress: aws.String(address),
+			EmailAddressId: aws.String("00000000-0000-0000-0000-0000000000e1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := filepath.Join(t.TempDir(), "address.json")
+		if err := os.WriteFile(source, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: source, Element: EmailAddresses, NewName: address,
+			ConnectSvc: e.connect, S3Svc: e.s3}
+		err = cr.Restore(ctx)
+		if err == nil {
+			t.Error("Connect made an address on a domain the instance hasn't set up")
+			made, err := searchEmailAddresses(ctx, e.connect, in)
+			if err != nil {
+				t.Fatalf("finding the address to delete it: %v", err)
+			}
+			for _, a := range made {
+				if aws.ToString(a.EmailAddress) == address {
+					if _, err := e.connect.DeleteEmailAddress(ctx, &connect.DeleteEmailAddressInput{InstanceId: in,
+						EmailAddressId: a.EmailAddressId}); err != nil {
+						t.Errorf("deleting the address: %v", err)
+					}
+				}
+			}
+			return
+		}
+		var denied *types.AccessDeniedException
+		if errors.As(err, &denied) {
+			t.Skip("the role is denied connect:CreateEmailAddress")
+		}
+		var apiErr smithy.APIError
+		if !errors.Is(err, errEmailAddressNotMade) || !errors.As(err, &apiErr) {
+			t.Fatalf("restore --create = %v, want Connect's refusal to make the address", err)
+		}
+		t.Logf("Connect refuses it with %s", apiErr.ErrorCode())
+		if c := apiErr.ErrorCode(); strings.Contains(c, "Throttling") || strings.Contains(c, "TooManyRequests") || strings.Contains(c, "Internal") {
+			t.Errorf("%s says nothing about the domain", c)
 		}
 	})
 
