@@ -337,6 +337,30 @@ func TestRestoreVocabularyMissing(t *testing.T) {
 	}
 }
 
+// TestRestoreVocabularyReadsOnlyItsFile checks a vocabulary made again since the backup, under a new ID, is matched by
+// its name without reading the backup's other files, which the role may not be allowed to list
+func TestRestoreVocabularyReadsOnlyItsFile(t *testing.T) {
+	data, err := os.ReadFile(vocabularyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(t.TempDir(), string(Vocabularies))
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(folder, filepath.Base(vocabularyFile))
+	for name, content := range map[string][]byte{source: data, filepath.Join(folder, "unreadable.json"): []byte("not JSON")} {
+		if err := os.WriteFile(name, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: Vocabularies, Source: source,
+		ConnectSvc: targetFrom(t, Vocabularies)}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Errorf("Restore() = %v, want nil", err)
+	}
+}
+
 // TestRestoreDefaultVocabularies sets, in another instance, only the default that differs, to the vocabulary of the
 // same name there, leaves the default of a language the backup hasn't, and changes nothing when a vocabulary is missing
 func TestRestoreDefaultVocabularies(t *testing.T) {

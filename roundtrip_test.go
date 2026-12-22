@@ -567,8 +567,8 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 		t.Fatalf("no rule in the source for %s", file)
 		return nil
 	},
-	// The active form is restored over the source's latest version, a draft (version 2, which isn't locked), and that
-	// version activated; the form never activated is restored over its one draft version and stays a draft
+	// Both forms already are as backed up in the source, the active one under a newer draft (version 2), so in place
+	// only the tags are put back: TestRestoreEvaluationFormVersions restores over changed ones
 	EvaluationForms: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
 		for _, f := range []types.EvaluationForm{testEvaluationForm(1), testDraftEvaluationForm()} {
 			if aws.ToString(f.EvaluationFormId)+jsonExtn != file {
@@ -578,24 +578,15 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			active := f.Status == types.EvaluationFormVersionStatusActive
 			if newName != "" {
 				calls := []interface{}{&connect.CreateEvaluationFormInput{InstanceId: id, Title: aws.String(newName),
-					Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy, Tags: restoredTags(f.Tags)}}
+					Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy, Tags: restoredTags(f.Tags),
+					AsDraft: !active}}
 				if active {
 					calls = append(calls, &connect.ActivateEvaluationFormInput{InstanceId: id,
 						EvaluationFormId: aws.String(testNewEvaluationFormID), EvaluationFormVersion: 1})
 				}
 				return calls
 			}
-			latest := int32(1)
-			if active {
-				latest = 2
-			}
-			calls := []interface{}{&connect.UpdateEvaluationFormInput{InstanceId: id, EvaluationFormId: f.EvaluationFormId,
-				EvaluationFormVersion: latest, CreateNewVersion: aws.Bool(false), Title: f.Title,
-				Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy}}
-			if active {
-				calls = append(calls, &connect.ActivateEvaluationFormInput{InstanceId: id,
-					EvaluationFormId: f.EvaluationFormId, EvaluationFormVersion: latest})
-			}
+			var calls []interface{}
 			if f.Tags != nil {
 				calls = append(calls, &connect.TagResourceInput{ResourceArn: f.EvaluationFormArn, Tags: restoredTags(f.Tags)})
 			}

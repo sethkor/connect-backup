@@ -148,6 +148,9 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 		if theUser.Id, err = m.objectID(ctx, Users, theUser.Id, aws.ToString(theUser.Username)); err != nil {
 			return err
 		}
+		if m.isMadeFrom(theUser.Id, cr.Source) {
+			return nil // just made from this file (restore --all --create-missing), with everything
+		}
 		// The user's proficiencies are listed before anything changes, so a failed list leaves the user as it was
 		var has proficiencyKeys
 		if has, err = cr.userProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies); err != nil {

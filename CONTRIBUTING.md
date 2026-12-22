@@ -26,8 +26,9 @@ Thanks for your interest in connect-backup.
   Connect calls to `ConnectAPI` (`aws-config.go`), its object types to `buildPrefix`/`buildPrefixList`'s switch
   (`writers.go`; a type missing there fails with "unexpected type passed to writer"), its folder, if it writes one
   file per item, to `FileWriter.init`'s `dirs` (`writers.go`; nothing else creates it), its expected calls to
-  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and README.md's
-  IAM Policy section.
+  `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and
+  `docs/iam-policy.md`. What it backs up and how it restores go in `docs/backing-up.md` and `docs/restoring.md`, and
+  anything a user must change in `docs/upgrading.md`; the README stays short.
 - **The backup format is pinned** by the golden files in `testdata/golden`. A change that means to alter it rewrites
   them with `go test -run TestBackupGolden -update` and shows the diff in the pull request.
 - **No real data:** no account IDs, instance IDs, ARNs, bucket or profile names, or backed-up user data in code,
@@ -140,7 +141,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
   description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
   value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
-  back as a newer active version), each where it was seeded, the custom agent status (its description and state;
+  back as a newer active version; a scored draft with a weight of 0 is also made with `--create`, restored in place,
+  activated and deleted, once with weights on its questions and once on its sections), each where it was seeded, the custom agent status (its description and state;
   Available and Offline are left alone), the seeded security profile (its description and permissions), the active
   task template (its description and status), the edited view (its published content changed: the restore publishes
   the backup's and saves the edits over it) and the seeded hours of operation (their description, an override
@@ -196,7 +198,8 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so. Every run adds versions to the
 seeded form and Connect allows a form 50, so the seeder deletes it and makes it again from version 40, which also needs
-`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so.
+`connect:DeleteEvaluationForm`: without it, from version 40 the evaluation form checks are skipped, saying so. The
+scored drafts the tests make are deleted with it too, so without it their checks fail.
 For the vocabulary checks it needs `connect:ListDefaultVocabularies` and `connect:AssociateDefaultVocabulary` on the
 instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `connect:CreateVocabulary` on
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded
@@ -211,6 +214,11 @@ number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations
 `phone-number/*` if the number is tagged.
 
 ## Releases
+
+Versions follow [semver](https://semver.org/): in 0.x a minor version may break something and a patch version never
+does; from 1.0 only a major version does. The version number is the breaking-change signal, so nobody writes a separate
+notice in the release notes, which only link to the upgrade notes. What a user has to do about a breaking change goes in
+`docs/upgrading.md`.
 
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
@@ -255,7 +263,7 @@ failed before it, leave it: the next release's pull request brings winget up to 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
 writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
-isn't part of a release: it's built and deployed with the Makefile's SAM targets (README.md, "Lambda").
+isn't part of a release: it's built and deployed with the Makefile's SAM targets (`docs/lambda.md`).
 
 The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key
 with write access to this repository alone. Without it the release stops before tagging. Two rulesets cover every tag:

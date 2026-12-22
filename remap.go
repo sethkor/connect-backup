@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -35,10 +36,12 @@ var ErrUnmapped = errors.New("no single match in the instance restored into")
 
 // objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
 // group, its path of names from the top, groupPathSep between them; for a phone number, the number). own is the
-// object's own name (a group's last name), source the backup file it was read from. system is set for a backed-up
-// object that restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one.
+// object's own name (a group's last name), source the backup file it was read from. modified is when a backed-up group
+// was last changed, zero when its file doesn't say. system is set for a backed-up object that restore leaves as it is:
+// a security profile AWS manages, or an agent status that isn't a custom one.
 type objectRef struct {
 	id, arn, name, own, source string
+	modified                   time.Time
 	system                     bool
 }
 
@@ -59,8 +62,36 @@ func (x *objectIndex) add(r objectRef) {
 	x.list = append(x.list, r)
 }
 
-// groupPathSep separates the names in a hierarchy group's path
-const groupPathSep = " / "
+// addGroup adds r, a backed-up hierarchy group, leaving out the older of two files where a folder backed up into again
+// kept one that's out of date (hierarchyGroupFiles):
+//   - two files of one group under one name: its name was another group's too, and no longer is. The one named for the
+//     name alone comes first, and is the newer.
+//   - two groups with one path: Connect allows one at a time, so one was deleted before the other was made. The one
+//     changed last is there now; the other is kept by ID only, so what names it is matched to the group of its path.
+//     Files that don't say when they changed are both added, and refused as ambiguous.
+func (x *objectIndex) addGroup(r objectRef) {
+	if prev, ok := x.byID[r.id]; ok && prev.own == r.own {
+		return
+	}
+	same := x.byName[r.name]
+	if len(same) != 1 || same[0].id == r.id || same[0].modified.IsZero() || r.modified.IsZero() ||
+		same[0].modified.Equal(r.modified) {
+		x.add(r)
+		return
+	}
+	x.byID[r.id] = r
+	if old := same[0]; r.modified.After(old.modified) {
+		x.byName[r.name] = []objectRef{r}
+		x.list[slices.Index(x.list, old)] = r
+	}
+}
+
+// groupPathSep separates the names in a hierarchy group's path: a character no name holds, so a group named "A / B"
+// isn't taken for "B" under "A". Messages show it as " / " (shownName).
+const groupPathSep = "\x00"
+
+// shownName is how messages show the name an object is matched by
+func shownName(name string) string { return strings.ReplaceAll(name, groupPathSep, " / ") }
 
 // instanceARN is an instance's ARN, split: the partition, Region and account its objects' ARNs share, and its ID
 type instanceARN struct {
@@ -101,6 +132,10 @@ type mapper struct {
 	sources map[ConnectElement]*objectIndex
 	// created maps a backed-up ID to the ID of the object this restore made from it
 	created map[ConnectElement]map[string]string
+	// madeFrom is the backup file each object a whole-backup restore made was made from, tags and all, by target ID: its
+	// in-place pass needn't put back what's in that file again. Another file of the same object (from before it was
+	// renamed, or since) is still restored.
+	madeFrom map[string]string
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
@@ -123,6 +158,7 @@ type mapper struct {
 	// published is the content this restore has put on each target flow and module, by ID
 	published map[string]versionContent
 
+	all    bool // a whole-backup restore
 	listed bool
 	read   func(ctx context.Context, source string) ([]byte, error)
 	files  func(ctx context.Context, folder string) ([]string, error)
@@ -141,6 +177,7 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 			created: map[ConnectElement]map[string]string{},
 			read:    cr.readSource,
 			files:   cr.listFolder,
+			all:     cr.all,
 		}
 		if cr.DryRun {
 			cr.m.out = cr.output()
@@ -198,7 +235,13 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 	if x := m.targets[element]; x != nil {
 		x.add(objectRef{id: *id, name: r.name, own: r.own})
 	}
-	m.logf("%s %q: backup %s → made as %s", elementLabel(element), r.name, r.id, *id)
+	m.logf("%s %q: backup %s → made as %s", elementLabel(element), shownName(r.name), r.id, *id)
+}
+
+// isMadeFrom reports whether this whole-backup restore made the target object id from the backup file source
+func (m *mapper) isMadeFrom(id *string, source string) bool {
+	from, ok := m.madeFrom[aws.ToString(id)]
+	return ok && from == source
 }
 
 // refID is the target's ID for a backed-up reference srcID to an object of element. name is the backed-up object's
@@ -282,7 +325,8 @@ func (m *mapper) objectID(ctx context.Context, element ConnectElement, srcID *st
 }
 
 // find reports whether the target holds the backed-up object r: by ID in the instance the backup came from (or one
-// this restore made from it), else by name
+// this restore made from it), else by name, among those that aren't another backed-up object's (claimed): two evaluation
+// forms may share a title, and one mustn't be restored over the other
 func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) (bool, error) {
 	if _, ok := m.created[element][r.id]; ok {
 		return true, nil
@@ -296,20 +340,51 @@ func (m *mapper) find(ctx context.Context, element ConnectElement, r objectRef) 
 			return true, nil
 		}
 	}
-	match, ok, err := m.targetByName(ctx, element, r.name)
-	if err != nil || !ok {
+	free := x.byName[r.name]
+	if m.all && len(free) > 0 {
+		// Only a whole backup's other objects can claim one. A restore of one file reads that file alone: it may not be
+		// allowed to list the backup's others.
+		sources, err := m.sourceIndex(ctx, element)
+		if err != nil {
+			return false, err
+		}
+		free = nil
+		for _, o := range x.byName[r.name] {
+			if !m.claimed(sources, element, r, o.id) {
+				free = append(free, o)
+			}
+		}
+	}
+	if len(free) == 0 {
+		return false, nil
+	}
+	if len(free) > 1 {
+		_, _, err := m.targetByName(ctx, element, r.name) // says how many there are
 		return false, err
 	}
+	match := free[0]
 	// Mapped from here on, as an object this restore made is: in the same instance, an object made again by hand
 	// has a new ID
-	if m.created[element] == nil {
-		m.created[element] = map[string]string{}
-	}
 	if match.id != r.id {
+		if m.created[element] == nil {
+			m.created[element] = map[string]string{}
+		}
 		m.created[element][r.id] = match.id
 		m.logf("%s %s: backup %s → target %s", elementLabel(element), refName(element, r.name, r.id), r.id, match.id)
 	}
 	return true, nil
+}
+
+// claimed reports whether the target's object id, named as the backed-up object r is, is another backed-up object's: in
+// the instance the backup came from, one still there under its own ID; anywhere, one that another of r's name was
+// already matched to or made as
+func (m *mapper) claimed(sources *objectIndex, element ConnectElement, r objectRef, id string) bool {
+	if _, ok := sources.byID[id]; ok && id != r.id && m.sameInstance() {
+		return true
+	}
+	return slices.ContainsFunc(sources.byName[r.name], func(o objectRef) bool {
+		return o.id != r.id && m.created[element][o.id] == id
+	})
 }
 
 // targetByName is the target's one object of element named name: none (false), or an error when there are several
@@ -325,7 +400,7 @@ func (m *mapper) targetByName(ctx context.Context, element ConnectElement, name 
 		return matches[0], true, nil
 	default:
 		return objectRef{}, false, fmt.Errorf("%w: %d of %s %q in instance %s, so which one is meant isn't known",
-			ErrUnmapped, len(matches), elementLabel(element), name, m.target.id)
+			ErrUnmapped, len(matches), elementLabel(element), shownName(name), m.target.id)
 	}
 }
 
@@ -342,7 +417,7 @@ func (m *mapper) sourceRef(ctx context.Context, element ConnectElement, id strin
 	}
 	if n := len(x.byName[r.name]); n > 1 {
 		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known",
-			ErrUnmapped, n, elementLabel(element), r.name)
+			ErrUnmapped, n, elementLabel(element), shownName(r.name))
 	}
 	return r, nil
 }
@@ -376,7 +451,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 			return nil, err
 		}
 		r.source = f
-		x.add(r)
+		if element == UserHierarchyGroups {
+			x.addGroup(r)
+		} else {
+			x.add(r)
+		}
 	}
 	m.sources[element] = x
 	return x, nil
@@ -425,7 +504,8 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 		if g.Id == nil || g.Name == nil {
 			return objectRef{}, errors.New("no Id and Name in it")
 		}
-		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name}, nil
+		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name,
+			modified: aws.ToTime(g.LastModifiedTime)}, nil
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
@@ -831,13 +911,23 @@ func (m *mapper) lambdaFunction(ctx context.Context, target instanceARN, name, q
 	return "", fmt.Errorf("%w: Lambda function %s isn't associated with instance %s", ErrUnmapped, name, m.target.id)
 }
 
+// warn reports something a restore did that its caller should look at: where a dry run prints, otherwise to the log. A
+// whole-backup restore's silent check pass says nothing, so it's said once.
+func (m *mapper) warn(format string, args ...any) {
+	if m.out != nil {
+		m.logf("warning: "+format, args...)
+	} else {
+		log.Printf("Warning: "+format, args...)
+	}
+}
+
 // refName is how messages name a backed-up object: its name, quoted, but a phone number by its backed-up ID, as the
 // backup names it, so the number stays out of logs
 func refName(element ConnectElement, name, id string) string {
 	if element == PhoneNumbers {
 		return "with backup ID " + id
 	}
-	return strconv.Quote(name)
+	return strconv.Quote(shownName(name))
 }
 
 // elementLabel is how messages name an element

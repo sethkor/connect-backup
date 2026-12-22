@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1060,6 +1061,44 @@ func seedFormItems() []types.EvaluationFormItem {
 	}
 }
 
+// seedFormCopy starts the titles of the scored drafts the tests make with --create, and delete
+const seedFormCopy = seedEvaluationForm + " copy "
+
+// seedScoredItems are a scored form's items: two yes-or-no questions, their No scored 0, with weights of 100 and 0 as
+// mode has them: on the questions, in one section, or on a section for each. The two weights are beside each other,
+// which is when a restore sends the 0 (addItemWeights).
+func seedScoredItems(mode types.EvaluationFormScoringMode) []types.EvaluationFormItem {
+	var questions [2]types.EvaluationFormQuestion
+	for i := range questions {
+		n := strconv.Itoa(i + 1)
+		questions[i] = types.EvaluationFormQuestion{
+			RefId: aws.String("question" + n), Title: aws.String(seedPrefix + "question " + n),
+			QuestionType: types.EvaluationFormQuestionTypeSingleselect,
+			QuestionTypeProperties: &types.EvaluationFormQuestionTypePropertiesMemberSingleSelect{
+				Value: types.EvaluationFormSingleSelectQuestionProperties{
+					Options: []types.EvaluationFormSingleSelectQuestionOption{
+						{RefId: aws.String("yes" + n), Text: aws.String("Yes"), Score: 10},
+						{RefId: aws.String("no" + n), Text: aws.String("No")},
+					},
+				},
+			},
+		}
+	}
+	section := func(n string, weight float64, qs ...types.EvaluationFormQuestion) types.EvaluationFormItem {
+		v := types.EvaluationFormSection{RefId: aws.String("section" + n), Title: aws.String(seedPrefix + "section " + n),
+			Weight: weight}
+		for _, q := range qs {
+			v.Items = append(v.Items, &types.EvaluationFormItemMemberQuestion{Value: q})
+		}
+		return &types.EvaluationFormItemMemberSection{Value: v}
+	}
+	if mode == types.EvaluationFormScoringModeSectionOnly {
+		return []types.EvaluationFormItem{section("1", 100, questions[0]), section("2", 0, questions[1])}
+	}
+	questions[0].Weight = 100
+	return []types.EvaluationFormItem{section("1", 0, questions[:]...)}
+}
+
 // maxFormVersions is when the seeded form is made again: every run adds versions to it, on both instances, and Connect
 // allows a form 50 (its feature specifications), then refuses with "Versions limit exceeded". It leaves room for the
 // versions one run adds, and to spare: with all 50, deleting the form was retried for 14 minutes (run 51001520864), and
@@ -1079,16 +1118,27 @@ func (s *seeded) seedEvaluationFormIn(ctx context.Context, svc *connect.Client, 
 
 func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in *string) error {
 	var found *types.EvaluationFormSummary
+	var copies []*string
 	err := eachPage(ctx, connect.NewListEvaluationFormsPaginator(svc, &connect.ListEvaluationFormsInput{InstanceId: in}),
 		func(o *connect.ListEvaluationFormsOutput) {
 			for _, f := range o.EvaluationFormSummaryList {
 				if aws.ToString(f.Title) == seedEvaluationForm {
 					found = &f
 				}
+				if strings.HasPrefix(aws.ToString(f.Title), seedFormCopy) {
+					copies = append(copies, f.EvaluationFormId)
+				}
 			}
 		})
 	if err != nil {
 		return err
+	}
+	for _, id := range copies {
+		if _, err := svc.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id,
+		}, func(o *connect.Options) { o.RetryMaxAttempts = 5 }); err != nil {
+			return fmt.Errorf("delete a copy a failed run left: %w", err)
+		}
 	}
 	if found != nil && found.LatestVersion >= maxFormVersions {
 		// With no version named, the whole form goes, every version of it. A few tries only (LoadAWSConfig's 31, backing

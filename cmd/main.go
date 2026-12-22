@@ -160,6 +160,9 @@ func run(ctx context.Context, args []string, d deps) int {
 
 	if err := c.execute(ctx, command, d); err != nil {
 		log.Print(err)
+		if hint := connect_backup.PermissionHint(err, version); hint != "" {
+			log.Print(hint)
+		}
 		return 1
 	}
 	return 0
