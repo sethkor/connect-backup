@@ -533,7 +533,7 @@ has versions but Connect won't describe its published content: it's written with
 backup now exits non-zero.
 
 **IAM.** An in-place restore of an evaluation form whose latest version isn't active also needs
-`connect:ListEvaluationForms`, to find the active one.
+`connect:ListEvaluationForms` on the instance, to find the active one.
 
 ### To v0.10.0 (from v0.9.0)
 The backup now holds custom vocabularies (`vocabularies/`) and each language's default one
@@ -1002,7 +1002,7 @@ it for tags passed to a create call too). Restore never calls `UntagResource`.
 | `restore --type task-templates` | `connect:UpdateTaskTemplate` on `task-template/*` and `connect:TagResource` for a tagged template; with `--create`, `connect:CreateTaskTemplate` (and `connect:TagResource` on the new template: Connect's create takes no tags) |
 | `restore --type views` | `connect:UpdateViewMetadata`, `connect:UpdateViewContent` on `view/*` and `connect:TagResource` for a tagged view; with `--create`, `connect:CreateView` (with `connect:TagResource` for a tagged view) and `connect:UpdateViewContent` for a view published and then edited |
 | `restore --type agent-statuses` | `connect:UpdateAgentStatus` (for a custom status; the instance's own are left alone); with `--create`, `connect:CreateAgentStatus` |
-| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:ListEvaluationForms` (to find the active version, when the latest isn't it), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`; with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
+| `restore --type evaluation-forms` | `connect:DescribeEvaluationForm` (for the version to make a new one from), `connect:UpdateEvaluationForm`, `connect:ActivateEvaluationForm` (when the backed-up version was active), on `instance/*/evaluation-form/*`, and `connect:ListEvaluationForms` on the instance (to find the active version, when the latest isn't it); with `--create`, `connect:CreateEvaluationForm` and `connect:ActivateEvaluationForm` |
 | `restore --type rules` | `connect:UpdateRule` on `instance/*/rule/*`; with `--create`, `connect:CreateRule` |
 | `restore --type vocabularies` | `connect:SearchVocabularies`, `connect:DescribeVocabulary` on `instance/*/vocabulary/*`; with `--create`, `connect:CreateVocabulary` there too |
 | `restore --type default-vocabularies` | `connect:ListDefaultVocabularies`, `connect:AssociateDefaultVocabulary` (only for a language whose default differs) on the instance, and `connect:SearchVocabularies` on `instance/*/vocabulary/*` |
@@ -1193,7 +1193,7 @@ version of the form, made from its latest (or the latest version itself, while t
 it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it has one,
 active. A form whose active version has the backed-up active version's content already gets no new version, and a newer
 draft of it is left alone. Otherwise an unlocked latest draft is overwritten, with a warning (`--dry-run` prints it too)
-unless it's the backed-up version itself: the backup doesn't hold that draft. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
+unless it's the backed-up version itself, in the instance it came from: the backup doesn't hold that draft. With `--create`, a new form is made under the new title (and activated likewise). In another instance the
 form restored over is the one of the same title there, and the users its review notifications go to are mapped by name.
 An answer option scored 0 in a scored form is sent with its score of 0, which the AWS SDK would otherwise leave out
 (Connect then refuses the form: "Answer options must define a score"), and so is a section's or question's weight of 0

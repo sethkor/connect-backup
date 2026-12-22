@@ -496,6 +496,30 @@ func TestRestoreEvaluationFormActiveElsewhere(t *testing.T) {
 	}
 }
 
+// TestRestoreEvaluationFormDraftElsewhere checks another instance's own draft isn't overwritten without a warning when
+// its version number happens to be the backed-up draft's
+func TestRestoreEvaluationFormDraftElsewhere(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	draft := testEvaluationForm(1)
+	draft.Status, draft.Locked = types.EvaluationFormVersionStatusDraft, false
+	draft.Description = aws.String("the target's draft")
+	draft.EvaluationFormId = aws.String(targetID(testEvaluationFormID))
+	dst := &formVersions{fakeConnect: &fakeConnect{}, versions: []types.EvaluationForm{draft}}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, ConnectSvc: dst,
+		Element: EvaluationForms,
+		Source: copyBackupWith(t, EvaluationForms, testEvaluationFormID, func(f *types.EvaluationForm) {
+			f.Tags, f.Status = nil, types.EvaluationFormVersionStatusDraft
+		})}
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(dst.calls) != 1 || !strings.Contains(logs.String(), "its draft, version 1, isn't in the backup") {
+		t.Errorf("calls %s, log %q, want one update and the warning", describeCalls(dst.calls), logs.String())
+	}
+}
+
 // TestRestoreBackupFormsOfOneTitle restores two backed-up forms of one title with --create-missing: neither is ever
 // restored over, or taken for, the other. One the target lacks is made.
 func TestRestoreBackupFormsOfOneTitle(t *testing.T) {

@@ -224,11 +224,11 @@ func (cr *ConnectRestore) sameActiveVersion(ctx context.Context, svc ConnectAPI,
 // updateEvaluationForm puts the backed-up version f on the form id, whose latest version is latest: as a new version
 // when that's locked, else over it, then activates it when f was the active version. Whether Connect would make a new
 // version from an unlocked one isn't documented, so an unlocked draft is overwritten, with a warning unless it's the
-// backed-up draft's own version.
+// backed-up draft's own version, in the instance it came from (another's version numbers have nothing to do with it).
 func (cr *ConnectRestore) updateEvaluationForm(ctx context.Context, svc ConnectAPI, m *mapper, id *string, f,
 	latest types.EvaluationForm, scores []func(*connect.Options)) error {
 	title, active := aws.ToString(f.Title), f.Status == types.EvaluationFormVersionStatusActive
-	if !latest.Locked && (active || latest.EvaluationFormVersion != f.EvaluationFormVersion) {
+	if !latest.Locked && (active || !m.sameInstance() || latest.EvaluationFormVersion != f.EvaluationFormVersion) {
 		m.warn("evaluation form %q: its draft, version %d, isn't in the backup and is overwritten", title,
 			latest.EvaluationFormVersion)
 	}
