@@ -492,6 +492,30 @@ versions always set that ACL: if you write cross-account into a bucket that uses
 ## Upgrading
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+### To v0.10.0 (from v0.9.0)
+The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
+`flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
+version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, so to
+stdout a flow with an alias is now followed by a second JSON document. A backup lists the flows and modules a second
+time, and makes one more call for each, and one for each version saved: with hundreds of flows, check the Lambda still
+finishes within its `Timeout` (300 seconds in the template). A backup deletes nothing, so in a folder or prefix used
+again, the file of a flow whose last alias has since been deleted stays.
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListContactFlowAliases` and
+`connect:ListContactFlowVersions` on `instance/*/contact-flow/*`, and `connect:ListContactFlowModuleAliases` and
+`connect:ListContactFlowModuleVersions` on `instance/*/flow-module/*` (the two version lists only for `--versions`).
+Without them everything else is backed up, no versions or aliases are written, and the backup reports one failure for
+flows and one for modules and exits non-zero (the Lambda's run errors) until the policy is updated.
+
+Restore puts them back: `--type flow-versions` and `--type flow-module-versions`, and in `restore --all`
+([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)). A restore into another
+instance now maps a reference to a flow's version or alias to the target's; before, one in flow content was carried
+over naming the backed-up instance's. A backup taken by an older version has no versions or aliases to map by, so where
+a flow, queue, quick connect or other object in it names a flow's version or alias, restoring that into another
+instance is refused, saying it isn't in the backup: take a fresh backup with this version, and restore from that. For
+the role that runs `restore`, the [restore IAM table](#iam-policy) has their rows; `restore --all` needs them when the
+backup has versions or aliases, and otherwise nothing new.
+
 ### To v0.9.0 (from v0.8.0)
 The backup gains the instance's integration config, each a file in `common/`: its storage configs, approved origins,
 security keys, integration associations with their use cases, authentication profiles and attached files
@@ -564,26 +588,6 @@ after predefined attributes; task templates made naming the flows once those are
 flows are published). For the role that runs `restore`, the [restore IAM table](#iam-policy) lists the new actions
 in its `task-templates` and `views` rows; `restore --all` and a restore into another instance also need
 `connect:ListTaskTemplates` and `connect:ListViews` to match them by name, when the backup has them.
-
-The backup now holds the aliases of flows and flow modules and the versions they point at, in `flow-versions/` and
-`flow-module-versions/` (https://github.com/sethkor/connect-backup/issues/123), and with `--versions` every published
-version. The files in `flows/` and `flows-module/` haven't changed. `backup --flow-name` saves the flow's too, so to
-stdout a flow with an alias is now followed by a second JSON document. A backup makes one more call for each flow and
-module, and one for each version saved: with hundreds of flows, check the Lambda still finishes within its `Timeout`
-(300 seconds in the template). A backup deletes nothing, so in a folder or prefix used again, the file of a flow whose
-last alias has since been deleted stays.
-
-**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListContactFlowAliases` and
-`connect:ListContactFlowVersions` on `instance/*/contact-flow/*`, and `connect:ListContactFlowModuleAliases` and
-`connect:ListContactFlowModuleVersions` on `instance/*/flow-module/*` (the two version lists only for `--versions`).
-Without them everything else is backed up, no versions or aliases are written, and the backup reports one failure for
-flows and one for modules and exits non-zero (the Lambda's run errors) until the policy is updated.
-
-Restore puts them back: `--type flow-versions` and `--type flow-module-versions`, and in `restore --all`
-([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)). A restore into another
-instance now maps a reference to a flow's version or alias to the target's; before, one in flow content was carried
-over naming the backed-up instance's. For the role that runs `restore`, the [restore IAM table](#iam-policy) has their
-rows; `restore --all` needs them when the backup has versions or aliases, and otherwise nothing new.
 
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
@@ -1006,15 +1010,17 @@ routing: moving one changes what its callers reach**, with or without `--republi
 each alias's change (`alias "live" changed: version 7 → 5`). The numbers a dry run gives versions it would make are
 estimates.
 
+A version whose content names another version or alias of its own flow is made after it, with the flow's current content
+put back in between.
+
 Versions and aliases the flow has and the backup doesn't are left alone.
 
 **In `restore --all`,** versions and aliases go after the flows are published. A queue, quick connect, flow or other
 object that names one the instance doesn't have yet names the flow alone until then, and is restored again after. If
 the version or alias can't be restored, the restore is refused before anything changes, saying why. Two cases are
-passed over instead, and named at the end, with the object left naming the flow alone: a version whose content names an
-alias or version of its own flow, or of a flow whose versions name this one's, where the instance doesn't have it; and
-one that Connect refuses to make once the restore is under way. A version left out because its flow's current content
-named an alias the same restore made only later is made by running the restore again.
+passed over instead, and named at the end, with the object left naming the flow alone: versions that name each other,
+in one flow (or one that names itself, or an alias pointing at it) or between two flows whose versions each name the
+other's, where the instance doesn't have them; and one that Connect refuses to make once the restore is under way.
 
 #### How are phone numbers restored?
 In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:

@@ -132,6 +132,7 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 		m.source = i
 	}
 	m.versioned = true
+	m.restoreAgain = func(ctx context.Context, r redo) error { return cr.restoreOne(ctx, m, r.element, r.source, "", false) }
 
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
