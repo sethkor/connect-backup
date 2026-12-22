@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -759,6 +760,16 @@ func (m *mapper) lambdaFunction(ctx context.Context, target instanceARN, name, q
 		return fn + qualifier, nil
 	}
 	return "", fmt.Errorf("%w: Lambda function %s isn't associated with instance %s", ErrUnmapped, name, m.target.id)
+}
+
+// warn reports something a restore did that its caller should look at: where a dry run prints, otherwise to the log. A
+// whole-backup restore's silent check pass says nothing, so it's said once.
+func (m *mapper) warn(format string, args ...any) {
+	if m.out != nil {
+		m.logf("warning: "+format, args...)
+	} else {
+		log.Printf("Warning: "+format, args...)
+	}
 }
 
 // refName is how messages name a backed-up object: its name, quoted, but a phone number by its backed-up ID, as the
