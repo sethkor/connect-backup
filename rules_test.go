@@ -117,7 +117,7 @@ func noSourceIDs(t *testing.T, writes []any) {
 func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 	queueARN := testInstanceArn + "/queue/" + testQueueID
 	source := copyBackupWith(t, Rules, "example-rule", func(r *types.Rule) {
-		r.Function = aws.String(`{"Operands":["` + testQueueID + `","` + queueARN + `"]}`)
+		r.Function = aws.String(`{"Operands":["` + testQueueID + `","` + queueARN + `","queue:` + testQueueID + `"]}`)
 		r.Actions[1].SendNotificationAction.Exclusion = &types.NotificationRecipientType{UserIds: []string{testUserID}}
 		r.Actions = append(r.Actions, types.RuleAction{ActionType: types.ActionTypeSubmitAutoEvaluation,
 			SubmitAutoEvaluationAction: &types.SubmitAutoEvaluationActionDefinition{
@@ -137,7 +137,8 @@ func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 	if aws.ToString(in.RuleId) != targetID(testRuleID) {
 		t.Errorf("updated rule %s, want the target's %s", aws.ToString(in.RuleId), targetID(testRuleID))
 	}
-	want := `{"Operands":["` + targetID(testQueueID) + `","` + targetInstanceArn + "/queue/" + targetID(testQueueID) + `"]}`
+	want := `{"Operands":["` + targetID(testQueueID) + `","` + targetInstanceArn + "/queue/" + targetID(testQueueID) +
+		`","queue:` + targetID(testQueueID) + `"]}`
 	if got := aws.ToString(in.Function); got != want {
 		t.Errorf("rule's conditions\ngot:  %s\nwant: %s", got, want)
 	}

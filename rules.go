@@ -132,12 +132,13 @@ func (m *mapper) mapRuleFunction(ctx context.Context, function *string) (*string
 		return mapped, err
 	}
 	s := *mapped
+	// The ARNs mapContent mapped: the IDs in them are the target's already
+	arns := append(connectARNPattern.FindAllStringIndex(s, -1), phoneARNPattern.FindAllStringIndex(s, -1)...)
 	var errs []error
 	var out []byte
 	last := 0
 	for _, loc := range bareIDPattern.FindAllStringIndex(s, -1) {
-		// An ID inside an ARN (after its "/" or ":") was mapped with the ARN
-		if loc[0] > 0 && (s[loc[0]-1] == '/' || s[loc[0]-1] == ':') {
+		if inSpan(loc, arns) || !standsAlone(s, loc) {
 			continue
 		}
 		id, err := m.mapBareID(ctx, s[loc[0]:loc[1]])
@@ -156,7 +157,27 @@ func (m *mapper) mapRuleFunction(ctx context.Context, function *string) (*string
 	return aws.String(string(out)), nil
 }
 
-// mapBareID is the target's ID for id, an ID in a rule's conditions (mapRuleFunction)
+// inSpan reports whether loc lies within one of spans
+func inSpan(loc []int, spans [][]int) bool {
+	for _, sp := range spans {
+		if loc[0] >= sp[0] && loc[1] <= sp[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// standsAlone reports whether s[loc[0]:loc[1]] is a whole ID, not part of a longer run of letters, digits and dashes
+func standsAlone(s string, loc []int) bool {
+	part := func(c byte) bool {
+		return c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	return (loc[0] == 0 || !part(s[loc[0]-1])) && (loc[1] == len(s) || !part(s[loc[1]]))
+}
+
+// mapBareID is the target's ID for id, an ID in a rule's conditions (mapRuleFunction). An ID that isn't a backed-up
+// object's of the first type looked in is looked for in the rest, which reads each type's objects from the backup
+// (once: they're cached), up to one read per object from S3; a rule names few IDs, so that's left as it is.
 func (m *mapper) mapBareID(ctx context.Context, id string) (string, error) {
 	for _, element := range ruleFunctionRefs {
 		if made, ok := m.created[element][id]; ok {

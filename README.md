@@ -928,7 +928,8 @@ status, so one made by mistake can only be disabled.
 An evaluation form's active version is locked, so `--type evaluation-forms` restores the backed-up version as a new
 version of the form, made from its latest (or the latest version itself, while that's an unlocked draft), and
 activates it when the backed-up version was the active one. A backed-up draft leaves the form's active version, if it
-has one, active. Every restore of a form makes a new version. With `--create`, a new form is made under the new title
+has one, active. A restore over a form whose latest version is locked makes a new version; an unlocked latest draft
+is overwritten. With `--create`, a new form is made under the new title
 (and activated likewise). In another instance the form restored over is the one of the same title there, and the
 users its review notifications go to are mapped by name.
 
@@ -941,7 +942,8 @@ queues, routing profiles and the like by ID), found by looking it up among the b
 conditions that's no backed-up object's (a task template's, which this version doesn't back up, or a value that
 merely looks like an ID), a Cases action (its template and fields aren't backed up), an information extraction or an
 event source that's a third-party integration (with `--create`) can't be mapped, and refuses the restore before
-anything changes. In the instance the backup came from, everything is sent as it was backed up. `restore --all`
+anything changes. In the instance the backup came from, everything is sent as it was backed up, but for the IDs of
+objects the restore has just made again (`--all --create-missing`), which become the new ones. `restore --all`
 restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a form
 or rule it has just made with `--create-missing`.
 
