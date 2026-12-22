@@ -79,7 +79,11 @@ time: every run changes the same instances.
   one that refers to nothing), a flow module, a security profile with two permissions, a custom agent status (Connect
   can't delete one, only disable it, so it's made once and kept) and proficiency routing: a predefined attribute
   (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
-  assignment queue (the plain queue, for chat). The seeder finds what's already there by name and puts
+  assignment queue (the plain queue, for chat), and, where the role and the account allow (Contact Lens may be off), a
+  rule (`cbit-rule`: real-time call analysis, the API reference's example conditions naming the plain queue, assigning
+  its contact category) and an active evaluation form (a section with a yes-or-no question); one the role is denied, or
+  one Connect refuses (Contact Lens off, say), is logged and its checks skipped, unless `CB_AWS_TEST_RULES=1` (below)
+  says the account has them, which makes a refusal a failure. The seeder finds what's already there by name and puts
   back anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
@@ -94,7 +98,9 @@ time: every run changes the same instances.
   claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
-  agent's proficiency and the routing profile's timer and manual assignment queue, that `common/lambdas.json` names the
+  agent's proficiency and the routing profile's timer and manual assignment queue, for the rule's event source,
+  conditions and action and the evaluation form's active version with its question (each skipped, saying so, where it
+  couldn't be seeded or the role is denied its list or describe call), that `common/lambdas.json` names the
   test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
@@ -140,6 +146,10 @@ in `phone-numbers/` holds the number and the flow it's routed to, and restore on
 description and routing it to another seeded flow. Unset, the phone number checks are skipped, except
 that an instance with no numbers must back up with an empty `phone-numbers/`. CI sets it from the `aws-integration`
 environment's `CB_AWS_TEST_PHONE_NUMBER` variable (Settings → Environments), empty until a test number is claimed.
+`CB_AWS_TEST_RULES=1` says the test account has rules and evaluation forms (Contact Lens on): the seeder then fails
+when Connect refuses to make the rule or the form, where unset it skips their checks, saying so (access denied is
+skipped either way); CI sets it from the `aws-integration` environment's `CB_AWS_TEST_RULES` variable, empty until
+the account's support is confirmed.
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

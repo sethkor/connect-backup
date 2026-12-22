@@ -206,6 +206,15 @@ non-zero.
   it can't create. Restore the custom ones with `restore --type agent-statuses` (below). Upgrading with
   your own IAM policy? Add `connect:ListAgentStatuses` and `connect:DescribeAgentStatus` on `instance/*/agent-state/*`
   (below): without them the backup reports the failures.
+- [X] Rules (Contact Lens rules and the other event sources' rules, drafts included): one file each in `rules/`, as
+  `DescribeRule` gives it: its event source, its conditions (`Function`, as Connect holds it), its actions (the flow
+  a task action starts, the users a notification goes to, by ID) and tags
+- [X] Evaluation forms: one file each in `evaluation-forms/`, named for the form's ID (titles needn't be unique), as
+  `DescribeEvaluationForm` gives its active version (its latest, a draft, if it was never activated): its sections and
+  questions under `Items`, each an object named for its kind (`{"Section":{…}}`, `{"Question":{…}}`, and a question's
+  `QuestionTypeProperties` as `{"Numeric":{…}}` and the like, as Connect's API sends them). A draft version newer than
+  the active one isn't backed up. An item of a kind this version doesn't know fails that form rather than writing it
+  without the item.
 - [X] Instance
 - [X] Instance Attributes: `common/attributes.json`
 - [X] Lambda Functions ARN: `common/lambdas.json`
@@ -258,6 +267,8 @@ your-connect-backup-workspace
        ├──phone-numbers
        ├──agent-statuses
        ├──predefined-attributes
+       ├──rules
+       ├──evaluation-forms
        └──common
 ````
 
@@ -466,6 +477,14 @@ proficiencies and counted as failed. For the role that runs `restore`, the
 rows: restoring a backup taken with this version needs them, and restoring any routing profile whose file has a timer
 (older backups' included) needs `connect:UpdateRoutingProfileAgentAvailabilityTimer`.
 
+The backup now holds rules and evaluation forms (https://github.com/sethkor/connect-backup/issues/120): one file each in
+`rules/` and `evaluation-forms/`.
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy (below) `connect:ListRules` and
+`connect:ListEvaluationForms` on the instance, `connect:DescribeRule` on `instance/*/rule/*` and
+`connect:DescribeEvaluationForm` on `instance/*/evaluation-form/*`. Without them the backup reports the failures and
+exits non-zero (the Lambda's run errors) until the policy is updated, and writes no rule or evaluation form.
+
 **Dry run.** `--dry-run` now prints `(redacted)` in place of a user's names, email addresses and phone numbers.
 
 ### To v0.8.0 (from v0.7.0)
@@ -647,6 +666,8 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListUseCases # checked on the instance only (Service Authorization Reference)
                 - connect:ListAuthenticationProfiles
                 - connect:ListAttachedFilesConfigurations
+                - connect:ListRules
+                - connect:ListEvaluationForms
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -720,6 +741,16 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeAgentStatus
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-state/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-state/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeRule
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/rule/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/rule/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeEvaluationForm
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

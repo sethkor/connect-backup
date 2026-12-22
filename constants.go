@@ -63,4 +63,11 @@ const (
 	RoutingProfileManualQueues ConnectElement = "routing-profile-manual-assignment-queues"
 )
 
+// Rules (Contact Lens's and the other event sources') and evaluation forms
+// (https://github.com/sethkor/connect-backup/issues/120)
+const (
+	Rules           ConnectElement = "rules"
+	EvaluationForms ConnectElement = "evaluation-forms"
+)
+
 type lambdaStrings []string
