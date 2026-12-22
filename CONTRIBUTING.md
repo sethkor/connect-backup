@@ -166,6 +166,24 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:ListRules`, `connect:DescribeRule`, `connect:CreateRule`, `connect:UpdateRule`, `connect:ListEvaluationForms`,
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
+
+**The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
+check may need an action added to it. It needs:
+
+- the backup's actions, and those of each `restore` type the tests restore, with and without `--create`, and of
+  `restore --all`: both are listed in the README's [IAM Policy](README.md#iam-policy);
+- for seeding agents' proficiency routing, `connect:CreatePredefinedAttribute`, `connect:UpdatePredefinedAttribute`,
+  `connect:AssociateUserProficiencies`, `connect:UpdateUserProficiencies`,
+  `connect:UpdateRoutingProfileAgentAvailabilityTimer` and `connect:AssociateRoutingProfileQueues` (with
+  `ManualAssignmentQueueConfigs`), and to read them back `connect:ListPredefinedAttributes`,
+  `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
+  `connect:ListRoutingProfileManualAssignmentQueues`;
+- what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeletePrompt`, `connect:DeleteTaskTemplate`,
+  `connect:DescribeInstanceAttribute`, `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
+
+Where the role is denied an optional one, the check is skipped, saying so, as above.
+
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

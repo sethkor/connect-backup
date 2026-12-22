@@ -51,6 +51,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 // seedExtraOverride is an override the hours restore test adds to seedHours, for the restore to delete
@@ -238,16 +239,15 @@ func (e *awsEnv) get(t *testing.T, key string) []byte {
 }
 
 // copyWithout copies the backup under prefix to dest, leaving out the files under folder (a backup folder ending in
-// "/"), and returns dest
+// "/"), and returns dest. Each copy keeps the content type and the SHA-256 checksum the backup gave the object, which
+// a prompt's audio has: Connect reads the copy as it would the backup's own.
 func (e *awsEnv) copyWithout(t *testing.T, prefix, dest, folder string) string {
 	t.Helper()
 	for _, k := range e.keys(t, prefix) {
 		if strings.HasPrefix(k, folder) {
 			continue
 		}
-		if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{
-			Bucket: aws.String(e.bucket), Key: aws.String(dest + k), Body: bytes.NewReader(e.get(t, prefix+k)),
-		}); err != nil {
+		if err := e.copyObject(t.Context(), prefix+k, dest+k); err != nil {
 			if strings.HasPrefix(k, string(PhoneNumbers)+"/") {
 				// Named for the number, which the log never names
 				t.Fatalf("copy a phone number file to %s: %v", dest, err)
@@ -258,19 +258,51 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest, folder string) string {
 	return dest
 }
 
+// copyObject copies the bucket's object from to the key to, with its content type and SHA-256 checksum, if it has one
+func (e *awsEnv) copyObject(ctx context.Context, from, to string) error {
+	out, err := e.s3.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(from),
+		ChecksumMode: s3types.ChecksumModeEnabled})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = out.Body.Close() }()
+	data, err := io.ReadAll(out.Body)
+	if err != nil {
+		return err
+	}
+	_, err = e.s3.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(e.bucket), Key: aws.String(to),
+		Body: bytes.NewReader(data), ContentType: out.ContentType, ChecksumSHA256: out.ChecksumSHA256})
+	return err
+}
+
+// skipDenied skips the test when err is Connect denying the role a call (AccessDeniedException) that what needs. It
+// doesn't log the error itself: its message holds the role's ARN, which stays out of the public log.
+func skipDenied(t *testing.T, what string, err error) {
+	t.Helper()
+	var denied *types.AccessDeniedException
+	if errors.As(err, &denied) {
+		t.Skipf("the test role is denied a call %s needs (AccessDeniedException)", what)
+	}
+}
+
 func (e *awsEnv) restore(t *testing.T, instance string, element ConnectElement, key, newName string) {
 	t.Helper()
-	cr := ConnectRestore{
-		ConnectInstanceId: aws.String(instance), Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
-		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
-	}
-	if err := cr.Restore(t.Context()); err != nil {
+	if err := e.tryRestore(t.Context(), instance, element, key, newName); err != nil {
 		if element == PhoneNumbers {
 			// The key is named for the number, which the log never names
 			t.Fatalf("restore %s: %v", element, err)
 		}
 		t.Fatalf("restore %s %s: %v", element, key, err)
 	}
+}
+
+// tryRestore restores the bucket's key as restore does, and returns the error
+func (e *awsEnv) tryRestore(ctx context.Context, instance string, element ConnectElement, key, newName string) error {
+	cr := ConnectRestore{
+		ConnectInstanceId: aws.String(instance), Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
+		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
+	}
+	return cr.Restore(ctx)
 }
 
 func TestAWSIntegration(t *testing.T) {
@@ -1072,6 +1104,32 @@ func TestAWSIntegration(t *testing.T) {
 		if want.Queue.Status == status {
 			status = types.QueueStatusEnabled
 		}
+		// The seeder leaves a queue it finds as it is, so if the restore fails, the changes are put back here, each one
+		// tried whatever the others do (https://github.com/sethkor/connect-backup/issues/159)
+		t.Cleanup(func() {
+			if !t.Failed() {
+				return
+			}
+			w := want.Queue
+			callerConfig := w.OutboundCallerConfig
+			if callerConfig == nil {
+				callerConfig = &types.OutboundCallerConfig{}
+			}
+			_, nameErr := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
+				Name: w.Name, Description: w.Description})
+			_, hoursErr := e.connect.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{
+				InstanceId: in, QueueId: q, HoursOfOperationId: w.HoursOfOperationId})
+			_, callerErr := e.connect.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{
+				InstanceId: in, QueueId: q, OutboundCallerConfig: callerConfig})
+			_, maxErr := e.connect.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in,
+				QueueId: q, MaxContacts: w.MaxContacts})
+			// The seeder puts a missing quick connect back itself
+			_, statusErr := e.connect.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
+				Status: w.Status})
+			if err := errors.Join(nameErr, hoursErr, callerErr, maxErr, statusErr); err != nil {
+				t.Errorf("put the queue back: %v", err)
+			}
+		})
 		for _, change := range []func() error{
 			func() error {
 				_, err := e.connect.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
@@ -1429,10 +1487,15 @@ func TestAWSIntegration(t *testing.T) {
 			ContactFlowId: seeded.ContactFlowId, Fields: seeded.Fields,
 			Constraints: templateConstraints(seeded.Constraints), Defaults: templateDefaults(seeded.Defaults),
 		}); err != nil {
+			skipDenied(t, "changing the task template", err)
 			t.Fatal(withProperties(err))
 		}
 
-		e.restore(t, e.source, TaskTemplates, src+"task-templates/"+safeFileName(seedTaskTemplate), "")
+		key := src + "task-templates/" + safeFileName(seedTaskTemplate)
+		if err := e.tryRestore(ctx, e.source, TaskTemplates, key, ""); err != nil {
+			skipDenied(t, "restoring the task template", err)
+			t.Fatalf("restore %s: %v", key, withProperties(err))
+		}
 
 		got, err := e.connect.GetTaskTemplate(ctx, &connect.GetTaskTemplateInput{InstanceId: in, TaskTemplateId: aws.String(id)})
 		if err != nil {
@@ -1456,10 +1519,15 @@ func TestAWSIntegration(t *testing.T) {
 		if _, err := e.connect.UpdateViewContent(ctx, &connect.UpdateViewContentInput{
 			InstanceId: in, ViewId: id, Content: changed, Status: types.ViewStatusPublished,
 		}); err != nil {
+			skipDenied(t, "changing the view", err)
 			t.Fatal(err)
 		}
 
-		e.restore(t, e.source, Views, src+"views/"+safeFileName(seedEditedView), "")
+		key := src + "views/" + safeFileName(seedEditedView)
+		if err := e.tryRestore(ctx, e.source, Views, key, ""); err != nil {
+			skipDenied(t, "restoring the view", err)
+			t.Fatalf("restore %s: %v", key, err)
+		}
 
 		for qualifier, want := range map[string]*types.ViewInputContent{viewSaved: seedEditedContent, "": seedViewContent} {
 			got, err := e.connect.DescribeView(ctx, &connect.DescribeViewInput{InstanceId: in,
@@ -1763,7 +1831,8 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			var denied *types.AccessDeniedException
 			if errors.As(err, &denied) {
-				t.Skipf("the role may not associate approved origins: %v", err)
+				// Not the error itself: its message holds the role's ARN
+				t.Skip("the role may not associate approved origins (AccessDeniedException)")
 			}
 			t.Fatal(err)
 		}
@@ -2085,7 +2154,8 @@ func TestAWSIntegration(t *testing.T) {
 			var denied *types.AccessDeniedException
 			switch {
 			case errors.As(err, &denied):
-				t.Logf("the role may not delete the target's task template, so the restore updates it: %v", err)
+				// Not the error itself: its message holds the role's ARN
+				t.Log("the role may not delete the target's task template, so the restore updates it")
 			case err != nil:
 				t.Fatal(err)
 			default:
