@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -138,11 +139,58 @@ func TestBackupFlowVersionsDenied(t *testing.T) {
 	}
 }
 
-// TestBackupFlowVersionGone checks a version deleted since it was listed is left out and the rest written, and that
-// with AllVersions a failed list of versions writes no file
+// pagedFlows lists the fake instance's flow, and its module, on each of three pages, counting the pages listed
+type pagedFlows struct {
+	*fakeConnect
+	pages int
+}
+
+func (f *pagedFlows) token() *string {
+	if f.pages++; f.pages >= 3 {
+		return nil
+	}
+	return aws.String(strconv.Itoa(f.pages))
+}
+
+func (f *pagedFlows) ListContactFlows(ctx context.Context, in *connect.ListContactFlowsInput, opts ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	o, err := f.fakeConnect.ListContactFlows(ctx, in, opts...)
+	if err == nil {
+		o.NextToken = f.token()
+	}
+	return o, err
+}
+
+func (f *pagedFlows) ListContactFlowModules(ctx context.Context, in *connect.ListContactFlowModulesInput, opts ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+	o, err := f.fakeConnect.ListContactFlowModules(ctx, in, opts...)
+	if err == nil {
+		o.NextToken = f.token()
+	}
+	return o, err
+}
+
+// TestBackupFlowVersionsDeniedPages checks no more pages of flows or modules are listed after a denied call
+func TestBackupFlowVersionsDeniedPages(t *testing.T) {
+	denied := &types.AccessDeniedException{Message: aws.String("not allowed")}
+	for method, backup := range map[string]func(ConnectBackup, context.Context) error{
+		"ListContactFlowAliases":       ConnectBackup.backupFlowVersions,
+		"ListContactFlowModuleAliases": ConnectBackup.backupFlowModuleVersions,
+	} {
+		fake := &pagedFlows{fakeConnect: failing(method, denied)}
+		cb := ConnectBackup{Svc: fake, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+		if err := backup(cb, context.Background()); !errors.Is(err, denied) {
+			t.Errorf("%s denied: %v, want it to wrap %v", method, err, denied)
+		}
+		if fake.pages != 1 {
+			t.Errorf("%s denied: %d pages listed, want 1", method, fake.pages)
+		}
+	}
+}
+
+// TestBackupFlowVersionGone checks a version deleted since it was listed is left out, counted as skipped, and the rest
+// written, and that with AllVersions a failed list of versions writes no file
 func TestBackupFlowVersionGone(t *testing.T) {
 	out := t.TempDir()
-	cb := ConnectBackup{TheWriter: &FileWriter{BasePath: out}, AllVersions: true,
+	cb := ConnectBackup{TheWriter: &FileWriter{BasePath: out}, AllVersions: true, tally: newTally(),
 		Svc:             failing("DescribeContactFlow version", &types.ResourceNotFoundException{Message: aws.String("gone")}),
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
 	if err := cb.Backup(context.Background()); err != nil {
@@ -150,6 +198,9 @@ func TestBackupFlowVersionGone(t *testing.T) {
 	}
 	if f, _ := readVersions(t, out); len(f.Versions) != 0 || len(f.Aliases) != 2 {
 		t.Errorf("%d versions and %d aliases, want 0 and 2", len(f.Versions), len(f.Aliases))
+	}
+	if s, w, f := cb.tally.skipped[FlowVersions], cb.tally.written[FlowVersions], cb.tally.failed[FlowVersions]; s != testLastVersion || w != 1 || f != 0 {
+		t.Errorf("%d skipped, %d written, %d failed, want %d, 1 and 0", s, w, f, testLastVersion)
 	}
 
 	out = t.TempDir()

@@ -236,3 +236,11 @@ func eachPage[O any](ctx context.Context, p paginator[O], fn func(O)) error {
 	}
 	return nil
 }
+
+// pagesUntil is a paginator that has no more pages once *stop is set, for a pass that ends early
+type pagesUntil[O any] struct {
+	paginator[O]
+	stop *bool
+}
+
+func (p pagesUntil[O]) HasMorePages() bool { return !*p.stop && p.paginator.HasMorePages() }
