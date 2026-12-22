@@ -18,8 +18,9 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.10.1 (from v0.10.0)
-Nothing to change. Homebrew and winget now point here when they install or upgrade, as do the release notes, and a
-backup or restore that Connect denies a call says where to find the IAM actions this version needs. Coming from v0.9.0
+Nothing to change. Homebrew and winget now point here when they install or upgrade, as do the release notes, and when
+Connect denies a call during a backup, restore or rename, the tool says where to find the IAM actions this version
+needs. Coming from v0.9.0
 or older? Read the entries below too: v0.10.0 needs new IAM actions, and `--into-another-instance` for some restores.
 
 ## To v0.10.0 (from v0.9.0)
