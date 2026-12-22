@@ -18,14 +18,13 @@ import (
 // and leave a zero out of the request, so a form with an option scored 0 (a "No" answer, typically) can't be written
 // back as it was described. sendZeroScores puts the zeros back into the request body: the score of every answer
 // option the body has none for, in a form whose scoring is enabled and not points-based (where options carry a
-// PointsConfiguration instead). Whether Connect takes a score on options in every other mode (SECTION_ONLY included)
-// isn't checked against a real instance: if it didn't, it would refuse the form, naming the field, rather than store
-// it wrong. https://github.com/sethkor/connect-backup/issues/199
+// PointsConfiguration instead). The integration tests check that Connect takes them in both other modes, QUESTION_ONLY
+// and SECTION_ONLY. https://github.com/sethkor/connect-backup/issues/199
 //
 // A section's or question's weight of 0 is left out the same way, and is put back where it can only be a 0: on one
 // whose siblings (the sections, or questions, beside it) have weights, but for one excluded from scoring and a text
-// or date question, which has no score to weigh. The API reference gives Weight as optional, with no range, so
-// whether Connect tells a missing one from a 0 isn't known.
+// or date question, which has no score to weigh. The API reference gives Weight as optional, with no range: the
+// integration tests check that Connect takes a 0, but whether it tells one from a missing weight isn't known.
 
 // scoresOptions reports whether the answer options of a form with scoring strategy s need a score each
 func scoresOptions(s *types.EvaluationFormScoringStrategy) bool {

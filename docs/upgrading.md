@@ -38,7 +38,8 @@ to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-t
 
 **Backup files.** User hierarchy groups of one name under different parents (Sales / Team and Support / Team) each get
 a file: the one with the lowest ID keeps `Team.json`, the others are `Team~<id>.json`. Before, each overwrote the last,
-so the backup held only one of them. Every other file name is unchanged, and older backups restore as before.
+so the backup held only one of them. Every other file name is unchanged, and older backups restore as before. If the
+groups can't all be listed, none is backed up and the backup exits non-zero: before, those listed were written.
 
 **IAM.** An in-place restore of an evaluation form whose latest version isn't active also needs
 `connect:ListEvaluationForms` on the instance, to find the active one. Restoring from a backup
