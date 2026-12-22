@@ -75,10 +75,12 @@ git push origin HEAD:refs/heads/itest/my-branch
 ```
 
 The run's result shows on the pull request, whose head is the same commit. It isn't a required check, so look for it
-before merging. A later commit that changes more than `*.md` files needs a new run. Delete the `itest/` branch once
-the pull request has merged. A pull request that uses a Connect API these tests haven't called before can have one
-early run too, before its review: what Connect really does is what a review can't see. Only someone with write access
-can push one: for a fork's pull request, a maintainer reads the code first, since the run gives it the test role.
+before merging. A later commit that changes more than `*.md` files needs a new run: push it to the same `itest/`
+branch (with `--force` if the pull request's branch was rebased). To run the same commit again, re-run the job from
+the Actions page, since pushing it again starts nothing. Delete the `itest/` branch once the pull request has merged.
+A pull request that uses a Connect API these tests haven't called before can have one early run too, before its
+review: what Connect really does is what a review can't see. Only someone with write access can push one: for a fork's
+pull request, a maintainer reads the code first, since the run gives it the test role.
 
 - **The instances** stay up between runs: `sethkor-connect-test-source` and `sethkor-connect-test-target`, with SAML
   identity and no identity provider (no user can sign in), calls off and no phone numbers (the source may have a claimed
