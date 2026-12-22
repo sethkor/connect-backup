@@ -1200,7 +1200,8 @@ An answer option scored 0 in a scored form is sent with its score of 0, which th
 where those beside it have weights. Two forms may share a title. In the instance the backup came from, `restore --all`
 matches each by its ID, and never takes one for the other when one is gone. In another instance, where only the title
 could tell them apart, it refuses them, unless `--create-missing` is given: then a form there of that title is restored
-over with the first of them, and the others are made. If the instance has several of that title, it's refused.
+over with the first of them, and the others are made. If the instance has several of that title, it's refused: so
+a second such restore is too, once the first has made them.
 
 `--type rules` restores a rule's conditions, actions, publish status and pre-evaluation filters with `UpdateRule`;
 Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
