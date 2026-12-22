@@ -101,6 +101,11 @@ func (cr *ConnectRestore) restoreEvaluationForm(ctx context.Context) error {
 		return fmt.Errorf("evaluation form %q: %w", title, err)
 	}
 	active := f.Status == types.EvaluationFormVersionStatusActive
+	// The SDK leaves an option's score of 0 out of the request (evaluation_form_scores.go)
+	var scores []func(*connect.Options)
+	if scoresOptions(f.ScoringStrategy) {
+		scores = append(scores, sendZeroScores)
+	}
 
 	if cr.NewName != "" {
 		created, err := svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
@@ -108,7 +113,7 @@ func (cr *ConnectRestore) restoreEvaluationForm(ctx context.Context) error {
 			Items: f.Items, ScoringStrategy: f.ScoringStrategy, AutoEvaluationConfiguration: f.AutoEvaluationConfiguration,
 			LanguageConfiguration: f.LanguageConfiguration, ReviewConfiguration: review,
 			TargetConfiguration: f.TargetConfiguration, AIVersion: f.AIVersion, Tags: restoredTags(f.Tags),
-		})
+		}, scores...)
 		if err != nil {
 			return fmt.Errorf("could not create evaluation form: %w", err)
 		}
@@ -146,7 +151,7 @@ func (cr *ConnectRestore) restoreEvaluationForm(ctx context.Context) error {
 		Title:                 f.Title, Description: f.Description, Items: f.Items, ScoringStrategy: f.ScoringStrategy,
 		AutoEvaluationConfiguration: f.AutoEvaluationConfiguration, LanguageConfiguration: f.LanguageConfiguration,
 		ReviewConfiguration: review, TargetConfiguration: f.TargetConfiguration, AIVersion: f.AIVersion,
-	})
+	}, scores...)
 	if err != nil {
 		return fmt.Errorf("could not update evaluation form %q: %w", title, err)
 	}
