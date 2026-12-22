@@ -329,7 +329,9 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers, security profiles, task templates and views get their tags back, as the restore's last step: passed to the create call with `--create` (task templates: tagged once made, as Connect's create takes no tags), and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
+agent statuses, phone numbers, security profiles, task templates and views get their tags back, as the restore's
+last step: passed to the create call with `--create` (task templates: tagged once made, as Connect's create takes no
+tags), and put on in place with `TagResource`. Restore adds tags and changes their values to the backup's, but
 never removes one. A tag added since the backup, by a tag policy, a cost tool or by hand, is kept, and a backup that
 holds no tags (an untagged object) leaves the object's tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 Prompts get their tags back the same way.
