@@ -18,10 +18,6 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.12.0 (from v0.11.0)
-**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
-to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
-
-## To v0.11.0 (from v0.10.1)
 Restore puts back the email channel's addresses and each queue's, which v0.10.0 only backs up
 (https://github.com/sethkor/connect-backup/issues/122): `--type email-addresses`, with its queue, and in `--all`.
 
@@ -31,6 +27,13 @@ before anything changes. `--all --create-missing` makes the address, or, where t
 isn't set up), restores the rest without it, names it by its ID and exits non-zero. From an older backup a queue's email
 settings are left as they are, with a warning if it had a default outbound address.
 
+**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
+to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
+
+**IAM.** Restoring from a backup that holds email addresses needs the `email-addresses` and `queues` actions in the
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Nothing changes for the backup.
+
+## To v0.11.0 (from v0.10.1)
 **Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
 makes no new version of it. A task template restored into another instance names that instance's quick connects in its
 fields' defaults, and leaves out, with a warning, one it can't match. A backup counts a view as failed when the view
@@ -43,9 +46,7 @@ so the backup held only one of them. Every other file name is unchanged, and old
 groups can't all be listed, none is backed up and the backup exits non-zero: before, those listed were written.
 
 **IAM.** An in-place restore of an evaluation form whose latest version isn't active also needs
-`connect:ListEvaluationForms` on the instance, to find the active one. Restoring from a backup
-that holds email addresses needs the `email-addresses` and `queues` actions in the [restore IAM
-table](iam-policy.md#for-a-restore-and-rename-flows). Nothing changes for the backup.
+`connect:ListEvaluationForms` on the instance, to find the active one.
 
 ## To v0.10.1 (from v0.10.0)
 Nothing to change. Homebrew and winget now point here when they install or upgrade, as do the release notes, and when
