@@ -7,7 +7,10 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -135,4 +138,262 @@ func (cb ConnectBackup) queueEmailAddresses(ctx context.Context, id *string, byI
 		all = append(all, queueEmailAddress{EmailAddressSummary: v, EmailAddress: byID[aws.ToString(v.Id)]})
 	}
 	return all, nil
+}
+
+// errEmailAddressNotMade and errEmailAlias start the errors of an address the instance wouldn't make (its domain isn't
+// set up there, say) and of an alias that couldn't be put back. A whole-backup restore goes on without either, naming it
+// (emailAddressSkippable).
+var (
+	errEmailAddressNotMade = errors.New("could not create email address")
+	errEmailAlias          = errors.New("could not restore the alias of email address")
+)
+
+func emailAddressSkippable(err error) bool {
+	return errors.Is(err, errEmailAddressNotMade) || errors.Is(err, errEmailAlias)
+}
+
+// emailAddressID is the instance's ID for the backed-up email address id: that ID in the instance the backup came from,
+// or else the same address there. address is the address where the backup holds it beside the ID, "" to look it up in
+// the backup's files. One the instance doesn't have is ErrUnmapped, in the same instance too, so nothing is changed
+// before a call naming it fails.
+func (m *mapper) emailAddressID(ctx context.Context, id *string, address string) (*string, error) {
+	if address == "" {
+		r, err := m.sourceRef(ctx, EmailAddresses, aws.ToString(id))
+		if err != nil && !m.sameInstance() {
+			return nil, err
+		}
+		address = r.name
+	}
+	found, err := m.find(ctx, EmailAddresses, objectRef{id: aws.ToString(id), name: address})
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("%w: no email address with backup ID %s in instance %s", ErrUnmapped, aws.ToString(id),
+			m.target.id)
+	}
+	return m.refID(ctx, EmailAddresses, id, address)
+}
+
+// restoreEmailAddress restores an email address file in place, to the address of the same ID in the instance the backup
+// came from, or the same address in another: its display name and description (one the backup has none of is left as it
+// is), its alias (restoreEmailAlias) and its tags. An address can't be renamed. With --create it makes the address
+// NewName with the backup's settings, its domain already set up in the instance; the alias goes with the backed-up
+// address only, as it can serve just one. A stub (RestoreBackup's first pass) is made without its alias, which may not
+// be made yet. The flow that handles an address's mail isn't in the backup, so a new address has none.
+func (cr *ConnectRestore) restoreEmailAddress(ctx context.Context) error {
+	var b emailAddressBackup
+	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
+		return err
+	}
+	if b.EmailAddressId == nil || b.EmailAddress == nil {
+		return errors.New("no EmailAddressId and EmailAddress in the email address file")
+	}
+	backupID := *b.EmailAddressId
+	m := cr.mapper(b.EmailAddressArn)
+
+	// Every reference is mapped before anything changes
+	var id *string
+	if cr.NewName == "" {
+		var err error
+		if id, err = m.emailAddressID(ctx, b.EmailAddressId, *b.EmailAddress); err != nil {
+			if errors.Is(err, ErrUnmapped) {
+				err = fmt.Errorf("%w: restore it with --create ADDRESS, or the whole backup with --all --create-missing", err)
+			}
+			return err
+		}
+	} else if i := strings.LastIndex(cr.NewName, "@"); i < 1 || i == len(cr.NewName)-1 {
+		return errors.New("--create takes the email address to make, as name@domain")
+	}
+	alias, aliasErr := cr.mapEmailAlias(ctx, m, b)
+	if aliasErr != nil && !cr.all {
+		return aliasErr
+	}
+
+	svc := cr.connectAPI()
+	if cr.NewName != "" {
+		out, err := svc.CreateEmailAddress(ctx, &connect.CreateEmailAddressInput{
+			InstanceId: cr.ConnectInstanceId, EmailAddress: aws.String(cr.NewName), Description: b.Description,
+			DisplayName: b.DisplayName, Tags: restoredTags(b.Tags),
+		})
+		if err != nil {
+			return fmt.Errorf("%w with backup ID %s in instance %s, which must have its email domain, %s, set up: %w",
+				errEmailAddressNotMade, backupID, m.target.id, cr.NewName[strings.LastIndex(cr.NewName, "@")+1:], err)
+		}
+		m.made(EmailAddresses, objectRef{id: backupID, name: cr.NewName, own: cr.NewName}, out.EmailAddressId)
+		if err := cr.restoreEmailAlias(ctx, svc, backupID, out.EmailAddressId, alias); err != nil {
+			return fmt.Errorf("the email address with backup ID %s was created as %s, but not finished: %w", backupID,
+				aws.ToString(out.EmailAddressId), err)
+		}
+		return nil
+	}
+
+	if b.Description != nil || b.DisplayName != nil {
+		if _, err := svc.UpdateEmailAddressMetadata(ctx, &connect.UpdateEmailAddressMetadataInput{
+			InstanceId: cr.ConnectInstanceId, EmailAddressId: id, Description: b.Description, DisplayName: b.DisplayName,
+		}); err != nil {
+			return fmt.Errorf("could not update email address %s: %w", backupID, err)
+		}
+	}
+	// A failed alias doesn't keep the tags from being restored
+	if aliasErr == nil {
+		aliasErr = cr.restoreEmailAlias(ctx, svc, backupID, id, alias)
+	}
+	return errors.Join(aliasErr, wrapf(cr.restoreTags(ctx, svc, b.EmailAddressArn, id, b.Tags), "email address %s", backupID))
+}
+
+// mapEmailAlias is the instance's ID for the address the backup has as b's alias: nil when it has none, or it isn't to
+// be restored
+func (cr *ConnectRestore) mapEmailAlias(ctx context.Context, m *mapper, b emailAddressBackup) (*string, error) {
+	if cr.stub || len(b.AliasConfigurations) == 0 || b.AliasConfigurations[0].EmailAddressId == nil {
+		return nil, nil
+	}
+	alias := b.AliasConfigurations[0].EmailAddressId
+	if cr.NewName != "" && cr.NewName != *b.EmailAddress {
+		const notice = "email address %s's alias, %s, stays with the backed-up address: the new one has none"
+		if cr.DryRun {
+			m.logf(notice, *b.EmailAddressId, *alias)
+		} else {
+			log.Printf(notice, *b.EmailAddressId, *alias)
+		}
+		return nil, nil
+	}
+	id, err := m.emailAddressID(ctx, alias, "")
+	if err != nil {
+		return nil, fmt.Errorf("%w %s: %w", errEmailAlias, *b.EmailAddressId, err)
+	}
+	return id, nil
+}
+
+// restoreEmailAlias makes alias the alias of the address id, when it isn't yet. An address has one at most, so when the
+// instance's has another, that one is kept and it's an error: removing it would stop the mail sent to it.
+func (cr *ConnectRestore) restoreEmailAlias(ctx context.Context, svc ConnectAPI, backupID string, id, alias *string) error {
+	if alias == nil {
+		return nil
+	}
+	d, err := svc.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{
+		InstanceId: cr.ConnectInstanceId, EmailAddressId: id,
+	})
+	if err != nil {
+		return fmt.Errorf("%w %s: could not describe the address: %w", errEmailAlias, backupID, err)
+	}
+	if len(d.AliasConfigurations) > 0 {
+		current := aws.ToString(d.AliasConfigurations[0].EmailAddressId)
+		if current == *alias {
+			return nil
+		}
+		return fmt.Errorf("%w %s: in the instance its alias is %s, not %s: that one is kept, so remove it first if the "+
+			"backup's is wanted", errEmailAlias, backupID, current, *alias)
+	}
+	if _, err := svc.AssociateEmailAddressAlias(ctx, &connect.AssociateEmailAddressAliasInput{
+		InstanceId: cr.ConnectInstanceId, EmailAddressId: id,
+		AliasConfiguration: &types.AliasConfiguration{EmailAddressId: alias},
+	}); err != nil {
+		return fmt.Errorf("%w %s: %w", errEmailAlias, backupID, err)
+	}
+	return nil
+}
+
+// maxQueueEmailAddresses is the most email addresses AssociateQueueEmailAddresses takes in one call
+const maxQueueEmailAddresses = 50
+
+// queueEmail is the email addresses to give a queue, by the instance's IDs: its default outbound one, nil for none, and
+// the others
+type queueEmail struct {
+	outbound *string
+	others   []string
+}
+
+// mapQueueEmail maps a backed-up queue's email addresses to the instance. A file without EmailAddresses (from before
+// v0.10.0, or their list failed) maps to none, which leaves the queue's as they are, as does a stub. An address the
+// instance doesn't have is an error, but a whole-backup restore, which may not have been able to make it, goes on
+// without it, naming it.
+func (cr *ConnectRestore) mapQueueEmail(ctx context.Context, m *mapper, b queueBackup) (queueEmail, error) {
+	var out queueEmail
+	if cr.stub {
+		return out, nil
+	}
+	var outbound string
+	if c := b.Queue.OutboundEmailConfig; c != nil {
+		outbound = aws.ToString(c.OutboundEmailAddressId)
+	}
+	if b.EmailAddresses == nil {
+		if outbound != "" {
+			const warning = "Warning: queue source %s doesn't hold the queue's email addresses (it's from before v0.10.0, " +
+				"or the backup couldn't list them): they're left as they are"
+			if cr.DryRun {
+				m.logf(warning, cr.Source)
+			} else {
+				log.Printf(warning, cr.Source)
+			}
+		}
+		return out, nil
+	}
+	addresses, listed := b.EmailAddresses, false
+	for _, a := range addresses {
+		if a.Id == nil {
+			return out, fmt.Errorf("an email address with no Id in queue source %s", cr.Source)
+		}
+		if outbound == "" && a.IsDefaultOutboundEmail {
+			outbound = *a.Id
+		}
+		listed = listed || *a.Id == outbound
+	}
+	if outbound != "" && !listed {
+		addresses = append(slices.Clone(addresses),
+			queueEmailAddress{EmailAddressSummary: types.EmailAddressSummary{Id: aws.String(outbound)}})
+	}
+	var errs []error
+	for _, a := range addresses {
+		id, err := m.emailAddressID(ctx, a.Id, aws.ToString(a.EmailAddress))
+		switch {
+		case errors.Is(err, ErrUnmapped) && cr.all:
+			m.skip(fmt.Errorf("an email address of queue %q: %w", aws.ToString(b.Queue.Name), err))
+		case err != nil:
+			errs = append(errs, err)
+		case *a.Id == outbound:
+			out.outbound = id
+		default:
+			out.others = append(out.others, *id)
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// restoreQueueEmail makes email.outbound the queue's default outbound address, when the backup has one, and associates
+// the others it doesn't have yet. None is removed: one added since the backup is kept, and so is a default where the
+// backup has none.
+func (cr *ConnectRestore) restoreQueueEmail(ctx context.Context, svc ConnectAPI, queueID *string, email queueEmail) error {
+	in := cr.ConnectInstanceId
+	if email.outbound != nil {
+		if _, err := svc.UpdateQueueOutboundEmailConfig(ctx, &connect.UpdateQueueOutboundEmailConfigInput{
+			InstanceId: in, QueueId: queueID,
+			OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: email.outbound},
+		}); err != nil {
+			return fmt.Errorf("could not update queue outbound email config: %w", err)
+		}
+	}
+	if len(email.others) == 0 {
+		return nil
+	}
+	current, err := listQueueEmailAddresses(ctx, svc, in, queueID)
+	if err != nil {
+		return fmt.Errorf("could not list queue email addresses: %w", err)
+	}
+	have := make([]string, 0, len(current))
+	for _, c := range current {
+		have = append(have, aws.ToString(c.Id))
+	}
+	for chunk := range slices.Chunk(setDifference(email.others, have), maxQueueEmailAddresses) {
+		var configs []types.EmailAddressConfig
+		for _, id := range chunk {
+			configs = append(configs, types.EmailAddressConfig{EmailAddressId: aws.String(id)})
+		}
+		if _, err := svc.AssociateQueueEmailAddresses(ctx, &connect.AssociateQueueEmailAddressesInput{
+			InstanceId: in, QueueId: queueID, EmailAddressesConfig: configs,
+		}); err != nil {
+			return fmt.Errorf("could not add email addresses to the queue: %w", err)
+		}
+	}
+	return nil
 }

@@ -60,7 +60,7 @@ func targetFrom(t *testing.T, elements ...ConnectElement) *fakeTarget {
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
 		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
-		EvaluationForms, Rules}
+		EvaluationForms, Rules, EmailAddresses}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -95,7 +95,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateUserRoutingProfile", "UpdateQuickConnectName", "UpdateQuickConnectConfig", "UpdateContactFlowModuleContent",
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
 		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent",
-		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule"} {
+		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule", "UpdateEmailAddressMetadata",
+		"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig", "AssociateQueueEmailAddresses"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -104,7 +105,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	// list the quick connects, flows last
 	for _, pair := range [][2]string{{"UpdateHoursOfOperation", "UpdateRoutingProfileName"},
 		{"UpdateRoutingProfileName", "UpdateUserRoutingProfile"}, {"UpdateUserRoutingProfile", "UpdateQuickConnectConfig"},
-		{"UpdateQuickConnectConfig", "AssociateQueueQuickConnects"}} {
+		{"UpdateQuickConnectConfig", "AssociateQueueQuickConnects"},
+		{"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig"}} {
 		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
 			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
 		}
@@ -234,8 +236,8 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	// (the target has none at all; the instance's own two are skipped)
 	want := []string{"CreateAgentStatus", "CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
 		"CreateView", "CreateView", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
-		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
-		"CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
+		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateEmailAddress",
+		"CreateEmailAddress", "CreateEmailAddress", "CreateQueue", "CreateRoutingProfile", "CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
 		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
@@ -360,9 +362,15 @@ func TestRestoreBackupDryRun(t *testing.T) {
 	}
 	for _, want := range []string{"would call CreateQueue ", "would call UpdateContactFlowContent ",
 		"would call CreateQuickConnect ", "would call CreateEvaluationForm ", "would call ActivateEvaluationForm ",
-		"would call CreateRule ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
+		"would call CreateRule ", "would call CreateEmailAddress ", "would call AssociateEmailAddressAlias ",
+		"would call UpdateQueueOutboundEmailConfig ", "email addresses with backup ID " + testEmailID + ": backup ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run output has no %q:\n%s", want, out.String())
+		}
+	}
+	for _, a := range testEmailAddresses() {
+		if strings.Contains(out.String(), aws.ToString(a.EmailAddress)) {
+			t.Errorf("dry run output names the email address %s", aws.ToString(a.EmailAddressId))
 		}
 	}
 }

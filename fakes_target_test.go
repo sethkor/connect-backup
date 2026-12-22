@@ -37,6 +37,11 @@ type fakeTarget struct {
 	promptAudioPath string
 	// authProfileErr, when set, is UpdateAuthenticationProfile's answer
 	authProfileErr error
+	// aliases is each email address's alias and queueEmail every queue's email addresses, by ID; emailErrs makes an
+	// email address call fail, by the method's name (fakes_email_addresses_test.go)
+	aliases    map[string]string
+	queueEmail []string
+	emailErrs  map[string]error
 }
 
 func (f *fakeTarget) made() *string {

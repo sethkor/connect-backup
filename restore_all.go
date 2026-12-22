@@ -43,7 +43,8 @@ type backupStep struct {
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
-// claimed is skipped. The instance's integration config refers to nothing restored here, so it goes first, each type
+// claimed is skipped. Email addresses are all made before any gets its alias, another address, and both before the
+// queues that name them. The instance's integration config refers to nothing restored here, so it goes first, each type
 // from its file in common/ (integrationSteps).
 var backupSteps = []backupStep{
 	{element: StorageConfigs, restore: true},
@@ -63,6 +64,8 @@ var backupSteps = []backupStep{
 	{element: SecurityProfiles, create: true, stub: true},
 	{element: Flows, create: true, stub: true},
 	{element: TaskTemplates, create: true, stub: true},
+	{element: EmailAddresses, create: true, stub: true},
+	{element: EmailAddresses, restore: true},
 	{element: Queues, create: true, stub: true},
 	{element: RoutingProfiles, create: true, restore: true},
 	{element: Users, create: true, restore: true},
@@ -140,7 +143,8 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
-// or an integration config file whose restore failed (integrationStep)
+// an integration config file whose restore failed (integrationStep), or an email address the instance couldn't make, its
+// alias, or its place in a queue (email_addresses.go)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
@@ -172,15 +176,16 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 		}
 		for _, r := range x.list {
 			if n := len(x.byName[r.name]); n > 1 {
-				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
-					elementLabel(step.element), r.name)
+				return fmt.Errorf("%w: the backup has %d of %s %s, so which one is meant isn't known", ErrUnmapped, n,
+					elementLabel(step.element), refName(step.element, r.name, r.id))
 			}
 			found, err := m.find(ctx, step.element, r)
 			if err != nil {
 				return err
 			}
 			if !found {
-				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), r.name))
+				missing = append(missing, fmt.Sprintf("%s %s", elementLabel(step.element),
+					refName(step.element, r.name, r.id)))
 			}
 		}
 	}
@@ -270,9 +275,12 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 			}
 			continue
 		}
+		if step.element == EmailAddresses && !found && !step.create {
+			continue // the create step couldn't make it, and said so
+		}
 		if step.create && !found {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, r.own, step.stub); err != nil {
-				if promptAudioSkippable(err) {
+				if promptAudioSkippable(err) || emailAddressSkippable(err) {
 					m.skip(err) // not made, so there's nothing to restore in place either
 					continue
 				}
@@ -281,7 +289,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if step.restore {
 			if err := cr.restoreOne(ctx, m, step.element, r.source, "", false); err != nil {
-				if promptAudioSkippable(err) {
+				if promptAudioSkippable(err) || emailAddressSkippable(err) {
 					m.skip(err)
 					continue
 				}
@@ -298,8 +306,8 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 	c.Element, c.Source, c.NewName, c.stub, c.m = element, source, newName, stub, m
 	c.svc = cr.connectAPI()
 	if err := c.Restore(ctx); err != nil {
-		if element == PhoneNumbers {
-			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
+		if element == PhoneNumbers || element == EmailAddresses {
+			// Its file is named for the number or address: its errors name it by its backed-up ID instead (refName)
 			return fmt.Errorf("%s: %w", elementLabel(element), err)
 		}
 		return fmt.Errorf("%s %s: %w", elementLabel(element), source, err)

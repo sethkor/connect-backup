@@ -168,9 +168,11 @@ the account's support is confirmed. For the rule and evaluation form checks to r
 `connect:DescribeEvaluationForm`, `connect:CreateEvaluationForm`, `connect:UpdateEvaluationForm` and
 `connect:ActivateEvaluationForm`; without them those checks are skipped, saying so.
 Email addresses aren't seeded: making one needs an email domain set up in the instance. For their checks to run, make
-at least one in the source instance outside this repo, and give the role `connect:SearchEmailAddresses` on the instances,
-`connect:DescribeEmailAddress` on `instance/*/email-address/*` and `connect:ListQueueEmailAddresses` on
-`instance/*/queue/*`.
+at least one, with a description, in the source instance outside this repo, and give the role
+`connect:SearchEmailAddresses` on the instances, `connect:DescribeEmailAddress`, `connect:UpdateEmailAddressMetadata`,
+`connect:AssociateEmailAddressAlias` and `connect:TagResource` on `instance/*/email-address/*`, and
+`connect:ListQueueEmailAddresses` on `instance/*/queue/*` (with `connect:AssociateQueueEmailAddresses` and
+`connect:UpdateQueueOutboundEmailConfig` if a seeded queue is given an address).
 The role needs `connect:ListPhoneNumbersV2` on every run (on the instance and on `phone-number/*`), and with a test
 number claimed also `connect:DescribePhoneNumber`, `connect:ListFlowAssociations`,
 `connect:UpdatePhoneNumberMetadata` and `connect:AssociatePhoneNumberContactFlow`, and `connect:TagResource` on

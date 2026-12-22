@@ -81,7 +81,8 @@ func (d *dryRunConnect) CreateContactFlowModule(_ context.Context, in *connect.C
 	return dryRun(d, "CreateContactFlowModule", in, &connect.CreateContactFlowModuleOutput{Id: id, Arn: aws.String("arn:dry-run:" + *id)})
 }
 
-// redacted stands in a dry run's output for an agent's personal data: names, email addresses and phone numbers
+// redacted stands in a dry run's output for personal data: an agent's names, email addresses and phone numbers, and an
+// instance's email address and the name it sends as
 const redacted = "(redacted)"
 
 // redactString is redacted for a set string, nil for an unset one
@@ -379,7 +380,47 @@ func (d *dryRunConnect) UpdateAgentStatus(_ context.Context, in *connect.UpdateA
 	return dryRun(d, "UpdateAgentStatus", in, &connect.UpdateAgentStatusOutput{})
 }
 
+func (d *dryRunConnect) CreateEmailAddress(_ context.Context, in *connect.CreateEmailAddressInput, _ ...func(*connect.Options)) (*connect.CreateEmailAddressOutput, error) {
+	shown := *in
+	shown.EmailAddress, shown.DisplayName = redactString(in.EmailAddress), redactString(in.DisplayName)
+	id := d.madeID()
+	return dryRun(d, "CreateEmailAddress", &shown, &connect.CreateEmailAddressOutput{EmailAddressId: id,
+		EmailAddressArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateEmailAddressMetadata(_ context.Context, in *connect.UpdateEmailAddressMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateEmailAddressMetadataOutput, error) {
+	shown := *in
+	shown.DisplayName = redactString(in.DisplayName)
+	return dryRun(d, "UpdateEmailAddressMetadata", &shown, &connect.UpdateEmailAddressMetadataOutput{})
+}
+
+func (d *dryRunConnect) AssociateEmailAddressAlias(_ context.Context, in *connect.AssociateEmailAddressAliasInput, _ ...func(*connect.Options)) (*connect.AssociateEmailAddressAliasOutput, error) {
+	return dryRun(d, "AssociateEmailAddressAlias", in, &connect.AssociateEmailAddressAliasOutput{})
+}
+
+func (d *dryRunConnect) AssociateQueueEmailAddresses(_ context.Context, in *connect.AssociateQueueEmailAddressesInput, _ ...func(*connect.Options)) (*connect.AssociateQueueEmailAddressesOutput, error) {
+	return dryRun(d, "AssociateQueueEmailAddresses", in, &connect.AssociateQueueEmailAddressesOutput{})
+}
+
+func (d *dryRunConnect) UpdateQueueOutboundEmailConfig(_ context.Context, in *connect.UpdateQueueOutboundEmailConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQueueOutboundEmailConfigOutput, error) {
+	return dryRun(d, "UpdateQueueOutboundEmailConfig", in, &connect.UpdateQueueOutboundEmailConfigOutput{})
+}
+
 // The reads a restore makes of an object it made: one a dry run would have made has nothing yet
+
+func (d *dryRunConnect) DescribeEmailAddress(ctx context.Context, in *connect.DescribeEmailAddressInput, opts ...func(*connect.Options)) (*connect.DescribeEmailAddressOutput, error) {
+	if isDryRunID(in.EmailAddressId) {
+		return &connect.DescribeEmailAddressOutput{}, nil
+	}
+	return d.ConnectAPI.DescribeEmailAddress(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListQueueEmailAddresses(ctx context.Context, in *connect.ListQueueEmailAddressesInput, opts ...func(*connect.Options)) (*connect.ListQueueEmailAddressesOutput, error) {
+	if isDryRunID(in.QueueId) {
+		return &connect.ListQueueEmailAddressesOutput{}, nil
+	}
+	return d.ConnectAPI.ListQueueEmailAddresses(ctx, in, opts...)
+}
 
 func (d *dryRunConnect) ListQueueQuickConnects(ctx context.Context, in *connect.ListQueueQuickConnectsInput, opts ...func(*connect.Options)) (*connect.ListQueueQuickConnectsOutput, error) {
 	if isDryRunID(in.QueueId) {

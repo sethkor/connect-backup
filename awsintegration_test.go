@@ -725,6 +725,52 @@ func TestAWSIntegration(t *testing.T) {
 
 	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
 	// a while, and CB_AWS_TEST_PHONE_NUMBER=1 says it is. The log names a number by its ID only, never the number.
+	// The first address the instance has gets another description, which the restore puts back. The log names it by its ID
+	// only, so no error that could hold its file's name is printed.
+	t.Run("email address restored in place", func(t *testing.T) {
+		if e.denied[string(EmailAddresses)+"/"] {
+			t.Skip("the role is denied backing up email addresses")
+		}
+		in := aws.String(e.source)
+		addresses, err := searchEmailAddresses(ctx, e.connect, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(addresses) == 0 {
+			t.Skip("the source instance has no email addresses, and making one needs an email domain")
+		}
+		id := addresses[0].EmailAddressId
+		key := src + string(EmailAddresses) + "/" + safeFileName(aws.ToString(addresses[0].EmailAddress))
+		var want emailAddressBackup
+		decode(t, e.get(t, key), &want)
+		if want.Description == nil {
+			t.Skipf("email address %s has no description: restore leaves one the backup has none of as it is", aws.ToString(id))
+		}
+		_, err = e.connect.UpdateEmailAddressMetadata(ctx, &connect.UpdateEmailAddressMetadataInput{InstanceId: in,
+			EmailAddressId: id, Description: aws.String("changed by run " + e.run), DisplayName: want.DisplayName})
+		var denied *types.AccessDeniedException
+		if errors.As(err, &denied) {
+			t.Skip("the role is denied connect:UpdateEmailAddressMetadata")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
+			Element: EmailAddresses, ConnectSvc: e.connect, S3Svc: e.s3}
+		if err := cr.Restore(ctx); err != nil {
+			t.Fatalf("restore email address %s: %v", aws.ToString(id), err)
+		}
+		got, err := e.connect.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{InstanceId: in, EmailAddressId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if aws.ToString(got.Description) != aws.ToString(want.Description) ||
+			aws.ToString(got.DisplayName) != aws.ToString(want.DisplayName) ||
+			!reflect.DeepEqual(aliasIDs(got.AliasConfigurations), aliasIDs(want.AliasConfigurations)) {
+			t.Errorf("email address %s isn't as backed up after the restore", aws.ToString(id))
+		}
+	})
+
 	t.Run("phone numbers backed up with their flows", func(t *testing.T) {
 		var numbers []types.ListPhoneNumbersSummary
 		err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(e.connect,
@@ -2161,6 +2207,12 @@ func TestAWSIntegration(t *testing.T) {
 			err := cr.RestoreBackup(ctx)
 			var dup *types.DuplicateResourceException
 			if err == nil {
+				break
+			}
+			// The target has no email domain, so it can't be given the source's addresses, when it has any
+			if errors.Is(err, ErrSkipped) && len(e.keys(t, src+string(EmailAddresses)+"/")) > 0 {
+				t.Log("the source has email addresses, so the whole restore may skip them: that something was skipped is " +
+					"passed over")
 				break
 			}
 			if !errors.As(err, &dup) || try == 6 {

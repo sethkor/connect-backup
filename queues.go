@@ -105,8 +105,8 @@ const maxQuickConnectIds = 50
 // queue of its name there), or with --create as a new queue of that name. The hours of operation, the outbound flow,
 // the outbound caller ID number and the quick connects are mapped to the instance restored into (remap.go), so they
 // must exist there. A file without QuickConnects (their list failed in the backup) leaves the queue's quick connects
-// as they are, as does a stub (RestoreBackup's first pass, before the quick connects are made). The queue's outbound
-// email config isn't restored; its tags are added (tags.go).
+// as they are, as does a stub (RestoreBackup's first pass, before the quick connects are made). Its email addresses are
+// added, never removed (restoreQueueEmail), and its tags are added (tags.go).
 func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var b queueBackup
 	if err := cr.readJSON(ctx, cr.Source, &b); err != nil {
@@ -161,6 +161,10 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 		}
 		q.OutboundCallerConfig = &mapped
 	}
+	email, err := cr.mapQueueEmail(ctx, m, b)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("could not map queue %q to instance %s: %w", aws.ToString(q.Name),
 			aws.ToString(cr.ConnectInstanceId), err)
@@ -173,8 +177,7 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 	var queueID *string
 
 	if cr.NewName != "" {
-		// The outbound email config is left out. The quick connects are added below, 50 at a time, as for a queue
-		// restored in place.
+		// The quick connects and email addresses are added below, 50 at a time, as for a queue restored in place
 		out, err := svc.CreateQueue(ctx, &connect.CreateQueueInput{
 			Description:          q.Description,
 			HoursOfOperationId:   q.HoursOfOperationId,
@@ -197,10 +200,12 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 				return madeButFailed("queue", cr.NewName, queueID, fmt.Errorf("could not update queue status: %w", err))
 			}
 		}
-		if keepQuickConnects {
-			return nil
+		if !keepQuickConnects {
+			if err := cr.restoreQueueQuickConnects(ctx, svc, queueID, nil, want); err != nil {
+				return madeButFailed("queue", cr.NewName, queueID, err)
+			}
 		}
-		return madeButFailed("queue", cr.NewName, queueID, cr.restoreQueueQuickConnects(ctx, svc, queueID, nil, want))
+		return madeButFailed("queue", cr.NewName, queueID, cr.restoreQueueEmail(ctx, svc, queueID, email))
 	} else {
 		if queueID, err = m.objectID(ctx, Queues, q.QueueId, aws.ToString(q.Name)); err != nil {
 			return err
@@ -254,6 +259,9 @@ func (cr *ConnectRestore) restoreQueue(ctx context.Context) error {
 			if err := cr.restoreQueueQuickConnects(ctx, svc, queueID, current, want); err != nil {
 				return err
 			}
+		}
+		if err := cr.restoreQueueEmail(ctx, svc, queueID, email); err != nil {
+			return err
 		}
 	}
 	return wrapf(cr.restoreTags(ctx, svc, q.QueueArn, queueID, q.Tags), "queue %q", aws.ToString(q.Name))
