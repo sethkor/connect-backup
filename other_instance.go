@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -54,56 +56,91 @@ func (cr *ConnectRestore) checkSourceFile(ctx context.Context) error {
 	return cr.checkOtherInstance(source)
 }
 
-// sourceInstance is the ID of the instance the file cr.Source came from: from the object's own ARN, or for a file with
-// none (the integration config, say) from the backup's common/instance.json. It's "" when neither says. A source that
-// can't be read is left for the restore to report.
+// sourceInstance is the ID of the instance the file cr.Source came from: from the object's own ARN or instance ID, or for
+// a file with neither (approved origins, say) from the backup's common/instance.json. It's "" when neither says. A
+// source that can't be read is left for the restore to report.
 func (cr *ConnectRestore) sourceInstance(ctx context.Context) (string, error) {
 	data, err := cr.readSource(ctx, cr.Source)
 	if err != nil {
-		return "", nil //nolint:nilerr // the restore reads it again and reports it, by a safe name where it needs one
+		return "", nil //nolint:nilerr // the restore reads it again, and reports it
 	}
 	var file any
 	if err := json.Unmarshal(data, &file); err == nil {
-		if i, ok := arnInstance(file, 3); ok {
-			return i.id, nil
+		if id := fileInstance(file); id != "" {
+			return id, nil
+		}
+	}
+	// A relative path may not name the backup's folder (a file given from inside common/)
+	c := *cr
+	if _, _, ok := s3Object(c.Source); !ok {
+		if c.Source, err = filepath.Abs(c.Source); err != nil {
+			return "", fmt.Errorf("could not tell which instance the backup came from: %w", err)
 		}
 	}
 	var instance types.Instance
-	err = cr.readJSON(ctx, joinSource(cr.backupRoot(), "common", "instance.json"), &instance)
-	if isNotFound(err) || isForbidden(err) {
-		return "", nil // a file on its own, or an older policy
+	err = cr.readJSON(ctx, joinSource(c.backupRoot(), "common", "instance.json"), &instance)
+	if isForbidden(err) {
+		// Also S3's answer for a missing object, to a role that may not list the bucket
+		log.Printf("Could not read the backup's common/instance.json, so which instance it came from isn't checked: %v", err)
+		return "", nil
+	}
+	if isNotFound(err) {
+		return "", nil // a file on its own
 	}
 	if err != nil {
 		return "", fmt.Errorf("could not tell which instance the backup came from: %w", err)
 	}
-	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
-		return i.id, nil
-	}
-	return aws.ToString(instance.Id), nil
+	return instanceID(instance), nil
 }
 
-// arnInstance finds the instance in an object's ARN fields, its own before those of the objects in it, down to depth
-// levels. Lists aren't searched, nor tags, whose keys are the user's.
-func arnInstance(v any, depth int) (instanceARN, bool) {
+// instanceID is the ID of a backed-up instance (common/instance.json), from its ARN or else its Id
+func instanceID(instance types.Instance) string {
+	if i, ok := parseInstanceARN(aws.ToString(instance.Arn)); ok {
+		return i.id
+	}
+	return aws.ToString(instance.Id)
+}
+
+// fileInstance is the ID of the instance a backup file's object names, or the first object to name one in a file that
+// holds a list ("" for none)
+func fileInstance(file any) string {
+	list, ok := file.([]any)
+	if !ok {
+		list = []any{file}
+	}
+	for _, v := range list {
+		if id := objectInstance(v, 3); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// objectInstance finds the instance in an object's ARN fields or its InstanceId, its own before those of the objects in
+// it, down to depth levels. Lists in it aren't searched, nor tags, whose keys are the user's.
+func objectInstance(v any, depth int) string {
 	object, ok := v.(map[string]any)
 	if !ok || depth == 0 {
-		return instanceARN{}, false
+		return ""
 	}
 	keys := slices.Sorted(maps.Keys(object))
 	for _, k := range keys {
 		if s, ok := object[k].(string); ok && strings.HasSuffix(strings.ToLower(k), "arn") {
 			if i, ok := parseInstanceARN(s); ok {
-				return i, true
+				return i.id
 			}
 		}
+	}
+	if id, ok := object["InstanceId"].(string); ok && id != "" {
+		return id
 	}
 	for _, k := range keys {
 		if k == "Tags" {
 			continue
 		}
-		if i, ok := arnInstance(object[k], depth-1); ok {
-			return i, true
+		if id := objectInstance(object[k], depth-1); id != "" {
+			return id
 		}
 	}
-	return instanceARN{}, false
+	return ""
 }

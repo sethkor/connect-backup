@@ -137,7 +137,7 @@ time: every run changes the same instances.
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
   profile, deletes the target's queue flow and module and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
-  so), runs `restore --all --create-missing` (which tags what it
+  so), runs `restore --all --create-missing --into-another-instance` (which tags what it
   restores in the target, so it needs `connect:TagResource`: the tags test leaves its tag on the source queue; a role
   denied writing rules can't restore any, so unless `CB_AWS_TEST_RULES=1` the restore is given a copy of the backup
   without `rules/`, in `RUN/source-no-rules/`, saying so, and rules aren't restored or checked), backs

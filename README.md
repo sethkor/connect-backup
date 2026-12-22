@@ -396,11 +396,12 @@ user already exists the user will not be recreated or updated.
 Restore writes into `--instance`, the instance the backup came from or any other, in this account or another, in this
 Region or another (https://github.com/sethkor/connect-backup/issues/128). It tells which from the ARNs in the backup.
 
-A restore into another instance needs `--into-another-instance`, with `--type` and `--all` alike: objects of the same
-name there are overwritten, so without the flag a mistaken `--instance` is refused before anything changes. A
-`--dry-run` goes ahead without it, and says the restore will need it. A file that doesn't say which instance it came
-from (no ARN in it, and no `common/instance.json` beside its folder) is taken to be from `--instance`, and isn't
-refused.
+A restore into another instance needs `--into-another-instance`, with `--type` or `--all`: objects of the same name
+there are overwritten, so without the flag a mistaken `--instance` is refused before anything changes. A `--dry-run`
+goes ahead without it, and says the restore will need it. The instance's own Lambda functions, Lex bots and attributes
+are refused in another instance even with the flag. A file that names no instance, where the backup's
+`common/instance.json` is missing or can't be read either (the restore warns if it may not read it), is taken to be from
+`--instance`, and isn't refused.
 
 - **The same instance:** objects are named by their backed-up IDs, as they always were.
 - **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up
@@ -428,7 +429,7 @@ its ID). It starts with the instance's integration config in `common/` (a file t
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
-`--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`. Not the instance's own Lambda functions, Lex
+`--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
@@ -1094,7 +1095,7 @@ added since then uses.
 #### How is the instance's integration config restored?
 Each type from its own file in `common/`, named as the backup names it (`--create` is refused, and a file named
 otherwise, or that isn't a list, is refused before any call). Unlike the Lambda functions, Lex bots and attributes,
-these restore into any instance: nothing in them is matched by the backed-up instance's IDs, but for authentication
+these restore into any instance (another one with `--into-another-instance`): nothing in them is matched by the backed-up instance's IDs, but for authentication
 profiles. One that fails is logged as a warning and skipped, and the rest still go ahead; the restore then exits
 non-zero naming each one it couldn't restore. In `restore --all` a type whose restore fails or is refused (Connect's
 limit on security keys, a call the role may not make, a profile or bucket the target lacks) is passed over, the rest
@@ -1103,7 +1104,8 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
 - **Approved origins** and **security keys** (matched by the key's PEM, not its association ID) are associated where the
   instance lacks them. Connect holds at most two security keys: an instance at the limit refuses a new one until an
   extra is removed (`--remove-extras` disassociates extras after the associations, so a second run then succeeds).
-  `restore --all` restores them only into the instance the backup came from; `--type` restores them into any.
+  `restore --all` restores them only into the instance the backup came from; `--type`, with
+  `--into-another-instance`, restores them into any.
 - **Integration associations** are matched by type and integration ARN; a missing one is created with the backed-up
   source application name, URL and type, and each gets its backed-up use cases, matched by type. With
   `--remove-extras` an extra use case is deleted, and an extra association has its use cases deleted, then itself.

@@ -27,6 +27,10 @@ func TestRestoreIntoAnotherInstanceNeedsFlag(t *testing.T) {
 		{"flow, by the target's ARN", Flows, filepath.Join(goldenBackup, "flows", "example-flow.json"), targetInstanceArn},
 		{"phone number", PhoneNumbers, goldenPhoneNumber, targetInstanceID},
 		{"approved origins", ApprovedOrigins, filepath.Join(goldenBackup, "common", "approved-origins.json"), targetInstanceID},
+		{"storage configs", StorageConfigs, filepath.Join(goldenBackup, "common", "instance-storage-configs.json"), targetInstanceID},
+		{"attached files configurations", AttachedFilesConfigurations,
+			filepath.Join(goldenBackup, "common", "attached-files-configurations.json"), targetInstanceID},
+		{"predefined attribute", PredefinedAttributes, goldenPredefinedAttribute("example-language"), targetInstanceID},
 		{"whole backup", "", goldenBackup, targetInstanceID},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,6 +84,9 @@ func TestSourceInstance(t *testing.T) {
 		{"its own ARN, before the backup's", `{"Arn":"` + otherArn + `/queue/x"}`, `{"Arn":"` + testInstanceArn + `"}`, otherID},
 		{"its own ARN, before one in it", `{"A":{"Arn":"` + testInstanceArn + `"},"QueueArn":"` + otherArn + `/queue/x"}`, "", otherID},
 		{"an ARN in an object in it", `{"User":{"Arn":"` + otherArn + `/agent/x"}}`, "", otherID},
+		{"an ARN in a list of objects", `[{"Name":"x"},{"Arn":"` + otherArn + `/authentication-profile/x"}]`,
+			`{"Arn":"` + testInstanceArn + `"}`, otherID},
+		{"no ARN, its instance ID", `[{"InstanceId":"` + otherID + `"}]`, "", otherID},
 		{"no ARN, the backup's instance", `["https://example.com"]`, `{"Arn":"` + testInstanceArn + `"}`, testInstanceID},
 		{"no ARN, the backup's instance by ID", `{}`, `{"Id":"` + testInstanceID + `"}`, testInstanceID},
 		{"a tag isn't the object's ARN", `{"Tags":{"arn":"` + otherArn + `"}}`, "", ""},
@@ -105,5 +112,33 @@ func TestSourceInstance(t *testing.T) {
 				t.Errorf("sourceInstance() = %q, %v, want %q", got, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestRestoreFromInsideTheBackup checks a file named from inside its own folder, with no folder in its path, is still
+// traced to the backup's instance
+func TestRestoreFromInsideTheBackup(t *testing.T) {
+	target := targetFrom(t, notRestorable...) // reads the golden files, so before the folder changes
+	t.Chdir(filepath.Join(goldenBackup, "common"))
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: "approved-origins.json",
+		Element: ApprovedOrigins, ConnectSvc: target}
+	if err := cr.Restore(context.Background()); !errors.Is(err, ErrOtherInstance) || len(target.writes) > 0 {
+		t.Errorf("Restore() = %v with writes %q, want ErrOtherInstance and none", err, target.writeNames())
+	}
+}
+
+// TestRestoreBackupInstanceByID checks a whole backup whose instance.json holds only the instance's Id is refused too
+func TestRestoreBackupInstanceByID(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), testInstanceID)
+	if err := os.CopyFS(dir, os.DirFS(goldenBackup)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "common", "instance.json"), []byte(`{"Id":"`+testInstanceID+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: dir, ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrOtherInstance) || len(target.writes) > 0 {
+		t.Errorf("RestoreBackup() = %v with writes %q, want ErrOtherInstance and none", err, target.writeNames())
 	}
 }

@@ -165,7 +165,7 @@ func restoreIntegration(t *testing.T, element ConnectElement, data string, dst *
 	removeExtras bool) error {
 	t.Helper()
 	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: element, ConnectSvc: dst,
-		Source: writeCommon(t, string(element)+jsonExtn, data, instance), RemoveExtras: removeExtras}
+		IntoAnotherInstance: instance != testInstanceID, Source: writeCommon(t, string(element)+jsonExtn, data, instance), RemoveExtras: removeExtras}
 	return cr.Restore(context.Background())
 }
 
