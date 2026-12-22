@@ -434,6 +434,45 @@ func TestRenameFlows(t *testing.T) {
 	}
 }
 
+// twoPagesOfFlows lists a flow on each of two pages, the second failing with err when it's set
+type twoPagesOfFlows struct {
+	*fakeConnect
+	err error
+}
+
+func (f twoPagesOfFlows) ListContactFlows(_ context.Context, in *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	if in.NextToken == nil {
+		return &connect.ListContactFlowsOutput{NextToken: aws.String("2"),
+			ContactFlowSummaryList: []types.ContactFlowSummary{{Id: aws.String("1"), Name: aws.String("first")}}}, nil
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &connect.ListContactFlowsOutput{
+		ContactFlowSummaryList: []types.ContactFlowSummary{{Id: aws.String("2"), Name: aws.String("second")}}}, nil
+}
+
+// TestRenameFlowsListsFirst checks every page's flows are renamed once, and none when a later page can't be listed
+func TestRenameFlowsListsFirst(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want []string
+	}{{nil, []string{"~first", "~second"}}, {errBoom, nil}} {
+		fake := &fakeConnect{}
+		cb := ConnectBackup{Svc: twoPagesOfFlows{fake, tt.err}, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+		if err := cb.RenameFlows(context.Background(), "~", true); !errors.Is(err, tt.err) {
+			t.Errorf("RenameFlows() = %v, want %v", err, tt.err)
+		}
+		var got []string
+		for _, c := range fake.calls {
+			got = append(got, aws.ToString(c.(*connect.UpdateContactFlowNameInput).Name))
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("list error %v: renamed to %q, want %q", tt.err, got, tt.want)
+		}
+	}
+}
+
 // TestRestoreReturnsErrors checks restore failures are returned instead of ending the program (log.Fatal)
 func TestRestoreReturnsErrors(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.json")

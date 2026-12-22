@@ -183,7 +183,7 @@ func (cb ConnectBackup) PlanRenameFlows(ctx context.Context, prefix string, allF
 }
 
 // ApplyRenameFlows renames each flow. One that can't be renamed doesn't stop the others; the failures are returned,
-// joined.
+// joined. A flow renamed since the plan was made gets the plan's name all the same.
 func (cb ConnectBackup) ApplyRenameFlows(ctx context.Context, renames []FlowRename) error {
 	var errs []error
 	for _, r := range renames {
