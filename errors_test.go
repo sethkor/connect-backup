@@ -351,6 +351,23 @@ func TestBackupFlowByName(t *testing.T) {
 	}
 }
 
+// TestBackupFlowByNameToStdout checks a flow printed on its own stays one JSON document: its versions and aliases aren't
+// even listed, unless every version is asked for
+func TestBackupFlowByNameToStdout(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             failing("ListContactFlowAliases", errBoom),
+		TheWriter:       &StdoutWriter{},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); err != nil {
+		t.Errorf("BackupFlowByName() = %v: ListContactFlowAliases was called", err)
+	}
+	cb.AllVersions = true
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errBoom) {
+		t.Errorf("with AllVersions, BackupFlowByName() = %v, want it to wrap %v", err, errBoom)
+	}
+}
+
 // TestBackupFlowByNameS3 checks the flow's key is under the destination's prefix and instance, not at the bucket root,
 // without the caller preparing the writer
 func TestBackupFlowByNameS3(t *testing.T) {
