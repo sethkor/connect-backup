@@ -81,8 +81,9 @@ time: every run changes the same instances.
   (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
   assignment queue (the plain queue, for chat), an active task template naming the plain flow, with a text field, an
   inactive one, and three views: one published (with a version), one only saved, and one published and then edited
-  and saved (the role may be denied the task templates or the views: those steps are then left out and their checks skipped, saying so). The seeder finds what's already there by name and puts
-  back anything the tests change. It also associates the test function `sethkor-connect-test-function`, made outside
+  and saved (the role may be denied the task templates or the views: those steps are then left out and their checks
+  skipped, saying so). The seeder finds what's already there by name and puts back anything the tests change. It also
+  associates the test function `sethkor-connect-test-function`, made outside
   this repo in the instance's account and Region (its ARN comes from the instance's, so no account ID is in the repo),
   and leaves an association already listed alone. Connect adds the function's resource policy for
   `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or remove that policy only for that
@@ -96,10 +97,10 @@ time: every run changes the same instances.
   claimed to the source instance outside this repo, for a while, when work needs one.
 - **The tests** back the source up into `RUN/source/` in the bucket and check a file for each seeded object, for the
   instance's own Available and Offline agent statuses, with their type, for the predefined attribute's values, the
-  agent's proficiency and the routing profile's timer and manual assignment queue, for the task templates' status, flow and
-  field and each view's status, content, published content and versions (the role may be denied backing them up: their checks are then
-  skipped), that `common/lambdas.json` names the
-  test function, that `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
+  agent's proficiency and the routing profile's timer and manual assignment queue, for the task templates' status,
+  flow and field and each view's status, content, published content and versions (the role may be denied backing them
+  up: their checks are then skipped), that `common/lambdas.json` names the test function, that
+  `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
