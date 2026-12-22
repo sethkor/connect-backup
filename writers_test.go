@@ -46,6 +46,9 @@ func TestBuildPrefix(t *testing.T) {
 		{predefinedAttributeBackup{Name: name}, "predefined-attributes/example.json"},
 		{taskTemplateBackup{Name: name}, "task-templates/example.json"},
 		{viewBackup{View: types.View{Name: name}}, "views/example.json"},
+		{types.Rule{Name: name}, "rules/example.json"},
+		{types.EvaluationForm{EvaluationFormId: aws.String(testEvaluationFormID), Title: name},
+			"evaluation-forms/" + testEvaluationFormID + ".json"},
 		{phoneNumberBackup{PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String("+10000000000")}},
 			"phone-numbers/+10000000000.json"},
 		{types.Instance{}, "common/instance.json"},
@@ -114,7 +117,8 @@ func TestFileWriterInit(t *testing.T) {
 		string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
-		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views), common,
+		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
+		string(Rules), string(EvaluationForms), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -304,9 +308,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 19 child folders and the 3 files
-	if checked != 23 {
-		t.Errorf("checked %d paths, want 23", checked)
+	// The instance folder, its 21 child folders and the 3 files
+	if checked != 25 {
+		t.Errorf("checked %d paths, want 25", checked)
 	}
 }
 

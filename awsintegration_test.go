@@ -82,9 +82,11 @@ type awsEnv struct {
 	denied map[string]bool
 }
 
-// deniable are the calls the tests' role may be denied, and the common/ file (or the folder) each writes. The
-// integration config can name buckets, streams, keys and integrations, which the role may be kept from reading so the
-// public logs can't show them: a backup denied one of these goes on, and the checks of its file are skipped, saying so.
+// deniable are the calls the tests' role may be denied, and the common/ file or the folder (ending in "/") each
+// writes. The integration config can name buckets, streams, keys and integrations, which the role may be kept from
+// reading so the public logs can't show them; the role may not have been given the rules and evaluation forms calls
+// yet (https://github.com/sethkor/connect-backup/issues/120). A backup denied one of these goes on, and the checks of
+// its file or folder are skipped, saying so.
 var deniable = map[string]string{
 	// Task templates and views (issue 119): the role may not have been given them yet
 	"connect:ListTaskTemplates":           string(TaskTemplates) + "/",
@@ -95,6 +97,10 @@ var deniable = map[string]string{
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
+	"connect:ListRules":                   string(Rules) + "/",
+	"connect:DescribeRule":                string(Rules) + "/",
+	"connect:ListEvaluationForms":         string(EvaluationForms) + "/",
+	"connect:DescribeEvaluationForm":      string(EvaluationForms) + "/",
 }
 
 // leafErrors flattens err's joined errors, each leaf keeping the messages wrapped around it alone
@@ -114,7 +120,7 @@ func leafErrors(err error) []error {
 	return []error{err}
 }
 
-// deniedFile is the common/ file (or folder) err, one leaf of a backup's error, left unwritten because the role is
+// deniedFile is the common/ file or the folder err, one leaf of a backup's error, left unwritten because the role is
 // denied a deniable call; "" for any other error
 func deniedFile(err error) string {
 	var denied *types.AccessDeniedException
@@ -342,6 +348,50 @@ func TestAWSIntegration(t *testing.T) {
 				return aws.ToString(q.QueueName) == seedQueue && q.Channel == seedManualChannel
 			}) {
 				t.Errorf("routing profile's manual assignment queues have no %q for %s", seedQueue, seedManualChannel)
+			}
+		}
+
+		// Rules and evaluation forms (https://github.com/sethkor/connect-backup/issues/120): the seeded rule, with its
+		// event source, its conditions naming the seeded queue and its action, and the seeded form's active version
+		// with its section and question
+		switch key := string(Rules) + "/" + safeFileName(seedRule); {
+		case s.ruleSkipped != "":
+			t.Logf("the rule couldn't be seeded, so it isn't checked: %s", s.ruleSkipped)
+		case e.denied[string(Rules)+"/"]:
+		case !slices.Contains(keys, key):
+			t.Errorf("no %s in the backup", key)
+		default:
+			var r types.Rule
+			if err := decodeBackup(e.get(t, src+key), &r); err != nil {
+				t.Errorf("rule: %v", err)
+			} else if r.TriggerEventSource == nil || r.TriggerEventSource.EventSourceName != seedRuleEvent ||
+				!strings.Contains(aws.ToString(r.Function), s.queueIDs[seedQueue]) || len(r.Actions) != 1 ||
+				r.Actions[0].ActionType != types.ActionTypeAssignContactCategory {
+				// Only what's checked: the rest holds ARNs and who changed it
+				var event types.EventSourceName
+				if r.TriggerEventSource != nil {
+					event = r.TriggerEventSource.EventSourceName
+				}
+				t.Errorf("rule: event source %q, %d actions, conditions naming the seeded queue: %v; want %q, one %s action",
+					event, len(r.Actions), strings.Contains(aws.ToString(r.Function), s.queueIDs[seedQueue]),
+					seedRuleEvent, types.ActionTypeAssignContactCategory)
+			}
+		}
+		switch key := string(EvaluationForms) + "/" + safeFileName(s.evaluationFormID); {
+		case s.formSkipped != "":
+			t.Logf("the evaluation form couldn't be seeded, so it isn't checked: %s", s.formSkipped)
+		case e.denied[string(EvaluationForms)+"/"]:
+		case !slices.Contains(keys, key):
+			t.Errorf("no %s in the backup", key)
+		default:
+			var f types.EvaluationForm
+			if err := decodeBackup(e.get(t, src+key), &f); err != nil {
+				t.Errorf("evaluation form: %v", err)
+			} else if aws.ToString(f.Title) != seedEvaluationForm || f.Status != types.EvaluationFormVersionStatusActive ||
+				!seededFormItems(f.Items) {
+				// Only what's checked: the rest holds ARNs and who changed it
+				t.Errorf("evaluation form: title %q, status %q, seeded items %v; want %q, %q, true", aws.ToString(f.Title),
+					f.Status, seededFormItems(f.Items), seedEvaluationForm, types.EvaluationFormVersionStatusActive)
 			}
 		}
 
@@ -1222,6 +1272,93 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// Rules and evaluation forms (https://github.com/sethkor/connect-backup/issues/120): the seeded rule, saved as a
+	// draft, is published again; the seeded form, given a new active version with another description, gets the
+	// backed-up one back as a newer version
+	t.Run("rule restored in place", func(t *testing.T) {
+		if s.ruleSkipped != "" || e.denied[string(Rules)+"/"] {
+			t.Skip("the rule wasn't seeded or backed up (logged above)")
+		}
+		in, id := aws.String(e.source), aws.String(s.ruleID)
+		_, err := e.connect.UpdateRule(ctx, &connect.UpdateRuleInput{
+			InstanceId: in, RuleId: id, Name: aws.String(seedRule), Function: aws.String(seedRuleFunction(s.queueIDs[seedQueue])),
+			Actions: []types.RuleAction{{ActionType: types.ActionTypeAssignContactCategory,
+				AssignContactCategoryAction: &types.AssignContactCategoryActionDefinition{}}},
+			PublishStatus: types.RulePublishStatusDraft,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, Rules, src+string(Rules)+"/"+safeFileName(seedRule), "")
+
+		got, err := e.connect.DescribeRule(ctx, &connect.DescribeRuleInput{InstanceId: in, RuleId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Rule.PublishStatus != types.RulePublishStatusPublished ||
+			!strings.Contains(aws.ToString(got.Rule.Function), s.queueIDs[seedQueue]) {
+			t.Errorf("rule after the restore: %q, conditions naming the seeded queue: %v; want %q, true",
+				got.Rule.PublishStatus, strings.Contains(aws.ToString(got.Rule.Function), s.queueIDs[seedQueue]),
+				types.RulePublishStatusPublished)
+		}
+	})
+
+	t.Run("evaluation form restored in place", func(t *testing.T) {
+		if s.formSkipped != "" || e.denied[string(EvaluationForms)+"/"] {
+			t.Skip("the evaluation form wasn't seeded or backed up (logged above)")
+		}
+		in, id := aws.String(e.source), aws.String(s.evaluationFormID)
+		latest, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := e.connect.UpdateEvaluationForm(ctx, &connect.UpdateEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: latest.EvaluationForm.EvaluationFormVersion,
+			CreateNewVersion: aws.Bool(latest.EvaluationForm.Locked), Title: aws.String(seedEvaluationForm),
+			Description: aws.String("changed by run " + e.run), Items: seedFormItems(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.ActivateEvaluationForm(ctx, &connect.ActivateEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: changed.EvaluationFormVersion,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e.restore(t, e.source, EvaluationForms, src+string(EvaluationForms)+"/"+safeFileName(s.evaluationFormID), "")
+
+		var active *int32
+		err = eachPage(ctx, connect.NewListEvaluationFormsPaginator(e.connect, &connect.ListEvaluationFormsInput{InstanceId: in}),
+			func(o *connect.ListEvaluationFormsOutput) {
+				for _, f := range o.EvaluationFormSummaryList {
+					if aws.ToString(f.EvaluationFormId) == s.evaluationFormID {
+						active = f.ActiveVersion
+					}
+				}
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if active == nil || *active <= changed.EvaluationFormVersion {
+			t.Fatalf("active version %v after the restore, want one newer than the changed version %d", active,
+				changed.EvaluationFormVersion)
+		}
+		got, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: active,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := aws.ToString(got.EvaluationForm.Description); d != seedDescription || !seededFormItems(got.EvaluationForm.Items) {
+			t.Errorf("active version's description %q and seeded items %v, want %q and true", d,
+				seededFormItems(got.EvaluationForm.Items), seedDescription)
+		}
+	})
+
 	t.Run("predefined attribute restored in place", func(t *testing.T) {
 		in := aws.String(e.source)
 		// A value is added rather than taken away: the seeded user's proficiency names English
@@ -1966,7 +2103,7 @@ func TestAWSIntegration(t *testing.T) {
 		// Nothing restored names the source instance
 		for _, folder := range []string{"flows/", "flows-module/", "queues/", "quick-connects/", "routing-profiles/",
 			"routing-profile-queues/", "users/", "hours-of-operation/", "user-hierarchy-groups/", "agent-statuses/",
-			"security-profiles/"} {
+			"security-profiles/", "rules/", "evaluation-forms/"} {
 			for _, k := range e.keys(t, dst+folder) {
 				if bytes.Contains(e.get(t, dst+folder+k), []byte(e.source)) {
 					t.Errorf("the target's %s%s names the source instance", folder, k)
@@ -2189,4 +2326,22 @@ func sameViewContent(got *types.ViewContent, want *types.ViewInputContent) bool 
 	var g, w any
 	return json.Unmarshal([]byte(aws.ToString(got.Template)), &g) == nil &&
 		json.Unmarshal([]byte(aws.ToString(want.Template)), &w) == nil && reflect.DeepEqual(g, w)
+}
+
+// seededFormItems reports whether items are seedFormItems as Connect gives them back: a section holding the
+// single-select question with its two options (Connect may fill in defaults the seeder didn't set)
+func seededFormItems(items []types.EvaluationFormItem) bool {
+	if len(items) != 1 {
+		return false
+	}
+	section, ok := items[0].(*types.EvaluationFormItemMemberSection)
+	if !ok || aws.ToString(section.Value.RefId) != "section1" || len(section.Value.Items) != 1 {
+		return false
+	}
+	question, ok := section.Value.Items[0].(*types.EvaluationFormItemMemberQuestion)
+	if !ok || aws.ToString(question.Value.RefId) != "question1" {
+		return false
+	}
+	props, ok := question.Value.QuestionTypeProperties.(*types.EvaluationFormQuestionTypePropertiesMemberSingleSelect)
+	return ok && len(props.Value.Options) == 2
 }

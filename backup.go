@@ -154,6 +154,8 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupUserHierarchyGroups(ctx),
 		cb.backupUserHierarchyStructure(ctx),
 		cb.backupQueues(ctx),
+		cb.backupRules(ctx),
+		cb.backupEvaluationForms(ctx),
 	)
 }
 

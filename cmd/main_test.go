@@ -156,6 +156,14 @@ func (f *fakeConnect) ListAgentStatuses(_ context.Context, _ *connect.ListAgentS
 	return &connect.ListAgentStatusesOutput{}, f.call("ListAgentStatuses")
 }
 
+func (f *fakeConnect) ListRules(_ context.Context, _ *connect.ListRulesInput, _ ...func(*connect.Options)) (*connect.ListRulesOutput, error) {
+	return &connect.ListRulesOutput{}, f.call("ListRules")
+}
+
+func (f *fakeConnect) ListEvaluationForms(_ context.Context, _ *connect.ListEvaluationFormsInput, _ ...func(*connect.Options)) (*connect.ListEvaluationFormsOutput, error) {
+	return &connect.ListEvaluationFormsOutput{}, f.call("ListEvaluationForms")
+}
+
 func (f *fakeConnect) ListPredefinedAttributes(_ context.Context, _ *connect.ListPredefinedAttributesInput, _ ...func(*connect.Options)) (*connect.ListPredefinedAttributesOutput, error) {
 	return &connect.ListPredefinedAttributesOutput{}, f.call("ListPredefinedAttributes")
 }
@@ -616,7 +624,8 @@ func TestRunRestore(t *testing.T) {
 		"routing-profiles", "users", "hours-of-operation", "user-hierarchy-structures", "user-hierarchy-groups",
 		"phone-numbers", "lambdas", "lex-bots", "lex-v2-bots", "attributes", "prompts", "security-profiles",
 		"agent-statuses", "predefined-attributes", "instance-storage-configs", "approved-origins", "security-keys",
-		"integration-associations", "authentication-profiles", "attached-files-configurations"}) {
+		"integration-associations", "authentication-profiles", "attached-files-configurations", "evaluation-forms",
+		"rules"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
