@@ -93,7 +93,7 @@ func newCLI() *cli {
 	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
-	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
+	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix, asking first unless --yes is given.  Defaults to just the AWS Demo flows")
 	c.prefix = c.renameFlows.Flag("prefix", "Prefix to use").Default("~").String()
 	c.allFlows = c.renameFlows.Flag("all-flows", "Rename all flows").Default("false").Bool()
 	c.renameDryRun = c.renameFlows.Flag("dry-run", "Print each flow's name and new name, and rename nothing").Default("false").Bool()
@@ -239,15 +239,15 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 	return fmt.Errorf("unknown command %q", command)
 }
 
-// renameMode is how rename-flows goes about it: confirm, when set, is asked before anything is renamed
+// renameMode is how rename-flows goes about it: confirm is asked before anything is renamed, unless yes says not to ask
 type renameMode struct {
-	dryRun  bool
-	confirm func(question string) (bool, error)
+	dryRun, yes bool
+	confirm     func(question string) (bool, error)
 }
 
 // renameMode reads the mode from the flags: --dry-run renames nothing, and --yes doesn't ask
 func (c *cli) renameMode(d deps) renameMode {
-	m := renameMode{dryRun: *c.renameDryRun}
+	m := renameMode{dryRun: *c.renameDryRun, yes: *c.yes}
 	if !*c.yes {
 		var in io.Reader = os.Stdin
 		if d.stdin != nil {
@@ -300,7 +300,7 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 		log.Println("No flows to rename")
 		return nil
 	}
-	if mode.dryRun || mode.confirm != nil {
+	if mode.dryRun || !mode.yes {
 		for _, r := range renames {
 			fmt.Printf("%q → %q\n", r.From, r.To)
 		}
@@ -308,7 +308,10 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 	if mode.dryRun {
 		return nil
 	}
-	if mode.confirm != nil {
+	if !mode.yes {
+		if mode.confirm == nil {
+			return errors.New("nothing renamed: neither confirmed nor told not to ask")
+		}
 		ok, err := mode.confirm(fmt.Sprintf("Flows to rename in instance %s (%s): %d. Rename them?",
 			aws.ToString(result.Instance.InstanceAlias), aws.ToString(result.Instance.Id), len(renames)))
 		if err != nil {
