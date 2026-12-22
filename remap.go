@@ -71,7 +71,7 @@ func (x *objectIndex) add(r objectRef) {
 //     from, the one still there is kept, else the one that changed last. The others are kept by ID only, and in
 //     replaced, so what names one is given the group of its path.
 //
-// Where that doesn't leave one, all are kept: the restore refuses them as ambiguous where it has to choose.
+// Groups with one path that this doesn't settle are all kept, and refused as ambiguous where a restore has to choose.
 func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex, error) {
 	files := map[string][]objectRef{}
 	for _, r := range refs {
@@ -89,7 +89,11 @@ func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex
 
 	x := newObjectIndex()
 	x.replaced = map[string][]string{}
-	var dropped []objectRef
+	type replacedRef struct {
+		objectRef
+		by string
+	}
+	var dropped []replacedRef
 	for _, g := range groups {
 		same := paths[g.name]
 		if len(same) > 1 {
@@ -98,25 +102,29 @@ func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex
 				return nil, err
 			}
 			if current != "" && current != g.id {
-				x.replaced[current] = append(x.replaced[current], g.id)
-				dropped = append(dropped, g)
+				dropped = append(dropped, replacedRef{g, current})
 				continue
 			}
 		}
 		x.add(g)
 	}
 	for _, g := range dropped {
-		if _, ok := x.byID[g.id]; !ok {
-			x.byID[g.id] = g
+		if _, ok := x.byID[g.id]; !ok { // else another file of the group is kept, under another name
+			x.byID[g.id] = g.objectRef
+			x.replaced[g.by] = append(x.replaced[g.by], g.id)
 		}
 	}
 	return x, nil
 }
 
-// newestGroups is those of files, all of one group, that say they changed last: one, unless two of different names
-// changed at one time, or a file doesn't say when. Of files with one name, that's the one named for the name alone.
+// newestGroups is those of files, all of one group, that say they changed last, one that doesn't say when taken to be
+// older than any that does: one file, unless files of different names have the same time or none has a time. Of files
+// with one name, that's the one named for the name alone.
 func newestGroups(files []objectRef) []objectRef {
-	latest := latestGroups(files)
+	latest := files
+	if timed := slices.DeleteFunc(slices.Clone(files), func(r objectRef) bool { return r.modified.IsZero() }); len(timed) > 0 {
+		latest = latestGroups(timed)
+	}
 	var out []objectRef
 	for _, r := range latest {
 		i := slices.IndexFunc(out, func(o objectRef) bool { return o.own == r.own })

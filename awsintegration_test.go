@@ -2202,7 +2202,7 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		// Of two files of one group, restore takes the one that says it changed last (groupIndex)
 		if before, after := aws.ToTime(backedUp.LastModifiedTime), aws.ToTime(described.HierarchyGroup.LastModifiedTime); before.IsZero() || !after.After(before) {
-			t.Errorf("the group says it changed at %v before it was renamed and %v after, want a later time", before, after)
+			t.Errorf("the group says it changed at %v before it was renamed and restored and %v after, want a later time", before, after)
 		}
 	})
 

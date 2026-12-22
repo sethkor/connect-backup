@@ -255,6 +255,12 @@ func TestSourceIndexStaleGroupFiles(t *testing.T) {
 		// b was deleted, then d's parent renamed to b's parent's name, which doesn't change d
 		{"deleted, and an older one moved to its path", []groupFile{{"Team~b", "Support", "Team", "b", 3000},
 			{"Team~d", "Support", "Team", "d", 2000}}, []string{"d"}, []string{"d Support / Team"}, nil},
+		{"renamed, the old file without a time", []groupFile{{"Alpha", "Support", "Alpha", "b", 2000},
+			{"Team~b", "Support", "Team", "b", 0}}, nil, []string{"b Support / Alpha"}, map[string]string{"b": "Support / Alpha"}},
+		// b has e's path by one file and its own by another: it isn't taken for e
+		{"renamed, no times, and another at its path", []groupFile{{"Alpha", "Support", "Alpha", "b", 0},
+			{"Team~b", "Support", "Team", "b", 0}, {"Team~e", "Support", "Team", "e", 3000}}, []string{"e"},
+			[]string{"b Support / Alpha", "e Support / Team"}, map[string]string{"b": "Support / Alpha"}},
 		{"no times", []groupFile{{"Team~b", "Support", "Team", "b", 0}, {"Team~d", "Support", "Team", "d", 0}}, nil,
 			[]string{"b Support / Team", "d Support / Team"}, nil},
 	} {
@@ -279,6 +285,13 @@ func TestSourceIndexStaleGroupFiles(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) || named != len(tt.want) {
 				t.Errorf("groups %q, %d of them by name, want %q", got, named, tt.want)
+			}
+			for by, ids := range x.replaced {
+				for _, id := range ids {
+					if slices.ContainsFunc(x.list, func(r objectRef) bool { return r.id == id }) {
+						t.Errorf("group %s is kept, and replaced by %s too", id, by)
+					}
+				}
 			}
 			for id, path := range tt.byID {
 				if r := x.byID[id]; shownName(r.name) != path {
@@ -320,6 +333,29 @@ func TestRestoreGroupsReplacedByPath(t *testing.T) {
 				if in, ok := w.(*connect.UpdateUserHierarchyGroupNameInput); ok && aws.ToString(in.HierarchyGroupId) != tt.want {
 					t.Errorf("group %s renamed, want only %s", aws.ToString(in.HierarchyGroupId), tt.want)
 				}
+			}
+		})
+	}
+}
+
+// TestCreateMissingRefusesGroupsOfOnePath refuses, before anything is made, two groups of one path that nothing chooses
+// between
+func TestCreateMissingRefusesGroupsOfOnePath(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		modified int // the second's
+		want     error
+	}{
+		{"no times", 0, ErrUnmapped},
+		{"one time", 1000, ErrUnmapped},
+		{"changed later", 2000, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), all: true, CreateMissing: true, ConnectSvc: &fakeTarget{},
+				Source: groupFolder(t, groupFile{"Team", "Support", "Team", "b", 1000},
+					groupFile{"Team~d", "Support", "Team", "d", tt.modified})}
+			if err := cr.checkMissing(context.Background(), cr.mapper(nil)); !errors.Is(err, tt.want) {
+				t.Errorf("checkMissing() = %v, want %v", err, tt.want)
 			}
 		})
 	}

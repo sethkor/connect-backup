@@ -490,12 +490,11 @@ Groups of one name under different parents have a file each, `Team.json` and `Te
 `HierarchyPath` says which group it holds. A folder backed up into again can also hold files that are out of date, and
 a restore that reads the whole folder (`--all`, or into another instance) passes them over:
 - **Two files of one group** (it was renamed, or shared its name once): the one with the later `LastModifiedTime` is
-  used.
+  used. Where the times don't settle it, `Team.json` is used before `Team~<id>.json`; two files with different names for
+  the group are both restored, so delete the one that's out of date.
 - **Two groups with one path** (one was deleted and another made there): in the instance the backup came from, the one
   still there is used, otherwise the one with the later `LastModifiedTime`. With `--all`, what was in the other goes to
-  it.
-
-Files that don't settle it, having no time or the same one, are refused as ambiguous where restore has to choose.
+  it. Where neither settles it (no time, or the same one), they're refused as ambiguous before anything changes.
 
 ## Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently
