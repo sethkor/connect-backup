@@ -58,6 +58,11 @@ homebrew_casks:
     skip_upload: true
     homepage: https://github.com/sethkor/connect-backup
     description: "Back up and restore Amazon Connect instances"
+    # Homebrew prints this at each install and upgrade: a new version may back up more, which needs new permissions
+    caveats: |
+      Upgrading? A new version can need more IAM permissions, or change an option your scripts use.
+      What to change for {{ .Version }}:
+        https://github.com/sethkor/connect-backup/blob/{{ .Tag }}/README.md#upgrading
     # The macOS binaries aren't notarised, so Gatekeeper would refuse a quarantined one ("is damaged"). This is
     # GoReleaser's documented answer short of paying for notarisation: drop the quarantine bit of the binary the cask
     # installed, nothing else. Uses Homebrew's declarative steps (GoReleaser v2.19+).
@@ -99,6 +104,9 @@ winget:
     publisher_url: https://github.com/sethkor
     publisher_support_url: https://github.com/sethkor/connect-backup/issues
     release_notes_url: "https://github.com/sethkor/connect-backup/releases/tag/{{ .Tag }}"
+    installation_notes: >-
+      Upgrading? A new version can need more IAM permissions, or change an option your scripts use:
+      https://github.com/sethkor/connect-backup/blob/{{ .Tag }}/README.md#upgrading
     tags: [amazon-connect, aws, backup, cli]
     # Written to dist/winget/ only: release.yml pushes it to the fork of microsoft/winget-pkgs and opens the pull
     # request after the release is published, like the cask, so the manifest never points at a draft's downloads.
@@ -122,6 +130,9 @@ winget:
 release:
   draft: true
   target_commitish: "{{ .Commit }}"
+  # Above the generated list of pull requests, which doesn't say what to change
+  header: |
+    **Upgrading?** A new version can need more IAM permissions, or change an option your scripts use: read [what to change for {{ .Tag }}](https://github.com/sethkor/connect-backup/blob/{{ .Tag }}/README.md#upgrading) first.
 
 checksum:
   name_template: "checksums.txt"

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -716,6 +717,27 @@ func TestRunRestoreIntoAnotherInstance(t *testing.T) {
 	r = newTestRun()
 	if code := r.run(append(args, "--into-another-instance", source)...); code != 0 || len(r.connect.inputs) == 0 {
 		t.Errorf("with the flag: exit %d with calls %q, want 0 and the flow made", code, r.connect.calls)
+	}
+}
+
+// TestRunPermissionHint checks a backup Connect denies a call ends by saying where the IAM actions are listed, and one
+// that fails some other way doesn't
+func TestRunPermissionHint(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{{&types.AccessDeniedException{}, true}, {errBoom, false}} {
+		var logs bytes.Buffer
+		log.SetOutput(&logs)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+		r := newTestRun()
+		r.connect.errs = map[string]error{"ListQueues": tt.err}
+		if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir()); code != 1 {
+			t.Errorf("%v: exit %d, want 1", tt.err, code)
+		}
+		if got := strings.Contains(logs.String(), "README.md#upgrading"); got != tt.want {
+			t.Errorf("%v: hint %v, want %v, in the log %q", tt.err, got, tt.want, logs.String())
+		}
 	}
 }
 
