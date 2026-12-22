@@ -974,6 +974,13 @@ func (s *seeded) optionalSeed(what string, err error) error {
 }
 
 // seedTaskTemplate makes the two task templates, or sets back their description, flow, fields and status
+// Connect refuses a task template without constraints and defaults, or with any of their lists missing
+var (
+	noConstraints = &types.TaskTemplateConstraints{InvisibleFields: []types.InvisibleFieldInfo{},
+		ReadOnlyFields: []types.ReadOnlyFieldInfo{}, RequiredFields: []types.RequiredFieldInfo{}}
+	noDefaults = &types.TaskTemplateDefaults{DefaultFieldValues: []types.TaskTemplateDefaultFieldValue{}}
+)
+
 func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *string) error {
 	ids := map[string]*string{}
 	err := eachPage(ctx, connect.NewListTaskTemplatesPaginator(svc, &connect.ListTaskTemplatesInput{InstanceId: in}),
@@ -999,7 +1006,7 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 			if _, err := svc.UpdateTaskTemplate(ctx, &connect.UpdateTaskTemplateInput{
 				InstanceId: in, TaskTemplateId: id, Name: aws.String(template), Description: aws.String(seedDescription),
 				ContactFlowId: flow, Fields: fields, Status: status,
-				Constraints: &types.TaskTemplateConstraints{}, // Connect refuses none
+				Constraints: noConstraints, Defaults: noDefaults,
 			}); err != nil {
 				return fmt.Errorf("%q: %w", template, withProperties(err))
 			}
@@ -1008,7 +1015,7 @@ func (s *seeded) seedTaskTemplate(ctx context.Context, svc *connect.Client, in *
 		if _, err := svc.CreateTaskTemplate(ctx, &connect.CreateTaskTemplateInput{
 			InstanceId: in, Name: aws.String(template), Description: aws.String(seedDescription),
 			ContactFlowId: flow, Fields: fields, Status: status,
-			Constraints: &types.TaskTemplateConstraints{}, // Connect refuses none
+			Constraints: noConstraints, Defaults: noDefaults,
 		}); err != nil {
 			return fmt.Errorf("%q: %w", template, withProperties(err))
 		}
