@@ -48,7 +48,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -149,7 +148,9 @@ func newAWSEnv(t *testing.T) *awsEnv {
 	if run == "" {
 		run = "local-" + time.Now().UTC().Format("20060102T150405Z")
 	}
-	cfg, err := config.LoadDefaultConfig(t.Context())
+	// The tool's own configuration, so its retries too: Connect throttles the tests' calls (429) for longer than the
+	// SDK's default 3 attempts last
+	cfg, err := LoadAWSConfig(t.Context(), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
