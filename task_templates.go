@@ -76,7 +76,8 @@ func (cb ConnectBackup) backupTaskTemplate(ctx context.Context, v types.TaskTemp
 // another instance, the template of its name there), or with --create as a new template of that name: its
 // description, fields, their defaults and constraints, status, and the flows (its flow and self-assign flow) and flow
 // module (its wrap-up hook) it names, which are mapped to the instance restored into (remap.go), so they must exist
-// there. A field's default is copied as it is. Its tags are added last (tags.go). A whole-backup
+// there. A quick connect a field's default names is mapped too (mapQuickConnectDefaults); any other default is copied
+// as it is. Its tags are added last (tags.go). A whole-backup
 // restore makes a missing template first as a stub, naming the flows made (saved) just before it but not its wrap-up
 // module, which isn't made yet (Connect refuses a template naming no flow), so flows can name it, and restores it in
 // place once the flows are published and the modules made.
@@ -102,6 +103,10 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 		mapped, err := m.refID(ctx, element, id, "")
 		errs = append(errs, err)
 		return mapped
+	}
+	var err error
+	if defaults.DefaultFieldValues, err = m.mapQuickConnectDefaults(ctx, name, b.Fields, defaults.DefaultFieldValues, cr.stub); err != nil {
+		errs = append(errs, err)
 	}
 	flow, selfAssign := ref(Flows, b.ContactFlowId), ref(Flows, b.SelfAssignFlowId)
 	var hooks *types.TaskTemplateContactHooks
@@ -143,6 +148,48 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 		return fmt.Errorf("could not update task template: %w", err)
 	}
 	return cr.restoreTags(ctx, svc, b.Arn, id, b.Tags)
+}
+
+// mapQuickConnectDefaults maps the default values of a template's QUICK_CONNECT fields to the instance restored into: a
+// quick connect's ID, or its ARN, to the quick connect of the same name there. The API reference doesn't say what form
+// the value takes, so any other is kept as it is. One with no match there (a quick connect deleted since the template
+// named it, say) is left out, with a warning, rather than refuse the template for it. A stub, made before the quick
+// connects are, gets none of these defaults: the template is restored whole later.
+func (m *mapper) mapQuickConnectDefaults(ctx context.Context, template string, fields []types.TaskTemplateField,
+	values []types.TaskTemplateDefaultFieldValue, stub bool) ([]types.TaskTemplateDefaultFieldValue, error) {
+	quickConnect := map[string]bool{}
+	for _, f := range fields {
+		if f.Id != nil && f.Type == types.TaskTemplateFieldTypeQuickConnect {
+			quickConnect[aws.ToString(f.Id.Name)] = true
+		}
+	}
+	out := make([]types.TaskTemplateDefaultFieldValue, 0, len(values))
+	for _, v := range values {
+		if v.Id == nil || !quickConnect[aws.ToString(v.Id.Name)] {
+			out = append(out, v)
+			continue
+		}
+		if stub {
+			continue
+		}
+		s := aws.ToString(v.DefaultValue)
+		var err error
+		if bareIDPattern.FindString(s) == s && s != "" {
+			v.DefaultValue, err = m.refID(ctx, QuickConnects, v.DefaultValue, "")
+		} else {
+			v.DefaultValue, err = m.mapContent(ctx, v.DefaultValue)
+		}
+		if errors.Is(err, ErrUnmapped) {
+			m.warn("task template %q: field %q's default quick connect is left out: %v", template,
+				aws.ToString(v.Id.Name), err)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 // templateConstraints returns c with every list set: Connect refuses a template whose constraints, or any of their

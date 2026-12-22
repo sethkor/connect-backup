@@ -148,41 +148,55 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 	return errors.Join(errs...)
 }
 
-// RenameFlows adds prefix to the names of the AWS demo flows, or of every flow with allFlows. A flow that can't be
-// renamed doesn't stop the others; the failures are returned, joined.
-func (cb ConnectBackup) RenameFlows(ctx context.Context, prefix string, allFlows bool) error {
-	var errs []error
+// FlowRename is one flow to rename, and its new name
+type FlowRename struct {
+	ID, From, To string
+}
 
-	//List all flows
+// RenameFlows adds prefix to the names of the AWS demo flows, or of every flow with allFlows: PlanRenameFlows, then
+// ApplyRenameFlows
+func (cb ConnectBackup) RenameFlows(ctx context.Context, prefix string, allFlows bool) error {
+	renames, err := cb.PlanRenameFlows(ctx, prefix, allFlows)
+	if err != nil {
+		return err
+	}
+	return cb.ApplyRenameFlows(ctx, renames)
+}
+
+// PlanRenameFlows lists the renames that add prefix to the names of the AWS demo flows, or of every flow with allFlows,
+// and changes nothing. A list that fails part way gives no renames.
+func (cb ConnectBackup) PlanRenameFlows(ctx context.Context, prefix string, allFlows bool) ([]FlowRename, error) {
+	var renames []FlowRename
 	err := eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}), func(output *connect.ListContactFlowsOutput) {
-
 		for _, v := range output.ContactFlowSummaryList {
-			name := aws.ToString(v.Name)
-			if !allFlows {
-				if !defaultFlows[name] {
-					continue
-				}
-			}
-
-			_, err := cb.Svc.UpdateContactFlowName(ctx, &connect.UpdateContactFlowNameInput{
-				InstanceId:    cb.ConnectInstance.Id,
-				Name:          aws.String(prefix + name),
-				ContactFlowId: v.Id,
-			})
-
-			if err == nil {
-				log.Println("Renamed from " + name + " to " + prefix + name)
-			} else {
-				errs = append(errs, wrapf(err, "rename flow %q (ID %s)", name, aws.ToString(v.Id)))
+			if name := aws.ToString(v.Name); allFlows || defaultFlows[name] {
+				renames = append(renames, FlowRename{ID: aws.ToString(v.Id), From: name, To: prefix + name})
 			}
 		}
-
 	})
-
 	if err != nil {
-		errs = append(errs, wrapf(err, "list flows"))
+		return nil, wrapf(err, "list flows")
+	}
+	return renames, nil
+}
+
+// ApplyRenameFlows renames each flow. One that can't be renamed doesn't stop the others; the failures are returned,
+// joined.
+func (cb ConnectBackup) ApplyRenameFlows(ctx context.Context, renames []FlowRename) error {
+	var errs []error
+	for _, r := range renames {
+		_, err := cb.Svc.UpdateContactFlowName(ctx, &connect.UpdateContactFlowNameInput{
+			InstanceId:    cb.ConnectInstance.Id,
+			Name:          aws.String(r.To),
+			ContactFlowId: aws.String(r.ID),
+		})
+		if err != nil {
+			errs = append(errs, wrapf(err, "rename flow %q (ID %s)", r.From, r.ID))
+			continue
+		}
+		log.Println("Renamed from " + r.From + " to " + r.To)
 	}
 	return errors.Join(errs...)
 }

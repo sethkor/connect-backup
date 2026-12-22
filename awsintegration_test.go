@@ -1619,6 +1619,105 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// What the API reference leaves open: whether AsDraft gives an ordinary draft, one that can still be activated,
+	// and whether Connect takes a weight of 0 sent as such (evaluation_form_scores.go)
+	for _, mode := range []types.EvaluationFormScoringMode{
+		types.EvaluationFormScoringModeQuestionOnly, types.EvaluationFormScoringModeSectionOnly,
+	} {
+		t.Run("scored draft evaluation form restored, "+string(mode), func(t *testing.T) {
+			if s.formSkipped != "" || e.denied[string(EvaluationForms)+"/"] {
+				t.Skip("the evaluation form wasn't seeded or backed up (logged above)")
+			}
+			in := aws.String(e.source)
+			var form types.EvaluationForm
+			decode(t, e.get(t, src+string(EvaluationForms)+"/"+safeFileName(s.evaluationFormID)), &form)
+			form.Status, form.Items = types.EvaluationFormVersionStatusDraft, seedScoredItems(mode)
+			form.ScoringStrategy = &types.EvaluationFormScoringStrategy{
+				Mode: mode, Status: types.EvaluationFormScoringStatusEnabled,
+			}
+			key := path.Join(e.run, "scored-form-"+string(mode))
+			put := func() {
+				t.Helper()
+				body, err := encodeBackup(form)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := e.s3.PutObject(ctx, &s3.PutObjectInput{
+					Bucket: aws.String(e.bucket), Key: aws.String(key), Body: bytes.NewReader(body),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			title := seedFormCopy + string(mode) + " " + e.run
+			find := func() *types.EvaluationFormSummary {
+				t.Helper()
+				var found *types.EvaluationFormSummary
+				if err := eachPage(ctx, connect.NewListEvaluationFormsPaginator(e.connect,
+					&connect.ListEvaluationFormsInput{InstanceId: in}), func(o *connect.ListEvaluationFormsOutput) {
+					for _, f := range o.EvaluationFormSummaryList {
+						if aws.ToString(f.Title) == title {
+							found = &f
+						}
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return found
+			}
+			var id *string
+			// check is that version is an ordinary draft with the weights and scores sent, which Connect activates
+			check := func(version int32) {
+				t.Helper()
+				out, err := e.connect.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+					InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: aws.Int32(version),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out.EvaluationForm.Status != types.EvaluationFormVersionStatusDraft {
+					t.Errorf("version %d is %s, want a draft", version, out.EvaluationForm.Status)
+				}
+				if got, want := formWeights(out.EvaluationForm.Items), formWeights(form.Items); !slices.Equal(got, want) {
+					t.Errorf("version %d's weights and scores are %v, want %v", version, got, want)
+				}
+				if _, err := e.connect.ActivateEvaluationForm(ctx, &connect.ActivateEvaluationFormInput{
+					InstanceId: in, EvaluationFormId: id, EvaluationFormVersion: version,
+				}); err != nil {
+					t.Errorf("activate the restored draft, version %d: %v", version, err)
+				}
+			}
+
+			put()
+			e.restore(t, e.source, EvaluationForms, key, title)
+			made := find()
+			if made == nil {
+				t.Fatalf("no evaluation form %q after its restore with --create", title)
+			}
+			id = made.EvaluationFormId
+			t.Cleanup(func() {
+				if _, err := e.connect.DeleteEvaluationForm(ctx, &connect.DeleteEvaluationFormInput{
+					InstanceId: in, EvaluationFormId: id,
+				}, func(o *connect.Options) { o.RetryMaxAttempts = 5 }); err != nil {
+					t.Errorf("delete %q: %v", title, err)
+				}
+			})
+			if made.ActiveVersion != nil {
+				t.Errorf("version %d is active after a draft's restore, want none", *made.ActiveVersion)
+			}
+			check(1)
+
+			// In place, over the version just activated: a new draft, which leaves that one active
+			form.EvaluationFormId, form.EvaluationFormArn, form.Title = id, made.EvaluationFormArn, aws.String(title)
+			form.Description = aws.String("a draft of run " + e.run)
+			put()
+			e.restore(t, e.source, EvaluationForms, key, "")
+			if now := find(); now == nil || now.LatestVersion != 2 || aws.ToInt32(now.ActiveVersion) != 1 {
+				t.Fatalf("the form after a draft's restore in place: %+v, want latest version 2 and version 1 active", now)
+			}
+			check(2)
+		})
+	}
+
 	t.Run("predefined attribute restored in place", func(t *testing.T) {
 		in := aws.String(e.source)
 		// A value is added rather than taken away: the seeded user's proficiency names English
@@ -2900,4 +2999,24 @@ func seededFormItems(items []types.EvaluationFormItem) bool {
 	}
 	props, ok := question.Value.QuestionTypeProperties.(*types.EvaluationFormQuestionTypePropertiesMemberSingleSelect)
 	return ok && len(props.Value.Options) == 2
+}
+
+// formWeights are the weights of a form's sections and questions, and the scores of their single-select options
+func formWeights(items []types.EvaluationFormItem) []string {
+	var out []string
+	for _, item := range items {
+		switch v := item.(type) {
+		case *types.EvaluationFormItemMemberSection:
+			out = append(out, fmt.Sprintf("%s: %v", aws.ToString(v.Value.RefId), v.Value.Weight))
+			out = append(out, formWeights(v.Value.Items)...)
+		case *types.EvaluationFormItemMemberQuestion:
+			out = append(out, fmt.Sprintf("%s: %v", aws.ToString(v.Value.RefId), v.Value.Weight))
+			if p, ok := v.Value.QuestionTypeProperties.(*types.EvaluationFormQuestionTypePropertiesMemberSingleSelect); ok {
+				for _, o := range p.Value.Options {
+					out = append(out, fmt.Sprintf("%s: %v", aws.ToString(o.RefId), o.Score))
+				}
+			}
+		}
+	}
+	return out
 }
