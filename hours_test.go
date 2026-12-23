@@ -306,23 +306,27 @@ func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
 
 // TestRestoreHoursPastOverrideRefused checks an override Connect refuses to make again, or to update, is passed over
 // when it's over, and the parents and children are still restored; and that a refusal of one still to come, in the
-// backup or in the instance, stops the restore before them, as does another error
+// backup or in the instance, or of one that recurs, stops the restore before them, as does another error
 func TestRestoreHoursPastOverrideRefused(t *testing.T) {
 	const past, toCome = "2001-12-25", "2099-12-25"
 	invalid := &types.InvalidParameterException{Message: aws.String("the dates are past")}
 	for name, tt := range map[string]struct {
 		till    string // the backed-up override's day
 		now     string // the day of the same override in the instance, "" when it's gone
+		recurs  string // which of the two recurs yearly: "backup", "instance" or "" for neither
 		err     error
 		wantErr bool
 	}{
-		"gone, past, refused":           {past, "", invalid, false},
-		"gone, to come, refused":        {toCome, "", invalid, true},
-		"gone, past, another error":     {past, "", errors.New("throttled"), true},
-		"changed, past, refused":        {past, past, invalid, false},
-		"changed, moved later, refused": {past, toCome, invalid, true},
-		"changed, to come, refused":     {toCome, past, invalid, true},
-		"changed, past, another error":  {past, past, errors.New("throttled"), true},
+		"gone, past, refused":                      {past, "", "", invalid, false},
+		"gone, to come, refused":                   {toCome, "", "", invalid, true},
+		"gone, past, another error":                {past, "", "", errors.New("throttled"), true},
+		"changed, past, refused":                   {past, past, "", invalid, false},
+		"changed, moved later, refused":            {past, toCome, "", invalid, true},
+		"changed, to come, refused":                {toCome, past, "", invalid, true},
+		"changed, past, another error":             {past, past, "", errors.New("throttled"), true},
+		"gone, past, recurs, refused":              {past, "", "backup", invalid, true},
+		"changed, recurs in the backup, refused":   {past, past, "backup", invalid, true},
+		"changed, recurs in the instance, refused": {past, past, "instance", invalid, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b hoursBackup
@@ -331,6 +335,12 @@ func TestRestoreHoursPastOverrideRefused(t *testing.T) {
 			}
 			b.Overrides = b.Overrides[:1]
 			b.Overrides[0].EffectiveFrom, b.Overrides[0].EffectiveTill = aws.String(tt.till), aws.String(tt.till)
+			yearly := &types.RecurrenceConfig{RecurrencePattern: &types.RecurrencePattern{
+				Frequency: types.RecurrenceFrequencyYearly, Interval: aws.Int32(1), ByMonth: []int32{12}, ByMonthDay: []int32{25},
+			}}
+			if tt.recurs == "backup" {
+				b.Overrides[0].RecurrenceConfig = yearly
+			}
 			data, err := json.Marshal(b)
 			if err != nil {
 				t.Fatal(err)
@@ -340,6 +350,10 @@ func TestRestoreHoursPastOverrideRefused(t *testing.T) {
 				o := b.Overrides[0]
 				o.Description = aws.String("changed since the backup")
 				o.EffectiveFrom, o.EffectiveTill = aws.String(tt.now), aws.String(tt.now)
+				o.RecurrenceConfig = nil
+				if tt.recurs == "instance" {
+					o.RecurrenceConfig = yearly
+				}
 				current = append(current, o)
 			}
 			// A parent and a child the backup doesn't have, to be unlinked after the overrides
@@ -382,5 +396,14 @@ func TestOverridePast(t *testing.T) {
 		if got := overridePast(types.HoursOfOperationOverride{EffectiveTill: aws.String(till)}, now); got != want {
 			t.Errorf("overridePast(%q) = %t, want %t", till, got, want)
 		}
+	}
+	// Connect lists an override that doesn't recur with an empty RecurrenceConfig
+	o := types.HoursOfOperationOverride{EffectiveTill: aws.String("2026-06-08"), RecurrenceConfig: &types.RecurrenceConfig{}}
+	if !overridePast(o, now) {
+		t.Error("overridePast = false for a past one with an empty RecurrenceConfig, want true")
+	}
+	o.RecurrenceConfig.RecurrencePattern = &types.RecurrencePattern{Frequency: types.RecurrenceFrequencyYearly}
+	if overridePast(o, now) {
+		t.Error("overridePast = true for one that recurs, want false")
 	}
 }

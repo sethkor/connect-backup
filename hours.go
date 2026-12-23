@@ -219,10 +219,10 @@ func overRefused(err error, versions ...types.HoursOfOperationOverride) bool {
 }
 
 // overridePast reports whether o's last day is over at now in every time zone. One with no last day, or one that can't
-// be read, isn't past.
+// be read, isn't past, nor is one that recurs: it may still apply every year, its dates being the first time's.
 func overridePast(o types.HoursOfOperationOverride, now time.Time) bool {
 	till, err := time.Parse(time.DateOnly, aws.ToString(o.EffectiveTill))
-	return err == nil && now.UTC().After(till.Add(36*time.Hour))
+	return err == nil && recurrence(o) == nil && now.UTC().After(till.Add(36*time.Hour))
 }
 
 // overrideUpdate is the update that gives the hours id's override o's settings, the override named by its own ID
