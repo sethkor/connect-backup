@@ -227,20 +227,24 @@ func TestRestoreHoursStopsAtFailure(t *testing.T) {
 	}
 }
 
-// TestRestoreHoursEachFailure checks a failure of each call that changes hours, in place over driftedHours and with
-// --create, stops the restore there, saying what it was doing
+// TestRestoreHoursEachFailure checks a failure of a call that changes hours, in place over driftedHours and with --create,
+// stops the restore there, saying what it was doing: each such call but adding a parent, and updating an override
+// (TestRestoreHoursStopsAtFailure)
 func TestRestoreHoursEachFailure(t *testing.T) {
 	data := readHours(t, &fakeConnect{})
 	for _, tt := range []struct {
 		name, call, create string // create is --create's name, "" in place
 		noHours            bool
-		calls              int // made, the failed one included
+		noParent           bool // the instance's hours have no parent to remove, so a child is the first removed
+		calls              int  // made, the failed one included
 		want               string
 	}{
+		{name: "update the hours", call: "UpdateHoursOfOperation", calls: 1, want: "update hours of operation:"},
 		{name: "delete an override", call: "DeleteHoursOfOperationOverride", calls: 2, want: `delete hours of operation override "example-extra"`},
 		{name: "make an override", call: "CreateHoursOfOperationOverride", calls: 4, want: "create hours of operation override"},
 		{name: "no hours in the answer", noHours: true, calls: 4, want: "no hours of operation in the answer"},
 		{name: "remove a parent", call: "DisassociateHoursOfOperations", calls: 5, want: "remove parent hours"},
+		{name: "remove a child", call: "DisassociateHoursOfOperations", noParent: true, calls: 5, want: "remove child hours"},
 		{name: "add a child", call: "AssociateHoursOfOperations", calls: 7, want: "add child hours"},
 		{name: "make hours", call: "CreateHoursOfOperation", create: "example-copy", calls: 1, want: "create hours of operation:"},
 		{name: "make new hours' override", call: "CreateHoursOfOperationOverride", create: "example-copy", calls: 2,
@@ -252,6 +256,9 @@ func TestRestoreHoursEachFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			dst := &fakeConnect{hoursFake: driftedHours(), noHours: tt.noHours}
+			if tt.noParent {
+				dst.hoursFake.hours.ParentHoursOfOperations = nil
+			}
 			if tt.call != "" {
 				dst.errs = map[string]error{tt.call: errBoom}
 			}

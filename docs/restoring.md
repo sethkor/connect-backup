@@ -401,11 +401,12 @@ and self-assign flow) and the flow module its wrap-up hook runs, each mapped to 
 the instance restored into, which must exist there. The backup's fields are sent as the whole list; a default quick
 connect (the ID or ARN in a `QUICK_CONNECT` field's default value) is, in another instance, mapped to the one of the
 same name, or left out with a warning when there's none. In the instance the backup came from it's sent as it is,
-without checking that it still exists, and so is any other default in either. Constraint and default lists the backup
-lacks are sent empty, as Connect refuses them missing. Connect's create takes no tags, so a new template is tagged
-once made. `restore --all --create-missing` makes a missing template right after the flows it names are made (saved),
-naming them but not its wrap-up module (Connect refuses a template naming no flow), so a flow can name the template,
-and restores it whole once those flows are published and the modules made.
+without checking that it still exists (one `--create-missing` has just made again gets its new ID). Any other default
+is sent as it is in either. Constraint and default lists the backup lacks are sent empty, as Connect refuses them
+missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes
+a missing template right after the flows it names are made (saved), naming them but not its wrap-up module (Connect
+refuses a template naming no flow), so a flow can name the template, and restores it whole once those flows are
+published and the modules made.
 
 A view restores its name, description and content (its template and actions; Connect works out the input schema),
 with its status, from the top of its file: a published view (`Status: PUBLISHED`, its newest content the published
