@@ -771,6 +771,7 @@ func TestRunRenameFlows(t *testing.T) {
 // makes none, --yes given or not
 func TestRunRenameFlowsAsks(t *testing.T) {
 	const line = "\"Default agent hold\" → \"~Default agent hold\"\n"
+	const question = "Flows to rename in instance " + testInstanceID + ": 1. Rename them?" // the fake has no alias
 	for _, tt := range []struct {
 		name, stdin string
 		args        []string
@@ -779,11 +780,11 @@ func TestRunRenameFlowsAsks(t *testing.T) {
 		stderr      string // in stderr: the question, asked or (empty) not
 		logged      string // the error logged
 	}{
-		{"yes", "y\n", nil, 0, true, "Flows to rename in instance", ""},
-		{"yes, no newline", "YES", nil, 0, true, "Flows to rename in instance", ""},
-		{"no", "n\n", nil, 1, false, "Flows to rename in instance", "nothing renamed: not confirmed"},
-		{"just enter", "\n", nil, 1, false, "Flows to rename in instance", "nothing renamed: not confirmed"},
-		{"no answer", "", nil, 1, false, "Flows to rename in instance", "give --yes"},
+		{"yes", "y\n", nil, 0, true, question, ""},
+		{"yes, no newline", "YES", nil, 0, true, question, ""},
+		{"no", "n\n", nil, 1, false, question, "nothing renamed: not confirmed"},
+		{"just enter", "\n", nil, 1, false, question, "nothing renamed: not confirmed"},
+		{"no answer", "", nil, 1, false, question, "give --yes"},
 		{"dry run", "y\n", []string{"--dry-run"}, 0, false, "", ""},
 		{"dry run with --yes", "", []string{"--dry-run", "--yes"}, 0, false, "", ""},
 	} {
@@ -813,6 +814,23 @@ func TestRunRenameFlowsAsks(t *testing.T) {
 				t.Errorf("log %q, want %q in it", logs.String(), tt.logged)
 			}
 		})
+	}
+}
+
+// TestInstanceName checks an instance is named by its alias and ID, and by its ID alone with no alias
+func TestInstanceName(t *testing.T) {
+	id := aws.String(testInstanceID)
+	for _, tt := range []struct {
+		alias *string
+		want  string
+	}{
+		{aws.String("example-instance"), "example-instance (" + testInstanceID + ")"},
+		{aws.String(""), testInstanceID},
+		{nil, testInstanceID},
+	} {
+		if got := instanceName(&types.Instance{Id: id, InstanceAlias: tt.alias}); got != tt.want {
+			t.Errorf("alias %q: %q, want %q", aws.ToString(tt.alias), got, tt.want)
+		}
 	}
 }
 
