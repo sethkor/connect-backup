@@ -112,7 +112,8 @@ type deps struct {
 	loadConfig func(ctx context.Context, profile, region string) (aws.Config, error)
 	connect    func(aws.Config) connect_backup.ConnectAPI
 	s3         func(aws.Config) connect_backup.S3API
-	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers
+	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers, and the progress line and
+	// rename-flows' question in place of os.Stderr
 	stderr io.Writer
 	// stdin, when set, takes the place of the terminal rename-flows' confirmation is read from
 	stdin io.Reader
