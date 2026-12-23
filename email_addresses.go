@@ -264,7 +264,12 @@ func (cr *ConnectRestore) restoreEmailAddress(ctx context.Context) error {
 	if aliasErr == nil {
 		aliasErr = cr.restoreEmailAlias(ctx, svc, backupID, id, alias)
 	}
-	return errors.Join(aliasErr, wrapf(cr.restoreTags(ctx, svc, b.EmailAddressArn, id, b.Tags), "email address %s", backupID))
+	tagErr := wrapf(cr.restoreTags(ctx, svc, b.EmailAddressArn, id, b.Tags), "email address %s", backupID)
+	if tagErr != nil && aliasErr != nil {
+		// The alias is only text here: a whole-backup restore goes on after a failed alias, but not after failed tags
+		return fmt.Errorf("%w; and %v", tagErr, aliasErr)
+	}
+	return errors.Join(aliasErr, tagErr)
 }
 
 // emailAddressNotMade is err, from making the address with backup ID id at domain in instance, saying what to do about it
@@ -464,12 +469,10 @@ func (cr *ConnectRestore) keepQueueEmail(ctx context.Context, svc ConnectAPI, m 
 	for _, c := range current {
 		all = append(all, aws.ToString(c.Id))
 	}
-	total, limit := 0, maxQueueEmailAddresses-1
+	total, limit := 0, queueEmailLimit(current)
 	var outbound []string
-	if email.outbound != nil || slices.ContainsFunc(current, func(c types.EmailAddressSummary) bool { return c.IsDefaultOutboundEmail }) {
-		limit = maxQueueEmailAddresses
-	}
 	if email.outbound != nil {
+		limit = maxQueueEmailAddresses
 		outbound, total = []string{*email.outbound}, 1
 	}
 	email.others = setDifference(all, outbound)
@@ -485,10 +488,18 @@ func (cr *ConnectRestore) keepQueueEmail(ctx context.Context, svc ConnectAPI, m 
 	return email, nil
 }
 
+// queueEmailLimit is how many addresses a queue that has current can have: one fewer when none is its default outbound one
+func queueEmailLimit(current []types.EmailAddressSummary) int {
+	if slices.ContainsFunc(current, func(c types.EmailAddressSummary) bool { return c.IsDefaultOutboundEmail }) {
+		return maxQueueEmailAddresses
+	}
+	return maxQueueEmailAddresses - 1
+}
+
 // restoreQueueEmail makes email.outbound the queue's default outbound address, when the backup has one, and associates
 // the others it doesn't have yet. The default is associated before it's set, when the queue doesn't have it: whether
-// Connect takes a default the queue isn't associated with isn't documented. A queue with no default can have one address
-// fewer, so on one that full it's set alone. None is removed: one added since the backup is kept, and so is a default where the
+// Connect takes a default the queue isn't associated with isn't documented. On a queue with no default that's full
+// (queueEmailLimit) it's set alone. None is removed: one added since the backup is kept, and so is a default where the
 // backup has none.
 func (cr *ConnectRestore) restoreQueueEmail(ctx context.Context, svc ConnectAPI, queueID *string, email queueEmail) error {
 	in := cr.ConnectInstanceId
@@ -497,7 +508,7 @@ func (cr *ConnectRestore) restoreQueueEmail(ctx context.Context, svc ConnectAPI,
 		if err != nil {
 			return fmt.Errorf("could not list queue email addresses: %w", err)
 		}
-		if len(current) < maxQueueEmailAddresses-1 && !slices.ContainsFunc(current, func(c types.EmailAddressSummary) bool {
+		if len(current) < queueEmailLimit(current) && !slices.ContainsFunc(current, func(c types.EmailAddressSummary) bool {
 			return aws.ToString(c.Id) == *email.outbound
 		}) {
 			if _, err := svc.AssociateQueueEmailAddresses(ctx, &connect.AssociateQueueEmailAddressesInput{
