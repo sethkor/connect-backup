@@ -1145,6 +1145,12 @@ func seedScoredItems(mode types.EvaluationFormScoringMode) []types.EvaluationFor
 // with 48 it worked at once.
 const maxFormVersions = 40
 
+// Making the seeded form again waits for Connect to free the deleted one's title: seedFormTries tries, seedFormWait apart
+const (
+	seedFormTries = 6
+	seedFormWait  = 5 * time.Second
+)
+
 // seedEvaluationFormIn makes the seeded evaluation form, or sets it back. A form the role or account can't have is
 // recorded in formSkipped and isn't an error.
 func (s *seeded) seedEvaluationFormIn(ctx context.Context, svc *connect.Client, in *string) error {
@@ -1227,20 +1233,19 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 		version = updated.EvaluationFormVersion
 	} else {
 		var made *connect.CreateEvaluationFormOutput
-		// Connect may take a moment to free a deleted form's title
 		for try := 1; ; try++ {
 			made, err = svc.CreateEvaluationForm(ctx, &connect.CreateEvaluationFormInput{
 				InstanceId: in, Title: aws.String(seedEvaluationForm), Description: aws.String(seedDescription),
 				Items: seedFormItems(),
 			})
 			var conflict *types.ResourceConflictException
-			if !errors.As(err, &conflict) || try == 6 {
+			if !errors.As(err, &conflict) || try == seedFormTries {
 				break
 			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(5 * time.Second):
+			case <-time.After(seedFormWait):
 			}
 		}
 		if err != nil {
@@ -1633,6 +1638,9 @@ func seedFlowModuleVersions(ctx context.Context, svc *connect.Client, in *string
 			}
 		}); err != nil {
 		return err
+	}
+	if id == nil {
+		return fmt.Errorf("no flow module %s in the instance's list", seedModule)
 	}
 	versions, found := 0, false
 	if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(versionLister{svc}, &connect.ListContactFlowModuleVersionsInput{
