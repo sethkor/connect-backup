@@ -163,6 +163,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 		}
 	}
 	if len(m.skipped) > 0 {
+		if cr.DryRun {
+			return fmt.Errorf("%w: a restore would skip these and restore the rest: %s", ErrSkipped, strings.Join(m.skipped, "; "))
+		}
 		return fmt.Errorf("%w (the rest is restored): %s", ErrSkipped, strings.Join(m.skipped, "; "))
 	}
 	return nil
@@ -173,7 +176,7 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 // a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), a flow
 // version or alias (versionsStep), or an email address the instance couldn't make, its alias, or its place in a queue
 // (email_addresses.go)
-var ErrSkipped = errors.New("not everything was restored")
+var ErrSkipped = errors.New("not everything can be restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
 // to the log (the silent check pass says nothing)

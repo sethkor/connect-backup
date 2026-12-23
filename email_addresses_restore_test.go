@@ -74,6 +74,21 @@ func TestRestoreEmailAddressAlias(t *testing.T) {
 	}
 }
 
+// TestRestoreEmailAddressAliasAndTagsFail checks a failed tag call isn't passed over because the alias failed too: a
+// whole-backup restore goes on after the alias alone
+func TestRestoreEmailAddressAliasAndTagsFail(t *testing.T) {
+	target := targetFrom(t, EmailAddresses)
+	target.aliases = map[string]string{targetID(testEmailID): targetID(testOtherEmailID)}
+	target.emailErrs = map[string]error{"TagResource": errBoom}
+	err := restoreGolden(targetInstanceID, target, EmailAddresses, "support@example.com", "")
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), errEmailAlias.Error()) {
+		t.Errorf("Restore() = %v, want both failures in it", err)
+	}
+	if skippable(context.Background(), EmailAddresses, err) {
+		t.Errorf("%v is skippable, want the restore stopped", err)
+	}
+}
+
 // TestRestoreEmailAddressCreate makes the backed-up address, with its alias, or another, without it, and refuses a name
 // that isn't an address
 func TestRestoreEmailAddressCreate(t *testing.T) {
@@ -325,6 +340,35 @@ func TestRestoreQueueEmailNamesLost(t *testing.T) {
 	target.emailErrs = map[string]error{"AssociateQueueEmailAddresses": errBoom}
 	if err := restoreEmailQueue(t, target); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), old) {
 		t.Errorf("Restore() = %v, want errBoom naming %s", err, old)
+	}
+}
+
+// TestRestoreQueueEmailFirst checks when a new default is added to the queue before it's set: whenever there's room, and
+// a queue that already has a default has room for one more than one without
+func TestRestoreQueueEmailFirst(t *testing.T) {
+	others := make([]string, maxQueueEmailAddresses-1)
+	for i := range others {
+		others[i] = fmt.Sprintf("33333333-3333-3333-3333-%012d", i)
+	}
+	cr := &ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID)}
+	for _, tt := range []struct {
+		current  []string
+		fallback string // the queue's default outbound address
+		want     []string
+	}{
+		{others[:48], "", []string{"AssociateQueueEmailAddresses", "UpdateQueueOutboundEmailConfig"}},
+		{others, "", []string{"UpdateQueueOutboundEmailConfig"}},
+		{others, others[0], []string{"AssociateQueueEmailAddresses", "UpdateQueueOutboundEmailConfig"}},
+	} {
+		target := targetFrom(t, Queues, EmailAddresses)
+		target.queueEmail, target.queueDefault = tt.current, tt.fallback
+		if err := cr.restoreQueueEmail(context.Background(), target, aws.String(targetID(testQueueID)),
+			queueEmail{outbound: aws.String(targetID(testEmailID))}); err != nil {
+			t.Fatal(err)
+		}
+		if got := target.writeNames(); !slices.Equal(got, tt.want) {
+			t.Errorf("%d addresses, default %q: writes %q, want %q", len(tt.current), tt.fallback, got, tt.want)
+		}
 	}
 }
 

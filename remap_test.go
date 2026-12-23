@@ -663,6 +663,8 @@ func TestRestoreBackupSkipsPromptAudioNotInS3(t *testing.T) {
 			cr.DryRun, cr.Out = true, &out
 			if err := cr.RestoreBackup(context.Background()); !errors.Is(err, ErrSkipped) {
 				t.Errorf("dry run: RestoreBackup() = %v, want ErrSkipped", err)
+			} else if strings.Contains(err.Error(), "is restored") {
+				t.Errorf("dry run: RestoreBackup() = %v, which says something was restored", err)
 			}
 			if !strings.Contains(out.String(), "skipped: ") || !strings.Contains(out.String(), "example-prompt") {
 				t.Errorf("dry run output doesn't name the prompt skipped:\n%s", out.String())

@@ -449,7 +449,7 @@ func (f *fakeTarget) DisassociateHoursOfOperations(_ context.Context, in *connec
 
 func (f *fakeTarget) TagResource(_ context.Context, in *connect.TagResourceInput, _ ...func(*connect.Options)) (*connect.TagResourceOutput, error) {
 	f.writes = append(f.writes, in)
-	return &connect.TagResourceOutput{}, nil
+	return &connect.TagResourceOutput{}, f.emailErrs["TagResource"]
 }
 
 // DescribeSecurityProfile describes the profile id as one that allows nothing, as do the four lists below: restoring

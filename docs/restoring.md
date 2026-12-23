@@ -134,8 +134,10 @@ name. A whole-backup restore checks everything first, as a dry run, and changes 
 can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't
 tell that the role lacks an action that makes one, such as `connect:TagResource`: that stops the restore at the first
 object needing it, with what was restored before it left changed. Nor can it tell that the target has no email domain for
-an address it would make. Prompts, email addresses, vocabularies
-and flow versions are the exceptions: a prompt whose audio can't be written (from a local folder, or with no audio file
+an address it would make, or that a name is taken: if an object was renamed since the backup to the name of one that's
+since gone, `--create-missing` can't make the missing one, and the restore stops there. Rename the object back, then run
+it again. Prompts, email addresses, vocabularies and flow versions are the exceptions to stopping at the first failure:
+a prompt whose audio can't be written (from a local folder, or with no audio file
 in the backup), and an email address the instance can't make, or its alias, are skipped with a warning, the rest is
 restored, and the restore exits non-zero listing what it skipped ([How are prompts
 restored?](#how-are-prompts-restored), [How are email addresses restored?](#how-are-email-addresses-restored)). A vocabulary that can't be restored is skipped the same way
@@ -284,7 +286,9 @@ Which queues offer the quick connect is restored with the queues (`--type queues
 From their file alone, written by v0.6.0 or later (`{HoursOfOperation, Overrides, ChildHours}`; an older file is
 refused: back up again). In place, the hours get the backup's name, description, time zone and weekly hours, and end
 with exactly the backup's overrides: one the backup doesn't hold is deleted, one that differs is updated, one that's
-gone is made again (with a new ID), and one that matches is left alone. The hours they inherit from (their parents)
+gone is made again (with a new ID), and one that matches is left alone. An override that's already over has no effect
+any more, so if Connect refuses to make or change one, it's left out, or left as it is, with a warning, and the restore
+still succeeds (exit status 0). One that repeats never counts as over, so refusing it stops the restore. The hours they inherit from (their parents)
 and the hours that inherit from them (their children) are linked and unlinked to match the backup, so restoring one
 hours file can change another's parents. With `--create`, new hours are made under the new name with the backup's
 overrides and parents; the children stay with the hours they were backed up from. The parents and children are matched
