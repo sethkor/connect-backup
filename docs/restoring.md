@@ -116,8 +116,8 @@ instance has their email domain set up.
 it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the queues the
-target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects, then
-every queue with its quick connects and email addresses, flow modules, flows, module and flow versions and aliases, the task templates whole (once the flows they name
+target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects (but for those naming a flow the target has only saved), flow modules, flows, then
+those quick connects, every queue with its quick connects and email addresses, module and flow versions and aliases, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
 templates), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
 published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
@@ -128,7 +128,10 @@ keys would let the backed-up instance's web sites embed it, so each is skipped, 
 `--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
-other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
+other; every flow's content is then written, which publishes it, once everything it names exists. Connect
+refuses a quick connect naming a flow that's only saved, so one naming a flow the restore makes, or an earlier
+one that stopped left saved, is restored after the flows; if the target lacks that quick connect and a flow or flow module names it in turn, the restore is refused before
+anything changes: make the quick connect in the target first, under its name, with any published flow. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
 can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't

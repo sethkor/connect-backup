@@ -99,9 +99,10 @@ pull request, a maintainer reads the code first, since the run gives it the test
 - **The seeder** (`awsseed_test.go`) fills the source instance on every run (and the target, for the whole-backup
   restore), with every object named `cbit …`: hours of operation with an override and child hours (and no extra override
   a failed run left), two queues (one with `/`, `..` and non-ASCII letters in its name), a routing profile with both, a
-  queue and a user quick connect (both on the odd-named queue; a phone number one would put a number in the repo), a
-  three-level user hierarchy with a group at each level, an agent, two flows (one that sets and transfers to a queue,
-  one that refers to nothing), a flow module, a security profile with two permissions, a custom agent status (Connect
+  queue and a user quick connect and a queue one with a transfer flow of its own (all on the odd-named queue; a phone
+  number one would put a number in the repo), a
+  three-level user hierarchy with a group at each level, an agent, three flows (one that sets and transfers to a queue,
+  one that refers to nothing, and that transfer flow), a flow module, a security profile with two permissions, a custom agent status (Connect
   can't delete one, only disable it, so it's made once and kept) and proficiency routing: a predefined attribute
   (`cbit-language`), the agent's proficiency in it, and the routing profile's agent availability timer and a manual
   assignment queue (the plain queue, for chat), an active task template naming the plain flow, with a text field, an
@@ -178,7 +179,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
   profile, deletes the target's seeded prompt, `cbit prompt` (the restore makes it again from the backup's audio), and
-  its queue flow, module and versioned flow (the restore makes both of the last two's
+  its transfer flow and the quick connect naming it (which Connect refuses while the flow is only saved, so the restore
+  makes it once the flow is published: https://github.com/sethkor/connect-backup/issues/175), and its queue flow, module and versioned flow (the restore makes both of the last two's
   versions and aliases again, the flow's version from content that isn't its current one; `--republish-versions` is
   given for a second try) and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
@@ -255,6 +257,7 @@ check may need an action added to it. It needs:
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
   `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`, `connect:DeletePrompt`,
+  `connect:DeleteQuickConnect`,
   `connect:DeleteTaskTemplate`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
   `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
 

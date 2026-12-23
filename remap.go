@@ -38,11 +38,12 @@ var ErrUnmapped = errors.New("no single match in the instance restored into")
 // group, its path of names from the top, groupPathSep between them; for a phone number or email address, the number or
 // address). own is the object's own name (a group's last name), source the backup file it was read from. modified is
 // when a backed-up group was last changed, zero when its file doesn't say. system is set for a backed-up object that
-// restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one.
+// restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one. saved is set for
+// a flow of the target that's only saved, not published.
 type objectRef struct {
 	id, arn, name, own, source string
 	modified                   time.Time
-	system                     bool
+	system, saved              bool
 }
 
 // objectIndex is a set of objects of one type, by ID and by name
@@ -255,6 +256,10 @@ type mapper struct {
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
+	// waiting holds the backed-up quick connects a whole-backup restore puts off until the flows are published
+	// (backupStep.published), by ID: true for one the target doesn't have yet, which nothing can name until it's made.
+	// restored holds the files of those it has restored.
+	waiting, restored map[string]bool
 	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
 	// couldn't write, a vocabulary that differs), for its error at the end
 	skipped []string
@@ -291,9 +296,10 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 			targets: map[ConnectElement]*objectIndex{},
 			sources: map[ConnectElement]*objectIndex{},
 			created: map[ConnectElement]map[string]string{},
-			read:    cr.readSource,
-			files:   cr.listFolder,
-			all:     cr.all,
+			waiting: map[string]bool{}, restored: map[string]bool{},
+			read:  cr.readSource,
+			files: cr.listFolder,
+			all:   cr.all,
 		}
 		if cr.DryRun {
 			cr.m.out = cr.output()
@@ -381,6 +387,10 @@ func (m *mapper) refID(ctx context.Context, element ConnectElement, srcID *strin
 	}
 	if id, ok := m.created[element][*srcID]; ok {
 		return aws.String(id), nil
+	}
+	if element == QuickConnects && m.waiting[*srcID] {
+		return nil, fmt.Errorf("%w: quick connect %s isn't in instance %s, and can be made only once the flow it names is "+
+			"published, after what names it here", ErrUnmapped, *srcID, m.target.id)
 	}
 	if m.sameInstance() {
 		return srcID, nil
@@ -725,7 +735,8 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 		err = eachPage(ctx, connect.NewListContactFlowsPaginator(m.svc, &connect.ListContactFlowsInput{InstanceId: in}),
 			func(o *connect.ListContactFlowsOutput) {
 				for _, v := range o.ContactFlowSummaryList {
-					add(v.Id, v.Arn, v.Name)
+					x.add(objectRef{id: aws.ToString(v.Id), arn: aws.ToString(v.Arn), name: aws.ToString(v.Name),
+						own: aws.ToString(v.Name), saved: v.ContactFlowStatus == types.ContactFlowStatusSaved})
 				}
 			})
 	case FlowModules:

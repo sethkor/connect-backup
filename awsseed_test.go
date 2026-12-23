@@ -57,8 +57,10 @@ const (
 	seedModule         = seedPrefix + "module"
 	seedSecProfile     = seedPrefix + "security profile"
 	seedAgentStatus    = seedPrefix + "agent status"
-	seedPredefined     = "cbit-language" // a predefined attribute, which users' proficiencies name
-	seedUser           = "cbit-agent"    // usernames take no spaces
+	seedPredefined     = "cbit-language"                       // a predefined attribute, which users' proficiencies name
+	seedTransferFlow   = seedPrefix + "transfer flow"          // a queue transfer flow
+	seedTransferQC     = seedPrefix + "transfer quick connect" // a queue quick connect, to seedQueue with seedTransferFlow
+	seedUser           = "cbit-agent"                          // usernames take no spaces
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
 	seedFunction       = "sethkor-connect-test-function" // made outside this repo
@@ -155,8 +157,8 @@ func seedInstance(ctx context.Context, svc *connect.Client, id string) (*seeded,
 		{"user", func() error { return s.seedUser(ctx, svc, in) }},
 		{"user proficiency", func() error { return s.seedUserProficiency(ctx, svc, in) }},
 		{"routing profile proficiency settings", func() error { return s.seedProfileManualQueue(ctx, svc, in) }},
-		{"quick connects", func() error { return s.seedQuickConnects(ctx, svc, in) }},
 		{"flows", func() error { return s.seedFlows(ctx, svc, in) }},
+		{"quick connects", func() error { return s.seedQuickConnects(ctx, svc, in) }},
 		{"flow module", func() error { return seedModuleIn(ctx, svc, in) }},
 		{seedStepTaskTemplate, func() error {
 			return s.deniableSeed(seedStepTaskTemplate, s.seedTaskTemplate(ctx, svc, in))
@@ -497,14 +499,14 @@ func findFlow(ctx context.Context, svc *connect.Client, in *string, name string)
 }
 
 // seedQuickConnects makes the queue and user quick connects, each with Connect's default transfer flow for its type
-// (every instance has them), and gives seedOddQueue both (not seedQueue, the queue quick connect's destination). A
+// (every instance has them), and one with seedTransferFlow, and gives seedOddQueue all three (not seedQueue, the queue quick connect's destination). A
 // quick connect already there is left as it is: the test that changes one puts it back. A phone number quick connect
 // isn't seeded: it would put a phone number in the public repo.
 func (s *seeded) seedQuickConnects(ctx context.Context, svc *connect.Client, in *string) error {
 	err := eachPage(ctx, connect.NewListQuickConnectsPaginator(svc, &connect.ListQuickConnectsInput{InstanceId: in}),
 		func(o *connect.ListQuickConnectsOutput) {
 			for _, q := range o.QuickConnectSummaryList {
-				if n := aws.ToString(q.Name); n == seedQuickConnect || n == seedUserQC {
+				if n := aws.ToString(q.Name); n == seedQuickConnect || n == seedUserQC || n == seedTransferQC {
 					s.quickConnectIDs[n] = aws.ToString(q.Id)
 				}
 			}
@@ -528,6 +530,14 @@ func (s *seeded) seedQuickConnects(ctx context.Context, svc *connect.Client, in 
 			return &types.QuickConnectConfig{
 				QuickConnectType: types.QuickConnectTypeUser,
 				UserConfig:       &types.UserQuickConnectConfig{UserId: aws.String(s.userID), ContactFlowId: aws.String(flow)},
+			}
+		}},
+		{seedTransferQC, seedTransferFlow, func(flow string) *types.QuickConnectConfig {
+			return &types.QuickConnectConfig{
+				QuickConnectType: types.QuickConnectTypeQueue,
+				QueueConfig: &types.QueueQuickConnectConfig{
+					QueueId: aws.String(s.queueIDs[seedQueue]), ContactFlowId: aws.String(flow),
+				},
 			}
 		}},
 	} {
@@ -564,7 +574,7 @@ func (s *seeded) seedQuickConnects(ctx context.Context, svc *connect.Client, in 
 		return err
 	}
 	var missing []string
-	for _, n := range []string{seedQuickConnect, seedUserQC} {
+	for _, n := range []string{seedQuickConnect, seedUserQC, seedTransferQC} {
 		if id := s.quickConnectIDs[n]; !has[id] {
 			missing = append(missing, id)
 		}
@@ -691,11 +701,15 @@ func (s *seeded) seedUser(ctx context.Context, svc *connect.Client, in *string) 
 	return nil
 }
 
-// seedFlows makes the two flows, or sets their content back to the seeded content
+// seedFlows makes the three flows, or sets their content back to the seeded content
 func (s *seeded) seedFlows(ctx context.Context, svc *connect.Client, in *string) error {
-	for _, f := range []struct{ name, content string }{
-		{seedPlainFlow, plainFlowContent},
-		{seedQueueFlow, queueFlowContent(s.queueARNs[seedQueue])},
+	for _, f := range []struct {
+		name, content string
+		kind          types.ContactFlowType
+	}{
+		{seedPlainFlow, plainFlowContent, types.ContactFlowTypeContactFlow},
+		{seedQueueFlow, queueFlowContent(s.queueARNs[seedQueue]), types.ContactFlowTypeContactFlow},
+		{seedTransferFlow, plainFlowContent, types.ContactFlowTypeQueueTransfer},
 	} {
 		id, _, err := findFlow(ctx, svc, in, f.name)
 		if err != nil {
@@ -712,7 +726,7 @@ func (s *seeded) seedFlows(ctx context.Context, svc *connect.Client, in *string)
 		}
 		out, err := svc.CreateContactFlow(ctx, &connect.CreateContactFlowInput{
 			InstanceId: in, Name: aws.String(f.name), Description: aws.String(seedDescription),
-			Type: types.ContactFlowTypeContactFlow, Content: aws.String(f.content),
+			Type: f.kind, Content: aws.String(f.content),
 			Status: types.ContactFlowStatusPublished,
 		})
 		if err != nil {

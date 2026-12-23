@@ -30,6 +30,9 @@ type backupStep struct {
 	// skipMissing skips, naming it, an object the instance doesn't have and restore can't make (a phone number, which
 	// is claimed), where a restore in place would refuse it
 	skipMissing bool
+	// published passes over, for the type's next step, a quick connect naming a flow the instance has only saved
+	// (waitsForFlow)
+	published bool
 	// redo restores again what named a flow version or alias before it was restored
 	redo bool
 }
@@ -43,7 +46,9 @@ type backupStep struct {
 // anything refers to them, and restored whole after all but the phone numbers: nothing waits for that, and Connect
 // can refuse one (an AI agent of another account or Region, say), which then leaves no flow made but not published. Queues are made without their quick connects,
 // which name users (who name routing profiles, which name queues) and queues, and restored in place once the quick
-// connects exist. Task templates name flows and a flow module, and flows can name them: a missing one is made once
+// connects exist. A quick connect goes before the flows, which can name it, unless the flow it names is only saved:
+// Connect refuses it until that flow is published (https://github.com/sethkor/connect-backup/issues/175), so it goes
+// right after the flows, and the queues after it. Task templates name flows and a flow module, and flows can name them: a missing one is made once
 // the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
@@ -81,10 +86,11 @@ var backupSteps = []backupStep{
 	{element: Queues, create: true, stub: true},
 	{element: RoutingProfiles, create: true, restore: true},
 	{element: Users, create: true, restore: true},
-	{element: QuickConnects, create: true, restore: true},
-	{element: Queues, restore: true},
+	{element: QuickConnects, create: true, restore: true, published: true},
 	{element: FlowModules, create: true, restore: true},
 	{element: Flows, restore: true},
+	{element: QuickConnects, create: true, restore: true},
+	{element: Queues, restore: true},
 	{element: FlowModuleVersions, restore: true},
 	{element: FlowVersions, restore: true},
 	{redo: true},
@@ -366,9 +372,26 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 			}
 			continue
 		}
+		if m.restored[r.source] {
+			continue // by the type's step before
+		}
 		found, err := m.find(ctx, step.element, r)
 		if err != nil {
 			return err
+		}
+		if step.element == QuickConnects {
+			if step.published {
+				waits, err := cr.waitsForFlow(ctx, m, r.source)
+				if err != nil {
+					return err
+				}
+				if waits {
+					m.waiting[r.id] = !found
+					continue
+				}
+			}
+			delete(m.waiting, r.id)
+			m.restored[r.source] = true
 		}
 		if !found && step.skipMissing {
 			// By ID: a phone number's name is the number
@@ -409,6 +432,46 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 	}
 	return nil
+}
+
+// waitsForFlow reports whether the quick connect in the backup file source names a flow the instance has only saved,
+// never published: one this restore made and hasn't published yet, or one an earlier restore that stopped left so.
+// Connect answers a quick connect naming one with ResourceNotFoundException.
+func (cr *ConnectRestore) waitsForFlow(ctx context.Context, m *mapper, source string) (bool, error) {
+	var q types.QuickConnect
+	if err := cr.readJSON(ctx, source, &q); err != nil {
+		return false, err
+	}
+	var flow string
+	if c := q.QuickConnectConfig; c != nil {
+		switch {
+		case c.UserConfig != nil:
+			flow = aws.ToString(c.UserConfig.ContactFlowId)
+		case c.QueueConfig != nil:
+			flow = aws.ToString(c.QueueConfig.ContactFlowId)
+		case c.FlowConfig != nil:
+			flow = aws.ToString(c.FlowConfig.ContactFlowId)
+		}
+	}
+	flow, _, _ = strings.Cut(flow, ":") // without its version or alias
+	if flow == "" {
+		return false, nil
+	}
+	id, err := m.refID(ctx, Flows, &flow, "")
+	if errors.Is(err, ErrUnmapped) {
+		return false, nil // the quick connect's own restore says so
+	}
+	if err != nil {
+		return false, err
+	}
+	if m.madeNow[Flows][*id] {
+		return true, nil
+	}
+	target, err := m.targetIndex(ctx, Flows)
+	if err != nil {
+		return false, err
+	}
+	return target.byID[*id].saved, nil
 }
 
 // skippable reports whether a whole-backup restore passes over err, from restoring an object of element, and goes on
