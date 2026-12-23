@@ -232,7 +232,7 @@ them, and still counted as failed, where before it wasn't written at all.
 
 **Behaviour to know about.**
 - `restore --all` without `--create-missing` refuses a backup holding a custom agent status the target lacks, before
-  any change.  Before, `--all` didn't look at agent statuses.
+  any change.
 - `--instance` naming another instance than the backup's makes restore write by name into that instance.  Nothing
   else asks before it does: run with `--dry-run` first to see the mapping and every change.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
