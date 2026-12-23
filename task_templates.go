@@ -154,8 +154,7 @@ func (cr *ConnectRestore) restoreTaskTemplate(ctx context.Context) error {
 // the value takes, so any other is kept as it is. One with no match there (a quick connect deleted since the template
 // named it, say) is left out, with a warning, rather than refuse the template for it. In the instance the backup came
 // from, the backed-up ID is sent as it is, unchecked, unless this restore made that quick connect again (then its new
-// ID). A stub, made before the quick
-// connects are, gets none of these defaults: the template is restored whole later.
+// ID). A stub, made before the quick connects are, gets none of these defaults: the template is restored whole later.
 func (m *mapper) mapQuickConnectDefaults(ctx context.Context, template string, fields []types.TaskTemplateField,
 	values []types.TaskTemplateDefaultFieldValue, stub bool) ([]types.TaskTemplateDefaultFieldValue, error) {
 	quickConnect := map[string]bool{}

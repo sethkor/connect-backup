@@ -10,9 +10,9 @@
 - [X] **Flow and flow module aliases and published versions:** one file in `flow-versions/` for each flow, and in
   `flow-module-versions/` for each module, that has any, holding its aliases under `Aliases`, as
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
-  each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). Finding
-  them lists the flows and the modules a second time, with a call to list the aliases of each (and one for its versions
-  with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold their current content, as before.
+  each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). In a
+  full backup, finding them lists the flows and the modules a second time, with a call to list the aliases of each (and
+  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold their current content, as before.
 - [X] **Routing Profiles** including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as

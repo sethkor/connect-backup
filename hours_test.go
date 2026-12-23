@@ -229,7 +229,7 @@ func TestRestoreHoursStopsAtFailure(t *testing.T) {
 
 // TestRestoreHoursEachFailure checks a failure of a call that changes hours, in place over driftedHours and with --create,
 // stops the restore there, saying what it was doing: each such call but adding a parent, and updating an override
-// (TestRestoreHoursStopsAtFailure)
+// (TestRestoreHoursStopsAtFailure). So does a describe that answers with no hours.
 func TestRestoreHoursEachFailure(t *testing.T) {
 	data := readHours(t, &fakeConnect{})
 	for _, tt := range []struct {
