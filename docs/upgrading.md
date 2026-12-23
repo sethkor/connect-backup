@@ -3,6 +3,11 @@
 
 Newest first.  Each entry covers what you must change when you move up from the version before it.
 
+Entries up to v0.13.0 say an item is written without a list that failed. After v0.13.0 that's so only where the item has
+no file yet: otherwise the last backup's file is kept ([When something fails](backing-up.md#when-something-fails)). So
+if your backups report such a failure, or an upgrade adds actions your role lacks, grant them before you upgrade: until
+then those items' files aren't updated, and one an old version wrote may be in a format restore no longer takes.
+
 Where an entry says to deploy the new `lambda/template.yaml`, that's for a backup scheduled as a [Lambda](lambda.md). From
 your clone, with the `env-local.mk` you first deployed it with, check out the version and deploy it again, which updates
 the function's code and its permissions together:

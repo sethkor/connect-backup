@@ -91,7 +91,7 @@ func (cb ConnectBackup) notReplicated(ctx context.Context) bool {
 // ACTIVE, so one in any other state, or that left ACTIVE before its distribution was read, is logged with its state and
 // counted as skipped, as is one deleted since it was listed, whichever call says so. A group whose
 // describe or distribution fails isn't written, so the last backup's file stays; one whose users can't be listed is
-// written without them, and counted as failed.
+// counted as failed, and written without them only where it has no file yet (writeItem).
 func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g types.TrafficDistributionGroupSummary) error {
 	name := aws.ToString(g.Name)
 	// The ARN, not the ID: Connect takes the ID only in the Region the group was made in, and the instance may be the
@@ -140,7 +140,7 @@ func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g ty
 	}
 	return cb.item(TrafficDistributionGroups, errors.Join(
 		wrapf(usersErr, "traffic distribution group %q: list its users", name),
-		wrapf(cb.TheWriter.write(b), "write traffic distribution group %q", name)), "traffic distribution group %q", name)
+		wrapf(cb.writeItem(b, usersErr == nil), "write traffic distribution group %q", name)), "traffic distribution group %q", name)
 }
 
 // trafficDistributionGroup describes the group whose ARN (or ID) is id

@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 type Writer interface {
@@ -28,6 +29,12 @@ type Writer interface {
 	writeList(name string, result interface{}) error
 	writeFlowString(name string, flow string) error
 	init(instance string) error
+}
+
+// newWriter is a Writer whose files outlast the backup, so a later one can find them there (stdout's don't). writeNew
+// is write for a file that isn't there yet: one that is stays as it is, and errKept is returned.
+type newWriter interface {
+	writeNew(result interface{}) error
 }
 
 type FileWriter struct {
@@ -293,6 +300,30 @@ func (fw *FileWriter) write(result interface{}) error {
 	return fw.writeRawFile(fw.path+filePrefix, result)
 }
 
+func (fw *FileWriter) writeNew(result interface{}) error {
+	filePrefix, err := buildPrefix(fw.separator, result)
+	if err != nil {
+		return err
+	}
+	json, err := encodeBackup(result)
+	if err != nil {
+		return err
+	}
+	fileName := fw.path + filePrefix
+	f, err := os.OpenFile(fileName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, backupFileMode)
+	if errors.Is(err, fs.ErrExist) {
+		return errKept
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(json)
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(fileName) // cut short: the next backup mustn't keep it
+	}
+	return err
+}
+
 // writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
 func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
 	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data, fw.reporter)
@@ -330,6 +361,11 @@ func (s3w *S3Writer) acl() s3types.ObjectCannedACL {
 // writeRawObj and writeFlowString put objects with context.Background(): the Writer interface takes no context, and a
 // backup that's stopped (a Lambda timeout) ends the process anyway.
 func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error {
+	return s3w.putJSON(objectPrefix, result, nil)
+}
+
+// putJSON puts result as JSON. ifNoneMatch is PutObject's: "*" puts it only where the key has no object, else nil.
+func (s3w *S3Writer) putJSON(objectPrefix string, result interface{}, ifNoneMatch *string) error {
 	if s3w.Destination.Scheme != "s3" {
 		return errors.New("the destination URL isn't an s3:// URL")
 	}
@@ -347,6 +383,8 @@ func (s3w *S3Writer) writeRawObj(objectPrefix string, result interface{}) error 
 		Bucket: aws.String(s3w.Destination.Host),
 		Body:   bytes.NewReader(json),
 		Key:    aws.String(path.Join(s3w.path, objectPrefix)),
+
+		IfNoneMatch: ifNoneMatch,
 	})
 
 	return err
@@ -360,6 +398,20 @@ func (s3w *S3Writer) write(result interface{}) error {
 	}
 
 	return s3w.writeRawObj(objectPrefix, result)
+}
+
+// writeNew has S3 check for the object as it puts it (If-None-Match), which needs no more than s3:PutObject
+func (s3w *S3Writer) writeNew(result interface{}) error {
+	objectPrefix, err := buildPrefix(s3w.separator, result)
+	if err != nil {
+		return err
+	}
+	err = s3w.putJSON(objectPrefix, result, aws.String("*"))
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "PreconditionFailed" {
+		return errKept
+	}
+	return err
 }
 
 func (s3w *S3Writer) writeList(name string, result interface{}) error {

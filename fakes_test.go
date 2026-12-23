@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // Fixture IDs: obviously fake, so nothing here looks like a real instance or account.
@@ -197,6 +198,9 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	body, err := io.ReadAll(in.Body)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := f.objects[aws.ToString(in.Bucket)+"\x00"+aws.ToString(in.Key)]; ok && aws.ToString(in.IfNoneMatch) == "*" {
+		return nil, &smithy.GenericAPIError{Code: "PreconditionFailed", Message: "At least one of the pre-conditions you specified did not hold"}
 	}
 	f.puts = append(f.puts, in)
 	f.objects[aws.ToString(in.Bucket)+"\x00"+aws.ToString(in.Key)] = body

@@ -27,7 +27,7 @@ package connect_backup
 // themselves are left alone; a queue's tags are backed up, and restoring it in place puts back a changed tag and keeps
 // one added since (when the test role may tag: it skips otherwise); a flow restored into the target instance under its
 // own name has the source's content; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
-// restored over itself has nothing to write; and the whole backup restored into the target (seeded with the same names,
+// restored over itself has nothing to write; S3 keeps an object an incomplete item would replace; and the whole backup restored into the target (seeded with the same names,
 // some of its references and its agent status's description and its security profile's permissions changed and its
 // queue flow, module and seeded prompt deleted) makes the prompt again with its audio, and leaves every reference naming the target's object of the same name, and nothing naming
 // the source instance (https://github.com/sethkor/connect-backup/issues/128).
@@ -2618,6 +2618,31 @@ func TestAWSIntegration(t *testing.T) {
 		// Restore adds and updates tags, never removes one
 		if _, ok := got.Queue.Tags[seedExtraTagKey]; !ok {
 			t.Errorf("tag %s, added since the backup, was removed by the restore: %v", seedExtraTagKey, got.Queue.Tags)
+		}
+	})
+
+	// S3 itself refuses to replace an object put with If-None-Match, which the unit tests' fake only imitates
+	t.Run("incomplete item keeps the object that's there", func(t *testing.T) {
+		w := &S3Writer{Destination: url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "keep")},
+			Config: e.cfg, S3Client: e.s3}
+		if err := w.init(e.source); err != nil {
+			t.Fatal(err)
+		}
+		q := func(description string) queueBackup {
+			return queueBackup{Queue: &types.Queue{Name: aws.String("kept"), Description: aws.String(description)}}
+		}
+		if err := w.writeNew(q("first")); err != nil {
+			t.Fatalf("with no object there: %v", err)
+		}
+		if err := w.writeNew(q("second")); !errors.Is(err, errKept) {
+			t.Errorf("with an object there, writeNew() = %v, want %v", err, errKept)
+		}
+		var b queueBackup
+		if err := decodeBackup(e.get(t, path.Join(e.run, "keep", e.source, string(Queues), "kept.json")), &b); err != nil {
+			t.Fatal(err)
+		}
+		if got := aws.ToString(b.Queue.Description); got != "first" {
+			t.Errorf("the object holds %q, want the first", got)
 		}
 	})
 

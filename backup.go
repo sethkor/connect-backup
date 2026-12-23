@@ -162,6 +162,19 @@ func (cb ConnectBackup) describeFailed(kind ConnectElement, err error, format st
 	return cb.done(kind, fmt.Errorf("%s: %w", what, err))
 }
 
+// errKept is what writing an incomplete item gives when the last backup's file was kept instead
+var errKept = errors.New("incomplete, so the last backup's file is kept")
+
+// writeItem writes b, an item's backup. When it isn't complete (a list that's part of it failed), it's written only
+// where there's no file of its name yet: part of an item is better than none, but mustn't replace the last backup's
+// file, which may have the whole of it. That file is then kept, and errKept returned.
+func (cb ConnectBackup) writeItem(b interface{}, complete bool) error {
+	if w, ok := cb.TheWriter.(newWriter); ok && !complete {
+		return w.writeNew(b)
+	}
+	return cb.TheWriter.write(b)
+}
+
 // withoutPath drops the file or object name from a write error: a user's file is named for the username, which stays out
 // of the logs (writers.go). A request that fails on the way to S3 quotes the object's URL, and S3's refusal can quote its
 // ARN.
