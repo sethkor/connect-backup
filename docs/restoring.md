@@ -288,7 +288,7 @@ refused: back up again). In place, the hours get the backup's name, description,
 with exactly the backup's overrides: one the backup doesn't hold is deleted, one that differs is updated, one that's
 gone is made again (with a new ID), and one that matches is left alone. An override that's already over has no effect
 any more, so if Connect refuses to make or change one, it's left out, or left as it is, with a warning, and the restore
-still succeeds (exit status 0). The hours they inherit from (their parents)
+still succeeds (exit status 0). One that repeats never counts as over, so refusing it stops the restore. The hours they inherit from (their parents)
 and the hours that inherit from them (their children) are linked and unlinked to match the backup, so restoring one
 hours file can change another's parents. With `--create`, new hours are made under the new name with the backup's
 overrides and parents; the children stay with the hours they were backed up from. The parents and children are matched
