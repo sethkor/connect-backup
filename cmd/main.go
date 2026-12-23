@@ -85,7 +85,7 @@ func newCLI() *cli {
 	c.typ = c.restore.Flag("type", "Type to restore: one of "+strings.Join(connect_backup.RestoreTypeNames(), ", ")+" (or --all)").Enum(
 		connect_backup.RestoreTypeNames()...)
 	c.all = c.restore.Flag("all", "Restore every object of the backup folder given, in dependency order, instead of one --type file").Default("false").Bool()
-	c.create = c.restore.Flag("create", "Restore the object as a new one with this name instead of overwriting").String()
+	c.create = c.restore.Flag("create", "Restore the object as a new one with this name (an email address: with this address) instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
 	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys and integration associations (and use cases) the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
 	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()

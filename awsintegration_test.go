@@ -15,7 +15,8 @@ package connect_backup
 // change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
 //
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
-// object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
+// object, each of the source's prompts with its description and audio (the seeded prompt's is the tone the seeder
+// uploaded), and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its Lex
 // V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile, a
 // queue, a flow module, a user, the custom agent status and a security profile restored in place get back what the
@@ -28,7 +29,7 @@ package connect_backup
 // own name has the source's content; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
 // restored over itself has nothing to write; and the whole backup restored into the target (seeded with the same names,
 // some of its references and its agent status's description and its security profile's permissions changed and its
-// queue flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming
+// queue flow, module and seeded prompt deleted) makes the prompt again with its audio, and leaves every reference naming the target's object of the same name, and nothing naming
 // the source instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
@@ -41,6 +42,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -52,6 +54,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // seedExtraOverride is an override the hours restore test adds to seedHours, for the restore to delete
@@ -327,6 +330,47 @@ func (e *awsEnv) tryRestore(ctx context.Context, instance string, element Connec
 		Element: element, NewName: newName, ConnectSvc: e.connect, S3Svc: e.s3,
 	}
 	return cr.Restore(ctx)
+}
+
+// errorCode is an AWS error's code, for an error whose text could hold what the public log mustn't
+func errorCode(err error) string {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.ErrorCode()
+	}
+	return "not an API error"
+}
+
+// testEmailPrefix and testEmailDisplayName mark an email address a test made
+const (
+	testEmailPrefix      = "restore-"
+	testEmailDisplayName = "Made by a restore"
+)
+
+// madeByEmailTest reports whether a test made the email address a, going by both marks
+func madeByEmailTest(a types.EmailAddressMetadata) bool {
+	return strings.HasPrefix(aws.ToString(a.EmailAddress), testEmailPrefix) && aws.ToString(a.DisplayName) == testEmailDisplayName
+}
+
+func deleteEmailAddress(ctx context.Context, svc *connect.Client, in, id *string) error {
+	_, err := svc.DeleteEmailAddress(ctx, &connect.DeleteEmailAddressInput{InstanceId: in, EmailAddressId: id})
+	return err
+}
+
+// emailRecorder is Connect, keeping the ID of the email address a restore makes, and whether it asked for one
+type emailRecorder struct {
+	ConnectAPI
+	asked bool
+	id    *string
+}
+
+func (r *emailRecorder) CreateEmailAddress(ctx context.Context, in *connect.CreateEmailAddressInput, opts ...func(*connect.Options)) (*connect.CreateEmailAddressOutput, error) {
+	r.asked = true
+	out, err := r.ConnectAPI.CreateEmailAddress(ctx, in, opts...)
+	if err == nil {
+		r.id = out.EmailAddressId
+	}
+	return out, err
 }
 
 func TestAWSIntegration(t *testing.T) {
@@ -881,6 +925,188 @@ func TestAWSIntegration(t *testing.T) {
 		if q.EmailAddresses == nil {
 			t.Error("the queue's file has no EmailAddresses")
 		}
+	})
+
+	// The test makes its own address, on the domain of one the instance has, and restores that one in place: the
+	// instance's own is never changed, as nothing would put it back after a run stopped midway. The log names neither, only
+	// the new one's ID, so an error, which could hold more, is reduced to Connect's error code.
+	t.Run("email address made, then restored in place", func(t *testing.T) {
+		if e.denied[string(EmailAddresses)+"/"] {
+			t.Skip("the role is denied backing up email addresses")
+		}
+		in := aws.String(e.source)
+		addresses, err := searchEmailAddresses(ctx, e.connect, in)
+		if err != nil {
+			t.Fatalf("searching the email addresses: %s", errorCode(err))
+		}
+		domain := ""
+		for _, a := range addresses {
+			if madeByEmailTest(a) {
+				if err := deleteEmailAddress(ctx, e.connect, in, a.EmailAddressId); err != nil {
+					t.Errorf("deleting email address %s, left by a stopped run: %s", aws.ToString(a.EmailAddressId), errorCode(err))
+				}
+				continue
+			}
+			_, domain, _ = strings.Cut(aws.ToString(a.EmailAddress), "@")
+		}
+		if domain == "" {
+			t.Skip("the source instance has no email address of its own, and making one needs an email domain")
+		}
+		// In lower case, as an address is compared with the one Connect lists
+		address := testEmailPrefix + strings.ToLower(e.run) + "@" + domain
+		want := emailAddressBackup{EmailAddress: aws.String(address), DisplayName: aws.String(testEmailDisplayName),
+			Description: aws.String("made by run " + e.run), EmailAddressId: aws.String("00000000-0000-0000-0000-0000000000e2")}
+		source := filepath.Join(t.TempDir(), "address.json")
+		svc := &emailRecorder{ConnectAPI: e.connect}
+		restore := func(create string) error {
+			data, err := encodeBackup(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: source, Element: EmailAddresses, NewName: create,
+				ConnectSvc: svc, S3Svc: e.s3}
+			return cr.Restore(ctx)
+		}
+		// Even a create that failed may have made it: one that timed out, say
+		t.Cleanup(func() {
+			ctx := context.Background()
+			id := svc.id
+			if id == nil && svc.asked {
+				listed, err := searchEmailAddresses(ctx, e.connect, in)
+				if err != nil {
+					t.Errorf("looking for an address the failed create made: %s", errorCode(err))
+				}
+				for _, a := range listed {
+					if aws.ToString(a.EmailAddress) == address {
+						id = a.EmailAddressId
+					}
+				}
+			}
+			if id == nil {
+				if svc.asked {
+					t.Log("the create failed and no address is listed: if one shows up later, the next run deletes it")
+				}
+				return
+			}
+			if err := deleteEmailAddress(ctx, e.connect, in, id); err != nil {
+				t.Errorf("email address %s is left in the instance: %s", aws.ToString(id), errorCode(err))
+			}
+		})
+
+		err = restore(address)
+		var denied *types.AccessDeniedException
+		if errors.As(err, &denied) {
+			t.Skip("the role is denied connect:CreateEmailAddress, or a call Connect makes for it (docs/iam-policy.md)")
+		}
+		if err != nil {
+			t.Fatalf("making an email address failed: %s", errorCode(err))
+		}
+		if svc.id == nil {
+			t.Fatal("Connect gave no ID for the email address made")
+		}
+		id := aws.ToString(svc.id)
+		asWanted := func(when string) *connect.DescribeEmailAddressOutput {
+			got, err := e.connect.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{InstanceId: in, EmailAddressId: svc.id})
+			if err != nil {
+				t.Fatalf("describing email address %s: %s", id, errorCode(err))
+			}
+			if aws.ToString(got.EmailAddress) != address || aws.ToString(got.Description) != *want.Description ||
+				aws.ToString(got.DisplayName) != *want.DisplayName {
+				t.Errorf("email address %s doesn't have the backup's address, description and display name %s", id, when)
+			}
+			return got
+		}
+		made := asWanted("once made")
+
+		// The in-place restore finds the address in Connect's list, which can take a while to have it
+		listed := false
+		for range 12 {
+			now, err := searchEmailAddresses(ctx, e.connect, in)
+			if err != nil {
+				t.Fatalf("searching the email addresses: %s", errorCode(err))
+			}
+			if listed = slices.ContainsFunc(now, func(a types.EmailAddressMetadata) bool {
+				return aws.ToString(a.EmailAddressId) == id
+			}); listed {
+				break
+			}
+			time.Sleep(5 * time.Second)
+		}
+		if !listed {
+			t.Fatalf("email address %s still isn't listed after a minute", id)
+		}
+		want.EmailAddressId, want.EmailAddressArn = made.EmailAddressId, made.EmailAddressArn
+		_, err = e.connect.UpdateEmailAddressMetadata(ctx, &connect.UpdateEmailAddressMetadataInput{InstanceId: in,
+			EmailAddressId: svc.id, Description: aws.String("changed by run " + e.run), DisplayName: want.DisplayName})
+		if errors.As(err, &denied) {
+			t.Skip("the address was made as backed up; the role is denied connect:UpdateEmailAddressMetadata")
+		}
+		if err != nil {
+			t.Fatalf("changing email address %s: %s", id, errorCode(err))
+		}
+		// Without this, a change that never took would pass as restored
+		changed := false
+		for range 12 {
+			got, err := e.connect.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{InstanceId: in, EmailAddressId: svc.id})
+			if err != nil {
+				t.Fatalf("describing email address %s: %s", id, errorCode(err))
+			}
+			if changed = aws.ToString(got.Description) == "changed by run "+e.run; changed {
+				break
+			}
+			time.Sleep(5 * time.Second)
+		}
+		if !changed {
+			t.Fatalf("email address %s doesn't show its changed description after a minute", id)
+		}
+		if err := restore(""); err != nil {
+			t.Fatalf("restoring email address %s in place failed: %s", id, errorCode(err))
+		}
+		asWanted("after the restore in place")
+	})
+
+	// Connect's answer for a domain the instance hasn't set up isn't documented: seen by hand, it's an invalid request,
+	// which is what restore takes as an address it couldn't make and a whole-backup restore goes on without. The domain
+	// is one nobody can own.
+	t.Run("email address not made without its domain", func(t *testing.T) {
+		in := aws.String(e.source)
+		address := testEmailPrefix + strings.ToLower(e.run) + "@connect-backup.example.com"
+		// The display name lets the next run's check above delete one that's left
+		data, err := encodeBackup(emailAddressBackup{EmailAddress: aws.String(address), DisplayName: aws.String(testEmailDisplayName),
+			EmailAddressId: aws.String("00000000-0000-0000-0000-0000000000e1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := filepath.Join(t.TempDir(), "address.json")
+		if err := os.WriteFile(source, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		svc := &emailRecorder{ConnectAPI: e.connect}
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: source, Element: EmailAddresses, NewName: address,
+			ConnectSvc: svc, S3Svc: e.s3}
+		err = cr.Restore(ctx)
+		if svc.id != nil {
+			t.Error("Connect made an address on a domain the instance hasn't set up")
+			if err := deleteEmailAddress(context.Background(), e.connect, in, svc.id); err != nil {
+				t.Errorf("email address %s is left in the instance: %s", aws.ToString(svc.id), errorCode(err))
+			}
+			return
+		}
+		if err == nil {
+			t.Fatal("the restore reported no error, but Connect gave no ID for an address made")
+		}
+		var denied *types.AccessDeniedException
+		if errors.As(err, &denied) {
+			t.Skip("the role is denied connect:CreateEmailAddress, or a call Connect makes for it (docs/iam-policy.md)")
+		}
+		var apiErr smithy.APIError
+		if !errors.Is(err, errEmailAddressNotMade) || !errors.As(err, &apiErr) {
+			t.Fatalf("restore --create failed with %s, want an invalid request", errorCode(err))
+		}
+		t.Logf("Connect refuses it with %s", apiErr.ErrorCode())
 	})
 
 	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for
@@ -2504,6 +2730,13 @@ func TestAWSIntegration(t *testing.T) {
 		if vocabulary == "" {
 			without = append(without, string(Vocabularies)+"/", "common/"+string(DefaultVocabularies)+".json")
 		}
+		// The target has no email domain, so it can't be given the source's addresses, and the errors saying so, in a public
+		// log, could hold them
+		email := len(e.keys(t, src+string(EmailAddresses)+"/")) > 0
+		if email {
+			t.Log("the source's email addresses aren't restored into the target")
+			without = append(without, string(EmailAddresses)+"/")
+		}
 		if without != nil {
 			whole = e.copyWithout(t, src, path.Join(e.run, "source-partial", e.source)+"/", without...)
 		}
@@ -2519,6 +2752,11 @@ func TestAWSIntegration(t *testing.T) {
 			err := cr.RestoreBackup(ctx)
 			var dup *types.DuplicateResourceException
 			if err == nil {
+				break
+			}
+			// A queue naming one of the addresses left out is restored without it, and named: nothing else may be skipped
+			if _, list, ok := strings.Cut(err.Error(), "(the rest is restored): "); ok && email && errors.Is(err, ErrSkipped) &&
+				!slices.ContainsFunc(strings.Split(list, "; "), func(s string) bool { return !strings.HasPrefix(s, "an email address of queue ") }) {
 				break
 			}
 			if !errors.As(err, &dup) || try == 6 {

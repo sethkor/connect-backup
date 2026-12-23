@@ -48,13 +48,17 @@ type backupStep struct {
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
-// claimed is skipped. Vocabularies refer to nothing, and only each language's default refers to them: Connect takes
+// claimed is skipped. Missing email addresses are made before anything else: the instance may refuse one (its domain
+// isn't set up there), and a backup whose flows name that one is refused while nothing else has changed
+// (checkUnmadeAddresses). Each gets its alias, another address, once all are made, before the queues that name them.
+// Vocabularies refer to nothing, and only each language's default refers to them: Connect takes
 // minutes to make one, so the missing ones are made early, without waiting, and waited for at the very end, before the
 // defaults are set. One that can't be restored is passed over (skippable). The instance's integration config refers to
 // nothing restored here, so it goes first, each type from its file in common/ (integrationSteps). Flow and module
 // versions and aliases go once every flow is published; what named one the instance didn't have yet (a queue's outbound
 // flow, another flow) names the flow alone until then, and is restored again after (redoStep).
 var backupSteps = []backupStep{
+	{element: EmailAddresses, create: true, stub: true},
 	{element: StorageConfigs, restore: true},
 	{element: ApprovedOrigins, restore: true},
 	{element: SecurityKeys, restore: true},
@@ -73,6 +77,7 @@ var backupSteps = []backupStep{
 	{element: SecurityProfiles, create: true, stub: true},
 	{element: Flows, create: true, stub: true},
 	{element: TaskTemplates, create: true, stub: true},
+	{element: EmailAddresses, restore: true},
 	{element: Queues, create: true, stub: true},
 	{element: RoutingProfiles, create: true, restore: true},
 	{element: Users, create: true, restore: true},
@@ -151,6 +156,11 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 		if err := cr.backupStep(ctx, m, step); err != nil {
 			return err
 		}
+		if step.element == EmailAddresses && step.create {
+			if err := cr.checkUnmadeAddresses(ctx, m); err != nil {
+				return err
+			}
+		}
 	}
 	if len(m.skipped) > 0 {
 		return fmt.Errorf("%w (the rest is restored): %s", ErrSkipped, strings.Join(m.skipped, "; "))
@@ -160,8 +170,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
-// a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), or a flow
-// version or alias (versionsStep)
+// a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), a flow
+// version or alias (versionsStep), or an email address the instance couldn't make, its alias, or its place in a queue
+// (email_addresses.go)
 var ErrSkipped = errors.New("not everything was restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
@@ -219,15 +230,16 @@ func (cr *ConnectRestore) checkMissing(ctx context.Context, m *mapper) error {
 				}
 			}
 			if n > 1 {
-				return fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known", ErrUnmapped, n,
-					elementLabel(step.element), shownName(r.name))
+				return fmt.Errorf("%w: the backup has %d of %s %s, so which one is meant isn't known", ErrUnmapped, n,
+					elementLabel(step.element), refName(step.element, r.name, r.id))
 			}
 			found, err := m.find(ctx, step.element, r)
 			if err != nil {
 				return err
 			}
 			if !found {
-				missing = append(missing, fmt.Sprintf("%s %q", elementLabel(step.element), shownName(r.name)))
+				missing = append(missing, fmt.Sprintf("%s %s", elementLabel(step.element),
+					refName(step.element, r.name, r.id)))
 			}
 		}
 	}
@@ -364,7 +376,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 			}
 			continue
 		}
-		if !found && !step.create && step.element == Vocabularies {
+		if !found && !step.create && (step.element == Vocabularies || step.element == EmailAddresses) {
 			continue // the step before couldn't make it, and said so
 		}
 		if step.create && !found {
@@ -397,10 +409,10 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 }
 
 // skippable reports whether a whole-backup restore passes over err, from restoring an object of element, and goes on
-// without it: a prompt whose audio it can't write, and any vocabulary (one that differs from the instance's, which
+// without it: a prompt whose audio it can't write, an email address the instance can't make, and any vocabulary (one that differs from the instance's, which
 // Connect can't change, one it couldn't make, or a limit reached), which nothing but the defaults refers to
 func skippable(ctx context.Context, element ConnectElement, err error) bool {
-	return promptAudioSkippable(err) || (element == Vocabularies && ctx.Err() == nil)
+	return promptAudioSkippable(err) || (ctx.Err() == nil && (element == Vocabularies || emailAddressSkippable(err)))
 }
 
 // restoreOne restores one file with the shared mapper and clients: made under newName when it's set, else in place
@@ -414,8 +426,8 @@ func (cr *ConnectRestore) restoreOne(ctx context.Context, m *mapper, element Con
 		m.redo = append(m.redo, r)
 	}
 	if err != nil {
-		if element == PhoneNumbers {
-			// A phone number file is named for the number: its errors name it by its backed-up ID instead (refName)
+		if element == PhoneNumbers || element == EmailAddresses {
+			// Its file is named for the number or address: its errors name it by its backed-up ID instead (refName)
 			return fmt.Errorf("%s: %w", elementLabel(element), err)
 		}
 		return fmt.Errorf("%s %s: %w", elementLabel(element), source, err)

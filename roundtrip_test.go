@@ -124,9 +124,11 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 				// A new queue is enabled, and the source's is disabled
 				&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: newID, Status: q.Status},
 				&connect.AssociateQueueQuickConnectsInput{InstanceId: id, QueueId: newID, QuickConnectIds: ids},
+				&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: id, QueueId: newID,
+					OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(testEmailID)}},
 			}
 		}
-		// The fresh instance's queue has the source's quick connects already, so they aren't changed
+		// The fresh instance's queue has the source's quick connects and email addresses already, so they aren't changed
 		return []interface{}{
 			&connect.UpdateQueueNameInput{InstanceId: id, QueueId: q.QueueId, Name: q.Name, Description: q.Description},
 			&connect.UpdateQueueHoursOfOperationInput{InstanceId: id, QueueId: q.QueueId,
@@ -135,6 +137,8 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			&connect.UpdateQueueOutboundCallerConfigInput{InstanceId: id, QueueId: q.QueueId,
 				OutboundCallerConfig: q.OutboundCallerConfig},
 			&connect.UpdateQueueStatusInput{InstanceId: id, QueueId: q.QueueId, Status: q.Status},
+			&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: id, QueueId: q.QueueId,
+				OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(testEmailID)}},
 			tagged(q.QueueArn),
 		}
 	},
@@ -417,6 +421,19 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			&connect.UpdateQuickConnectConfigInput{InstanceId: id, QuickConnectId: q.QuickConnectId,
 				QuickConnectConfig: q.QuickConnectConfig},
 			tagged(q.QuickConnectARN),
+		}
+	},
+	// In place only: a new one takes an address, not a name (TestRestoreEmailAddressCreate). The fresh instance's has the
+	// source's alias already, so that isn't changed, and an address with only itself has nothing to restore.
+	EmailAddresses: func(_ *testing.T, _ *fakeConnect, _, file string) []interface{} {
+		a := testEmailAddresses()[0]
+		if file != aws.ToString(a.EmailAddress)+jsonExtn {
+			return nil
+		}
+		return []interface{}{
+			&connect.UpdateEmailAddressMetadataInput{InstanceId: aws.String(testInstanceID), EmailAddressId: a.EmailAddressId,
+				Description: a.Description, DisplayName: a.DisplayName},
+			&connect.TagResourceInput{ResourceArn: a.EmailAddressArn, Tags: a.Tags},
 		}
 	},
 	// Only the custom status is restored; the instance's own Available and Offline are left alone
@@ -729,10 +746,11 @@ func init() {
 	}
 }
 
-// noCreate are the types restore --create doesn't apply to, and prompts, which a local round trip can't create (a
-// new prompt's audio has to be in S3: TestRestorePromptCreate covers it)
+// noCreate are the types restore --create doesn't apply to, and those a round trip can't create under a new name: prompts
+// (a new prompt's audio has to be in S3: TestRestorePromptCreate) and email addresses (TestRestoreEmailAddressCreate)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
-	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true}
+	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true,
+	EmailAddresses: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

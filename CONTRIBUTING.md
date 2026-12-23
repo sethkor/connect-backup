@@ -168,7 +168,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
   names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
-  profile, deletes the target's queue flow, module and versioned flow (the restore makes both of the last two's
+  profile, deletes the target's seeded prompt, `cbit prompt` (the restore makes it again from the backup's audio), and
+  its queue flow, module and versioned flow (the restore makes both of the last two's
   versions and aliases again, the flow's version from content that isn't its current one; `--republish-versions` is
   given for a second try) and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying
@@ -180,7 +181,7 @@ pull request, a maintainer reads the code first, since the run gives it the test
   restore's own create, without waiting, and later runs restore over it and set its language's default), backs
   the target up into `RUN/target-all/` and checks every reference names the target's object of the same name as the
   source's, and nothing restored names the source instance. The next run's seeder puts back anything a stopped run left
-  changed or deleted. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
+  changed or deleted, but for an email address, which its own check deletes. It also checks Connect takes an `AssociateRoutingProfileQueues` request naming a queue the profile
   has and one it hasn't, associating the missing one (https://github.com/sethkor/connect-backup/issues/137).
 
 To run them yourself, with credentials for a role like CI's, in ap-southeast-2:
@@ -216,9 +217,18 @@ instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `c
 `instance/*/vocabulary/*`; without them those checks are skipped, saying so. They cover the restore too: the seeded
 vocabulary has no tags, so it needs no `connect:TagResource`.
 Email addresses aren't seeded: making one needs an email domain set up in the instance. For their checks to run, make
-at least one in the source instance outside this repo, and give the role `connect:SearchEmailAddresses` on the instances,
-`connect:DescribeEmailAddress` on `instance/*/email-address/*` and `connect:ListQueueEmailAddresses` on
-`instance/*/queue/*`.
+at least one in the source instance outside this repo, and give the role
+`connect:SearchEmailAddresses` on the instances, `connect:DescribeEmailAddress` and
+`connect:UpdateEmailAddressMetadata` on `instance/*/email-address/*`, and
+`connect:ListQueueEmailAddresses` on `instance/*/queue/*` (with `connect:AssociateQueueEmailAddresses` and
+`connect:UpdateQueueOutboundEmailConfig` if a seeded queue is given an address).
+The restore check makes another address on the same domain, restores that one and deletes it, which needs
+`connect:CreateEmailAddress` and `connect:DeleteEmailAddress` too. The address you made is only read. The next run's
+check deletes one a stopped run left. Give no address a flow for its inbound mail: a flow can send email.
+Making one also needs what Connect calls with the role's permissions, listed in the `email-addresses` row of the
+[restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows): without them the check is skipped, saying so.
+The check that Connect makes no address on a domain that isn't set up needs the same (and, in
+case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAddress`).
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:
@@ -232,9 +242,9 @@ check may need an action added to it. It needs:
   `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
-  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeletePrompt`, `connect:DeleteTaskTemplate`,
-  `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`, `connect:DisassociateRoutingProfileQueues`
-  and `connect:UntagResource`.
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`, `connect:DeletePrompt`,
+  `connect:DeleteTaskTemplate`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
+  `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.
 

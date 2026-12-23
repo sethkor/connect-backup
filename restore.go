@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -86,7 +87,7 @@ var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, R
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
 	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
-	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions}
+	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions, EmailAddresses}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -173,6 +174,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreVocabulary(ctx)
 	case DefaultVocabularies:
 		return cr.restoreDefaultVocabularies(ctx)
+	case EmailAddresses:
+		return cr.restoreEmailAddress(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,
@@ -216,7 +219,7 @@ func cleanS3Key(key string) (string, bool) {
 	return cleaned, true
 }
 
-// hiddenNumberError is an error with a phone number taken out of its text
+// hiddenNumberError is an error with a phone number, or an email address, taken out of its text
 type hiddenNumberError struct {
 	error
 	text string
@@ -242,12 +245,28 @@ func hideNumber(source string, err error) error {
 	return hiddenNumberError{err, text}
 }
 
-// sourceError is err, from reading source, with the number hidden (hideNumber) when source is a phone number's file: one
-// in phone-numbers/, or the one being restored, wherever it was copied to
+// hideAddress is err, from reading an email address's backup file, source, without the address in its text, as hideNumber.
+// A file renamed to something with no "@" doesn't hold it, and keeps its name.
+func hideAddress(source string, err error) error {
+	name := strings.TrimSuffix(source[strings.LastIndexAny(source, `/\`)+1:], jsonExtn)
+	if err == nil || !strings.Contains(name, "@") {
+		return err
+	}
+	return hiddenNumberError{err, strings.NewReplacer(name, "(address)", url.QueryEscape(name), "(address)").Replace(err.Error())}
+}
+
+// sourceError is err, from reading source, with the number or address hidden (hideNumber, hideAddress) when source is a
+// phone number's or email address's file: one in the type's folder, or the one being restored, wherever it was copied to
 func (cr *ConnectRestore) sourceError(source string, err error) error {
 	i := max(strings.LastIndexAny(source, `/\`), 0)
-	if strings.HasSuffix(source[:i], string(PhoneNumbers)) || cr.Element == PhoneNumbers && source == cr.Source {
+	is := func(element ConnectElement) bool {
+		return strings.HasSuffix(source[:i], string(element)) || cr.Element == element && source == cr.Source
+	}
+	switch {
+	case is(PhoneNumbers):
 		return hideNumber(source, err)
+	case is(EmailAddresses):
+		return hideAddress(source, err)
 	}
 	return err
 }

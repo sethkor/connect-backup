@@ -11,7 +11,7 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] **Flow and flow module versions and aliases**, on a flow or module the instance has: `--type flow-versions` and
   `--type flow-module-versions` ([How are flow versions and aliases
   restored?](#how-are-flow-versions-and-aliases-restored))
-- [X] **Queues** including their quick connects: `--type queues`
+- [X] **Queues** including their quick connects and email addresses: `--type queues`
 - [X] **Quick Connects**, with their destination (a user, a queue, a phone number or a flow) and the flow they use:
   `--type quick-connects`
 - [X] **Routing Profiles** including Routing Profile Queues, the agent availability timer and the manual assignment queues
@@ -31,6 +31,9 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] **Security Profiles**, with their permissions, applications, flow modules and AI agents: `--type security-profiles`
 - [X] **Phone Numbers**, only into the instance that has claimed the number: their description, the flow they're routed to and their tags (restore never claims
   or releases a number): `--type phone-numbers`
+- [X] **Email Addresses**, with their display name, description, alias and tags (the instance must have the address's email
+  domain set up to make one): `--type email-addresses` ([How are email addresses
+  restored?](#how-are-email-addresses-restored))
 - [X] **Agent Statuses**, the custom ones (the instance's own Available and Offline are left alone): `--type agent-statuses`
 - [X] **Evaluation forms**, as a new version, activated when the backed-up version was the active one: `--type
   evaluation-forms`
@@ -53,7 +56,7 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers, security profiles, prompts, task templates, views, evaluation forms, rules and
+agent statuses, phone numbers, email addresses, security profiles, prompts, task templates, views, evaluation forms, rules and
 vocabularies get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
 new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
 Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
@@ -95,7 +98,7 @@ the flag. Any other failure to read it refuses the restore.
 - **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up
   object's name is read from the backup (so a single file is restored from its place in a whole backup, folder or S3
   prefix); the target's objects are listed. A hierarchy group is matched by its path of names from the top level, a
-  phone number by the number. In flow and module content, every ARN of the backed-up instance's objects is rewritten
+  phone number by the number and an email address by the address. In flow and module content, every ARN of the backed-up instance's objects is rewritten
   to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
   function's in the backup's account and Region to the function of the same name in the target's account and Region,
   which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
@@ -106,18 +109,19 @@ A name the target has no object for, or has more than one of (or that the backup
 [hierarchy group's](#how-is-the-user-hierarchy-restored) out-of-date files), is refused before
 anything changes, and every one is named. Restore never claims a phone number, and a number can be claimed by only
 one instance, so a phone number, a queue with an outbound caller ID number, or a flow naming a number, can't be
-restored into another instance unless the number has moved there.
+restored into another instance unless the number has moved there. Email addresses can be made there, but only once the
+instance has their email domain set up.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
 it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
-templates made naming those flows, without their wrap-up flow modules), the queues the target
-lacks (made without their quick connects), routing profiles, users, quick connects, then every queue with its quick
-connects, flow modules, flows, module and flow versions and aliases, the task templates whole (once the flows they name
+templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the queues the
+target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects, then
+every queue with its quick connects and email addresses, flow modules, flows, module and flow versions and aliases, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
 templates), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
 published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
-default. It starts with the instance's integration config in `common/` (a file the backup lacks is passed over), but
+default. It first makes the email addresses the target lacks, then restores the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
@@ -129,20 +133,24 @@ has no match for is refused, naming them all, unless `--create-missing` is given
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
 can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't
 tell that the role lacks an action that makes one, such as `connect:TagResource`: that stops the restore at the first
-object needing it, with what was restored before it left changed. Prompts, vocabularies and flow versions
-are the exceptions: a prompt whose audio can't be written (from a local folder, or with no audio file in the backup) is
-skipped with a warning, the rest is restored, and the restore exits non-zero listing the skipped prompts
-([How are prompts restored?](#how-are-prompts-restored)). A vocabulary that can't be restored is skipped the same way
+object needing it, with what was restored before it left changed. Nor can it tell that the target has no email domain for
+an address it would make. Prompts, email addresses, vocabularies
+and flow versions are the exceptions: a prompt whose audio can't be written (from a local folder, or with no audio file
+in the backup), and an email address the instance can't make, or its alias, are skipped with a warning, the rest is
+restored, and the restore exits non-zero listing what it skipped ([How are prompts
+restored?](#how-are-prompts-restored), [How are email addresses restored?](#how-are-email-addresses-restored)). A vocabulary that can't be restored is skipped the same way
 ([How are vocabularies restored?](#how-are-vocabularies-restored)). Flow versions and aliases, restored once the flows
 are published, are passed over the same way when they can't be; an object naming one that isn't there refuses the
 restore ([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
+It can't tell that Connect would refuse a call, such as making an email address whose domain isn't set up there.
 
 Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
 lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
-only. Names, email addresses and phone numbers in a user's details are shown as `(redacted)` in a dry run's calls.
+only. Names, email addresses and phone numbers in a user's details, and an email address and its display name, are
+shown as `(redacted)` in a dry run's calls.
 Treat the logs of a restore as holding personal data.
 
 ```
@@ -231,6 +239,22 @@ instance, since the backup) is refused before any change (skipped, by `--all`), 
 number by its backed-up ID, not the number, and leave the number out of its file's name. A backup with no description, or routed to no flow, leaves the number's description, or
 flow, as it is.
 
+## How are email addresses restored?
+From an email address file, in place, to the address of the same ID in the instance the backup came from (or, if it was
+deleted and made again, the same address), or the same address in another. Restore puts back its display name and description (one the backup has none of is left as it is),
+its alias and its tags. With `--create ADDRESS` it makes a new address with them, whose email domain must be set up in
+the instance first: Connect refuses it otherwise, and the error says so. Making one needs SES and IAM permissions too
+([restore IAM table](iam-policy.md#for-a-restore-and-rename-flows)). An alias serves one address, so it goes with the
+backed-up address only, not with one made under another. An address has one alias at most: when the instance's has a
+different one, that one is kept, everything else is restored, and the restore fails, naming both by their IDs. The flow
+that handles mail sent to an address isn't backed up, so set it on a new address yourself.
+
+With `--all --create-missing`, an address the instance can't make is skipped with a warning, the rest is restored
+without it, and the restore ends in an error naming it. If a flow, flow module or rule names that address, the restore
+is refused instead, naming both, with nothing but email addresses changed: missing ones are made before anything else. Any other failure to make one (denied,
+throttled, a limit) stops the restore there too, with nothing but email addresses changed. Messages name an address by its backed-up ID,
+not the address, though an error from Connect may hold it.
+
 ## How are queues restored?
 From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. One without `QuickConnects`
 (the backup couldn't list them) restores everything else and leaves the queue's quick connects as they are. In place, by the queue's ID,
@@ -238,9 +262,12 @@ restore puts back the name, description, hours of operation, maximum contacts, o
 and status, then makes the queue's quick connects the backed-up ones: those added since are removed and those removed
 since are put back. With `--create` it makes a new queue with the backup's settings and quick connects. The hours, the
 outbound flow, the caller ID number and the quick connects must exist in the instance: by ID in the instance the backup
-came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). The
-outbound email config isn't restored. If `--create` fails after the queue is made (setting a disabled queue's status,
-or adding its quick connects), the error names the new queue's ID: restoring the file again in place would write to
+came from, by name in another ([Restoring to another connect instance](#restoring-to-another-connect-instance)). So must the
+queue's email addresses: its default outbound one is set to the backup's, and those it lacks are added, but none is
+removed, nor a default the backup has none of. A queue can have 50, or 49 with no default outbound one: one that would end up with more is refused before it's
+changed (by `--all`, restored with its email addresses left as they are, and named at the end). A backup without `EmailAddresses` (from before v0.10.0, or the backup
+couldn't list them) leaves them as they are. If `--create` fails after the queue is made (setting a disabled queue's
+status, or adding its quick connects or email addresses), the error names the new queue's ID: restoring the file again in place would write to
 the backed-up queue, and with `--create` again would fail on the name, so finish the new queue by hand or delete it
 first.
 A routing profile's `--create` says the same when adding its queues fails.

@@ -35,10 +35,10 @@ import (
 var ErrUnmapped = errors.New("no single match in the instance restored into")
 
 // objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
-// group, its path of names from the top, groupPathSep between them; for a phone number, the number). own is the
-// object's own name (a group's last name), source the backup file it was read from. modified is when a backed-up group
-// was last changed, zero when its file doesn't say. system is set for a backed-up object that restore leaves as it is:
-// a security profile AWS manages, or an agent status that isn't a custom one.
+// group, its path of names from the top, groupPathSep between them; for a phone number or email address, the number or
+// address). own is the object's own name (a group's last name), source the backup file it was read from. modified is
+// when a backed-up group was last changed, zero when its file doesn't say. system is set for a backed-up object that
+// restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one.
 type objectRef struct {
 	id, arn, name, own, source string
 	modified                   time.Time
@@ -351,7 +351,7 @@ func (m *mapper) made(element ConnectElement, r objectRef, id *string) {
 	if x := m.targets[element]; x != nil {
 		x.add(objectRef{id: *id, name: r.name, own: r.own})
 	}
-	m.logf("%s %q: backup %s → made as %s", elementLabel(element), shownName(r.name), r.id, *id)
+	m.logf("%s %s: backup %s → made as %s", elementLabel(element), refName(element, r.name, r.id), r.id, *id)
 }
 
 // isMadeFrom reports whether this whole-backup restore made the target object id from the backup file source
@@ -515,8 +515,12 @@ func (m *mapper) targetByName(ctx context.Context, element ConnectElement, name 
 	case 1:
 		return matches[0], true, nil
 	default:
-		return objectRef{}, false, fmt.Errorf("%w: %d of %s %q in instance %s, so which one is meant isn't known",
-			ErrUnmapped, len(matches), elementLabel(element), shownName(name), m.target.id)
+		shown := strconv.Quote(shownName(name))
+		if element == EmailAddresses {
+			shown = "(the same one)" // never the address
+		}
+		return objectRef{}, false, fmt.Errorf("%w: %d of %s %s in instance %s, so which one is meant isn't known",
+			ErrUnmapped, len(matches), elementLabel(element), shown, m.target.id)
 	}
 }
 
@@ -532,8 +536,8 @@ func (m *mapper) sourceRef(ctx context.Context, element ConnectElement, id strin
 			elementLabel(element), id, element)
 	}
 	if n := len(x.byName[r.name]); n > 1 {
-		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %q, so which one is meant isn't known",
-			ErrUnmapped, n, elementLabel(element), shownName(r.name))
+		return objectRef{}, fmt.Errorf("%w: the backup has %d of %s %s, so which one is meant isn't known",
+			ErrUnmapped, n, elementLabel(element), refName(element, r.name, id))
 	}
 	return r, nil
 }
@@ -562,8 +566,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		r, err := backedUpRef(element, data)
 		if err != nil {
 			err = fmt.Errorf("%s: %w", f, err)
-			if element == PhoneNumbers {
+			switch element {
+			case PhoneNumbers:
 				err = hideNumber(f, err)
+			case EmailAddresses:
+				err = hideAddress(f, err)
 			}
 			return nil, err
 		}
@@ -609,6 +616,7 @@ var backupRefFields = map[ConnectElement]refFields{
 	FlowModuleVersions: {"", "Id", "Arn", "Name"},
 	// An evaluation form is matched by its title
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
+	EmailAddresses:  {"", "EmailAddressId", "EmailAddressArn", "EmailAddress"},
 	Vocabularies:    {"", "Id", "Arn", "Name"},
 }
 
@@ -799,6 +807,12 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 					add(v.PhoneNumberId, v.PhoneNumberArn, v.PhoneNumber)
 				}
 			})
+	case EmailAddresses:
+		var all []types.EmailAddressMetadata
+		all, err = searchEmailAddresses(ctx, m.svc, in)
+		for _, v := range all {
+			add(v.EmailAddressId, v.EmailAddressArn, v.EmailAddress)
+		}
 	case UserHierarchyGroups:
 		err = m.listGroups(ctx, x)
 	case Rules:
@@ -901,6 +915,7 @@ var arnTypes = map[string]ConnectElement{
 	"view":                 Views, // a customer-managed view's; Connect's own are the same in every instance
 	"rule":                 Rules,
 	"evaluation-form":      EvaluationForms,
+	"email-address":        EmailAddresses,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
 	"phone-number": PhoneNumbers,
 }
@@ -1043,10 +1058,10 @@ func (m *mapper) warn(format string, args ...any) {
 	}
 }
 
-// refName is how messages name a backed-up object: its name, quoted, but a phone number by its backed-up ID, as the
-// backup names it, so the number stays out of logs
+// refName is how messages name a backed-up object: its name, quoted, but a phone number or email address by its
+// backed-up ID, as the backup names it, so the number or address stays out of logs
 func refName(element ConnectElement, name, id string) string {
-	if element == PhoneNumbers {
+	if element == PhoneNumbers || element == EmailAddresses {
 		return "with backup ID " + id
 	}
 	return strconv.Quote(shownName(name))
