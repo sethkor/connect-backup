@@ -31,8 +31,9 @@ type phoneNumberFlow struct {
 // backupPhoneNumbers writes each phone number claimed to the instance, with the flow it's routed to, to one file named
 // for the number. The flow associations are listed once for the instance and joined to the numbers. If they can't be
 // listed, no number is written: a number without its flow would restore as one routed nowhere. If only the flows'
-// names can't be listed, each number is still written with its flow's ID, and the failure is returned, counted
-// against no number (each is written). Errors name a number by its ID, not the number.
+// names can't be listed, that failure is returned, counted against no number, and a number whose flow has no name for it
+// is written with the flow's ID alone where it has no file yet (writeItem); one that has a file keeps it and is counted
+// as failed. Errors name a number by its ID, not the number.
 func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	cb.start(PhoneNumbers, "Phone Numbers")
 	var numbers []types.ListPhoneNumbersSummary
@@ -49,12 +50,12 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	}
 
 	var errs []error
-	flows, err := cb.phoneNumberFlows(ctx)
+	flows, namesErr := cb.phoneNumberFlows(ctx)
 	if flows == nil {
-		return cb.done(PhoneNumbers, err)
+		return cb.done(PhoneNumbers, namesErr)
 	}
-	if err != nil {
-		errs = append(errs, err)
+	if namesErr != nil {
+		errs = append(errs, namesErr)
 	}
 	for _, v := range numbers {
 		id := aws.ToString(v.PhoneNumberId)
@@ -71,8 +72,9 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 		if b.FlowAssociation == nil {
 			b.FlowAssociation = flows[aws.ToString(number.PhoneNumberArn)]
 		}
+		complete := namesErr == nil || b.FlowAssociation == nil || b.FlowAssociation.FlowName != nil
 		errs = append(errs, cb.wrote(PhoneNumbers,
-			withoutPath(cb.TheWriter.write(b)), "phone number %s", id))
+			withoutPath(cb.writeItem(b, complete)), "phone number %s", id))
 	}
 	return errors.Join(errs...)
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
-// incompleteItems are the calls whose failure leaves part of an item out, each with the folder of the items they're for
+// incompleteItems are the calls whose failure leaves part of an item out, each with the items they're for
 var incompleteItems = map[string]ConnectElement{
 	"ListUserProficiencies":             Users,
 	"ListViewVersions":                  Views,
@@ -23,6 +23,16 @@ var incompleteItems = map[string]ConnectElement{
 	"ListQueueEmailAddresses":           Queues,
 	"SearchEmailAddresses":              Queues,
 	"ListTrafficDistributionGroupUsers": TrafficDistributionGroups,
+	"ListContactFlows":                  PhoneNumbers, // their flows' names
+	"ListUseCases":                      IntegrationAssociations,
+}
+
+// itemsPath is where kind's items are in an instance's backup: the start of each one's path
+func itemsPath(kind ConnectElement) string {
+	if kind == IntegrationAssociations {
+		return common + "/integration-associations.json"
+	}
+	return string(kind) + "/"
 }
 
 // backupTo backs the fake instance up with w, and returns the counts and Backup's error
@@ -61,7 +71,7 @@ func TestIncompleteItemKeepsLastFile(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			out := t.TempDir()
 			files := func() map[string][]byte {
-				names, err := filepath.Glob(filepath.Join(out, testInstanceID, string(kind), "*"))
+				names, err := filepath.Glob(filepath.Join(out, testInstanceID) + "/" + itemsPath(kind) + "*")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -103,7 +113,7 @@ func TestIncompleteItemKeepsLastFile(t *testing.T) {
 func TestIncompleteItemKeepsLastObject(t *testing.T) {
 	for method, kind := range incompleteItems {
 		t.Run(method, func(t *testing.T) {
-			folder := path.Join("prefix", testInstanceID, string(kind)) + "/"
+			folder := path.Join("prefix", testInstanceID) + "/" + itemsPath(kind)
 			objects := func(f *fakeS3) map[string][]byte {
 				m := map[string][]byte{}
 				for k, v := range f.objects {
@@ -159,5 +169,26 @@ func TestRefusedPublishedViewKeepsLastFile(t *testing.T) {
 	}
 	if !bytes.Equal(after, before) {
 		t.Errorf("the view's file was replaced by an incomplete one:\n%s", after)
+	}
+}
+
+// TestUnroutedPhoneNumberReplacesLastFile checks a number that's no longer routed to a flow has nothing missing when the
+// flows can't be listed for their names: its file is replaced
+func TestUnroutedPhoneNumberReplacesLastFile(t *testing.T) {
+	out := t.TempDir()
+	if _, err := backupTo(&FileWriter{BasePath: out}, &fakeConnect{}); err != nil {
+		t.Fatal(err)
+	}
+	// One association, of another number, so the flows are listed
+	other := [][]types.FlowAssociationSummary{{{FlowId: aws.String(testFlowID), ResourceId: aws.String(testOtherPhoneID)}}}
+	counts, err := backupTo(&FileWriter{BasePath: out}, &fakeConnect{flowAssociationPages: other,
+		errs: map[string]error{"ListContactFlows": errBoom}})
+	if !errors.Is(err, errBoom) || errors.Is(err, errKept) || counts.written[PhoneNumbers] != 1 {
+		t.Errorf("Backup() = %v, %d numbers written, want %v, no file kept, and 1", err, counts.written[PhoneNumbers], errBoom)
+	}
+	var got phoneNumberBackup
+	readBackup(t, out, PhoneNumbers, testPhoneNumber, &got)
+	if got.PhoneNumber == nil || got.FlowAssociation != nil {
+		t.Errorf("the number's file has flow %v, want the number with none", got.FlowAssociation)
 	}
 }
