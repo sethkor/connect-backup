@@ -164,6 +164,10 @@ func (f *fakeConnect) SearchEmailAddresses(_ context.Context, _ *connect.SearchE
 	return &connect.SearchEmailAddressesOutput{}, f.call("SearchEmailAddresses")
 }
 
+func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, _ *connect.ListTrafficDistributionGroupsInput, _ ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error) {
+	return &connect.ListTrafficDistributionGroupsOutput{}, f.call("ListTrafficDistributionGroups")
+}
+
 func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
 	return &connect.ListViewsOutput{}, f.call("ListViews")
 }

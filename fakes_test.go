@@ -119,6 +119,8 @@ type fakeConnect struct {
 	// noEmailAddresses makes SearchEmailAddresses answer with none, and noEmailAddressInAnswer DescribeEmailAddress
 	// answer without one (fakes_email_addresses_test.go)
 	noEmailAddresses, noEmailAddressInAnswer bool
+	// traffic is how the Global Resiliency calls differ from their defaults (fakes_traffic_distribution_test.go)
+	traffic fakeTraffic
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

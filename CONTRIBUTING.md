@@ -137,7 +137,9 @@ pull request, a maintainer reads the code first, since the run gives it the test
   or describe call), for the vocabulary's language and content and its language's default (skipped the same way), for
   the seeded prompt's description and its audio, byte for byte, a file for each email address the source has, as
   Connect lists it, and the plain queue's addresses (skipped, saying so, where the role is denied the calls or the
-  instance has no address), that `common/lambdas.json` names the test function, that
+  instance has no address), a file for each active traffic distribution group the source has, with its distribution and
+  users (skipped, saying so, where the role is denied the calls or the instance has none), that `common/lambdas.json`
+  names the test function, that
   `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
@@ -229,6 +231,9 @@ Making one also needs what Connect calls with the role's permissions, listed in 
 [restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows): without them the check is skipped, saying so.
 The check that Connect makes no address on a domain that isn't set up needs the same (and, in
 case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAddress`).
+Traffic distribution groups aren't seeded: they need an instance with a replica (Connect Global Resiliency), which the
+test instances aren't. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
+check there are none; without it that check is skipped, saying so.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:

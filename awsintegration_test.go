@@ -115,6 +115,12 @@ var deniable = map[string]string{
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
+	// Global Resiliency (issue 126): the role may not have been given these. ListTrafficDistributionGroups isn't here:
+	// Connect denies it to an instance without the feature, and that mustn't fail a backup
+	"connect:DescribeTrafficDistributionGroup":  string(TrafficDistributionGroups) + "/",
+	"connect:GetTrafficDistribution":            string(TrafficDistributionGroups) + "/",
+	"connect:ListTrafficDistributionGroupUsers": string(TrafficDistributionGroups) + "/",
+	"connect:GetCrossRegionRouting":             "common/" + string(CrossRegionRouting) + ".json",
 	// The email channel (issue 122): the role may not have been given it yet. A queue is written without its addresses
 	"connect:SearchEmailAddresses":    string(EmailAddresses) + "/",
 	"connect:DescribeEmailAddress":    string(EmailAddresses) + "/",
@@ -825,6 +831,53 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Skip("neither task templates nor views could be seeded and backed up")
+		}
+	})
+
+	// Traffic distribution groups aren't seeded: they need an instance with a replica (Global Resiliency), which the test
+	// instances aren't. Any the source has are checked against Connect.
+	t.Run("traffic distribution groups backed up", func(t *testing.T) {
+		if e.denied[string(TrafficDistributionGroups)+"/"] {
+			t.Skip("the role is denied backing up traffic distribution groups")
+		}
+		var groups []types.TrafficDistributionGroupSummary
+		err := eachPage(ctx, connect.NewListTrafficDistributionGroupsPaginator(e.connect,
+			&connect.ListTrafficDistributionGroupsInput{InstanceId: aws.String(e.source)}),
+			func(o *connect.ListTrafficDistributionGroupsOutput) {
+				for _, g := range o.TrafficDistributionGroupSummaryList {
+					if g.Status == types.TrafficDistributionGroupStatusActive {
+						groups = append(groups, g)
+					}
+				}
+			})
+		refused := err != nil && (notAvailable(err) || isAccessDenied(err))
+		if err != nil && !refused {
+			t.Fatal(err)
+		}
+		if files := e.keys(t, src+string(TrafficDistributionGroups)+"/"); len(files) != len(groups) {
+			t.Errorf("%d traffic distribution group files in the backup, want one for each of the instance's %d active ones",
+				len(files), len(groups))
+		}
+		if refused {
+			// Not the message: an IAM denial's names the account and role, and these logs are public
+			var apiErr smithy.APIError
+			errors.As(err, &apiErr)
+			t.Skipf("the list is refused (%s; IAM's wording: %t), so only that the backup goes on and has no groups is checked",
+				apiErr.ErrorCode(), strings.Contains(apiErr.ErrorMessage(), "is not authorized to perform"))
+		}
+		if len(groups) == 0 {
+			t.Skip("the source instance has no traffic distribution groups: only that its backup has none is checked")
+		}
+		for _, g := range groups {
+			var got trafficDistributionGroupBackup
+			if err := decodeBackup(e.get(t, src+string(TrafficDistributionGroups)+"/"+safeFileName(aws.ToString(g.Id))), &got); err != nil {
+				t.Errorf("traffic distribution group %q: %v", aws.ToString(g.Name), err)
+				continue
+			}
+			if got.TrafficDistributionGroup == nil || aws.ToString(got.TrafficDistributionGroup.Id) != aws.ToString(g.Id) ||
+				got.TrafficDistribution == nil || got.TrafficDistribution.TelephonyConfig == nil || got.Users == nil {
+				t.Errorf("traffic distribution group %q: the file doesn't hold it, its distribution and its users", aws.ToString(g.Name))
+			}
 		}
 	})
 

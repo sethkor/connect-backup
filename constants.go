@@ -94,4 +94,11 @@ const (
 // its own file
 const EmailAddresses ConnectElement = "email-addresses"
 
+// Global Resiliency's (https://github.com/sethkor/connect-backup/issues/126): the traffic distribution groups, one file
+// each, and the instance's cross-region routing, in common/
+const (
+	TrafficDistributionGroups ConnectElement = "traffic-distribution-groups"
+	CrossRegionRouting        ConnectElement = "cross-region-routing"
+)
+
 type lambdaStrings []string

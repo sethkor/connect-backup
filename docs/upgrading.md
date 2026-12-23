@@ -18,6 +18,11 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.13.0 (from v0.12.0)
+The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
+its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)
+(https://github.com/sethkor/connect-backup/issues/126). They're backed up only: restore, `--all` included, doesn't put
+them back.
+
 Restore puts back the email channel's addresses and each queue's, which v0.10.0 only backs up
 (https://github.com/sethkor/connect-backup/issues/122): `--type email-addresses`, `--type queues` for a queue's own, and `--all`.
 
@@ -31,7 +36,14 @@ queue's email settings are left as they are, with a warning if it had a default 
 
 **IAM.** Restoring from a backup that holds email addresses needs the `email-addresses` and `queues` actions in the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Making an address also needs three SES actions,
-`connect:ListIntegrationAssociations` and `iam:PassRole`, as Connect calls them with your permissions. Nothing changes for the backup.
+`connect:ListIntegrationAssociations` and `iam:PassRole`, as Connect calls them with your permissions.
+
+For the backup, deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))
+`connect:ListTrafficDistributionGroups`, `connect:DescribeTrafficDistributionGroup`, `connect:GetTrafficDistribution` and
+`connect:ListTrafficDistributionGroupUsers` on `traffic-distribution-group/*` (the account's, with no instance in the
+ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRouting` on the instance. Without them the
+backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated. An instance with
+no replica in another Region needs none of them: denied the list, its backup logs that and counts it as skipped.
 
 ## To v0.12.0 (from v0.11.1)
 **Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`

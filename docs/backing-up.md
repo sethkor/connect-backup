@@ -95,6 +95,16 @@
   counted as skipped.
 - [X] **The default vocabulary of each language:** `common/default-vocabularies.json`, as `ListDefaultVocabularies` gives
   them, `[]` when none is set
+- [X] **Traffic distribution groups** (Connect Global Resiliency, for an instance with a replica in another Region): one
+  file each in `traffic-distribution-groups/`, named for the group's ID, the
+  group under `TrafficDistributionGroup`, how it shares calls, queued callbacks, agents and sign-ins between the Regions under
+  `TrafficDistribution`, and its agents under `Users`, each by ID or ARN as Connect gives it (`[]` for none;
+  left out when they couldn't be listed, the group then counted as failed). Only `ACTIVE` groups: Connect doesn't give
+  another's distribution, so one being made, updated or deleted, or that couldn't be made or deleted, is logged with its status and counted as
+  skipped.
+- [X] **Cross-region routing**, the Regions it's turned off for: `common/cross-region-routing.json`. Like the groups,
+  only where the instance has it: any other instance backs up without them, even when the list of groups is denied. For
+  one with a replica, a denied list is a failure.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
@@ -158,6 +168,7 @@ your-connect-backup-workspace
        ├──rules
        ├──evaluation-forms
        ├──vocabularies
+       ├──traffic-distribution-groups
        └──common
 ````
 
@@ -184,8 +195,9 @@ A failed Connect call or write doesn't stop a backup: that item is skipped and t
 At the end it logs a summary on stderr (files written, failed and skipped per resource type) and, if anything failed,
 every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
 address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an
-item deleted between being listed and described and a vocabulary that isn't `ACTIVE` are logged, skipped and counted as
-skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+item deleted between being listed and described, a vocabulary or traffic distribution group that isn't `ACTIVE`, and
+Connect refusing an instance the list of those groups or its cross-region routing (features it doesn't have) are logged,
+skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too, and so is a `rename-flows` that wasn't confirmed. `restore` stops at its first failure and exits

@@ -33,6 +33,7 @@ Lambda): the template leaves it out, since its own bucket is in the same account
               Action:
                 - connect:DescribeInstance
                 - connect:ListInstanceAttributes
+                - connect:GetCrossRegionRouting
                 - connect:ListContactFlows
                 - connect:ListContactFlowModules
                 - connect:ListQuickConnects
@@ -184,6 +185,15 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListPhoneNumbersV2
                 - connect:DescribePhoneNumber
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:phone-number/*"
+            # Traffic distribution groups are the account's too, and in a replica instance's Region their ARNs name the
+            # Region they were made in, so any Region
+            - Effect: Allow
+              Action:
+                - connect:ListTrafficDistributionGroups
+                - connect:DescribeTrafficDistributionGroup
+                - connect:GetTrafficDistribution
+                - connect:ListTrafficDistributionGroupUsers
+              Resource: !Sub "arn:aws:connect:*:${AWS::AccountId}:traffic-distribution-group/*"
 ```
 
 ## For a restore, and rename-flows

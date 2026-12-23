@@ -93,6 +93,7 @@ Resources:
               Action:
                 - connect:DescribeInstance
                 - connect:ListInstanceAttributes
+                - connect:GetCrossRegionRouting
                 - connect:ListContactFlows
                 - connect:ListContactFlowModules
                 - connect:ListQuickConnects
@@ -244,6 +245,15 @@ Resources:
                 - connect:ListPhoneNumbersV2
                 - connect:DescribePhoneNumber
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:phone-number/*"
+            # Traffic distribution groups are the account's too, and in a replica instance's Region their ARNs name the
+            # Region they were made in, so any Region
+            - Effect: Allow
+              Action:
+                - connect:ListTrafficDistributionGroups
+                - connect:DescribeTrafficDistributionGroup
+                - connect:GetTrafficDistribution
+                - connect:ListTrafficDistributionGroupUsers
+              Resource: !Sub "arn:aws:connect:*:${AWS::AccountId}:traffic-distribution-group/*"
 
 # If you are using S3 endpoints and need your lambda to use a local IP use the commented items below.  Just replace the
 # Security group and subnet ids with your own.

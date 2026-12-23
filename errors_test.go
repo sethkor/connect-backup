@@ -101,6 +101,12 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeRule", []string{"rules/"}},
 		{"ListEvaluationForms", []string{"evaluation-forms/"}},
 		{"DescribeEvaluationForm", []string{"evaluation-forms/"}},
+		{"ListTrafficDistributionGroups", []string{"traffic-distribution-groups/", "common/cross-region-routing.json"}},
+		{"DescribeTrafficDistributionGroup", []string{"traffic-distribution-groups/"}},
+		{"GetTrafficDistribution", []string{"traffic-distribution-groups/"}},
+		// The groups are written without their users (TestBackupTrafficDistributionDenied)
+		{"ListTrafficDistributionGroupUsers", nil},
+		{"GetCrossRegionRouting", []string{"common/cross-region-routing.json"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
