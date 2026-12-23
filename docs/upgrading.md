@@ -43,7 +43,7 @@ For the backup, deploy the new `lambda/template.yaml`, or add to your own policy
 `connect:ListTrafficDistributionGroupUsers` on `traffic-distribution-group/*` (the account's, with no instance in the
 ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRouting` on the instance. Without them the
 backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated. An instance with
-no traffic distribution groups needs only `connect:ListTrafficDistributionGroups`, but it does need that one.
+no replica in another Region needs none of them: denied the list, its backup logs that and counts it as skipped.
 
 ## To v0.12.0 (from v0.11.1)
 **Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`

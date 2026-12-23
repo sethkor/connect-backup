@@ -115,8 +115,8 @@ var deniable = map[string]string{
 	"connect:ListInstanceStorageConfigs":  "common/" + string(StorageConfigs) + ".json",
 	"connect:ListSecurityKeys":            "common/" + string(SecurityKeys) + ".json",
 	"connect:ListIntegrationAssociations": "common/" + string(IntegrationAssociations) + ".json",
-	// Global Resiliency (issue 126): the role may not have been given it yet
-	"connect:ListTrafficDistributionGroups":     string(TrafficDistributionGroups) + "/",
+	// Global Resiliency (issue 126): the role may not have been given these. ListTrafficDistributionGroups isn't here:
+	// Connect denies it to an instance without the feature, and that mustn't fail a backup
 	"connect:DescribeTrafficDistributionGroup":  string(TrafficDistributionGroups) + "/",
 	"connect:GetTrafficDistribution":            string(TrafficDistributionGroups) + "/",
 	"connect:ListTrafficDistributionGroupUsers": string(TrafficDistributionGroups) + "/",
@@ -850,7 +850,7 @@ func TestAWSIntegration(t *testing.T) {
 					}
 				}
 			})
-		refused := err != nil && notAvailable(err)
+		refused := err != nil && (notAvailable(err) || isAccessDenied(err))
 		if err != nil && !refused {
 			t.Fatal(err)
 		}
@@ -859,7 +859,11 @@ func TestAWSIntegration(t *testing.T) {
 				len(files), len(groups))
 		}
 		if refused {
-			t.Skipf("Connect refuses the list, so only that the backup has no groups is checked: %v", err)
+			// Not the message: an IAM denial's names the account and role, and these logs are public
+			var apiErr smithy.APIError
+			errors.As(err, &apiErr)
+			t.Skipf("the list is refused (%s; IAM's wording: %t), so only that the backup goes on and has no groups is checked",
+				apiErr.ErrorCode(), strings.Contains(apiErr.ErrorMessage(), "is not authorized to perform"))
 		}
 		if len(groups) == 0 {
 			t.Skip("the source instance has no traffic distribution groups: only that its backup has none is checked")
