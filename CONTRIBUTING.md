@@ -119,8 +119,11 @@ pull request, a maintainer reads the code first, since the run gives it the test
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke
   the function; the function only logs a contact ID, and the test account owner accepts that. The test Lex V2 bot is
   made and associated with the source instance outside this repo: the role has no Lex permissions and can't associate
-  bots, so the bots are only restored over themselves, with no change to make. Not seeded: prompts (the tests use the
-  instance's own; the seeder only deletes a prompt copy a stopped run left) and instance attributes, but for
+  bots, so the bots are only restored over themselves, with no change to make. The source also gets a prompt
+  (`cbit prompt`) with half a second of tone the seeder generates, uploads to `RUN/seed/prompt.wav` and gives Connect by
+  its S3 URI, only when the prompt is missing or differs (where the role is denied the upload or the prompt its
+  checks are skipped, with the error's code alone, as its message can hold the account ID); a prompt copy a stopped run left is
+  deleted. Not seeded: instance attributes, but for
   `AUTO_RESOLVE_BEST_VOICES`, which the seeder sets back to off, as the instances are made. Phone numbers are never
   claimed or released by the tests (claiming one costs money, and the test role isn't allowed to): a test number is
   claimed to the source instance outside this repo, for a while, when work needs one.
@@ -131,9 +134,10 @@ pull request, a maintainer reads the code first, since the run gives it the test
   up: their checks are then skipped), for the seeded flow's and module's alias and the version it points at (skipped,
   saying so, where the role is denied seeding or listing them), for the rule's event source, conditions and action and the evaluation form's
   active version with its question (each skipped, saying so, where it couldn't be seeded or the role is denied its list
-  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), a file
-  for each email address the source has, as Connect lists it, and the plain queue's addresses (skipped, saying so, where
-  the role is denied the calls or the instance has no address), that `common/lambdas.json` names the test function, that
+  or describe call), for the vocabulary's language and content and its language's default (skipped the same way), for
+  the seeded prompt's description and its audio, byte for byte, a file for each email address the source has, as
+  Connect lists it, and the plain queue's addresses (skipped, saying so, where the role is denied the calls or the
+  instance has no address), that `common/lambdas.json` names the test function, that
   `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
@@ -229,7 +233,8 @@ check may need an action added to it. It needs:
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
   `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeletePrompt`, `connect:DeleteTaskTemplate`,
-  `connect:DescribeInstanceAttribute`, `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
+  `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`, `connect:DisassociateRoutingProfileQueues`
+  and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.
 

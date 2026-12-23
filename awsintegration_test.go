@@ -338,6 +338,7 @@ func TestAWSIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	vocabularyErr := s.seedVocabularyIn(ctx, e.connect, aws.String(e.source))
+	promptErr := s.seedPromptIn(ctx, e.connect, e.s3, aws.String(e.source), e.bucket, path.Join(e.run, "seed", "prompt.wav"))
 	src := e.backup(t, "source", e.source)
 
 	t.Run("backup holds every seeded object", func(t *testing.T) {
@@ -838,8 +839,8 @@ func TestAWSIntegration(t *testing.T) {
 			t.Skipf("the default can't be cleared, so its restore isn't checked: %s", skipped)
 		}
 		e.restore(t, e.source, DefaultVocabularies, src+"common/"+string(DefaultVocabularies)+".json", "")
-		if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != s.vocabularyID {
-			t.Errorf("%s's default after the restore: %q, %v; want %s", seedVocabularyLanguage, id, err, s.vocabularyID)
+		if err := waitDefaultVocabulary(ctx, e.connect, in, s.vocabularyID); err != nil {
+			t.Errorf("after the restore: %v", err)
 		}
 	})
 
@@ -1054,7 +1055,28 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Prompts aren't seeded yet: the instance's own (a new instance comes with Connect's default prompts) are checked
+	// The seeded prompt (https://github.com/sethkor/connect-backup/issues/140) is backed up with the description and the
+	// very audio the seeder uploaded
+	t.Run("seeded prompt backed up with its audio", func(t *testing.T) {
+		if promptErr != nil {
+			t.Fatal(promptErr)
+		}
+		if s.promptSkipped != "" {
+			t.Skipf("the prompt couldn't be seeded: %s", s.promptSkipped)
+		}
+		var p types.Prompt
+		if err := decodeBackup(e.get(t, src+"prompts/"+safeFileName(seedPrompt)), &p); err != nil {
+			t.Fatal(err)
+		}
+		if got := aws.ToString(p.Description); got != seedPromptDescription {
+			t.Errorf("description %q, want %q", got, seedPromptDescription)
+		}
+		if got, want := e.get(t, src+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
+			t.Errorf("the backed-up audio is %d bytes, not the %d uploaded", len(got), len(want))
+		}
+	})
+
+	// Every prompt of the instance, its own included (a new instance comes with Connect's default prompts)
 	t.Run("prompts backed up with their audio", func(t *testing.T) {
 		keys := e.keys(t, src)
 		var prompts []types.PromptSummary
@@ -2459,6 +2481,17 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
+		// The target's seeded prompt is deleted, so each run's restore makes it; a role denied that leaves it in place
+		if promptErr == nil && s.promptSkipped == "" {
+			err := deletePrompts(ctx, e.connect, in, func(name string) bool { return name == seedPrompt })
+			var denied *types.AccessDeniedException
+			if errors.As(err, &denied) {
+				t.Log("the role may not delete the target's prompt, so the restore only finds or updates it")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+
 		// A role denied writing rules can't restore any (the instance's own included), so unless CB_AWS_TEST_RULES says
 		// it should, the restore is given a copy of the backup without its rules
 		whole := src
@@ -2502,8 +2535,8 @@ func TestAWSIntegration(t *testing.T) {
 				t.Errorf("target's vocabulary has content %q, want the source's", aws.ToString(v.Content))
 			}
 			if s.defaultVocabularySkipped == "" && !e.denied["common/"+string(DefaultVocabularies)+".json"] {
-				if id, err := defaultVocabulary(ctx, e.connect, in); err != nil || id != vocabulary {
-					t.Errorf("the target's default vocabulary is %q, %v; want its own %s", id, err, vocabulary)
+				if err := waitDefaultVocabulary(ctx, e.connect, in, vocabulary); err != nil {
+					t.Errorf("the target's own vocabulary isn't its default: %v", err)
 				}
 			}
 		}
@@ -2532,6 +2565,16 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		} else {
 			t.Log("the role is denied seeding or backing up flow module versions and aliases, so their restore isn't checked")
+		}
+		if promptErr == nil && s.promptSkipped == "" {
+			if got, want := e.get(t, dst+"prompts/"+safeName(seedPrompt, ".wav")), seedPromptAudio(); !bytes.Equal(got, want) {
+				t.Errorf("the target's seeded prompt has %d bytes of audio, not the source's %d", len(got), len(want))
+			}
+			var p types.Prompt
+			decode(t, e.get(t, dst+"prompts/"+safeFileName(seedPrompt)), &p)
+			if aws.ToString(p.Description) != seedPromptDescription {
+				t.Errorf("the target's seeded prompt has the description %q, want %q", aws.ToString(p.Description), seedPromptDescription)
+			}
 		}
 		// The task template names the target's plain flow; the views have their seeded status and content
 		if s.unseeded[seedStepTaskTemplate] == nil && !e.denied[string(TaskTemplates)+"/"] {
@@ -2706,19 +2749,10 @@ func clearDefaultVocabulary(t *testing.T, e *awsEnv, in *string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for try := 1; ; try++ {
-		id, err := defaultVocabulary(t.Context(), e.connect, in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if id == "" {
-			return ""
-		}
-		if try == 10 {
-			t.Fatalf("Connect still lists %s's default %d looks after it was cleared", seedVocabularyLanguage, try)
-		}
-		time.Sleep(2 * time.Second)
+	if err := waitDefaultVocabulary(t.Context(), e.connect, in, ""); err != nil {
+		t.Fatalf("after the default was cleared: %v", err)
 	}
+	return ""
 }
 
 // targetVocabulary is the ID of the target's vocabulary of the seeded one's name once it's ACTIVE, with its language's
