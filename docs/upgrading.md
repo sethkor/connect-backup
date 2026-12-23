@@ -17,7 +17,7 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
-## To v0.12.0 (from v0.11.1)
+## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)
 (https://github.com/sethkor/connect-backup/issues/126). They're backed up only: restore, `--all` included, doesn't put
@@ -33,9 +33,6 @@ isn't set up), restores the rest without it, names it by its ID and exits non-ze
 names that address, `--all` stops there, with nothing but email addresses made. From an older backup a queue's email
 settings are left as they are, with a warning if it had a default outbound address.
 
-**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
-to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
-
 **IAM.** Restoring from a backup that holds email addresses needs the `email-addresses` and `queues` actions in the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows).
 
@@ -45,6 +42,14 @@ For the backup, deploy the new `lambda/template.yaml`, or add to your own policy
 ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRouting` on the instance. Without them the
 backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated. An instance with
 no traffic distribution groups needs only `connect:ListTrafficDistributionGroups`, but it does need that one.
+
+## To v0.12.0 (from v0.11.1)
+**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
+to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
+
+**Queues (fixed).** If your instance has email addresses: from v0.10.0 to v0.11.1, Connect refused the call that lists a
+queue's, so a backup wrote every standard queue without them, counted each as failed and exited non-zero (the Lambda's
+run errored). Take a new backup with this version to have them. An instance with no email addresses wasn't affected.
 
 ## To v0.11.1 (from v0.11.0)
 Nothing to change. When a user, phone number or email address couldn't be written to S3, the backup's error, and so its
@@ -253,7 +258,7 @@ them, and still counted as failed, where before it wasn't written at all.
 
 **Behaviour to know about.**
 - `restore --all` without `--create-missing` refuses a backup holding a custom agent status the target lacks, before
-  any change.  Before, `--all` didn't look at agent statuses.
+  any change.
 - `--instance` naming another instance than the backup's makes restore write by name into that instance.  Nothing
   else asks before it does: run with `--dry-run` first to see the mapping and every change.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
