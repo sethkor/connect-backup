@@ -139,7 +139,7 @@ func TestBackupTrafficDistributionDeniedNotDescribed(t *testing.T) {
 	if !errors.As(err, new(*types.AccessDeniedException)) {
 		t.Fatalf("Backup() = %v, want the denied call", err)
 	}
-	checkTraffic(t, out, cb.tally, []string{trafficFolder, crossRegionFile}, 1, 0, 0)
+	checkTraffic(t, out, cb.tally, []string{trafficFolder, crossRegionFile, "common/instance.json"}, 1, 0, 0)
 }
 
 // TestBackupTrafficDistributionDenied checks each call denied is a failure for an instance with a replica, never taken
