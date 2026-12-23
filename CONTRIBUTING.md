@@ -233,7 +233,8 @@ check may need an action added to it. It needs:
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
   `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeletePrompt`, `connect:DeleteTaskTemplate`,
-  `connect:DescribeInstanceAttribute`, `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
+  `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`, `connect:DisassociateRoutingProfileQueues`
+  and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.
 

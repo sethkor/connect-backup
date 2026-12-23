@@ -35,7 +35,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # the OIDC token the role trusts
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       CB_AWS_TEST: "1"
       # The run's prefix in the bucket, unique to the run and its attempt
@@ -82,5 +82,5 @@ jobs:
             echo "::add-mask::$id"
           done
       - name: Tests
-        timeout-minutes: 15
-        run: go test -tags awsintegration -count=1 -timeout 14m -v -run '^TestAWS' .
+        timeout-minutes: 25
+        run: go test -tags awsintegration -count=1 -timeout 24m -v -run '^TestAWS' .
