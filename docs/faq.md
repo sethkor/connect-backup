@@ -53,3 +53,7 @@ which can help you with sorting and put all the example flows at the bottom of  
 wish to rename **all** contact flows pass the `--all-flows` flag. The default prefix is `~` (you can supply a different one 
 to use) which will mean it will sort the renamed flows at the bottom.  You can run this when you first create a connect
 instance or any time after.  As the Name is really only metadata, renaming flows won't impact any references or live call flows.
+
+It prints each flow's name and new name, then asks before renaming anything, as a bulk rename can't easily be undone.
+`--dry-run` stops after printing them. `--yes` (`-y`) renames without asking (or printing them first): give it in a
+script, which without it waits for an answer or, with nothing to read one from, exits non-zero and renames nothing. If the flows can't all be listed, none is renamed.

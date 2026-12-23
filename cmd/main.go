@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -53,9 +54,11 @@ type cli struct {
 	republish     *bool
 	source        *string
 
-	renameFlows *kingpin.CmdClause
-	prefix      *string
-	allFlows    *bool
+	renameFlows  *kingpin.CmdClause
+	prefix       *string
+	allFlows     *bool
+	renameDryRun *bool
+	yes          *bool
 }
 
 func newCLI() *cli {
@@ -90,9 +93,11 @@ func newCLI() *cli {
 	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
-	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix.  Defaults to just the AWS Demo flows")
+	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix, asking first unless --yes is given.  Defaults to just the AWS Demo flows")
 	c.prefix = c.renameFlows.Flag("prefix", "Prefix to use").Default("~").String()
 	c.allFlows = c.renameFlows.Flag("all-flows", "Rename all flows").Default("false").Bool()
+	c.renameDryRun = c.renameFlows.Flag("dry-run", "Print each flow's name and new name, and rename nothing").Default("false").Bool()
+	c.yes = c.renameFlows.Flag("yes", "Rename without asking for confirmation").Short('y').Default("false").Bool()
 	return c
 }
 
@@ -104,6 +109,8 @@ type deps struct {
 	s3         func(aws.Config) connect_backup.S3API
 	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers
 	stderr io.Writer
+	// stdin, when set, takes the place of the terminal rename-flows' confirmation is read from
+	stdin io.Reader
 	// terminate, when set, replaces kingpin's os.Exit, which it calls itself for --help, --version and no command
 	// (usage, then exit 0)
 	terminate func(int)
@@ -227,13 +234,62 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 		return cr.Restore(ctx)
 
 	case c.renameFlows.FullCommand():
-		return renameFlows(ctx, d.connect(cfg), c.instance, *c.prefix, *c.allFlows)
+		return renameFlows(ctx, d.connect(cfg), c.instance, *c.prefix, *c.allFlows, c.renameMode(d))
 	}
 	return fmt.Errorf("unknown command %q", command)
 }
 
-// renameFlows checks the instance exists, then renames its flows. Every failure is returned, so main exits non-zero.
-func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID *string, prefix string, allFlows bool) error {
+// renameMode is how rename-flows goes about it: confirm is asked before anything is renamed, unless yes says not to ask
+type renameMode struct {
+	dryRun, yes bool
+	confirm     func(question string) (bool, error)
+}
+
+// renameMode reads the mode from the flags: --dry-run renames nothing, and --yes doesn't ask
+func (c *cli) renameMode(d deps) renameMode {
+	m := renameMode{dryRun: *c.renameDryRun, yes: *c.yes}
+	if !*c.yes {
+		var in io.Reader = os.Stdin
+		if d.stdin != nil {
+			in = d.stdin
+		}
+		var out io.Writer = os.Stderr
+		if d.stderr != nil {
+			out = d.stderr
+		}
+		m.confirm = func(question string) (bool, error) { return confirm(in, out, question) }
+	}
+	return m
+}
+
+// confirm asks question on out and reports whether in answers y or yes. No answer at all (a script's empty stdin) is
+// an error that names --yes, so an unattended run fails rather than quietly renames nothing.
+func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
+	_, _ = fmt.Fprint(out, question+" [y/N] ")
+	answer, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && (answer == "" || !errors.Is(err, io.EOF)) {
+		_, _ = fmt.Fprintln(out)
+		return false, errors.New("nothing renamed: no answer to the confirmation (give --yes to rename without asking)")
+	}
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes":
+		return true, nil
+	}
+	return false, nil
+}
+
+// instanceName is how the question names an instance: its alias with its ID, or its ID alone when it has no alias
+func instanceName(i *types.Instance) string {
+	if alias := aws.ToString(i.InstanceAlias); alias != "" {
+		return fmt.Sprintf("%s (%s)", alias, aws.ToString(i.Id))
+	}
+	return aws.ToString(i.Id)
+}
+
+// renameFlows checks the instance exists, prints each rename, and once confirmed makes them. Every failure is returned,
+// so main exits non-zero; so is a refusal.
+func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID *string, prefix string, allFlows bool,
+	mode renameMode) error {
 	result, err := svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{
 		InstanceId: instanceID,
 	})
@@ -244,7 +300,36 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 		ConnectInstance: *result.Instance,
 		Svc:             svc,
 	}
-	return cb.RenameFlows(ctx, prefix, allFlows)
+	renames, err := cb.PlanRenameFlows(ctx, prefix, allFlows)
+	if err != nil {
+		return err
+	}
+	if len(renames) == 0 {
+		log.Println("No flows to rename")
+		return nil
+	}
+	if mode.dryRun || !mode.yes {
+		for _, r := range renames {
+			fmt.Printf("%q → %q\n", r.From, r.To)
+		}
+	}
+	if mode.dryRun {
+		return nil
+	}
+	if !mode.yes {
+		if mode.confirm == nil {
+			return errors.New("nothing renamed: neither confirmed nor told not to ask")
+		}
+		ok, err := mode.confirm(fmt.Sprintf("Flows to rename in instance %s: %d. Rename them?",
+			instanceName(result.Instance), len(renames)))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("nothing renamed: not confirmed")
+		}
+	}
+	return cb.ApplyRenameFlows(ctx, renames)
 }
 
 // checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3, and no --file, which takes

@@ -381,6 +381,7 @@ type testRun struct {
 	connect    *fakeConnect
 	s3         *fakeS3
 	stderr     bytes.Buffer
+	stdin      string // the answer to a confirmation
 	configErr  error
 	loaded     bool   // the AWS configuration was loaded
 	profile    string // the profile and region it was loaded with
@@ -414,6 +415,7 @@ func (r *testRun) deps() deps {
 			return r.s3
 		},
 		stderr:    &r.stderr,
+		stdin:     strings.NewReader(r.stdin),
 		terminate: func(code int) { panic(exitCalled(code)) },
 	}
 }
@@ -752,7 +754,7 @@ func TestRunRenameFlows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		r := newTestRun()
-		if code := r.run(append([]string{"--instance", testInstanceID, "rename-flows"}, tt.args...)...); code != 0 {
+		if code := r.run(append([]string{"--instance", testInstanceID, "rename-flows", "--yes"}, tt.args...)...); code != 0 {
 			t.Fatalf("%q: exit %d", tt.args, code)
 		}
 		var got []string
@@ -763,6 +765,97 @@ func TestRunRenameFlows(t *testing.T) {
 			t.Errorf("%q: renamed %q, want %q", tt.args, got, tt.want)
 		}
 	}
+}
+
+// TestRunRenameFlowsAsks checks rename-flows prints the renames and makes them only once confirmed, and that --dry-run
+// makes none, --yes given or not
+func TestRunRenameFlowsAsks(t *testing.T) {
+	const line = "\"Default agent hold\" → \"~Default agent hold\"\n"
+	const question = "Flows to rename in instance " + testInstanceID + ": 1. Rename them?" // the fake has no alias
+	for _, tt := range []struct {
+		name, stdin string
+		args        []string
+		code        int
+		renamed     bool
+		stderr      string // in stderr: the question, asked or (empty) not
+		logged      string // the error logged
+	}{
+		{"yes", "y\n", nil, 0, true, question, ""},
+		{"yes, no newline", "YES", nil, 0, true, question, ""},
+		{"no", "n\n", nil, 1, false, question, "nothing renamed: not confirmed"},
+		{"just enter", "\n", nil, 1, false, question, "nothing renamed: not confirmed"},
+		{"no answer", "", nil, 1, false, question, "give --yes"},
+		{"dry run", "y\n", []string{"--dry-run"}, 0, false, "", ""},
+		{"dry run with --yes", "", []string{"--dry-run", "--yes"}, 0, false, "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			r := newTestRun()
+			r.stdin = tt.stdin
+			var code int
+			out := captureStdout(t, func() {
+				code = r.run(append([]string{"--instance", testInstanceID, "rename-flows"}, tt.args...)...)
+			})
+			if code != tt.code {
+				t.Errorf("exit %d, want %d", code, tt.code)
+			}
+			if string(out) != line {
+				t.Errorf("stdout %q, want %q", out, line)
+			}
+			if got := len(r.connect.inputs) > 0; got != tt.renamed {
+				t.Errorf("renamed %v, want %v", got, tt.renamed)
+			}
+			if stderr := r.stderr.String(); !strings.Contains(stderr, tt.stderr) || (tt.stderr == "" && stderr != "") {
+				t.Errorf("stderr %q, want %q in it", stderr, tt.stderr)
+			}
+			if !strings.Contains(logs.String(), tt.logged) {
+				t.Errorf("log %q, want %q in it", logs.String(), tt.logged)
+			}
+		})
+	}
+}
+
+// TestInstanceName checks an instance is named by its alias and ID, and by its ID alone with no alias
+func TestInstanceName(t *testing.T) {
+	id := aws.String(testInstanceID)
+	for _, tt := range []struct {
+		alias *string
+		want  string
+	}{
+		{aws.String("example-instance"), "example-instance (" + testInstanceID + ")"},
+		{aws.String(""), testInstanceID},
+		{nil, testInstanceID},
+	} {
+		if got := instanceName(&types.Instance{Id: id, InstanceAlias: tt.alias}); got != tt.want {
+			t.Errorf("alias %q: %q, want %q", aws.ToString(tt.alias), got, tt.want)
+		}
+	}
+}
+
+// noFlows is a fake whose instance has no flows
+type noFlows struct{ *fakeConnect }
+
+func (noFlows) ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	return &connect.ListContactFlowsOutput{}, nil
+}
+
+// TestRenameFlowsAsksOnlyWhenNeeded checks nothing is asked when there's nothing to rename, and that a mode that
+// neither asks nor says not to renames nothing
+func TestRenameFlowsAsksOnlyWhenNeeded(t *testing.T) {
+	id := aws.String(testInstanceID)
+	asked := false
+	mode := renameMode{confirm: func(string) (bool, error) { asked = true; return true, nil }}
+	if err := renameFlows(context.Background(), noFlows{&fakeConnect{}}, id, "~", true, mode); err != nil || asked {
+		t.Errorf("no flows: %v, asked %v, want no error and no question", err, asked)
+	}
+	fake := &fakeConnect{}
+	captureStdout(t, func() {
+		if err := renameFlows(context.Background(), fake, id, "~", true, renameMode{}); err == nil || len(fake.inputs) > 0 {
+			t.Errorf("no confirm: %v with %d renames, want an error and none", err, len(fake.inputs))
+		}
+	})
 }
 
 // TestRunUsageErrors checks a bad command line exits 1 with kingpin's error, before any AWS configuration is loaded
@@ -824,7 +917,7 @@ func TestRunFailures(t *testing.T) {
 			map[string]error{"DescribeContactFlow": errBoom}},
 		{"restore source missing", []string{"restore", "--type", "flows", missing}, nil, nil},
 		{"rename on an unknown instance", []string{"rename-flows"}, nil, map[string]error{"DescribeInstance": errBoom}},
-		{"a rename fails", []string{"rename-flows"}, nil, map[string]error{"UpdateContactFlowName": errBoom}},
+		{"a rename fails", []string{"rename-flows", "--yes"}, nil, map[string]error{"UpdateContactFlowName": errBoom}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -846,7 +939,7 @@ func TestRenameFlows(t *testing.T) {
 	id := aws.String(testInstanceID)
 
 	fake := &fakeConnect{}
-	if err := renameFlows(context.Background(), fake, id, "~", false); err != nil {
+	if err := renameFlows(context.Background(), fake, id, "~", false, renameMode{yes: true}); err != nil {
 		t.Fatalf("renameFlows() = %v", err)
 	}
 	if len(fake.inputs) != 1 || aws.ToString(fake.inputs[0].(*connect.UpdateContactFlowNameInput).Name) != "~Default agent hold" {
@@ -854,11 +947,11 @@ func TestRenameFlows(t *testing.T) {
 	}
 
 	renameFails := &fakeConnect{errs: map[string]error{"UpdateContactFlowName": errBoom}}
-	if err := renameFlows(context.Background(), renameFails, id, "~", true); !errors.Is(err, errBoom) {
+	if err := renameFlows(context.Background(), renameFails, id, "~", true, renameMode{yes: true}); !errors.Is(err, errBoom) {
 		t.Errorf("a failed rename: renameFlows() = %v, want it to wrap %v", err, errBoom)
 	}
 	unknown := &fakeConnect{errs: map[string]error{"DescribeInstance": errBoom}}
-	if err := renameFlows(context.Background(), unknown, id, "~", true); !errors.Is(err, errBoom) {
+	if err := renameFlows(context.Background(), unknown, id, "~", true, renameMode{yes: true}); !errors.Is(err, errBoom) {
 		t.Errorf("an unknown instance: renameFlows() = %v, want it to wrap %v", err, errBoom)
 	}
 }

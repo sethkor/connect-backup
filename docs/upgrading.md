@@ -17,6 +17,10 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.12.0 (from v0.11.1)
+**Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
+to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
+
 ## To v0.11.1 (from v0.11.0)
 Nothing to change. When a user, phone number or email address couldn't be written to S3, the backup's error, and so its
 log, could hold the object's name: the username, number or address. It now gives the item's ID and what went wrong, or
