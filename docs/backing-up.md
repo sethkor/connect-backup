@@ -59,7 +59,7 @@
   connects its agents can transfer to under `QuickConnects` (older versions wrote the queue alone, at the top of the
   file). Upgrading? Deploy the new `lambda/template.yaml`, or add `connect:DescribeQuickConnect` and
   `connect:ListQueueQuickConnects` to your own policy ([IAM policy](iam-policy.md)): without the first no quick connect is backed up, and
-  without the second each queue is written without `QuickConnects` and counted as failed, and the backup reports the
+  without the second each queue is backed up without `QuickConnects` ([When something fails](#when-something-fails)) and counted as failed, and the backup reports the
   failures. A queue restores with its quick connects (`--type queues`); one written without them leaves the queue's
   quick connects as they are. The email addresses its agents can send from, its default outbound one included, are
   under `EmailAddresses`, each with its ID and the address; `[]` for none, and left out when they couldn't be listed.
@@ -222,6 +222,14 @@ the next scheduled run is the retry). An `--instance` ID that isn't found, a `--
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too, and so is a `rename-flows` that wasn't confirmed. `restore` stops at its first failure and exits
 non-zero.
+
+**An item only part of which could be read** (a user without its proficiencies, a view without its versions or published
+content, a queue without its quick connects or email addresses, a traffic distribution group without its agents) doesn't
+replace the file the last backup wrote for it: that file is kept, even though the rest of the item may have changed
+since, and the item is counted as failed until a backup reads all of it. Where there's no file yet, what could be read is
+written, without the part that's missing, and a restore leaves that part as it is in the instance. A later backup that
+can't read it either keeps that file. So act on these failures: a permission that's never granted leaves the file at its
+first version. In S3 this needs no more than `s3:PutObject`.
 
 ## Writing to another account's bucket
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled

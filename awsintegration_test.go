@@ -2621,6 +2621,31 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// S3 itself refuses to replace an object put with If-None-Match, which the unit tests' fake only imitates
+	t.Run("incomplete item keeps the object that's there", func(t *testing.T) {
+		w := &S3Writer{Destination: url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "keep")},
+			Config: e.cfg, S3Client: e.s3}
+		if err := w.init(e.source); err != nil {
+			t.Fatal(err)
+		}
+		q := func(description string) queueBackup {
+			return queueBackup{Queue: &types.Queue{Name: aws.String("kept"), Description: aws.String(description)}}
+		}
+		if err := w.writeNew(q("first")); err != nil {
+			t.Fatalf("with no object there: %v", err)
+		}
+		if err := w.writeNew(q("second")); !errors.Is(err, errKept) {
+			t.Errorf("with an object there, writeNew() = %v, want %v", err, errKept)
+		}
+		var b queueBackup
+		if err := decodeBackup(e.get(t, path.Join(e.run, "keep", e.source, string(Queues), "kept.json")), &b); err != nil {
+			t.Fatal(err)
+		}
+		if got := aws.ToString(b.Queue.Description); got != "first" {
+			t.Errorf("the object holds %q, want the first", got)
+		}
+	})
+
 	t.Run("flow restored into the target instance", func(t *testing.T) {
 		in := aws.String(e.target)
 		// The last run's copy goes first: restore makes the flow anew

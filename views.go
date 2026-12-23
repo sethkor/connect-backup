@@ -50,8 +50,8 @@ func (cb ConnectBackup) backupViews(ctx context.Context) error {
 
 // backupView describes one listed view's newest content and its published content, keeping the latter alone when they
 // match (viewBackup), lists its versions and writes it. A view whose versions can't be listed, or which has versions but
-// whose published content Connect refuses to describe, is still written, without them, and counted as failed; one deleted
-// since it was listed is skipped.
+// whose published content Connect refuses to describe, is counted as failed, and written without them only where it has
+// no file yet (writeItem); one deleted since it was listed is skipped.
 func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) error {
 	name := aws.ToString(v.Name)
 	result, err := cb.Svc.DescribeView(ctx, &connect.DescribeViewInput{
@@ -80,8 +80,7 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 	}
 	var publishedErr error
 	if refused != nil && len(b.Versions) > 0 {
-		// Only published content gets a version, so the view was published: it's written with the saved content alone,
-		// and counted as failed
+		// Only published content gets a version, so the view was published: what's here is the saved content alone
 		publishedErr = fmt.Errorf("view %q has versions, so it was published, but describing its published content "+
 			"failed: %w", name, refused)
 	} else if refused != nil && listErr == nil {
@@ -89,7 +88,7 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 			refused.ErrorCode())
 	}
 	return cb.item(Views, errors.Join(publishedErr, wrapf(listErr, "list view %q's versions", name),
-		wrapf(cb.TheWriter.write(b), "write view %q", name)), "view %q", name)
+		wrapf(cb.writeItem(b, publishedErr == nil && listErr == nil), "write view %q", name)), "view %q", name)
 }
 
 // publishedView is the view's latest published content ($LATEST). For a view never published it's nil, with Connect's

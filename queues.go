@@ -25,19 +25,20 @@ type queueBackup struct {
 }
 
 // backupQueues writes each standard queue, with its quick connects and email addresses, to one file named for the
-// queue. A queue whose describe fails isn't written. One whose quick connect or email address list fails is written
-// without that list, and counted as failed: a restore of it leaves the queue's as they are. If the instance's email
-// addresses can't be listed, every queue is written without its own, and the one failure is returned, counted against
-// no queue.
+// queue. A queue whose describe fails isn't written. One whose quick connect or email address list fails is counted as
+// failed, and written without that list only where it has no file yet (writeItem): a restore of it leaves the queue's as
+// they are. If the instance's email addresses can't be listed, that one failure is returned, counted against no queue,
+// and every queue is without its own: one with no file yet is written, and one that has a file keeps it and is counted
+// as failed.
 func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 	cb.start(Queues, "Queue")
 	var errs []error
-	addresses, err := cb.emailAddressIndex(ctx)
-	if err != nil {
-		errs = append(errs, wrapf(err, "queues written without their email addresses"))
+	addresses, addressesErr := cb.emailAddressIndex(ctx)
+	if addressesErr != nil {
+		errs = append(errs, wrapf(addressesErr, "queues backed up without their email addresses"))
 	}
 
-	err = eachPage(ctx, connect.NewListQueuesPaginator(cb.Svc, &connect.ListQueuesInput{
+	err := eachPage(ctx, connect.NewListQueuesPaginator(cb.Svc, &connect.ListQueuesInput{
 		InstanceId: cb.ConnectInstance.Id,
 	}), func(output *connect.ListQueuesOutput) {
 
@@ -51,7 +52,7 @@ func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 					continue
 				}
 				errs = append(errs, cb.item(Queues, errors.Join(wrapf(err, "queue %q", name),
-					wrapf(cb.TheWriter.write(*queue), "write queue %q", name)), "queue %q", name))
+					wrapf(cb.writeItem(*queue, err == nil && addressesErr == nil), "write queue %q", name)), "queue %q", name))
 			}
 		}
 	})
