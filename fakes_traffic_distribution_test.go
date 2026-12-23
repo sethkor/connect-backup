@@ -18,6 +18,8 @@ const (
 // fakeTraffic is how the fake's Global Resiliency differs from the default, which has testTrafficGroups and one
 // isolated Region
 type fakeTraffic struct {
+	// notReplicated makes DescribeInstance answer without the replication it gives for an instance with a replica
+	notReplicated bool
 	// noGroups makes ListTrafficDistributionGroups answer with none, as for an instance with no replica
 	noGroups bool
 	// noGroupInAnswer makes DescribeTrafficDistributionGroup answer without one

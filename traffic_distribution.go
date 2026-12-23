@@ -43,7 +43,9 @@ type crossRegionRouting struct {
 // backupTrafficDistribution writes each of the instance's traffic distribution groups to one file named for its ID,
 // then the instance's cross-region routing. An instance with no groups writes nothing. One Connect refuses the list to
 // (Global Resiliency is a feature AWS turns on per account, in some Regions) writes nothing too, and is counted as
-// skipped; any other failure of the list, access denied and a refusal after a group was listed included, is returned.
+// skipped. Connect may refuse it as access denied, just as it answers a caller without the permission, so that counts
+// as skipped only when the instance has no replica, and so no groups to miss. Any other failure of the list, a refusal
+// after a group was listed included, is returned.
 func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 	cb.start(TrafficDistributionGroups, "Traffic Distribution Groups")
 
@@ -53,7 +55,7 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 	}), func(o *connect.ListTrafficDistributionGroupsOutput) {
 		groups = append(groups, o.TrafficDistributionGroupSummaryList...)
 	})
-	if err != nil && notAvailable(err) && len(groups) == 0 {
+	if err != nil && len(groups) == 0 && (notAvailable(err) || isAccessDenied(err) && cb.notReplicated(ctx)) {
 		cb.skipf(TrafficDistributionGroups, "traffic distribution groups: %v", err)
 		return nil
 	}
@@ -69,6 +71,17 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 		errs = append(errs, cb.backupTrafficDistributionGroup(ctx, g))
 	}
 	return errors.Join(append(errs, cb.backupCrossRegionRouting(ctx))...)
+}
+
+// notReplicated reports whether Connect says the instance has no replica in another Region, and isn't one: it describes
+// a replicated instance with its replication. An instance it can't describe isn't taken for one without.
+func (cb ConnectBackup) notReplicated(ctx context.Context) bool {
+	o, err := cb.Svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: cb.ConnectInstance.Id})
+	if err != nil || o.Instance == nil {
+		return false
+	}
+	r := o.ReplicationConfiguration
+	return r == nil || r.SourceRegion == nil && r.GlobalSignInEndpoint == nil && len(r.ReplicationStatusSummaryList) == 0
 }
 
 // backupTrafficDistributionGroup writes one group's file. Connect gives a group's distribution only while the group is

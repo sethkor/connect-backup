@@ -118,10 +118,32 @@ func TestBackupWithoutGlobalResiliency(t *testing.T) {
 		}
 		checkTraffic(t, out, cb.tally, missing, 0, 1, 0)
 	})
+	t.Run("denied, with no replica", func(t *testing.T) {
+		src := after()
+		src.traffic.notReplicated = true
+		src.errs["ListTrafficDistributionGroups"] = &types.AccessDeniedException{Message: aws.String("not authorized")}
+		out, cb, err := backupFake(t, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkTraffic(t, out, cb.tally, missing, 0, 1, 0)
+	})
 }
 
-// TestBackupTrafficDistributionDenied checks each call denied is a failure, never taken for an instance without the
-// feature. Denied the users, each group is written without them, not with none.
+// TestBackupTrafficDistributionDeniedNotDescribed checks the list denied is a failure when the instance can't be
+// described, as it may have a replica
+func TestBackupTrafficDistributionDeniedNotDescribed(t *testing.T) {
+	src := &fakeConnect{traffic: fakeTraffic{notReplicated: true}, errs: map[string]error{"DescribeInstance": errBoom,
+		"ListTrafficDistributionGroups": &types.AccessDeniedException{Message: aws.String("not authorized")}}}
+	out, cb, err := backupFake(t, src)
+	if !errors.As(err, new(*types.AccessDeniedException)) {
+		t.Fatalf("Backup() = %v, want the denied call", err)
+	}
+	checkTraffic(t, out, cb.tally, []string{trafficFolder, crossRegionFile}, 1, 0, 0)
+}
+
+// TestBackupTrafficDistributionDenied checks each call denied is a failure for an instance with a replica, never taken
+// for one without the feature. Denied the users, each group is written without them, not with none.
 func TestBackupTrafficDistributionDenied(t *testing.T) {
 	denied := &types.AccessDeniedException{Message: aws.String("not authorized")}
 	n := len(testTrafficGroups())

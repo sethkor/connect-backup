@@ -32,12 +32,16 @@ func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeIns
 	if err := f.errs["DescribeInstance"]; err != nil {
 		return nil, err
 	}
-	return &connect.DescribeInstanceOutput{Instance: &types.Instance{
+	o := &connect.DescribeInstanceOutput{Instance: &types.Instance{
 		Arn:                 aws.String(testInstanceArn),
 		Id:                  aws.String(testInstanceID),
 		InboundCallsEnabled: aws.Bool(true),
 		InstanceAlias:       aws.String("example-instance"),
-	}}, nil
+	}}
+	if !f.traffic.notReplicated {
+		o.ReplicationConfiguration = &types.ReplicationConfiguration{SourceRegion: aws.String("us-east-1")}
+	}
+	return o, nil
 }
 
 func (f *fakeConnect) ListInstanceAttributes(_ context.Context, _ *connect.ListInstanceAttributesInput, _ ...func(*connect.Options)) (*connect.ListInstanceAttributesOutput, error) {
