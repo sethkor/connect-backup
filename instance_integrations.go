@@ -74,7 +74,7 @@ func notAvailable(err error) bool {
 // When a list fails otherwise, nothing is written, so the last backup's file isn't replaced by one missing that
 // resource type's configs, and the file is counted as failed.
 func (cb ConnectBackup) backupStorageConfigs(ctx context.Context) error {
-	log.Println("Backing up Instance Storage Configs")
+	cb.start(StorageConfigs, "Instance Storage Configs")
 
 	var all []storageConfigsBackup
 	var errs []error
@@ -88,8 +88,7 @@ func (cb ConnectBackup) backupStorageConfigs(ctx context.Context) error {
 		})
 		switch {
 		case err != nil && notAvailable(err):
-			cb.tally.skip(StorageConfigs)
-			log.Printf("Skipped storage configs for %s: %v", rt, err)
+			cb.skipf(StorageConfigs, "storage configs for %s: %v", rt, err)
 		case err != nil:
 			errs = append(errs, fmt.Errorf("list storage configs for %s: %w", rt, err))
 		case len(configs) > 0:
@@ -107,7 +106,7 @@ func (cb ConnectBackup) backupStorageConfigs(ctx context.Context) error {
 
 // backupApprovedOrigins writes common/approved-origins.json
 func (cb ConnectBackup) backupApprovedOrigins(ctx context.Context) error {
-	log.Println("Backing up Approved Origins")
+	cb.start(ApprovedOrigins, "Approved Origins")
 
 	all := approvedOrigins{}
 	err := eachPage(ctx, connect.NewListApprovedOriginsPaginator(cb.Svc, &connect.ListApprovedOriginsInput{
@@ -123,7 +122,7 @@ func (cb ConnectBackup) backupApprovedOrigins(ctx context.Context) error {
 
 // backupSecurityKeys writes common/security-keys.json: each key's PEM, association ID and creation time
 func (cb ConnectBackup) backupSecurityKeys(ctx context.Context) error {
-	log.Println("Backing up Security Keys")
+	cb.start(SecurityKeys, "Security Keys")
 
 	all := []types.SecurityKey{}
 	err := eachPage(ctx, connect.NewListSecurityKeysPaginator(cb.Svc, &connect.ListSecurityKeysInput{
@@ -142,7 +141,7 @@ func (cb ConnectBackup) backupSecurityKeys(ctx context.Context) error {
 // as they are), and the file counted as failed; when Connect refuses the request itself (notAvailable), as it may for
 // an integration type without use cases, that's logged and not a failure.
 func (cb ConnectBackup) backupIntegrationAssociations(ctx context.Context) error {
-	log.Println("Backing up Integration Associations")
+	cb.start(IntegrationAssociations, "Integration Associations")
 
 	var summaries []types.IntegrationAssociationSummary
 	err := eachPage(ctx, connect.NewListIntegrationAssociationsPaginator(cb.Svc, &connect.ListIntegrationAssociationsInput{
@@ -168,7 +167,7 @@ func (cb ConnectBackup) backupIntegrationAssociations(ctx context.Context) error
 		case err != nil && notAvailable(err):
 			// Connect refusing the request (use cases apply to some integration types only): written without
 			// them, which a restore reads as "leave its use cases alone"
-			log.Printf("Skipped the use cases of integration association %s: %v",
+			cb.warnf("Skipped the use cases of integration association %s: %v",
 				aws.ToString(summaries[i].IntegrationAssociationId), err)
 		case err != nil:
 			errs = append(errs, fmt.Errorf("list use cases of integration association %s: %w",
@@ -188,7 +187,7 @@ func (cb ConnectBackup) backupIntegrationAssociations(ctx context.Context) error
 // left out and logged. An account Connect refuses the list to (authentication profiles are a feature Connect turns on
 // per account) writes nothing and is counted as skipped.
 func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error {
-	log.Println("Backing up Authentication Profiles")
+	cb.start(AuthenticationProfiles, "Authentication Profiles")
 
 	var summaries []types.AuthenticationProfileSummary
 	err := eachPage(ctx, connect.NewListAuthenticationProfilesPaginator(cb.Svc, &connect.ListAuthenticationProfilesInput{
@@ -197,8 +196,7 @@ func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error 
 		summaries = append(summaries, o.AuthenticationProfileSummaryList...)
 	})
 	if err != nil && notAvailable(err) {
-		cb.tally.skip(AuthenticationProfiles)
-		log.Printf("Skipped authentication profiles: %v", err)
+		cb.skipf(AuthenticationProfiles, "authentication profiles: %v", err)
 		return nil
 	}
 	if err != nil {
@@ -216,8 +214,7 @@ func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error 
 		}
 		if err != nil {
 			if expected(err) {
-				cb.tally.skip(AuthenticationProfiles)
-				log.Printf("Skipped authentication profile %s: %v", aws.ToString(s.Name), err)
+				cb.skipf(AuthenticationProfiles, "authentication profile %s: %v", aws.ToString(s.Name), err)
 				continue
 			}
 			errs = append(errs, fmt.Errorf("describe authentication profile %s: %w", aws.ToString(s.Name), err))
@@ -234,7 +231,7 @@ func (cb ConnectBackup) backupAuthenticationProfiles(ctx context.Context) error 
 // backupAttachedFilesConfigurations writes common/attached-files-configurations.json: each attachment scope's
 // allowed extensions and size limit (Connect lists the defaults for a scope with no configuration of its own)
 func (cb ConnectBackup) backupAttachedFilesConfigurations(ctx context.Context) error {
-	log.Println("Backing up Attached Files Configurations")
+	cb.start(AttachedFilesConfigurations, "Attached Files Configurations")
 
 	all := []types.AttachedFilesConfigurationSummary{}
 	err := eachPage(ctx, connect.NewListAttachedFilesConfigurationsPaginator(cb.Svc,
@@ -274,7 +271,7 @@ func (cr *ConnectRestore) restoreApprovedOrigins(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("could not list approved origins: %w", err)
 	}
-	return restoreAssociations("approved origin", backedUp, current, func(o string) string { return o }, cr.RemoveExtras,
+	return restoreAssociations(cr, "approved origin", backedUp, current, func(o string) string { return o },
 		func(o string) error {
 			_, err := svc.AssociateApprovedOrigin(ctx, &connect.AssociateApprovedOriginInput{
 				InstanceId: cr.ConnectInstanceId, Origin: aws.String(o),
@@ -313,7 +310,7 @@ func (cr *ConnectRestore) restoreSecurityKeys(ctx context.Context) error {
 		return fmt.Errorf("could not list security keys: %w", err)
 	}
 	// Matched by the PEM, named in the log by a short SHA-256 of it
-	return restoreAssociations("security key", backedUp, current, securityKeyName, cr.RemoveExtras,
+	return restoreAssociations(cr, "security key", backedUp, current, securityKeyName,
 		func(k types.SecurityKey) error {
 			_, err := svc.AssociateSecurityKey(ctx, &connect.AssociateSecurityKeyInput{
 				InstanceId: cr.ConnectInstanceId, Key: k.Key,
@@ -380,7 +377,7 @@ func (cr *ConnectRestore) restoreIntegrationAssociations(ctx context.Context) er
 		if c := have[k]; c != nil {
 			id = c.IntegrationAssociationId
 		} else {
-			log.Printf("Creating integration association %s", k)
+			cr.progressf("Creating integration association %s", k)
 			out, err := svc.CreateIntegrationAssociation(ctx, &connect.CreateIntegrationAssociationInput{
 				InstanceId:            cr.ConnectInstanceId,
 				IntegrationArn:        b.IntegrationAssociation.IntegrationArn,
@@ -436,8 +433,8 @@ func (cr *ConnectRestore) restoreUseCases(ctx context.Context, svc ConnectAPI, w
 			return fmt.Errorf("could not list the use cases of integration association %s: %w", what, err)
 		}
 	}
-	return restoreAssociations("use case of integration association "+what, backedUp, current,
-		func(u types.UseCase) string { return string(u.UseCaseType) }, cr.RemoveExtras,
+	return restoreAssociations(cr, "use case of integration association "+what, backedUp, current,
+		func(u types.UseCase) string { return string(u.UseCaseType) },
 		func(u types.UseCase) error {
 			_, err := svc.CreateUseCase(ctx, &connect.CreateUseCaseInput{
 				InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id, UseCaseType: u.UseCaseType,
@@ -467,7 +464,7 @@ func (cr *ConnectRestore) deleteIntegrationAssociation(ctx context.Context, svc 
 			return fmt.Errorf("could not delete use case %s of integration association %s: %w", u.UseCaseType, what, err)
 		}
 	}
-	log.Printf("Deleting integration association %s: the backup doesn't hold it", what)
+	cr.progressf("Deleting integration association %s: the backup doesn't hold it", what)
 	if _, err := svc.DeleteIntegrationAssociation(ctx, &connect.DeleteIntegrationAssociationInput{
 		InstanceId: cr.ConnectInstanceId, IntegrationAssociationId: id,
 	}); err != nil && !errAlreadyDone(err, true) {
@@ -558,7 +555,7 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 			SessionInactivityDuration:        want.SessionInactivityDuration,
 			SessionInactivityHandlingEnabled: want.SessionInactivityHandlingEnabled,
 		}
-		log.Printf("Updating authentication profile %s", aws.ToString(p.Name))
+		cr.progressf("Updating authentication profile %s", aws.ToString(p.Name))
 		if _, err := svc.UpdateAuthenticationProfile(ctx, update); err != nil {
 			log.Printf("Warning: could not update authentication profile %s: %v", aws.ToString(p.Name), err)
 			errs = append(errs, fmt.Errorf("could not update authentication profile %s: %w", aws.ToString(p.Name), err))
@@ -658,7 +655,7 @@ func (cr *ConnectRestore) restoreAttachedFilesConfigurations(ctx context.Context
 		if now, ok := current[c.AttachmentScope]; ok && sameAttachedFiles(now, c) {
 			continue
 		}
-		log.Printf("Updating the attached files configuration of %s", c.AttachmentScope)
+		cr.progressf("Updating the attached files configuration of %s", c.AttachmentScope)
 		if _, err := svc.UpdateAttachedFilesConfiguration(ctx, &connect.UpdateAttachedFilesConfigurationInput{
 			InstanceId:              cr.ConnectInstanceId,
 			AttachmentScope:         c.AttachmentScope,
@@ -760,12 +757,12 @@ func (cr *ConnectRestore) restoreStorageConfigs(ctx context.Context) error {
 		config.AssociationId = nil
 		var err error
 		if c.id == nil {
-			log.Printf("Associating a %s storage config for %s", config.StorageType, c.resourceType)
+			cr.progressf("Associating a %s storage config for %s", config.StorageType, c.resourceType)
 			_, err = svc.AssociateInstanceStorageConfig(ctx, &connect.AssociateInstanceStorageConfigInput{
 				InstanceId: cr.ConnectInstanceId, ResourceType: c.resourceType, StorageConfig: &config,
 			})
 		} else {
-			log.Printf("Updating the %s storage config %s for %s", config.StorageType, aws.ToString(c.id), c.resourceType)
+			cr.progressf("Updating the %s storage config %s for %s", config.StorageType, aws.ToString(c.id), c.resourceType)
 			_, err = svc.UpdateInstanceStorageConfig(ctx, &connect.UpdateInstanceStorageConfigInput{
 				InstanceId: cr.ConnectInstanceId, ResourceType: c.resourceType, AssociationId: c.id,
 				StorageConfig: &config,

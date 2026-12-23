@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"reflect"
 	"slices"
 
@@ -29,7 +28,7 @@ type hoursBackup struct {
 // Hours whose describe or either list fails aren't written: without their overrides they would restore as hours with
 // none.
 func (cb ConnectBackup) backupHours(ctx context.Context) error {
-	log.Println("Backing up Hours")
+	cb.start(HoursOfOperation, "Hours")
 	var errs []error
 
 	err := eachPage(ctx, connect.NewListHoursOfOperationsPaginator(cb.Svc, &connect.ListHoursOfOperationsInput{
@@ -44,8 +43,8 @@ func (cb ConnectBackup) backupHours(ctx context.Context) error {
 				continue
 			}
 
-			errs = append(errs, cb.done(HoursOfOperation,
-				wrapf(cb.TheWriter.write(*hours), "write hours of operation %q", name)))
+			errs = append(errs, cb.wrote(HoursOfOperation,
+				cb.TheWriter.write(*hours), "hours of operation %q", name))
 		}
 	})
 	if err != nil {

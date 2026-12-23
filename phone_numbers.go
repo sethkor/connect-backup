@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -35,7 +34,7 @@ type phoneNumberFlow struct {
 // names can't be listed, each number is still written with its flow's ID, and the failure is returned, counted
 // against no number (each is written). Errors name a number by its ID, not the number.
 func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
-	log.Println("Backing up Phone Numbers")
+	cb.start(PhoneNumbers, "Phone Numbers")
 	var numbers []types.ListPhoneNumbersSummary
 	err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(cb.Svc, &connect.ListPhoneNumbersV2Input{
 		InstanceId: cb.ConnectInstance.Id,
@@ -72,8 +71,8 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 		if b.FlowAssociation == nil {
 			b.FlowAssociation = flows[aws.ToString(number.PhoneNumberArn)]
 		}
-		errs = append(errs, cb.done(PhoneNumbers,
-			wrapf(withoutPath(cb.TheWriter.write(b)), "write phone number %s", id)))
+		errs = append(errs, cb.wrote(PhoneNumbers,
+			withoutPath(cb.TheWriter.write(b)), "phone number %s", id))
 	}
 	return errors.Join(errs...)
 }

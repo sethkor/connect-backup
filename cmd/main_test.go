@@ -386,6 +386,7 @@ type testRun struct {
 	s3         *fakeS3
 	stderr     bytes.Buffer
 	stdin      string // the answer to a confirmation
+	terminal   func(*os.File) bool
 	configErr  error
 	loaded     bool   // the AWS configuration was loaded
 	profile    string // the profile and region it was loaded with
@@ -420,6 +421,7 @@ func (r *testRun) deps() deps {
 		},
 		stderr:    &r.stderr,
 		stdin:     strings.NewReader(r.stdin),
+		terminal:  r.terminal,
 		terminate: func(code int) { panic(exitCalled(code)) },
 	}
 }
@@ -427,7 +429,7 @@ func (r *testRun) deps() deps {
 // TestRunExitsInKingpin checks no command, --help and --version print and exit 0 from inside kingpin, as before,
 // without loading any AWS configuration
 func TestRunExitsInKingpin(t *testing.T) {
-	for _, args := range [][]string{nil, {"--help"}, {"backup", "--help"}, {"--version"}} {
+	for _, args := range [][]string{nil, {"--help"}, {"backup", "--help"}, {"--version"}, {"-v"}} {
 		r := newTestRun()
 		var exited any
 		captureStdout(t, func() {
@@ -588,6 +590,104 @@ func TestRunBackupToStdout(t *testing.T) {
 	}
 	if len(r.s3.puts) != 0 {
 		t.Errorf("%d objects put for a backup to stdout", len(r.s3.puts))
+	}
+}
+
+// TestRunOutputModes checks what each mode puts on stderr for a backup and a rename, where one flow fails, and that a
+// backup's stdout is the same JSON in all of them. The progress line needs stderr to be a terminal, and the JSON
+// not to go to stdout.
+func TestRunOutputModes(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	onlyStderr := func(f *os.File) bool { return f == os.Stderr }
+	var plain string // the default's stdout
+	for _, tt := range []struct {
+		name         string
+		args         []string // before the command
+		file         bool
+		terminal     func(*os.File) bool
+		stderr       string // in what the reporter wrote to stderr itself; "" for nothing written
+		plain        bool   // the progress is in the log
+		wantProgress bool   // a line is rewritten in place
+	}{
+		{name: "default, no terminal", plain: true},
+		{name: "default, in a terminal", file: true, terminal: onlyStderr, stderr: "Summary: ", wantProgress: true},
+		{name: "default, in a terminal, to stdout", terminal: onlyStderr, plain: true},
+		{name: "default, to a file, no terminal", file: true, plain: true},
+		{name: "quiet", args: []string{"--quiet"}, terminal: onlyStderr},
+		{name: "verbose", args: []string{"--verbose"}, terminal: onlyStderr, stderr: `level=DEBUG msg="Wrote flow \"example-flow\"" type=flows outcome=written`},
+		{name: "verbose, to a file", file: true, args: []string{"--verbose"}, terminal: onlyStderr, stderr: "level=INFO msg=Summary written="},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logged.Reset()
+			r := newTestRun()
+			r.terminal = tt.terminal
+			r.connect.errs = map[string]error{"ListQueues": errBoom}
+			args := append(slices.Clone(tt.args), "--instance", testInstanceID, "backup")
+			if tt.file {
+				args = append(args, "--file", t.TempDir())
+			}
+			var code int
+			out := captureStdout(t, func() { code = r.run(args...) })
+			if code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			stderr := r.stderr.String()
+			if !strings.Contains(stderr, tt.stderr) || (tt.stderr == "" && stderr != "") {
+				t.Errorf("stderr %q, want %q in it", stderr, tt.stderr)
+			}
+			if got := strings.Contains(stderr, "\rBacking up Flows"); got != tt.wantProgress {
+				t.Errorf("a progress line: %v, want %v", got, tt.wantProgress)
+			}
+			if got := strings.Contains(logged.String(), "Backing up Flows\n"); got != tt.plain {
+				t.Errorf("plain progress: %v, want %v, in %q", got, tt.plain, logged.String())
+			}
+			if !strings.Contains(logged.String(), errBoom.Error()) {
+				t.Errorf("the failure isn't in %q", logged.String())
+			}
+			if tt.file {
+				return
+			}
+			if plain == "" {
+				plain = out
+			}
+			if out == "" || out != plain {
+				t.Errorf("stdout differs from the default's:\n%s", out)
+			}
+		})
+	}
+
+	for _, quiet := range []bool{false, true} {
+		logged.Reset()
+		args := []string{"--instance", testInstanceID, "rename-flows", "--yes"}
+		if quiet {
+			args = append([]string{"--quiet"}, args...)
+		}
+		if code := newTestRun().run(args...); code != 0 {
+			t.Fatalf("rename-flows: exit %d", code)
+		}
+		if got := strings.Contains(logged.String(), "Renamed from "); got == quiet {
+			t.Errorf("rename-flows, quiet %v: logged %q", quiet, logged.String())
+		}
+	}
+}
+
+// TestIsTerminal checks a file and a pipe aren't taken for a terminal
+func TestIsTerminal(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd, wr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []*os.File{f, rd, wr} {
+		if isTerminal(f) {
+			t.Errorf("%s is taken for a terminal", f.Name())
+		}
+		_ = f.Close()
 	}
 }
 
@@ -872,6 +972,7 @@ func TestRunUsageErrors(t *testing.T) {
 	}{
 		{"unknown command", []string{"frobnicate"}, "expected command"},
 		{"unknown flag", []string{"backup", "--frobnicate"}, "unknown long flag"},
+		{"--quiet with --verbose", []string{"--quiet", "--verbose", "backup"}, "--quiet and --verbose can't be used together"},
 		{"restore without --type", []string{"restore", "backup.json"}, "--type not provided"},
 		{"restore with --type and --all", []string{"restore", "--type", "flows", "--all", "backup"}, "can't be used together"},
 		{"restore --all with --create", []string{"restore", "--all", "--create", "x", "backup"}, "--create names one object"},

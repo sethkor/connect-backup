@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -42,7 +41,7 @@ var evaluationFormUnions = []unionType{
 // never activated has none, so its latest version (a draft) is written. A draft newer than the active version isn't
 // backed up.
 func (cb ConnectBackup) backupEvaluationForms(ctx context.Context) error {
-	log.Println("Backing up Evaluation Forms")
+	cb.start(EvaluationForms, "Evaluation Forms")
 	var errs []error
 	err := eachPage(ctx, connect.NewListEvaluationFormsPaginator(cb.Svc, &connect.ListEvaluationFormsInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -78,7 +77,7 @@ func (cb ConnectBackup) backupEvaluationForm(ctx context.Context, v types.Evalua
 		return cb.done(EvaluationForms, fmt.Errorf("describe evaluation form %q: Connect returned no evaluation form",
 			title))
 	}
-	return cb.done(EvaluationForms, wrapf(cb.TheWriter.write(*f), "write evaluation form %q", title))
+	return cb.wrote(EvaluationForms, cb.TheWriter.write(*f), "evaluation form %q", title)
 }
 
 // restoreEvaluationForm restores an evaluation form file: its title, description, items and settings as a new version

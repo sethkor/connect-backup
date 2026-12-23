@@ -45,6 +45,12 @@ ARN, and in any Region if you back up a replica), and `connect:GetCrossRegionRou
 backup reports the failures and exits non-zero (the Lambda's run errors) until the policy is updated. An instance with
 no replica in another Region needs none of them: denied the list, its backup logs that and counts it as skipped.
 
+**Output** ([Output](backing-up.md#output), https://github.com/sethkor/connect-backup/issues/64).
+- A backup to a file or S3 in a terminal shows a progress line in place of a line per type. To stdout, or with stderr
+  going to a file or a pipe, its lines are as before. `--quiet` leaves only warnings and errors.
+- The Lambda's log lines are JSON, and its summary is one line: change any metric filter, alarm or query that matches the
+  old text. Each failed item now has a line of its own, at level `ERROR`.
+
 ## To v0.12.0 (from v0.11.1)
 **Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
 to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).

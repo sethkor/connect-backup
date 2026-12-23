@@ -30,7 +30,7 @@ type queueBackup struct {
 // addresses can't be listed, every queue is written without its own, and the one failure is returned, counted against
 // no queue.
 func (cb ConnectBackup) backupQueues(ctx context.Context) error {
-	log.Println("Backing up Queue")
+	cb.start(Queues, "Queue")
 	var errs []error
 	addresses, err := cb.emailAddressIndex(ctx)
 	if err != nil {
@@ -50,8 +50,8 @@ func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 					errs = append(errs, cb.describeFailed(Queues, err, "queue %q", name))
 					continue
 				}
-				errs = append(errs, cb.done(Queues, errors.Join(wrapf(err, "queue %q", name),
-					wrapf(cb.TheWriter.write(*queue), "write queue %q", name))))
+				errs = append(errs, cb.item(Queues, errors.Join(wrapf(err, "queue %q", name),
+					wrapf(cb.TheWriter.write(*queue), "write queue %q", name)), "queue %q", name))
 			}
 		}
 	})

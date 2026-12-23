@@ -7,7 +7,6 @@ package connect_backup
 import (
 	"context"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -48,7 +47,7 @@ type crossRegionRouting struct {
 // as skipped only when the instance has no replica, and so no groups to miss. Any other failure of the list, a refusal
 // after a group was listed included, is returned.
 func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
-	log.Println("Backing up Traffic Distribution Groups")
+	cb.start(TrafficDistributionGroups, "Traffic Distribution Groups")
 
 	var groups []types.TrafficDistributionGroupSummary
 	err := eachPage(ctx, connect.NewListTrafficDistributionGroupsPaginator(cb.Svc, &connect.ListTrafficDistributionGroupsInput{
@@ -60,8 +59,7 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 		if isAccessDenied(err) {
 			err = withoutPath(err) // the code alone: an IAM denial's message names the account and role
 		}
-		cb.tally.skip(TrafficDistributionGroups)
-		log.Printf("Skipped traffic distribution groups: %v", err)
+		cb.skipf(TrafficDistributionGroups, "traffic distribution groups: %v", err)
 		return nil
 	}
 	if err != nil {
@@ -140,9 +138,9 @@ func (cb ConnectBackup) backupTrafficDistributionGroup(ctx context.Context, g ty
 	} else if expected(usersErr) {
 		return cb.describeFailed(TrafficDistributionGroups, usersErr, "traffic distribution group %q: list its users", name)
 	}
-	return cb.done(TrafficDistributionGroups, errors.Join(
+	return cb.item(TrafficDistributionGroups, errors.Join(
 		wrapf(usersErr, "traffic distribution group %q: list its users", name),
-		wrapf(cb.TheWriter.write(b), "write traffic distribution group %q", name)))
+		wrapf(cb.TheWriter.write(b), "write traffic distribution group %q", name)), "traffic distribution group %q", name)
 }
 
 // trafficDistributionGroup describes the group whose ARN (or ID) is id
@@ -164,8 +162,7 @@ func (cb ConnectBackup) skipNotActive(g *types.TrafficDistributionGroup, name st
 	if g.Status == types.TrafficDistributionGroupStatusActive {
 		return false
 	}
-	cb.tally.skip(TrafficDistributionGroups)
-	log.Printf("Skipped traffic distribution group %q: its status is %s, not ACTIVE", name, g.Status)
+	cb.skipf(TrafficDistributionGroups, "traffic distribution group %q: its status is %s, not ACTIVE", name, g.Status)
 	return true
 }
 
@@ -173,12 +170,11 @@ func (cb ConnectBackup) skipNotActive(g *types.TrafficDistributionGroup, name st
 // instance with global routing on: one it refuses, or finds nothing for, writes nothing and is counted as skipped. (The
 // instance itself is there: its groups were just listed.)
 func (cb ConnectBackup) backupCrossRegionRouting(ctx context.Context) error {
-	log.Println("Backing up Cross-Region Routing")
+	cb.start(CrossRegionRouting, "Cross-Region Routing")
 
 	o, err := cb.Svc.GetCrossRegionRouting(ctx, &connect.GetCrossRegionRoutingInput{InstanceId: cb.ConnectInstance.Id})
 	if err != nil && (notAvailable(err) || expected(err)) {
-		cb.tally.skip(CrossRegionRouting)
-		log.Printf("Skipped cross-region routing: %v", err)
+		cb.skipf(CrossRegionRouting, "cross-region routing: %v", err)
 		return nil
 	}
 	if err != nil {

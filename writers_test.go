@@ -402,7 +402,7 @@ func TestWriteFileTightensBeforeWriting(t *testing.T) {
 		return os.Chmod(n, mode)
 	}
 
-	if err := writeFile(name, []byte("new")); err != nil {
+	if err := writeFile(name, []byte("new"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"old"}; !reflect.DeepEqual(contentAtChmod, want) {
@@ -452,7 +452,7 @@ func TestWriteFileChmodFailureLoggedOnce(t *testing.T) {
 	}
 
 	for _, name := range names {
-		if err := writeFile(name, []byte("new")); err != nil {
+		if err := writeFile(name, []byte("new"), nil); err != nil {
 			t.Fatalf("writeFile(%q) = %v, want the backup to go on", name, err)
 		}
 		if b, _ := os.ReadFile(name); string(b) != "new" {

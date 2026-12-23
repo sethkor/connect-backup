@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"slices"
 
@@ -30,7 +29,7 @@ type securityProfileBackup struct {
 // agents, to one file named for the profile. A profile whose describe or any list fails isn't written: half a
 // profile would restore as one that allows less.
 func (cb ConnectBackup) backupSecurityProfiles(ctx context.Context) error {
-	log.Println("Backing up Security Profiles")
+	cb.start(SecurityProfiles, "Security Profiles")
 	var errs []error
 	err := eachPage(ctx, connect.NewListSecurityProfilesPaginator(cb.Svc, &connect.ListSecurityProfilesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -42,8 +41,8 @@ func (cb ConnectBackup) backupSecurityProfiles(ctx context.Context) error {
 				errs = append(errs, cb.describeFailed(SecurityProfiles, err, "security profile %q", name))
 				continue
 			}
-			errs = append(errs, cb.done(SecurityProfiles,
-				wrapf(cb.TheWriter.write(*profile), "write security profile %q", name)))
+			errs = append(errs, cb.wrote(SecurityProfiles,
+				cb.TheWriter.write(*profile), "security profile %q", name))
 		}
 	})
 	if err != nil {

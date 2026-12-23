@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -35,7 +34,7 @@ type taskTemplateBackup struct {
 // backupTaskTemplates gets every task template, active and inactive, and writes each to its own file, named for the
 // template: its fields and the flows it names are only in GetTaskTemplate's answer, not the list's
 func (cb ConnectBackup) backupTaskTemplates(ctx context.Context) error {
-	log.Println("Backing up Task Templates")
+	cb.start(TaskTemplates, "Task Templates")
 	var errs []error
 	err := eachPage(ctx, connect.NewListTaskTemplatesPaginator(cb.Svc, &connect.ListTaskTemplatesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -69,7 +68,7 @@ func (cb ConnectBackup) backupTaskTemplate(ctx context.Context, v types.TaskTemp
 		Fields: t.Fields, InstanceId: t.InstanceId, LastModifiedTime: t.LastModifiedTime,
 		SelfAssignFlowId: t.SelfAssignFlowId, Status: t.Status, Tags: t.Tags,
 	}
-	return cb.done(TaskTemplates, wrapf(cb.TheWriter.write(b), "write task template %q", name))
+	return cb.wrote(TaskTemplates, cb.TheWriter.write(b), "task template %q", name)
 }
 
 // restoreTaskTemplate restores a task template file (as GetTaskTemplate gives it) in place, by the template's ID (in

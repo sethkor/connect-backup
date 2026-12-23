@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -58,10 +57,10 @@ type audioWriter interface {
 // backupPrompts describes every prompt and writes each to its own file, with its audio next to it when the writer
 // keeps audio
 func (cb ConnectBackup) backupPrompts(ctx context.Context) error {
-	log.Println("Backing up Prompts")
+	cb.start(Prompts, "Prompts")
 	aw, keepsAudio := cb.TheWriter.(audioWriter)
 	if !keepsAudio {
-		log.Println("Prompt audio isn't written to stdout: only the prompts' JSON is")
+		cb.warnf("Prompt audio isn't written to stdout: only the prompts' JSON is")
 	}
 	var errs []error
 	err := eachPage(ctx, connect.NewListPromptsPaginator(cb.Svc, &connect.ListPromptsInput{
@@ -90,7 +89,7 @@ func (cb ConnectBackup) backupPrompt(ctx context.Context, v types.PromptSummary,
 	if result.Prompt == nil || result.Prompt.Name == nil {
 		return cb.done(Prompts, fmt.Errorf("describe prompt %q: Connect returned no prompt", name))
 	}
-	if err := cb.done(Prompts, wrapf(cb.TheWriter.write(*result.Prompt), "write prompt %q", name)); err != nil || aw == nil {
+	if err := cb.wrote(Prompts, cb.TheWriter.write(*result.Prompt), "prompt %q", name); err != nil || aw == nil {
 		return err
 	}
 	return cb.backupPromptAudio(ctx, *result.Prompt, aw)
@@ -110,7 +109,7 @@ func (cb ConnectBackup) backupPromptAudio(ctx context.Context, prompt types.Prom
 	if err != nil {
 		return cb.done(PromptAudio, fmt.Errorf("download prompt %q's audio: %w", name, err))
 	}
-	return cb.done(PromptAudio, wrapf(aw.writePromptAudio(name, audio), "write prompt %q's audio", name))
+	return cb.wrote(PromptAudio, aw.writePromptAudio(name, audio), "prompt %q's audio", name)
 }
 
 // downloadPromptAudio fetches the audio at presigned, a GetPromptFile URL. No error it returns holds the URL.

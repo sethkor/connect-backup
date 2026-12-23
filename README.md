@@ -91,7 +91,8 @@ connect-backup --instance <other-id> restore --all --dry-run s3://my-bucket/back
 
 Without `--instance`, `backup` backs up every instance in the account and Region. `--profile` and `--region` choose the
 AWS profile and Region. The other command, `rename-flows`, prefixes the names of Connect's
-demo flows so they sort last ([more](docs/faq.md#renaming-all-the-contact-flows)).
+demo flows so they sort last ([more](docs/faq.md#renaming-all-the-contact-flows)). `--quiet` prints only
+warnings and errors, and `--verbose` a line for each item ([Output](docs/backing-up.md#output)).
 
 `connect-backup --help` lists the commands, and `connect-backup backup --help` (or `restore --help`, or
 `rename-flows --help`) every option of one.

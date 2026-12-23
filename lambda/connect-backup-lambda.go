@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -47,16 +47,20 @@ var awsHandler = handler{
 	s3:         func(cfg aws.Config) connect_backup.S3API { return s3.NewFromConfig(cfg) },
 }
 
+// logger writes a JSON line for each record, to stderr, which CloudWatch Logs keeps. At info level it has each resource
+// type, skipped item, warning, failure and the summary, but not each item written.
+var logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+
 func HandleRequest(ctx context.Context, backupRequest Request) (Response, error) {
 	return awsHandler.handle(ctx, backupRequest)
 }
 
 func (h handler) handle(ctx context.Context, backupRequest Request) (Response, error) {
-	log.Print(backupRequest)
+	logger.Info("Request", "request", backupRequest)
 
 	cfg, err := h.loadConfig(ctx, "", "")
 	if err != nil {
-		log.Println("Could not load the AWS configuration: " + err.Error())
+		logger.Error("Could not load the AWS configuration", "error", err)
 		return Response{Answer: "Could not load the AWS configuration"}, err
 	}
 	svc := h.connect(cfg)
@@ -65,22 +69,22 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 	if instanceId == "" {
 		instanceId = os.Getenv("CONNECT_INSTANCE_ID")
 		if instanceId == "" {
-			log.Println("No Connect instance ID passed in either the event or as an environment variable CONNECT_INSTANCE_ID")
+			logger.Warn("No Connect instance ID passed in either the event or as an environment variable CONNECT_INSTANCE_ID")
 		}
-		log.Println("The ConnectInstanceId in the event was blank, using the environment var CONNECT_INSTANCE_ID")
+		logger.Info("The ConnectInstanceId in the event was blank, using the environment var CONNECT_INSTANCE_ID")
 	}
 	if instanceId != "" {
-		log.Println("Connect Instance: " + instanceId)
+		logger.Info("Connect Instance", "instance", instanceId)
 	}
 	s3destination := backupRequest.S3DestURL
 	if s3destination == "" {
 		s3destination = os.Getenv("S3_DEST_URL")
 		if s3destination == "" {
 			err := errors.New("no S3DestURL passed in either the event or as an environment variable S3_DEST_URL")
-			log.Println(err)
+			logger.Error(err.Error())
 			return Response{Answer: "No S3DestURL passed in either the event or as an environment variable S3_DEST_URL"}, err
 		}
-		log.Println("The S3DestURL in the event was blank, using the environment var S3_DEST_URL")
+		logger.Info("The S3DestURL in the event was blank, using the environment var S3_DEST_URL")
 	}
 
 	s3Url, err := url.Parse(s3destination)
@@ -88,18 +92,16 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 		err = fmt.Errorf("the S3 URL %q is not an s3:// URL", s3destination)
 	}
 	if err != nil {
-		log.Println("There was an error parsing the S3 URL: " + err.Error())
+		logger.Error("There was an error parsing the S3 URL", "error", err)
 		return Response{Answer: "The S3 URL passed in the event or the environment variable S3_DEST_URL was malformed"}, err
 	}
-	log.Println("S3 URL: " + s3Url.String())
+	logger.Info("S3 URL", "url", s3Url.String())
 
 	flowsRaw := boolSetting("FlowsRaw", backupRequest.FlowsRaw, "FLOWS_RAW")
 	versions := boolSetting("Versions", backupRequest.Versions, "VERSIONS")
 	bucketOwnerFullControl := boolSetting("BucketOwnerFullControl", backupRequest.BucketOwnerFullControl,
 		"BUCKET_OWNER_FULL_CONTROL")
-	log.Println("FlowsRaw : " + strconv.FormatBool(flowsRaw))
-	log.Println("Versions : " + strconv.FormatBool(versions))
-	log.Println("BucketOwnerFullControl : " + strconv.FormatBool(bucketOwnerFullControl))
+	logger.Info("Settings", "FlowsRaw", flowsRaw, "Versions", versions, "BucketOwnerFullControl", bucketOwnerFullControl)
 
 	//connectSvc := connect.New(sess)
 	//result, err := connectSvc.DescribeInstance(&connect.DescribeInstanceInput{
@@ -123,6 +125,7 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 		},
 		RawFlow:     flowsRaw,
 		AllVersions: versions,
+		Reporter:    connect_backup.SlogReporter(logger),
 	}
 
 	return runBackup(ctx, cb)
@@ -134,16 +137,16 @@ func boolSetting(name string, event *bool, env string) bool {
 	if event != nil {
 		return *event
 	}
-	log.Printf("The %s in the event was blank, using the environment var %s", name, env)
+	logger.Info(fmt.Sprintf("The %s in the event was blank, using the environment var %s", name, env))
 
 	envString := os.Getenv(env)
 	if envString == "" {
-		log.Printf("No %s passed in either the event or as an environment variable %s, I am setting this to false and continuing", name, env)
+		logger.Info(fmt.Sprintf("No %s passed in either the event or as an environment variable %s, I am setting this to false and continuing", name, env))
 		return false
 	}
 	value, err := strconv.ParseBool(envString)
 	if err != nil {
-		log.Printf("The %s env variable was not a bool that can be parsed, I am setting this to false and continuing", env)
+		logger.Warn(fmt.Sprintf("The %s env variable was not a bool that can be parsed, I am setting this to false and continuing", env))
 		return false
 	}
 	return value
@@ -152,9 +155,9 @@ func boolSetting(name string, event *bool, env string) bool {
 // runBackup backs up and answers. Any failure, a partial one included, is returned, so the invocation fails.
 func runBackup(ctx context.Context, cb connect_backup.ConnectBackup) (Response, error) {
 	if err := cb.Backup(ctx); err != nil {
-		log.Println("There was an error performing the backup")
+		logger.Error("There was an error performing the backup", "error", err)
 		if hint := connect_backup.PermissionHint(err, ""); hint != "" {
-			log.Println(hint)
+			logger.Warn(hint)
 		}
 		return Response{Answer: "There was an error performing the backup"}, err
 	}

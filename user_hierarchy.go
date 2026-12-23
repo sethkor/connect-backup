@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -49,7 +48,7 @@ func hierarchyGroupFiles(groups []types.HierarchyGroup, listed map[string]string
 // backupUserHierarchyGroups writes each hierarchy group to a file, once all are described: a file's name depends on
 // whether another group has the group's name (hierarchyGroupFiles)
 func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
-	log.Println("Backing up user Hierarchy Groups")
+	cb.start(UserHierarchyGroups, "user Hierarchy Groups")
 	var errs []error
 	var groups []types.HierarchyGroup
 	listed := map[string]string{} // names by ID
@@ -81,14 +80,14 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 			wrapf(err, "list user hierarchy groups, so none is backed up")))...)
 	}
 	for i, file := range hierarchyGroupFiles(groups, listed) {
-		errs = append(errs, cb.done(UserHierarchyGroups,
-			wrapf(cb.TheWriter.write(file), "write user hierarchy group %q", aws.ToString(groups[i].Name))))
+		errs = append(errs, cb.wrote(UserHierarchyGroups,
+			cb.TheWriter.write(file), "user hierarchy group %q", aws.ToString(groups[i].Name)))
 	}
 	return errors.Join(errs...)
 }
 
 func (cb ConnectBackup) backupUserHierarchyStructure(ctx context.Context) error {
-	log.Println("Backing up Hierarchy Structures")
+	cb.start(UserHierarchyStructure, "Hierarchy Structures")
 
 	result, err := cb.Svc.DescribeUserHierarchyStructure(ctx, &connect.DescribeUserHierarchyStructureInput{
 		InstanceId: cb.ConnectInstance.Id,

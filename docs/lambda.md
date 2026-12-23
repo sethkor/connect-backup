@@ -60,3 +60,16 @@ make sam-remove
 ```
 but remember to make sure your bucket is empty first (including all object versions) otherwise you won't be able to drop
 the stack.
+
+## Logs
+The Lambda logs a JSON line for each thing it says, so CloudWatch Logs Insights can query them: `level` is `ERROR` for
+each item that failed, `WARN` for a warning and `INFO` for the rest, and an item's line has its `type` and `outcome`
+(`failed` or `skipped`; items written are only counted). The line whose `msg` is `Summary` has the backup's `written`,
+`failed` and `skipped` totals and, under `types`, each resource type's. When the backup fails, the Lambda runtime adds
+the error it returned as a line of its own, which isn't in this format.
+
+To count failed items in an alarm or query, match `outcome` = `failed`, not `level` = `ERROR`: a failed backup also logs
+one `ERROR` line holding all its failures, and a bad setting or destination is an `ERROR` too. A backup that failed before
+its first item (the instance wasn't found, say) has a `Summary` of zeros, and one that couldn't list what other items
+refer to (the email addresses queues name, the flows of phone numbers) fails with no `failed` item, so to catch every failed run, alarm on the
+function's `Errors` metric.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
@@ -34,6 +35,8 @@ type cli struct {
 	profile  *string
 	region   *string
 	instance *string
+	quiet    *bool
+	verbose  *bool
 
 	backup      *kingpin.CmdClause
 	file        *string
@@ -71,6 +74,8 @@ func newCLI() *cli {
 	c.profile = app.Flag("profile", "AWS credentials/config file profile to use").String()
 	c.region = app.Flag("region", "AWS region").String()
 	c.instance = app.Flag("instance", "The AWS Connect instance id to backup").String()
+	c.quiet = app.Flag("quiet", "Print only warnings and errors, on stderr").Default("false").Bool()
+	c.verbose = app.Flag("verbose", "Log each item backed up, and a restore's progress, as structured lines on stderr").Default("false").Bool()
 
 	c.backup = app.Command("backup", "Backup your instance")
 	c.file = c.backup.Flag("file", "Write output to file with the provided path").ExistingDir()
@@ -107,10 +112,13 @@ type deps struct {
 	loadConfig func(ctx context.Context, profile, region string) (aws.Config, error)
 	connect    func(aws.Config) connect_backup.ConnectAPI
 	s3         func(aws.Config) connect_backup.S3API
-	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers
+	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers, and the progress line and
+	// rename-flows' question in place of os.Stderr
 	stderr io.Writer
 	// stdin, when set, takes the place of the terminal rename-flows' confirmation is read from
 	stdin io.Reader
+	// terminal, when set, reports whether a stream is a terminal; unset, none is
+	terminal func(*os.File) bool
 	// terminate, when set, replaces kingpin's os.Exit, which it calls itself for --help, --version and no command
 	// (usage, then exit 0)
 	terminate func(int)
@@ -121,7 +129,34 @@ func awsDeps() deps {
 		loadConfig: connect_backup.LoadAWSConfig,
 		connect:    func(cfg aws.Config) connect_backup.ConnectAPI { return connect.NewFromConfig(cfg) },
 		s3:         func(cfg aws.Config) connect_backup.S3API { return s3.NewFromConfig(cfg) },
+		terminal:   isTerminal,
 	}
+}
+
+// isTerminal reports whether f is a terminal: a character device, as the standard library sees one, that isn't said to
+// be a dumb one. The null device is one too, where what's printed doesn't matter.
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"
+}
+
+// reporter is where command's progress goes: --quiet, --verbose, or by default a progress line for a backup in a terminal
+// and plain lines (nil) for anything else. A backup to stdout gets plain lines too: its JSON, or what a pipe makes of it, may
+// go to the same terminal, where the progress line would run into it.
+func (c *cli) reporter(command string, d deps) connect_backup.Reporter {
+	var out io.Writer = os.Stderr
+	if d.stderr != nil {
+		out = d.stderr
+	}
+	switch {
+	case *c.quiet:
+		return connect_backup.QuietReporter()
+	case *c.verbose:
+		return connect_backup.SlogReporter(slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	case command == c.backup.FullCommand() && (*c.file != "" || *c.s3 != nil) && d.terminal != nil && d.terminal(os.Stderr):
+		return connect_backup.TerminalReporter(out)
+	}
+	return nil
 }
 
 func main() {
@@ -143,6 +178,10 @@ func run(ctx context.Context, args []string, d deps) int {
 	command, err := c.app.Parse(args)
 	if err != nil {
 		c.app.Errorf("%s, try --help", err)
+		return 1
+	}
+	if *c.quiet && *c.verbose {
+		c.app.Errorf("%s", "--quiet and --verbose can't be used together")
 		return 1
 	}
 	if command == c.backup.FullCommand() {
@@ -199,6 +238,7 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			Svc:         d.connect(cfg),
 			RawFlow:     *c.rawFlow,
 			AllVersions: *c.versions,
+			Reporter:    c.reporter(command, d),
 		}
 
 		if *c.flowName == "" {
@@ -219,6 +259,7 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			CreateMissing:     *c.createMissing,
 			RemoveExtras:      *c.removeExtras,
 			RepublishVersions: *c.republish,
+			Reporter:          c.reporter(command, d),
 
 			IntoAnotherInstance: *c.intoAnother,
 		}
@@ -243,11 +284,14 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 type renameMode struct {
 	dryRun, yes bool
 	confirm     func(question string) (bool, error)
+	// reporter takes each rename made, or that there was none to make
+	reporter connect_backup.Reporter
 }
 
 // renameMode reads the mode from the flags: --dry-run renames nothing, and --yes doesn't ask
 func (c *cli) renameMode(d deps) renameMode {
-	m := renameMode{dryRun: *c.renameDryRun, yes: *c.yes}
+	m := renameMode{dryRun: *c.renameDryRun, yes: *c.yes,
+		reporter: c.reporter(c.renameFlows.FullCommand(), d)}
 	if !*c.yes {
 		var in io.Reader = os.Stdin
 		if d.stdin != nil {
@@ -299,13 +343,13 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 	cb := connect_backup.ConnectBackup{
 		ConnectInstance: *result.Instance,
 		Svc:             svc,
+		Reporter:        mode.reporter,
 	}
 	renames, err := cb.PlanRenameFlows(ctx, prefix, allFlows)
 	if err != nil {
 		return err
 	}
 	if len(renames) == 0 {
-		log.Println("No flows to rename")
 		return nil
 	}
 	if mode.dryRun || !mode.yes {

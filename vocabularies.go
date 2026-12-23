@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -21,7 +20,7 @@ import (
 // counted as skipped: it's still being made (the next backup has it), Connect couldn't make it from its content (nor
 // could a restore), or it's being deleted.
 func (cb ConnectBackup) backupVocabularies(ctx context.Context) error {
-	log.Println("Backing up Vocabularies")
+	cb.start(Vocabularies, "Vocabularies")
 	var errs []error
 	err := eachPage(ctx, connect.NewSearchVocabulariesPaginator(cb.Svc, &connect.SearchVocabulariesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -63,23 +62,22 @@ func (cb ConnectBackup) backupVocabulary(ctx context.Context, summary types.Voca
 		// Written without it, there would be nothing to restore
 		return cb.done(Vocabularies, fmt.Errorf("describe vocabulary %q: Connect returned no content", name))
 	}
-	return cb.done(Vocabularies, wrapf(cb.TheWriter.write(*v), "write vocabulary %q", name))
+	return cb.wrote(Vocabularies, cb.TheWriter.write(*v), "vocabulary %q", name)
 }
 
 // skipVocabulary logs and counts a vocabulary that isn't backed up because of its state
 func (cb ConnectBackup) skipVocabulary(name string, state types.VocabularyState, reason *string) {
-	cb.tally.skip(Vocabularies)
 	why := ""
 	if r := aws.ToString(reason); r != "" {
 		why = ": " + r
 	}
-	log.Printf("Skipped vocabulary %q: it's %s, not %s%s", name, state, types.VocabularyStateActive, why)
+	cb.skipf(Vocabularies, "vocabulary %q: it's %s, not %s%s", name, state, types.VocabularyStateActive, why)
 }
 
 // backupDefaultVocabularies writes common/default-vocabularies.json: the vocabulary each language uses by default, []
 // when none is set
 func (cb ConnectBackup) backupDefaultVocabularies(ctx context.Context) error {
-	log.Println("Backing up Default Vocabularies")
+	cb.start(DefaultVocabularies, "Default Vocabularies")
 
 	all := []types.DefaultVocabulary{}
 	err := eachPage(ctx, connect.NewListDefaultVocabulariesPaginator(cb.Svc, &connect.ListDefaultVocabulariesInput{
@@ -254,7 +252,7 @@ func (cr *ConnectRestore) awaitVocabulary(ctx context.Context, svc ConnectAPI, i
 				"restore again later to check it", name, v.State, vocabularyWait)
 		}
 		if waited == 0 {
-			log.Printf("Waiting for Connect to make vocabulary %q, up to %s", name, vocabularyWait)
+			cr.progressf("Waiting for Connect to make vocabulary %q, up to %s", name, vocabularyWait)
 		}
 		if err := sleep(ctx, vocabularyPoll); err != nil {
 			return nil, fmt.Errorf("stopped waiting for vocabulary %q, which Connect goes on making: %w", name, err)
