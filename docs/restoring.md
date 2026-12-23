@@ -288,7 +288,8 @@ refused: back up again). In place, the hours get the backup's name, description,
 with exactly the backup's overrides: one the backup doesn't hold is deleted, one that differs is updated, one that's
 gone is made again (with a new ID), and one that matches is left alone. An override that's already over has no effect
 any more, so if Connect refuses to make or change one, it's left out, or left as it is, with a warning, and the restore
-still succeeds (exit status 0). One that repeats never counts as over, so refusing it stops the restore. The hours they inherit from (their parents)
+still succeeds (exit status 0). One moved since the backup to a date that hasn't passed isn't over, and one that
+repeats never counts as over: refusing either stops the restore. The hours they inherit from (their parents)
 and the hours that inherit from them (their children) are linked and unlinked to match the backup, so restoring one
 hours file can change another's parents. With `--create`, new hours are made under the new name with the backup's
 overrides and parents; the children stay with the hours they were backed up from. The parents and children are matched
@@ -395,17 +396,18 @@ as they are, with a warning. From S3, a restore that may not list the bucket get
 refused instead, before any change.
 
 ## How are task templates and views restored?
-A task template restores in place by its ID (in another instance, the template of its name there), or with
-`--create NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names
-(its flow and self-assign flow) and the flow module its wrap-up hook runs, each mapped to the flow or module of the same
-name in the instance restored into, which must exist there. The backup's fields are sent as the whole list; a default
-quick connect (the ID or ARN in a `QUICK_CONNECT` field's default value) is mapped to the one of the same name, or left
-out with a warning when there's none, and any other default is sent as it is. Constraint and default lists the backup
-lacks are sent empty, as Connect
-refuses them missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes a missing template
-right after the flows it names are made (saved), naming them but not its wrap-up module (Connect refuses a template
-naming no flow), so a flow can name the template, and restores it whole once those flows are published and the
-modules made.
+A task template restores in place by its ID (in another instance, the template of its name there), or with `--create
+NAME` as a new one: its description, fields, their defaults and constraints, status and the flows it names (its flow
+and self-assign flow) and the flow module its wrap-up hook runs, each mapped to the flow or module of the same name in
+the instance restored into, which must exist there. The backup's fields are sent as the whole list; a default quick
+connect (the ID or ARN in a `QUICK_CONNECT` field's default value) is, in another instance, mapped to the one of the
+same name, or left out with a warning when there's none. In the instance the backup came from it's sent as it is,
+without checking that it still exists (one `--create-missing` has just made again gets its new ID). Any other default
+is sent as it is in either. Constraint and default lists the backup lacks are sent empty, as Connect refuses them
+missing. Connect's create takes no tags, so a new template is tagged once made. `restore --all --create-missing` makes
+a missing template right after the flows it names are made (saved), naming them but not its wrap-up module (Connect
+refuses a template naming no flow), so a flow can name the template, and restores it whole once those flows are
+published and the modules made.
 
 A view restores its name, description and content (its template and actions; Connect works out the input schema),
 with its status, from the top of its file: a published view (`Status: PUBLISHED`, its newest content the published

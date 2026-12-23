@@ -374,6 +374,29 @@ func TestHandleErrors(t *testing.T) {
 	}
 }
 
+// TestHandlePermissionHint checks a backup Connect denies a call logs where the IAM actions are listed, and one that fails
+// some other way doesn't
+func TestHandlePermissionHint(t *testing.T) {
+	old := logger
+	t.Cleanup(func() { logger = old })
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{{&types.AccessDeniedException{}, true}, {errBoom, false}} {
+		clearEnv(t)
+		var out bytes.Buffer
+		logger = slog.New(slog.NewJSONHandler(&out, nil))
+		th := newTestHandler()
+		th.connect.errs = map[string]error{"ListQueues": tt.err}
+		if _, err := th.handle(Request{S3DestURL: "s3://" + testBucket}); !errors.Is(err, tt.err) {
+			t.Errorf("handle() = %v, want it to wrap %v", err, tt.err)
+		}
+		if got := strings.Contains(out.String(), "README.md#upgrading"); got != tt.want {
+			t.Errorf("%v: hint %v, want %v, in the log %s", tt.err, got, tt.want, out.String())
+		}
+	}
+}
+
 // TestHandleLogsJSON checks an invocation logs JSON lines alone: a failure at error level, one summary with its counts,
 // and no line for each item written
 func TestHandleLogsJSON(t *testing.T) {

@@ -111,28 +111,32 @@ func restoreHoursInto(t *testing.T, data []byte, dst *fakeConnect) error {
 	return cr.Restore(context.Background())
 }
 
-// TestRestoreHoursInPlace restores the fake instance's hours over hours that drifted from the backup: an override
-// changed, one deleted and one added, a parent added, and its children swapped for another. The restore must put back
-// exactly the backup's overrides, parents and children, and leave alone what already matches.
-func TestRestoreHoursInPlace(t *testing.T) {
-	data := readHours(t, &fakeConnect{})
-	backedUp := slices.Concat(testHoursOverridePages()...)
-
-	changed := backedUp[0]
+// driftedHours is the fake instance's hours after they drifted from the backup: an override changed, one deleted and one
+// added, a parent added, and its children swapped for another
+func driftedHours() *fakeHours {
+	changed := slices.Concat(testHoursOverridePages()...)[0]
 	changed.Description = aws.String("changed since the backup")
 	extra := types.HoursOfOperationOverride{
 		HoursOfOperationOverrideId: aws.String(testExtraOverrideID), HoursOfOperationId: aws.String(testHoursID),
 		Name: aws.String("example-extra"), EffectiveFrom: aws.String("2099-01-01"), EffectiveTill: aws.String("2099-01-01"),
 		OverrideType: types.OverrideTypeClosed,
 	}
-	dst := &fakeConnect{hoursFake: &fakeHours{
+	return &fakeHours{
 		hours: &types.HoursOfOperation{
 			HoursOfOperationId: aws.String(testHoursID), Name: aws.String("example-hours"),
 			ParentHoursOfOperations: []types.HoursOfOperationsIdentifier{{Id: aws.String(testParentHoursID)}},
 		},
 		overrides: [][]types.HoursOfOperationOverride{{extra}, {changed}},
 		children:  [][]types.HoursOfOperationsIdentifier{{{Id: aws.String(testOtherChildID)}}},
-	}}
+	}
+}
+
+// TestRestoreHoursInPlace restores the fake instance's hours over driftedHours. The restore must put back exactly the
+// backup's overrides, parents and children, and leave alone what already matches.
+func TestRestoreHoursInPlace(t *testing.T) {
+	data := readHours(t, &fakeConnect{})
+	backedUp := slices.Concat(testHoursOverridePages()...)
+	dst := &fakeConnect{hoursFake: driftedHours()}
 	if err := restoreHoursInto(t, data, dst); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +224,54 @@ func TestRestoreHoursStopsAtFailure(t *testing.T) {
 	}
 	if n := len(dst.calls); n != 2 {
 		t.Errorf("calls %s, want the hours update and the failed override update", describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreHoursEachFailure checks a failure of a call that changes hours, in place over driftedHours and with --create,
+// stops the restore there, saying what it was doing: each such call but adding a parent, and updating an override
+// (TestRestoreHoursStopsAtFailure). So does a describe that answers with no hours.
+func TestRestoreHoursEachFailure(t *testing.T) {
+	data := readHours(t, &fakeConnect{})
+	for _, tt := range []struct {
+		name, call, create string // create is --create's name, "" in place
+		noHours            bool
+		noParent           bool // the instance's hours have no parent to remove, so a child is the first removed
+		calls              int  // made, the failed one included
+		want               string
+	}{
+		{name: "update the hours", call: "UpdateHoursOfOperation", calls: 1, want: "update hours of operation:"},
+		{name: "delete an override", call: "DeleteHoursOfOperationOverride", calls: 2, want: `delete hours of operation override "example-extra"`},
+		{name: "make an override", call: "CreateHoursOfOperationOverride", calls: 4, want: "create hours of operation override"},
+		{name: "no hours in the answer", noHours: true, calls: 4, want: "no hours of operation in the answer"},
+		{name: "remove a parent", call: "DisassociateHoursOfOperations", calls: 5, want: "remove parent hours"},
+		{name: "remove a child", call: "DisassociateHoursOfOperations", noParent: true, calls: 5, want: "remove child hours"},
+		{name: "add a child", call: "AssociateHoursOfOperations", calls: 7, want: "add child hours"},
+		{name: "make hours", call: "CreateHoursOfOperation", create: "example-copy", calls: 1, want: "create hours of operation:"},
+		{name: "make new hours' override", call: "CreateHoursOfOperationOverride", create: "example-copy", calls: 2,
+			want: "create hours of operation override"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "example-hours"+jsonExtn)
+			if err := os.WriteFile(source, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dst := &fakeConnect{hoursFake: driftedHours(), noHours: tt.noHours}
+			if tt.noParent {
+				dst.hoursFake.hours.ParentHoursOfOperations = nil
+			}
+			if tt.call != "" {
+				dst.errs = map[string]error{tt.call: errBoom}
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: HoursOfOperation,
+				NewName: tt.create, ConnectSvc: dst}
+			err := cr.Restore(context.Background())
+			if err == nil || !strings.Contains(err.Error(), tt.want) || tt.call != "" && !errors.Is(err, errBoom) {
+				t.Errorf("Restore() = %v, want %q in it", err, tt.want)
+			}
+			if len(dst.calls) != tt.calls {
+				t.Errorf("calls %s, want %d", describeCalls(dst.calls), tt.calls)
+			}
+		})
 	}
 }
 
