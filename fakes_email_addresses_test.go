@@ -34,10 +34,11 @@ func testEmailAddresses() []emailAddressBackup {
 		address(testOtherEmailID, "sales@example.com")}
 }
 
-// checkEmailPage refuses a page size outside 1 to 100, an unset one included, as Connect does for SearchEmailAddresses
-func checkEmailPage(n *int32) error {
-	if v := aws.ToInt32(n); v < 1 || v > 100 {
-		return &types.InvalidRequestException{Message: aws.String(fmt.Sprintf("fake: maxResults %d isn't 1 to 100", v))}
+// checkEmailPage refuses a page size outside 1 to most, an unset one included, as Connect does: most is 100 for
+// SearchEmailAddresses and 50 for ListQueueEmailAddresses
+func checkEmailPage(n *int32, most int32) error {
+	if v := aws.ToInt32(n); v < 1 || v > most {
+		return &types.InvalidRequestException{Message: aws.String(fmt.Sprintf("fake: maxResults %d isn't 1 to %d", v, most))}
 	}
 	return nil
 }
@@ -47,7 +48,7 @@ func (f *fakeConnect) SearchEmailAddresses(_ context.Context, in *connect.Search
 	if err := f.errs["SearchEmailAddresses"]; err != nil {
 		return nil, err
 	}
-	if err := checkEmailPage(in.MaxResults); err != nil {
+	if err := checkEmailPage(in.MaxResults, 100); err != nil {
 		return nil, err
 	}
 	if f.noEmailAddresses {
@@ -97,7 +98,7 @@ func (f *fakeConnect) ListQueueEmailAddresses(_ context.Context, in *connect.Lis
 	if err := f.errs["ListQueueEmailAddresses"]; err != nil {
 		return nil, err
 	}
-	if err := checkEmailPage(in.MaxResults); err != nil {
+	if err := checkEmailPage(in.MaxResults, 50); err != nil {
 		return nil, err
 	}
 	page, next, err := pageOf(testQueueEmailAddressPages(), in.NextToken)
