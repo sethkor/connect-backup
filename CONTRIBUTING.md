@@ -225,7 +225,9 @@ at least one in the source instance outside this repo, and give the role
 The restore check makes another address on the same domain, restores that one and deletes it, which needs
 `connect:CreateEmailAddress` and `connect:DeleteEmailAddress` too. The address you made is only read. The next run's
 check deletes one a stopped run left. Give no address a flow for its inbound mail: a flow can send email.
-The check that Connect makes no address on a domain that isn't set up needs only `connect:CreateEmailAddress` (and, in
+Making one also needs what Connect calls with the role's permissions, listed in the `email-addresses` row of the
+[restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows): without them the check is skipped, saying so.
+The check that Connect makes no address on a domain that isn't set up needs the same (and, in
 case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAddress`).
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore

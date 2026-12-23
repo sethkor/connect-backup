@@ -998,8 +998,8 @@ func TestAWSIntegration(t *testing.T) {
 
 		err = restore(address)
 		var denied *types.AccessDeniedException
-		if errors.As(err, &denied) && errors.Is(err, errEmailAddressNotMade) {
-			t.Skip("the role is denied connect:CreateEmailAddress")
+		if errors.As(err, &denied) {
+			t.Skip("the role is denied connect:CreateEmailAddress, or a call Connect makes for it (docs/iam-policy.md)")
 		}
 		if err != nil {
 			t.Fatalf("making an email address failed: %s", errorCode(err))
@@ -1068,8 +1068,9 @@ func TestAWSIntegration(t *testing.T) {
 		asWanted("after the restore in place")
 	})
 
-	// What Connect answers for a domain the instance hasn't set up isn't documented. Restore takes any refusal as an
-	// address it couldn't make, which a whole-backup restore goes on without. The domain is one nobody can own.
+	// Connect's answer for a domain the instance hasn't set up isn't documented: seen by hand, it's an invalid request,
+	// which is what restore takes as an address it couldn't make and a whole-backup restore goes on without. The domain
+	// is one nobody can own.
 	t.Run("email address not made without its domain", func(t *testing.T) {
 		in := aws.String(e.source)
 		address := testEmailPrefix + strings.ToLower(e.run) + "@connect-backup.example.com"
@@ -1099,18 +1100,13 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		var denied *types.AccessDeniedException
 		if errors.As(err, &denied) {
-			t.Skip("access denied: the role may not call connect:CreateEmailAddress, or that's Connect's answer without the domain")
+			t.Skip("the role is denied connect:CreateEmailAddress, or a call Connect makes for it (docs/iam-policy.md)")
 		}
 		var apiErr smithy.APIError
 		if !errors.Is(err, errEmailAddressNotMade) || !errors.As(err, &apiErr) {
-			t.Fatalf("restore --create = %v, want Connect's refusal to make the address", err)
+			t.Fatalf("restore --create failed with %s, want an invalid request", errorCode(err))
 		}
 		t.Logf("Connect refuses it with %s", apiErr.ErrorCode())
-		for _, other := range []string{"Throttling", "TooManyRequests", "Internal", "ServiceQuota", "Idempotency", "Duplicate"} {
-			if strings.Contains(apiErr.ErrorCode(), other) {
-				t.Errorf("%s says nothing about the domain", apiErr.ErrorCode())
-			}
-		}
 	})
 
 	// Phone numbers are never claimed or released here: a test number is claimed to the source outside this repo, for

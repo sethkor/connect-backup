@@ -30,7 +30,8 @@ v0.10.0 to v0.11.1 hold the addresses but not which queues have them (see v0.12.
 queue's email settings are left as they are, with a warning if it had a default outbound address.
 
 **IAM.** Restoring from a backup that holds email addresses needs the `email-addresses` and `queues` actions in the
-[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Nothing changes for the backup.
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Making an address also needs three SES actions,
+`connect:ListIntegrationAssociations` and `iam:PassRole`, as Connect calls them with your permissions. Nothing changes for the backup.
 
 ## To v0.12.0 (from v0.11.1)
 **Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`

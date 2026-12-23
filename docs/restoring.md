@@ -243,15 +243,17 @@ flow, as it is.
 From an email address file, in place, to the address of the same ID in the instance the backup came from (or, if it was
 deleted and made again, the same address), or the same address in another. Restore puts back its display name and description (one the backup has none of is left as it is),
 its alias and its tags. With `--create ADDRESS` it makes a new address with them, whose email domain must be set up in
-the instance first: Connect refuses it otherwise, and the error says so. An alias serves one address, so it goes with the
+the instance first: Connect refuses it otherwise, and the error says so. Making one needs SES and IAM permissions too
+([restore IAM table](iam-policy.md#for-a-restore-and-rename-flows)). An alias serves one address, so it goes with the
 backed-up address only, not with one made under another. An address has one alias at most: when the instance's has a
 different one, that one is kept, everything else is restored, and the restore fails, naming both by their IDs. The flow
 that handles mail sent to an address isn't backed up, so set it on a new address yourself.
 
 With `--all --create-missing`, an address the instance can't make is skipped with a warning, the rest is restored
 without it, and the restore ends in an error naming it. If a flow, flow module or rule names that address, the restore
-is refused instead, naming both, with nothing but email addresses changed: missing ones are made before anything else. Messages name an address by its backed-up ID,
-not the address, though an error from Connect, or about reading the backup's file, may hold it.
+is refused instead, naming both, with nothing but email addresses changed: missing ones are made before anything else. Any other failure to make one (denied,
+throttled, a limit) stops the restore there too, with nothing but email addresses changed. Messages name an address by its backed-up ID,
+not the address, though an error from Connect may hold it.
 
 ## How are queues restored?
 From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. One without `QuickConnects`
