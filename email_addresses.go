@@ -150,9 +150,10 @@ func (cb ConnectBackup) queueEmailAddresses(ctx context.Context, id *string, byI
 	return all, nil
 }
 
-// errEmailAddressNotMade and errEmailAlias start the errors of an address the instance wouldn't make (its domain isn't
-// set up there, say) and of an alias that couldn't be put back. A whole-backup restore goes on without either, naming it
-// (emailAddressSkippable).
+// errEmailAddressNotMade and errEmailAlias start the errors of an address Connect refused to make as an invalid request
+// (what it answers when the address's domain isn't set up in the instance: "Invalid domain for email address") and of an
+// alias that couldn't be put back. A whole-backup restore goes on without either, naming it (emailAddressSkippable). Any
+// other failure to make one, such as access denied, a limit or throttling, stops it: it isn't about the address.
 var (
 	errEmailAddressNotMade = errors.New("could not create email address")
 	errEmailAlias          = errors.New("could not restore the alias of email address")
@@ -227,8 +228,7 @@ func (cr *ConnectRestore) restoreEmailAddress(ctx context.Context) error {
 			DisplayName: b.DisplayName, Tags: restoredTags(b.Tags),
 		})
 		if err != nil {
-			return fmt.Errorf("%w with backup ID %s in instance %s, which must have its email domain, %s, set up: %w",
-				errEmailAddressNotMade, backupID, m.target.id, cr.NewName[strings.LastIndex(cr.NewName, "@")+1:], err)
+			return emailAddressNotMade(backupID, m.target.id, cr.NewName[strings.LastIndex(cr.NewName, "@")+1:], err)
 		}
 		m.made(EmailAddresses, objectRef{id: backupID, name: cr.NewName, own: cr.NewName}, out.EmailAddressId)
 		if err := cr.restoreEmailAlias(ctx, svc, backupID, out.EmailAddressId, alias); err != nil {
@@ -265,6 +265,22 @@ func (cr *ConnectRestore) restoreEmailAddress(ctx context.Context) error {
 		aliasErr = cr.restoreEmailAlias(ctx, svc, backupID, id, alias)
 	}
 	return errors.Join(aliasErr, wrapf(cr.restoreTags(ctx, svc, b.EmailAddressArn, id, b.Tags), "email address %s", backupID))
+}
+
+// emailAddressNotMade is err, from making the address with backup ID id at domain in instance, saying what to do about it
+func emailAddressNotMade(id, instance, domain string, err error) error {
+	var request *types.InvalidRequestException
+	var parameter *types.InvalidParameterException
+	var denied *types.AccessDeniedException
+	switch {
+	case errors.As(err, &request) || errors.As(err, &parameter):
+		return fmt.Errorf("%w with backup ID %s in instance %s, which must have its email domain, %s, set up: %w",
+			errEmailAddressNotMade, id, instance, domain, err)
+	case errors.As(err, &denied):
+		return fmt.Errorf("denied making the email address with backup ID %s in instance %s: it needs more than "+
+			"connect:CreateEmailAddress, as Connect calls SES and IAM for you (docs/iam-policy.md): %w", id, instance, err)
+	}
+	return fmt.Errorf("could not make the email address with backup ID %s in instance %s: %w", id, instance, err)
 }
 
 // mapEmailAlias is the instance's ID for the address the backup has as b's alias: nil when it has none, or it isn't to
@@ -470,11 +486,27 @@ func (cr *ConnectRestore) keepQueueEmail(ctx context.Context, svc ConnectAPI, m 
 }
 
 // restoreQueueEmail makes email.outbound the queue's default outbound address, when the backup has one, and associates
-// the others it doesn't have yet. None is removed: one added since the backup is kept, and so is a default where the
+// the others it doesn't have yet. The default is associated before it's set, when the queue doesn't have it: whether
+// Connect takes a default the queue isn't associated with isn't documented. A queue with no default can have one address
+// fewer, so on one that full it's set alone. None is removed: one added since the backup is kept, and so is a default where the
 // backup has none.
 func (cr *ConnectRestore) restoreQueueEmail(ctx context.Context, svc ConnectAPI, queueID *string, email queueEmail) error {
 	in := cr.ConnectInstanceId
 	if email.outbound != nil {
+		current, err := listQueueEmailAddresses(ctx, svc, in, queueID)
+		if err != nil {
+			return fmt.Errorf("could not list queue email addresses: %w", err)
+		}
+		if len(current) < maxQueueEmailAddresses-1 && !slices.ContainsFunc(current, func(c types.EmailAddressSummary) bool {
+			return aws.ToString(c.Id) == *email.outbound
+		}) {
+			if _, err := svc.AssociateQueueEmailAddresses(ctx, &connect.AssociateQueueEmailAddressesInput{
+				InstanceId: in, QueueId: queueID, EmailAddressesConfig: []types.EmailAddressConfig{{EmailAddressId: email.outbound}},
+			}); err != nil {
+				return fmt.Errorf("could not add the default outbound email address, %s in the instance, to the queue: %w",
+					*email.outbound, err)
+			}
+		}
 		if _, err := svc.UpdateQueueOutboundEmailConfig(ctx, &connect.UpdateQueueOutboundEmailConfigInput{
 			InstanceId: in, QueueId: queueID,
 			OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: email.outbound},

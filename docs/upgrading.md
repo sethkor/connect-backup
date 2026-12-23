@@ -35,7 +35,8 @@ v0.10.0 to v0.11.1 hold the addresses but not which queues have them (see v0.12.
 queue's email settings are left as they are, with a warning if it had a default outbound address.
 
 **IAM.** Restoring from a backup that holds email addresses needs the `email-addresses` and `queues` actions in the
-[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows).
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Making an address also needs three SES actions,
+`connect:ListIntegrationAssociations` and `iam:PassRole`, as Connect calls them with your permissions.
 
 For the backup, deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))
 `connect:ListTrafficDistributionGroups`, `connect:DescribeTrafficDistributionGroup`, `connect:GetTrafficDistribution` and
