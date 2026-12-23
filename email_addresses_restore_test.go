@@ -124,6 +124,24 @@ func TestRestoreEmailAddressGone(t *testing.T) {
 	}
 }
 
+// TestRestoreEmailAddressMadeAgain restores, in the same instance, over an address deleted since the backup and made
+// again, which has a new ID: it's found by the address, and so is its alias
+func TestRestoreEmailAddressMadeAgain(t *testing.T) {
+	target := targetFrom(t, EmailAddresses)
+	if err := restoreGolden(testInstanceID, target, EmailAddresses, "support@example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(target.writes) == 0 {
+		t.Fatal("nothing was restored")
+	}
+	a := testEmailAddresses()[0]
+	want := &connect.UpdateEmailAddressMetadataInput{InstanceId: aws.String(testInstanceID),
+		EmailAddressId: aws.String(targetID(testEmailID)), Description: a.Description, DisplayName: a.DisplayName}
+	if !reflect.DeepEqual(target.writes[0], any(want)) {
+		t.Errorf("first write\ngot:  %s\nwant: %s", describeCalls(target.writes[:1]), describeCalls([]any{want}))
+	}
+}
+
 // TestRestoreBackupWithoutEmailDomain restores a whole backup into an instance that can't make its email addresses: it
 // says which, by ID, and restores everything else, the queue without them
 func TestRestoreBackupWithoutEmailDomain(t *testing.T) {

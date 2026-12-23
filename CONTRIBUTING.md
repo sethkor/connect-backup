@@ -217,8 +217,8 @@ instances, and `connect:SearchVocabularies`, `connect:DescribeVocabulary` and `c
 vocabulary has no tags, so it needs no `connect:TagResource`.
 Email addresses aren't seeded: making one needs an email domain set up in the instance. For their checks to run, make
 at least one in the source instance outside this repo, and give the role
-`connect:SearchEmailAddresses` on the instances, `connect:DescribeEmailAddress`, `connect:UpdateEmailAddressMetadata`,
-`connect:AssociateEmailAddressAlias` and `connect:TagResource` on `instance/*/email-address/*`, and
+`connect:SearchEmailAddresses` on the instances, `connect:DescribeEmailAddress` and
+`connect:UpdateEmailAddressMetadata` on `instance/*/email-address/*`, and
 `connect:ListQueueEmailAddresses` on `instance/*/queue/*` (with `connect:AssociateQueueEmailAddresses` and
 `connect:UpdateQueueOutboundEmailConfig` if a seeded queue is given an address).
 The restore check makes another address on the same domain, restores that one and deletes it, which needs
