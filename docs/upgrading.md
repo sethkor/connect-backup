@@ -21,6 +21,10 @@ your role is made some other way, add the entry's actions to that role instead.
 **Behaviour to know about (changed).** `rename-flows` now prints the renames and asks before making them. Add `--yes`
 to a script that runs it ([Renaming all the contact flows](faq.md#renaming-all-the-contact-flows)).
 
+**Queues (fixed).** If your instance has email addresses: from v0.10.0 to v0.11.1, Connect refused the call that lists a
+queue's, so a backup wrote every standard queue without them, counted each as failed and exited non-zero (the Lambda's
+run errored). Take a new backup with this version to have them. An instance with no email addresses wasn't affected.
+
 ## To v0.11.1 (from v0.11.0)
 Nothing to change. When a user, phone number or email address couldn't be written to S3, the backup's error, and so its
 log, could hold the object's name: the username, number or address. It now gives the item's ID and what went wrong, or
