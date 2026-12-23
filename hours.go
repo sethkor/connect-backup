@@ -94,7 +94,7 @@ func (cb ConnectBackup) hours(ctx context.Context, id *string) (*hoursBackup, er
 // restoreHours restores an hours of operation file: the hours themselves, their overrides, the hours they inherit from
 // and, in place, the hours that inherit from them. In place, overrides the backup doesn't hold are deleted, ones it
 // holds (by ID, else by name) are updated when they differ and made again when they're gone (with a new ID), so the hours end with the
-// backup's overrides. With --create, new hours are made under the new name, inheriting from the backup's parents, with
+// backup's overrides, but for one already over that Connect refuses (overRefused). With --create, new hours are made under the new name, inheriting from the backup's parents, with
 // the backup's overrides; the backup's child hours stay with the hours they were backed up from. In another instance
 // the hours restored over are the hours of their name there, and the parent and child hours are matched by name
 // (remap.go).
@@ -201,14 +201,21 @@ func (cr *ConnectRestore) createOverride(ctx context.Context, svc ConnectAPI, id
 		HoursOfOperationId: id, InstanceId: cr.ConnectInstanceId, Name: o.Name, OverrideType: o.OverrideType,
 		RecurrenceConfig: recurrence(o),
 	})
-	var parameter *types.InvalidParameterException
-	var request *types.InvalidRequestException
-	if (errors.As(err, &parameter) || errors.As(err, &request)) && overridePast(o, time.Now()) {
+	if overRefused(err, o) {
 		log.Printf("Warning: hours of operation override %q ended on %s and Connect won't make it again, so it's left out: %s",
 			aws.ToString(o.Name), aws.ToString(o.EffectiveTill), err)
 		return nil
 	}
 	return wrapf(err, "could not create hours of operation override %q", aws.ToString(o.Name))
+}
+
+// overRefused reports whether err is Connect refusing, as invalid, a change to an override that's over in every one of
+// its versions given
+func overRefused(err error, versions ...types.HoursOfOperationOverride) bool {
+	var parameter *types.InvalidParameterException
+	var request *types.InvalidRequestException
+	return (errors.As(err, &parameter) || errors.As(err, &request)) &&
+		!slices.ContainsFunc(versions, func(o types.HoursOfOperationOverride) bool { return !overridePast(o, time.Now()) })
 }
 
 // overridePast reports whether o's last day is over at now in every time zone. One with no last day, or one that can't
@@ -240,7 +247,9 @@ func recurrence(o types.HoursOfOperationOverride) *types.RecurrenceConfig {
 // restoreOverrides gives the hours id the backed-up overrides: it deletes the ones the backup doesn't hold first (so a
 // name or dates they hold are free; an override is matched by ID, else by name), then updates each backed-up override
 // that's there but differs, leaving one that matches alone (an override already past can't always be written again),
-// and makes again each one that's gone
+// and makes again each one that's gone. One Connect refuses to update is left as it is, with a warning, when it's over
+// both in the backup and in the instance: one moved to a later date since the backup is still in force, so that stops
+// the restore
 func (cr *ConnectRestore) restoreOverrides(ctx context.Context, svc ConnectAPI, id *string, backedUp []types.HoursOfOperationOverride) error {
 	var listed []types.HoursOfOperationOverride
 	current := map[string]types.HoursOfOperationOverride{}
@@ -301,7 +310,13 @@ func (cr *ConnectRestore) restoreOverrides(ctx context.Context, svc ConnectAPI, 
 		if reflect.DeepEqual(update, cr.overrideUpdate(id, now)) {
 			continue
 		}
-		if _, err := svc.UpdateHoursOfOperationOverride(ctx, update); err != nil {
+		_, err := svc.UpdateHoursOfOperationOverride(ctx, update)
+		if overRefused(err, o, now) {
+			log.Printf("Warning: hours of operation override %q is over and Connect won't change it, so it's left as it is: %s",
+				aws.ToString(o.Name), err)
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("could not update hours of operation override %q: %w", aws.ToString(o.Name), err)
 		}
 	}

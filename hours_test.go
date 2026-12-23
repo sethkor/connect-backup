@@ -304,18 +304,25 @@ func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
 	}
 }
 
-// TestRestoreHoursPastOverrideRefused checks an override Connect refuses to make again is left out when its dates are
-// past, and the rest is restored, and that a refusal of one still to come stops the restore, as does another error
+// TestRestoreHoursPastOverrideRefused checks an override Connect refuses to make again, or to update, is passed over
+// when it's over, and the parents and children are still restored; and that a refusal of one still to come, in the
+// backup or in the instance, stops the restore before them, as does another error
 func TestRestoreHoursPastOverrideRefused(t *testing.T) {
+	const past, toCome = "2001-12-25", "2099-12-25"
 	invalid := &types.InvalidParameterException{Message: aws.String("the dates are past")}
 	for name, tt := range map[string]struct {
-		till    string
+		till    string // the backed-up override's day
+		now     string // the day of the same override in the instance, "" when it's gone
 		err     error
 		wantErr bool
 	}{
-		"past, refused":       {"2001-12-25", invalid, false},
-		"to come, refused":    {"2099-12-25", invalid, true},
-		"past, another error": {"2001-12-25", errors.New("throttled"), true},
+		"gone, past, refused":           {past, "", invalid, false},
+		"gone, to come, refused":        {toCome, "", invalid, true},
+		"gone, past, another error":     {past, "", errors.New("throttled"), true},
+		"changed, past, refused":        {past, past, invalid, false},
+		"changed, moved later, refused": {past, toCome, invalid, true},
+		"changed, to come, refused":     {toCome, past, invalid, true},
+		"changed, past, another error":  {past, past, errors.New("throttled"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b hoursBackup
@@ -328,13 +335,41 @@ func TestRestoreHoursPastOverrideRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			current := []types.HoursOfOperationOverride{}
+			if tt.now != "" {
+				o := b.Overrides[0]
+				o.Description = aws.String("changed since the backup")
+				o.EffectiveFrom, o.EffectiveTill = aws.String(tt.now), aws.String(tt.now)
+				current = append(current, o)
+			}
+			// A parent and a child the backup doesn't have, to be unlinked after the overrides
 			dst := &fakeConnect{
-				errs:      map[string]error{"CreateHoursOfOperationOverride": tt.err},
-				hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{{}}},
+				errs: map[string]error{"CreateHoursOfOperationOverride": tt.err, "UpdateHoursOfOperationOverride": tt.err},
+				hoursFake: &fakeHours{
+					hours: &types.HoursOfOperation{
+						HoursOfOperationId: aws.String(testHoursID), Name: aws.String("example-hours"),
+						ParentHoursOfOperations: []types.HoursOfOperationsIdentifier{{Id: aws.String(testParentHoursID)}},
+					},
+					overrides: [][]types.HoursOfOperationOverride{current},
+					children:  [][]types.HoursOfOperationsIdentifier{{{Id: aws.String(testOtherChildID)}}},
+				},
 			}
 			err = restoreHoursInto(t, data, dst)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Restore() = %v, want an error: %t", err, tt.wantErr)
+			}
+			unlinked := 0
+			for _, c := range dst.calls {
+				if _, ok := c.(*connect.DisassociateHoursOfOperationsInput); ok {
+					unlinked++
+				}
+			}
+			want := 2
+			if tt.wantErr {
+				want = 0
+			}
+			if unlinked != want {
+				t.Errorf("calls %s, want %d hours unlinked", describeCalls(dst.calls), want)
 			}
 		})
 	}
