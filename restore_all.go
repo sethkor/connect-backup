@@ -163,6 +163,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 		}
 	}
 	if len(m.skipped) > 0 {
+		if cr.DryRun {
+			return fmt.Errorf("%w: a restore would skip these and restore the rest: %s", ErrSkipped, strings.Join(m.skipped, "; "))
+		}
 		return fmt.Errorf("%w (the rest is restored): %s", ErrSkipped, strings.Join(m.skipped, "; "))
 	}
 	return nil

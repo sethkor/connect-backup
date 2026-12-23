@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -299,5 +301,51 @@ func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
 	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: HoursOfOperation, ConnectSvc: target}
 	if err := cr.Restore(context.Background()); !errors.Is(err, ErrUnmapped) || len(target.writes) != 0 {
 		t.Errorf("Restore() = %v with calls %q, want the missing child refused before any", err, target.writeNames())
+	}
+}
+
+// TestRestoreHoursPastOverrideRefused checks an override Connect refuses to make again is left out when its dates are
+// past, and the rest is restored, and that a refusal of one still to come stops the restore, as does another error
+func TestRestoreHoursPastOverrideRefused(t *testing.T) {
+	invalid := &types.InvalidParameterException{Message: aws.String("the dates are past")}
+	for name, tt := range map[string]struct {
+		till    string
+		err     error
+		wantErr bool
+	}{
+		"past, refused":       {"2001-12-25", invalid, false},
+		"to come, refused":    {"2099-12-25", invalid, true},
+		"past, another error": {"2001-12-25", errors.New("throttled"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var b hoursBackup
+			if err := json.Unmarshal(readHours(t, &fakeConnect{}), &b); err != nil {
+				t.Fatal(err)
+			}
+			b.Overrides = b.Overrides[:1]
+			b.Overrides[0].EffectiveFrom, b.Overrides[0].EffectiveTill = aws.String(tt.till), aws.String(tt.till)
+			data, err := json.Marshal(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := &fakeConnect{
+				errs:      map[string]error{"CreateHoursOfOperationOverride": tt.err},
+				hoursFake: &fakeHours{overrides: [][]types.HoursOfOperationOverride{{}}},
+			}
+			err = restoreHoursInto(t, data, dst)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Restore() = %v, want an error: %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestOverridePast(t *testing.T) {
+	now := time.Date(2026, 6, 10, 13, 0, 0, 0, time.UTC)
+	for till, want := range map[string]bool{"2026-06-08": true, "2026-06-09": true, "2026-06-10": false, "2026-06-11": false,
+		"": false, "soon": false} {
+		if got := overridePast(types.HoursOfOperationOverride{EffectiveTill: aws.String(till)}, now); got != want {
+			t.Errorf("overridePast(%q) = %t, want %t", till, got, want)
+		}
 	}
 }

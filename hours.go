@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -191,14 +193,29 @@ func (cr *ConnectRestore) restoreHours(ctx context.Context) error {
 		aws.ToString(h.Name))
 }
 
-// createOverride makes the backed-up override o on the hours id
+// createOverride makes the backed-up override o on the hours id. One whose dates are past changes nothing any more, so
+// when Connect refuses it as invalid it's left out with a warning, and the restore goes on.
 func (cr *ConnectRestore) createOverride(ctx context.Context, svc ConnectAPI, id *string, o types.HoursOfOperationOverride) error {
 	_, err := svc.CreateHoursOfOperationOverride(ctx, &connect.CreateHoursOfOperationOverrideInput{
 		Config: o.Config, Description: o.Description, EffectiveFrom: o.EffectiveFrom, EffectiveTill: o.EffectiveTill,
 		HoursOfOperationId: id, InstanceId: cr.ConnectInstanceId, Name: o.Name, OverrideType: o.OverrideType,
 		RecurrenceConfig: recurrence(o),
 	})
+	var parameter *types.InvalidParameterException
+	var request *types.InvalidRequestException
+	if (errors.As(err, &parameter) || errors.As(err, &request)) && overridePast(o, time.Now()) {
+		log.Printf("Warning: hours of operation override %q ended on %s and Connect won't make it again, so it's left out: %s",
+			aws.ToString(o.Name), aws.ToString(o.EffectiveTill), err)
+		return nil
+	}
 	return wrapf(err, "could not create hours of operation override %q", aws.ToString(o.Name))
+}
+
+// overridePast reports whether o's last day is over at now in every time zone. One with no last day, or one that can't
+// be read, isn't past.
+func overridePast(o types.HoursOfOperationOverride, now time.Time) bool {
+	till, err := time.Parse(time.DateOnly, aws.ToString(o.EffectiveTill))
+	return err == nil && now.UTC().After(till.Add(36*time.Hour))
 }
 
 // overrideUpdate is the update that gives the hours id's override o's settings, the override named by its own ID
