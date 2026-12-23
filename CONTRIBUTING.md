@@ -168,7 +168,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   (https://github.com/sethkor/connect-backup/issues/128). For that the seeder converges the target too, with the same
   names and its own IDs; the test points the target queue's hours, the routing profile's default outbound queue and the
   user's hierarchy group elsewhere, changes the agent status's description, takes a permission off the target's security
-  profile, deletes the target's queue flow, module and versioned flow (the restore makes both of the last two's
+  profile, deletes the target's seeded prompt, `cbit prompt` (the restore makes it again from the backup's audio), and
+  its queue flow, module and versioned flow (the restore makes both of the last two's
   versions and aliases again, the flow's version from content that isn't its current one; `--republish-versions` is
   given for a second try) and its active task template (which the restore makes naming its
   flow while that's only saved, then restores whole once it's published; a role denied the delete leaves it, saying

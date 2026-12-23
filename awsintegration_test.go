@@ -15,7 +15,8 @@ package connect_backup
 // change seeded objects and put them back, and the workflow's concurrency group keeps runs apart.
 //
 // What's tested: the seeder fills the source instance (awsseed_test.go); a backup of it holds a file for each seeded
-// object, each of the source's prompts with its description and audio, and each claimed phone number with its flow
+// object, each of the source's prompts with its description and audio (the seeded prompt's is the tone the seeder
+// uploaded), and each claimed phone number with its flow
 // (when CB_AWS_TEST_PHONE_NUMBER is 1); its Lambda functions name the test function the seeder associates, and its Lex
 // V2 bots are the ones Connect lists, at least one (the test bot, associated outside this repo); a routing profile, a
 // queue, a flow module, a user, the custom agent status and a security profile restored in place get back what the
@@ -28,7 +29,7 @@ package connect_backup
 // own name has the source's content; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
 // restored over itself has nothing to write; and the whole backup restored into the target (seeded with the same names,
 // some of its references and its agent status's description and its security profile's permissions changed and its
-// queue flow and module deleted) leaves every reference naming the target's object of the same name, and nothing naming
+// queue flow, module and seeded prompt deleted) makes the prompt again with its audio, and leaves every reference naming the target's object of the same name, and nothing naming
 // the source instance (https://github.com/sethkor/connect-backup/issues/128).
 
 import (
