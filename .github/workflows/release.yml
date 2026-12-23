@@ -64,7 +64,9 @@ jobs:
           [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
           [ "$EVENT" = workflow_dispatch ] || fail "releases are made with Run workflow, not $EVENT"
           [ "$GITHUB_REF" = refs/heads/master ] || fail "run it on master, not $GITHUB_REF"
-          tag=$VERSION
+          # Spaces typed around the version don't count; the later jobs read only the trimmed tag.
+          tag=${VERSION#"${VERSION%%[![:space:]]*}"}
+          tag=${tag%"${tag##*[![:space:]]}"}
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$tag' isn't a version like v1.2.3"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then fail "$tag already exists"; fi
           # Only vX.Y.Z tags count: the 2020 tag v.0.0.18 sorts above every one of them.
