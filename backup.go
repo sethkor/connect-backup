@@ -162,8 +162,9 @@ func (cb ConnectBackup) describeFailed(kind ConnectElement, err error, format st
 	return cb.done(kind, fmt.Errorf("%s: %w", what, err))
 }
 
-// errKept is what writing an incomplete item gives when the last backup's file was kept instead
-var errKept = errors.New("incomplete, so the last backup's file is kept")
+// errKept is what writing an incomplete item gives when there was a file already, which was kept: the last backup's, or,
+// if S3's answer to this one's put was lost and the SDK sent it again, the one just written
+var errKept = errors.New("incomplete, so the file already there is kept")
 
 // writeItem writes b, an item's backup. When it isn't complete (a list that's part of it failed), it's written only
 // where there's no file of its name yet: part of an item is better than none, but mustn't replace the last backup's
