@@ -84,8 +84,9 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 // the number's ID or its ARN, or whether a flow ID is the flow's ID or its ARN, so the caller looks a number up by
 // both and a flow is matched on either. A flow that isn't listed (deleted since) keeps its ID only.
 //
-// It returns a nil map, and the error, when the associations can't be listed; the map, with the flows' IDs only, and
-// the error when the flows can't be listed for their names.
+// It returns a nil map, and the error, when the associations can't be listed. When the flows can't be listed for their
+// names, it returns the error and the map, with the names of the flows listed before the failure and the others' IDs
+// only.
 func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phoneNumberFlow, error) {
 	in := cb.ConnectInstance.Id
 	byNumber := map[string]*phoneNumberFlow{}

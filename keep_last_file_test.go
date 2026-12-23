@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -36,7 +37,7 @@ func itemsPath(kind ConnectElement) string {
 }
 
 // backupTo backs the fake instance up with w, and returns the counts and Backup's error
-func backupTo(w Writer, svc *fakeConnect) (*tally, error) {
+func backupTo(w Writer, svc ConnectAPI) (*tally, error) {
 	cb := ConnectBackup{Svc: svc, TheWriter: w, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 		tally: newTally()}
 	return cb.tally, cb.Backup(context.Background())
@@ -190,5 +191,47 @@ func TestUnroutedPhoneNumberReplacesLastFile(t *testing.T) {
 	readBackup(t, out, PhoneNumbers, testPhoneNumber, &got)
 	if got.PhoneNumber == nil || got.FlowAssociation != nil {
 		t.Errorf("the number's file has flow %v, want the number with none", got.FlowAssociation)
+	}
+}
+
+// secondFlowPageFails lists the fake's flows on a first page, and fails on the next
+type secondFlowPageFails struct{ *fakeConnect }
+
+func (f secondFlowPageFails) ListContactFlows(ctx context.Context, in *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	if in.NextToken != nil {
+		return nil, errBoom
+	}
+	out, err := f.fakeConnect.ListContactFlows(ctx, in)
+	if err == nil {
+		out.NextToken = aws.String("2")
+	}
+	return out, err
+}
+
+// TestNamedPhoneNumberReplacesLastFile checks a number whose flow was listed before the flows' list failed has nothing
+// missing: its file is replaced
+func TestNamedPhoneNumberReplacesLastFile(t *testing.T) {
+	out := t.TempDir()
+	if _, err := backupTo(&FileWriter{BasePath: out}, &fakeConnect{}); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(out, testInstanceID, string(PhoneNumbers), testPhoneNumber+".json")
+	want, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("old"), backupFileMode); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := backupTo(&FileWriter{BasePath: out}, secondFlowPageFails{&fakeConnect{}})
+	if !errors.Is(err, errBoom) || errors.Is(err, errKept) || counts.written[PhoneNumbers] != 1 {
+		t.Errorf("Backup() = %v, %d numbers written, want %v, no file kept, and 1", err, counts.written[PhoneNumbers], errBoom)
+	}
+	got, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the number's file holds\n%s\nwant\n%s", got, want)
 	}
 }

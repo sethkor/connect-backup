@@ -138,8 +138,8 @@ func (cb ConnectBackup) backupSecurityKeys(ctx context.Context) error {
 
 // backupIntegrationAssociations writes common/integration-associations.json: each association with its use cases.
 // When one's use cases can't be listed, the file is counted as failed, and written without them (UseCases left out, so a
-// restore leaves its use cases as they are) only where there's no file yet (writeItem); when Connect refuses the request itself (notAvailable), as it may for
-// an integration type without use cases, that's logged and not a failure.
+// restore leaves its use cases as they are) only where there's no file yet (writeItem). When Connect refuses the request
+// itself (notAvailable), as it may for an integration type without use cases, that's logged and not a failure.
 func (cb ConnectBackup) backupIntegrationAssociations(ctx context.Context) error {
 	cb.start(IntegrationAssociations, "Integration Associations")
 

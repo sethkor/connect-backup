@@ -70,7 +70,8 @@
   modules and AI agents. Restore them with `restore --type security-profiles` ([Restoring](restoring.md)).
 - [X] **Phone Numbers:** one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
   claimed number as `DescribePhoneNumber` gives it and the flow it's routed to (`FlowAssociation`: the flow's ID, ARN
-  and name, the ARN and name left out for a flow that isn't listed, or when the flows can't be; left out when the number isn't routed to a flow).
+  and name, the ARN and name left out for a flow that isn't listed, or when the flows can't be; left out when the
+  number isn't routed to a flow).
   Restore puts back its description, the flow it's routed to and its tags, never claiming a number (`--type
   phone-numbers`, [Restoring](restoring.md)). Upgrading with your own IAM policy? Add
   `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
@@ -229,9 +230,10 @@ number without its flow's name, the integration associations without one's use c
 backup wrote for it: that file is kept, even though the rest of the item may have changed since, and the item is counted
 as failed until a backup reads all of it. Where there's no file yet, what could be read is written, without the part
 that's missing: a restore leaves a user's proficiencies, a queue's quick connects and email addresses and an integration
-association's use cases as the instance has them. A later backup that can't read it either keeps that file. So act on
-these failures: until a missing permission is granted, the file stays as it was when they began. In S3 this needs no
-more than `s3:PutObject`.
+association's use cases as the instance has them, and a number without its flow's name is restored by the flow's ID, or
+in another instance refused unless the backup has the flow's own file, to take the name from. A later backup that can't
+read it either keeps that file. So act on these failures: until a missing permission is granted, the file stays as it
+was when they began. In S3 this needs no more than `s3:PutObject`.
 
 ## Writing to another account's bucket
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
