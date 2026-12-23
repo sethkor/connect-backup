@@ -401,6 +401,7 @@ func TestAWSIntegration(t *testing.T) {
 			// Not common/authentication-profiles.json: Connect turns the feature on per account, and the test
 			// account's isn't, so it's skipped there (checked below when it's written)
 			"quick-connects/" + safeFileName(seedQuickConnect), "quick-connects/" + safeFileName(seedUserQC),
+			"quick-connects/" + safeFileName(seedTransferQC), "flows/" + safeFileName(seedTransferFlow),
 			"flows/" + safeFileName(seedPlainFlow), "flows/" + safeFileName(seedQueueFlow),
 			"flows-module/" + safeFileName(seedModule),
 			"hours-of-operation/" + safeFileName(seedHours), "hours-of-operation/" + safeFileName(seedChildHours),
@@ -552,7 +553,7 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 
-		// Each quick connect holds its destination, and the queue holds both
+		// Each quick connect holds its destination, and the queue holds all three
 		for name, check := range map[string]func(*types.QuickConnectConfig) bool{
 			seedQuickConnect: func(c *types.QuickConnectConfig) bool {
 				return c.QuickConnectType == types.QuickConnectTypeQueue && c.QueueConfig != nil &&
@@ -602,7 +603,7 @@ func TestAWSIntegration(t *testing.T) {
 				for _, q := range queue.QuickConnects {
 					names = append(names, aws.ToString(q.Name))
 				}
-				for _, n := range []string{seedQuickConnect, seedUserQC} {
+				for _, n := range []string{seedQuickConnect, seedUserQC, seedTransferQC} {
 					if !slices.Contains(names, n) {
 						t.Errorf("queue %q's quick connects %q have no %q", seedOddQueue, names, n)
 					}
@@ -2720,6 +2721,24 @@ func TestAWSIntegration(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// A quick connect and the transfer flow it names are both deleted, so the restore makes the flow saved, and the
+		// quick connect once it's published: Connect refuses one naming a flow that's only saved (issue 175)
+		if _, err := e.connect.DisassociateQueueQuickConnects(ctx, &connect.DisassociateQueueQuickConnectsInput{
+			InstanceId: in, QueueId: aws.String(ts.queueIDs[seedOddQueue]),
+			QuickConnectIds: []string{ts.quickConnectIDs[seedTransferQC]},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.DeleteQuickConnect(ctx, &connect.DeleteQuickConnectInput{
+			InstanceId: in, QuickConnectId: aws.String(ts.quickConnectIDs[seedTransferQC]),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{
+			InstanceId: in, ContactFlowId: aws.String(ts.flowIDs[seedTransferFlow]),
+		}); err != nil {
+			t.Fatal(err)
+		}
 		// Whether Connect deletes a module or flow that has an alias isn't known: one it keeps is restored in place
 		if err := deleteModule(ctx, e.connect, in, seedModule); err != nil {
 			if ts.unseeded[seedStepModuleVersions] != nil {
@@ -2911,7 +2930,7 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 		srcNames, dstNames := map[ConnectElement]map[string]string{}, map[ConnectElement]map[string]string{}
-		for _, el := range []ConnectElement{HoursOfOperation, Queues, QuickConnects, RoutingProfiles, SecurityProfiles,
+		for _, el := range []ConnectElement{Flows, HoursOfOperation, Queues, QuickConnects, RoutingProfiles, SecurityProfiles,
 			UserHierarchyGroups, Users} {
 			srcNames[el], dstNames[el] = backupNames(t, e, src, el), backupNames(t, e, dst, el)
 		}
@@ -2956,6 +2975,16 @@ func TestAWSIntegration(t *testing.T) {
 		} else {
 			same("quick connect queue", Queues, sqc.QuickConnectConfig.QueueConfig.QueueId,
 				dqc.QuickConnectConfig.QueueConfig.QueueId)
+		}
+		var stqc, dtqc types.QuickConnect
+		decode(t, e.get(t, src+"quick-connects/"+safeFileName(seedTransferQC)), &stqc)
+		decode(t, e.get(t, dst+"quick-connects/"+safeFileName(seedTransferQC)), &dtqc)
+		if stqc.QuickConnectConfig == nil || stqc.QuickConnectConfig.QueueConfig == nil ||
+			dtqc.QuickConnectConfig == nil || dtqc.QuickConnectConfig.QueueConfig == nil {
+			t.Errorf("quick connect %q: no queue config in the source's or the target's backup", seedTransferQC)
+		} else {
+			same("quick connect's transfer flow", Flows, stqc.QuickConnectConfig.QueueConfig.ContactFlowId,
+				dtqc.QuickConnectConfig.QueueConfig.ContactFlowId)
 		}
 		if suqc.QuickConnectConfig == nil || suqc.QuickConnectConfig.UserConfig == nil ||
 			duqc.QuickConnectConfig == nil || duqc.QuickConnectConfig.UserConfig == nil {

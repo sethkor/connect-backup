@@ -111,7 +111,7 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		}
 	}
 	// The order is the dependency order: hours, then routing profiles, users and quick connects, then the queues that
-	// list the quick connects, flows last
+	// list the quick connects
 	for _, pair := range [][2]string{{"UpdateHoursOfOperation", "UpdateRoutingProfileName"},
 		{"UpdateRoutingProfileName", "UpdateUserRoutingProfile"}, {"UpdateUserRoutingProfile", "UpdateQuickConnectConfig"},
 		{"UpdateQuickConnectConfig", "AssociateQueueQuickConnects"},
@@ -241,13 +241,14 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 			creates = append(creates, name)
 		}
 	}
-	// One of each but the quick connects, of which the backup has three, and of the agent statuses only the custom one
+	// One of each but the quick connects, of which the backup has three (the phone number one, naming no flow, before the
+	// flow is published and the two naming it after), and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
 	want := []string{"CreateEmailAddress", "CreateEmailAddress", "CreateEmailAddress", "CreateAgentStatus",
 		"CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
 		"CreateView", "CreateView", "CreateVocabulary", "CreateVocabulary", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
 		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
-		"CreateUser", "CreateQuickConnect", "CreateQuickConnect", "CreateQuickConnect", "CreateContactFlowModule",
+		"CreateUser", "CreateQuickConnect", "CreateContactFlowModule", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateContactFlowModuleVersion", "CreateContactFlowModuleAlias", "CreateContactFlowVersion",
 		"CreateContactFlowVersion", "CreateContactFlowAlias", "CreateContactFlowAlias",
 		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
@@ -356,6 +357,94 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	}
 	if !slices.Contains(target.writeNames(), "AssociateQueueQuickConnects") {
 		t.Errorf("the queue made never got its quick connects: %q", target.writeNames())
+	}
+}
+
+// TestRestoreBackupQuickConnectWaitsForFlow restores into an instance a stopped restore left with the flow only saved:
+// the quick connects naming it are restored after it's published, whether they're there or have to be made, and the
+// queue after them
+func TestRestoreBackupQuickConnectWaitsForFlow(t *testing.T) {
+	for _, there := range []bool{true, false} {
+		t.Run(fmt.Sprintf("quick connects there %v", there), func(t *testing.T) {
+			target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+			target.saved = map[string]bool{targetID(testFlowID): true}
+			last := "UpdateQuickConnectConfig"
+			if !there {
+				target.objects[QuickConnects], last = nil, "CreateQuickConnect"
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true,
+				Source: goldenBackup, ConnectSvc: target, CreateMissing: true}
+			if err := cr.RestoreBackup(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, n := range target.writeNames() {
+				if n == last || n == "UpdateContactFlowContent" || n == "AssociateQueueQuickConnects" {
+					got = append(got, n)
+				}
+			}
+			// Later writes of the flow's content (its versions) don't matter here
+			want := []string{last, "UpdateContactFlowContent", last, last, "AssociateQueueQuickConnects"}
+			if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+				t.Errorf("calls %q, want them to start %q", got, want)
+			}
+		})
+	}
+}
+
+// TestRestoreBackupFlowNamesWaitingQuickConnect refuses, before anything changes, a flow naming a quick connect that
+// can only be made once that flow is published. Where the instance has the flow published already, the quick connect
+// is made before it, and the flow names the one made.
+func TestRestoreBackupFlowNamesWaitingQuickConnect(t *testing.T) {
+	root := copyGoldenBackup(t)
+	files, err := filepath.Glob(filepath.Join(root, string(Flows), "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the golden backup's flows: %q, %v; want one", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flow map[string]any
+	if err := json.Unmarshal(data, &flow); err != nil {
+		t.Fatal(err)
+	}
+	flow["Content"] = `{"QuickConnect":"` + testInstanceArn + "/transfer-destination/" + testQuickID + `"}`
+	if data, err = json.Marshal(flow); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files[0], data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restore := func(elements ...ConnectElement) (*fakeTarget, error) {
+		target := targetFrom(t, elements...)
+		target.objects[HoursOfOperation] = targetChildHours()
+		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root,
+			ConnectSvc: target, CreateMissing: true}
+		return target, cr.RestoreBackup(context.Background())
+	}
+	target, err := restore(notRestorable...)
+	if !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), "quick connect "+testQuickID) {
+		t.Errorf("RestoreBackup() = %v, want ErrUnmapped naming the quick connect", err)
+	}
+	if len(target.writes) != 0 {
+		t.Errorf("changed the instance: %q", target.writeNames())
+	}
+
+	target, err = restore(append(slices.Clone(notRestorable), Flows)...)
+	if err != nil {
+		t.Fatalf("with the flow published in the instance: %v", err)
+	}
+	names := target.writeNames()
+	if i, j := slices.Index(names, "CreateQuickConnect"), slices.Index(names, "UpdateContactFlowContent"); i < 0 || j < i {
+		t.Errorf("quick connects made after the flow that names one: %q", names)
+	}
+
+	// In the backup's own instance a reference is otherwise kept as it is, whether or not what it names is there
+	m := &mapper{source: instanceARN{id: testInstanceID}, target: instanceARN{id: testInstanceID},
+		waiting: map[string]bool{testQuickID: true}}
+	if _, err := m.refID(context.Background(), QuickConnects, aws.String(testQuickID), ""); !errors.Is(err, ErrUnmapped) {
+		t.Errorf("in the same instance, refID() = %v, want ErrUnmapped", err)
 	}
 }
 

@@ -56,6 +56,26 @@ type fakeTarget struct {
 	// queueDefault, when set, is every queue's default outbound address, which leaves queueEmail when another replaces it
 	queueDefault string
 	emailErrs    map[string]error
+	// saved holds the flows that are only saved, by ID: a quick connect naming one is refused, as Connect does
+	saved map[string]bool
+}
+
+// checkQuickConnectFlow refuses a quick connect naming a flow that's only saved with the error Connect gives (seen
+// 2026-12-23, https://github.com/sethkor/connect-backup/issues/175)
+func (f *fakeTarget) checkQuickConnectFlow(c *types.QuickConnectConfig) error {
+	var flow *string
+	switch {
+	case c.UserConfig != nil:
+		flow = c.UserConfig.ContactFlowId
+	case c.QueueConfig != nil:
+		flow = c.QueueConfig.ContactFlowId
+	case c.FlowConfig != nil:
+		flow = c.FlowConfig.ContactFlowId
+	}
+	if f.saved[aws.ToString(flow)] {
+		return &types.ResourceNotFoundException{Message: aws.String("Resource not found")}
+	}
+	return nil
 }
 
 func (f *fakeTarget) made() *string {
@@ -94,7 +114,11 @@ func (f *fakeTarget) ListQueues(_ context.Context, in *connect.ListQueuesInput, 
 
 func (f *fakeTarget) ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
 	return &connect.ListContactFlowsOutput{ContactFlowSummaryList: summaries(f, Flows, func(id, arn, name *string) types.ContactFlowSummary {
-		return types.ContactFlowSummary{Id: id, Arn: arn, Name: name}
+		status := types.ContactFlowStatusPublished
+		if f.saved[*id] {
+			status = types.ContactFlowStatusSaved
+		}
+		return types.ContactFlowSummary{Id: id, Arn: arn, Name: name, ContactFlowStatus: status}
 	})}, nil
 }
 
@@ -245,12 +269,19 @@ func (f *fakeTarget) UpdateContactFlowName(_ context.Context, in *connect.Update
 
 func (f *fakeTarget) UpdateContactFlowContent(_ context.Context, in *connect.UpdateContactFlowContentInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error) {
 	f.writes = append(f.writes, in)
+	delete(f.saved, aws.ToString(in.ContactFlowId))
 	return &connect.UpdateContactFlowContentOutput{}, f.publish(in, in.ContactFlowId, versionContent{content: in.Content})
 }
 
 func (f *fakeTarget) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
 	f.writes = append(f.writes, in)
 	id := f.made()
+	if in.Status == types.ContactFlowStatusSaved {
+		if f.saved == nil {
+			f.saved = map[string]bool{}
+		}
+		f.saved[*id] = true
+	}
 	return &connect.CreateContactFlowOutput{ContactFlowId: id}, f.publish(in, id, versionContent{content: in.Content})
 }
 
@@ -398,6 +429,9 @@ func (f *fakeTarget) AssociatePhoneNumberContactFlow(_ context.Context, in *conn
 }
 
 func (f *fakeTarget) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
+	if err := f.checkQuickConnectFlow(in.QuickConnectConfig); err != nil {
+		return nil, err
+	}
 	f.writes = append(f.writes, in)
 	return &connect.CreateQuickConnectOutput{QuickConnectId: f.made()}, nil
 }
@@ -408,6 +442,9 @@ func (f *fakeTarget) UpdateQuickConnectName(_ context.Context, in *connect.Updat
 }
 
 func (f *fakeTarget) UpdateQuickConnectConfig(_ context.Context, in *connect.UpdateQuickConnectConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error) {
+	if err := f.checkQuickConnectFlow(in.QuickConnectConfig); err != nil {
+		return nil, err
+	}
 	f.writes = append(f.writes, in)
 	return &connect.UpdateQuickConnectConfigOutput{}, nil
 }
