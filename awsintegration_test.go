@@ -27,7 +27,7 @@ package connect_backup
 // themselves are left alone; a queue's tags are backed up, and restoring it in place puts back a changed tag and keeps
 // one added since (when the test role may tag: it skips otherwise); a flow restored into the target instance under its
 // own name has the source's content; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
-// restored over itself has nothing to write; and the whole backup restored into the target (seeded with the same names,
+// restored over itself has nothing to write; S3 keeps an object an incomplete item would replace; and the whole backup restored into the target (seeded with the same names,
 // some of its references and its agent status's description and its security profile's permissions changed and its
 // queue flow, module and seeded prompt deleted) makes the prompt again with its audio, and leaves every reference naming the target's object of the same name, and nothing naming
 // the source instance (https://github.com/sethkor/connect-backup/issues/128).

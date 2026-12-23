@@ -135,3 +135,29 @@ func TestIncompleteItemKeepsLastObject(t *testing.T) {
 		})
 	}
 }
+
+// TestRefusedPublishedViewKeepsLastFile checks a view that has versions, but whose published content Connect refuses,
+// doesn't replace the last backup's file, which has it
+func TestRefusedPublishedViewKeepsLastFile(t *testing.T) {
+	out := t.TempDir()
+	if _, err := backupTo(&FileWriter{BasePath: out}, &fakeConnect{}); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(out, testInstanceID, string(Views), "example-view.json")
+	before, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := &types.InvalidRequestException{Message: aws.String("refused")}
+	counts, err := backupTo(&FileWriter{BasePath: out}, failing("DescribeView published", refused))
+	if !errors.Is(err, refused) || !errors.Is(err, errKept) || counts.failed[Views] != 1 {
+		t.Errorf("Backup() = %v, %d views failed, want %v and %v, and 1", err, counts.failed[Views], refused, errKept)
+	}
+	after, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, before) {
+		t.Errorf("the view's file was replaced by an incomplete one:\n%s", after)
+	}
+}

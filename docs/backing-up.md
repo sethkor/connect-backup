@@ -227,9 +227,9 @@ non-zero.
 content, a queue without its quick connects or email addresses, a traffic distribution group without its agents) doesn't
 replace the file the last backup wrote for it: that file is kept, even though the rest of the item may have changed
 since, and the item is counted as failed until a backup reads all of it. Where there's no file yet, what could be read is
-written, without the part that's missing, and a restore leaves that part as it is in the instance. A later backup that
-can't read it either keeps that file. So act on these failures: a permission that's never granted leaves the file at its
-first version. In S3 this needs no more than `s3:PutObject`.
+written, without the part that's missing: a restore leaves a user's proficiencies and a queue's quick connects and email
+addresses as the instance has them. A later backup that can't read it either keeps that file. So act on these failures:
+until a missing permission is granted, the file stays as it was when they began. In S3 this needs no more than `s3:PutObject`.
 
 ## Writing to another account's bucket
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
