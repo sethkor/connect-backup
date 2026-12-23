@@ -566,8 +566,11 @@ func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*obje
 		r, err := backedUpRef(element, data)
 		if err != nil {
 			err = fmt.Errorf("%s: %w", f, err)
-			if element == PhoneNumbers {
+			switch element {
+			case PhoneNumbers:
 				err = hideNumber(f, err)
+			case EmailAddresses:
+				err = hideAddress(f, err)
 			}
 			return nil, err
 		}

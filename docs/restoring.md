@@ -133,7 +133,8 @@ has no match for is refused, naming them all, unless `--create-missing` is given
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
 can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't
 tell that the role lacks an action that makes one, such as `connect:TagResource`: that stops the restore at the first
-object needing it, with what was restored before it left changed. Prompts, email addresses, vocabularies
+object needing it, with what was restored before it left changed. Nor can it tell that the target has no email domain for
+an address it would make. Prompts, email addresses, vocabularies
 and flow versions are the exceptions: a prompt whose audio can't be written (from a local folder, or with no audio file
 in the backup), and an email address the instance can't make, or its alias, are skipped with a warning, the rest is
 restored, and the restore exits non-zero listing what it skipped ([How are prompts
@@ -144,10 +145,12 @@ restore ([How are flow versions and aliases restored?](#how-are-flow-versions-an
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
+It can't tell that Connect would refuse a call, such as making an email address whose domain isn't set up there.
 
 Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
 lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
-only. Names, email addresses and phone numbers in a user's details are shown as `(redacted)` in a dry run's calls.
+only. Names, email addresses and phone numbers in a user's details, and an email address and its display name, are
+shown as `(redacted)` in a dry run's calls.
 Treat the logs of a restore as holding personal data.
 
 ```
@@ -240,15 +243,17 @@ flow, as it is.
 From an email address file, in place, to the address of the same ID in the instance the backup came from (or, if it was
 deleted and made again, the same address), or the same address in another. Restore puts back its display name and description (one the backup has none of is left as it is),
 its alias and its tags. With `--create ADDRESS` it makes a new address with them, whose email domain must be set up in
-the instance first: Connect refuses it otherwise, and the error says so. An alias serves one address, so it goes with the
+the instance first: Connect refuses it otherwise, and the error says so. Making one needs SES and IAM permissions too
+([restore IAM table](iam-policy.md#for-a-restore-and-rename-flows)). An alias serves one address, so it goes with the
 backed-up address only, not with one made under another. An address has one alias at most: when the instance's has a
 different one, that one is kept, everything else is restored, and the restore fails, naming both by their IDs. The flow
 that handles mail sent to an address isn't backed up, so set it on a new address yourself.
 
 With `--all --create-missing`, an address the instance can't make is skipped with a warning, the rest is restored
 without it, and the restore ends in an error naming it. If a flow, flow module or rule names that address, the restore
-is refused instead, naming both, with nothing but email addresses changed: missing ones are made before anything else. Messages name an address by its backed-up ID,
-not the address, though an error from Connect, or about reading the backup's file, may hold it.
+is refused instead, naming both, with nothing but email addresses changed: missing ones are made before anything else. Any other failure to make one (denied,
+throttled, a limit) stops the restore there too, with nothing but email addresses changed. Messages name an address by its backed-up ID,
+not the address, though an error from Connect may hold it.
 
 ## How are queues restored?
 From a queue file of v0.6.0 or later (`{Queue, QuickConnects}`); an older one is refused. One without `QuickConnects`

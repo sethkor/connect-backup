@@ -124,6 +124,73 @@ func TestRestoreEmailAddressGone(t *testing.T) {
 	}
 }
 
+// TestRestoreEmailAddressMadeAgain restores, in the same instance, over an address deleted since the backup and made
+// again, which has a new ID: it's found by the address, and so is its alias
+func TestRestoreEmailAddressMadeAgain(t *testing.T) {
+	target := targetFrom(t, EmailAddresses)
+	if err := restoreGolden(testInstanceID, target, EmailAddresses, "support@example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(target.writes) == 0 {
+		t.Fatal("nothing was restored")
+	}
+	a := testEmailAddresses()[0]
+	want := &connect.UpdateEmailAddressMetadataInput{InstanceId: aws.String(testInstanceID),
+		EmailAddressId: aws.String(targetID(testEmailID)), Description: a.Description, DisplayName: a.DisplayName}
+	if !reflect.DeepEqual(target.writes[0], any(want)) {
+		t.Errorf("first write\ngot:  %s\nwant: %s", describeCalls(target.writes[:1]), describeCalls([]any{want}))
+	}
+}
+
+// errNoEmailDomain is Connect's answer to making an address on a domain the instance hasn't set up (seen 2026-12-23)
+var errNoEmailDomain = &types.InvalidRequestException{Message: aws.String("Invalid domain for email address")}
+
+// TestRestoreBackupEmailAddressDenied stops a whole-backup restore, before it changes anything, at an address it's denied
+// making or that's throttled: neither is the domain's, so the error doesn't blame it
+func TestRestoreBackupEmailAddressDenied(t *testing.T) {
+	for want, refusal := range map[string]error{
+		"docs/iam-policy.md":    &types.AccessDeniedException{Message: aws.String("not authorized to perform: ses:GetEmailIdentity")},
+		"could not make the em": &types.ThrottlingException{Message: aws.String("slow down")},
+	} {
+		target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+		target.objects[EmailAddresses] = nil
+		target.emailErrs = map[string]error{"CreateEmailAddress": refusal}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup,
+			ConnectSvc: target, CreateMissing: true}
+		err := cr.RestoreBackup(context.Background())
+		if !errors.Is(err, refusal) || errors.Is(err, ErrSkipped) || !strings.Contains(err.Error(), want) ||
+			strings.Contains(err.Error(), "domain") || strings.Contains(err.Error(), "@") {
+			t.Errorf("RestoreBackup() = %v, want it stopped by %v, saying %q", err, refusal, want)
+		}
+		wantWrites(t, target)
+	}
+}
+
+// TestEmailAddressFileErrorsHideAddress checks an error reading or parsing an email address's file, which is named for
+// the address, doesn't hold it: restoring that file, and looking an address up in the backup
+func TestEmailAddressFileErrorsHideAddress(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), string(EmailAddresses))
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(folder, safeFileName("support@example.com"))
+	if err := os.WriteFile(broken, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{broken, filepath.Join(folder, safeFileName("gone@example.com"))} {
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Source: source, Element: EmailAddresses, ConnectSvc: &fakeConnect{}}
+		if err := cr.Restore(context.Background()); err == nil || strings.Contains(err.Error(), "@") ||
+			!strings.Contains(err.Error(), "(address)") {
+			t.Errorf("Restore() = %v, want an error with the address hidden", err)
+		}
+	}
+	err := hideAddress("s3://bucket/email-addresses/support@example.com.json",
+		errors.New("GET /email-addresses/support%40example.com.json: no such key support@example.com.json"))
+	if got, want := err.Error(), "GET /email-addresses/(address).json: no such key (address).json"; got != want {
+		t.Errorf("hideAddress() = %q, want %q", got, want)
+	}
+}
+
 // TestRestoreBackupWithoutEmailDomain restores a whole backup into an instance that can't make its email addresses: it
 // says which, by ID, and restores everything else, the queue without them
 func TestRestoreBackupWithoutEmailDomain(t *testing.T) {
@@ -137,7 +204,7 @@ func TestRestoreBackupWithoutEmailDomain(t *testing.T) {
 	wantWrites(t, target)
 
 	cr.CreateMissing = true
-	target.emailErrs = map[string]error{"CreateEmailAddress": errBoom}
+	target.emailErrs = map[string]error{"CreateEmailAddress": errNoEmailDomain}
 	err := cr.RestoreBackup(context.Background())
 	if !errors.Is(err, ErrSkipped) {
 		t.Fatalf("RestoreBackup() = %v, want ErrSkipped", err)
@@ -171,7 +238,7 @@ func TestRestoreBackupFlowNamesUnmadeAddress(t *testing.T) {
 	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 	target.objects[EmailAddresses] = slices.DeleteFunc(target.objects[EmailAddresses],
 		func(r objectRef) bool { return r.name == "sales@example.com" })
-	target.emailErrs = map[string]error{"CreateEmailAddress": errBoom}
+	target.emailErrs = map[string]error{"CreateEmailAddress": errNoEmailDomain}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Dir(filepath.Dir(source)),
 		ConnectSvc: target, CreateMissing: true}
 	err := cr.RestoreBackup(context.Background())
@@ -212,11 +279,12 @@ func TestRestoreQueueEmail(t *testing.T) {
 	support, help, sales := targetID(testEmailID), targetID(testAliasEmailID), targetID(testOtherEmailID)
 	for name, tt := range map[string]struct {
 		current  []string
-		fallback string // the queue's default outbound address before the restore
+		fallback string   // the queue's default outbound address before the restore
+		first    []string // what's added before the default is set
 		add      []string
 	}{
-		"gained an address": {[]string{support, help}, support, []string{sales}},
-		"gained a default":  {[]string{sales, help}, help, []string{help}},
+		"gained an address": {[]string{support, help}, support, nil, []string{sales}},
+		"gained a default":  {[]string{sales, help}, help, []string{support}, []string{help}},
 	} {
 		target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
 		target.queueEmail, target.queueDefault = tt.current, tt.fallback
@@ -229,15 +297,19 @@ func TestRestoreQueueEmail(t *testing.T) {
 				got = append(got, w)
 			}
 		}
-		var add []types.EmailAddressConfig
-		for _, id := range tt.add {
-			add = append(add, types.EmailAddressConfig{EmailAddressId: aws.String(id)})
+		add := func(ids []string) *connect.AssociateQueueEmailAddressesInput {
+			c := &connect.AssociateQueueEmailAddressesInput{InstanceId: in, QueueId: queue}
+			for _, id := range ids {
+				c.EmailAddressesConfig = append(c.EmailAddressesConfig, types.EmailAddressConfig{EmailAddressId: aws.String(id)})
+			}
+			return c
 		}
-		want := []any{
-			&connect.UpdateQueueOutboundEmailConfigInput{InstanceId: in, QueueId: queue,
-				OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(support)}},
-			&connect.AssociateQueueEmailAddressesInput{InstanceId: in, QueueId: queue, EmailAddressesConfig: add},
+		var want []any
+		if tt.first != nil {
+			want = append(want, add(tt.first))
 		}
+		want = append(want, &connect.UpdateQueueOutboundEmailConfigInput{InstanceId: in, QueueId: queue,
+			OutboundEmailConfig: &types.OutboundEmailConfig{OutboundEmailAddressId: aws.String(support)}}, add(tt.add))
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: email changes\ngot:  %s\nwant: %s", name, describeCalls(got), describeCalls(want))
 		}
@@ -249,7 +321,7 @@ func TestRestoreQueueEmail(t *testing.T) {
 func TestRestoreQueueEmailNamesLost(t *testing.T) {
 	target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
 	old := targetID(testAliasEmailID)
-	target.queueEmail, target.queueDefault = []string{targetID(testOtherEmailID), old}, old
+	target.queueEmail, target.queueDefault = []string{targetID(testEmailID), targetID(testOtherEmailID), old}, old
 	target.emailErrs = map[string]error{"AssociateQueueEmailAddresses": errBoom}
 	if err := restoreEmailQueue(t, target); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), old) {
 		t.Errorf("Restore() = %v, want errBoom naming %s", err, old)
