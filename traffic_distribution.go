@@ -56,6 +56,9 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 		groups = append(groups, o.TrafficDistributionGroupSummaryList...)
 	})
 	if err != nil && len(groups) == 0 && (notAvailable(err) || isAccessDenied(err) && cb.notReplicated(ctx)) {
+		if isAccessDenied(err) {
+			err = withoutPath(err) // the code alone: an IAM denial's message names the account and role
+		}
 		cb.skipf(TrafficDistributionGroups, "traffic distribution groups: %v", err)
 		return nil
 	}
