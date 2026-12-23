@@ -103,7 +103,8 @@
   another's distribution, so one being made, updated or deleted, or that couldn't be made or deleted, is logged with its status and counted as
   skipped.
 - [X] **Cross-region routing**, the Regions it's turned off for: `common/cross-region-routing.json`. Like the groups,
-  only where the instance has it: any other instance backs up without them.
+  only where the instance has it: any other instance backs up without them, even when the list of groups is denied. For
+  one with a replica, a denied list is a failure.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
