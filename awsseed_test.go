@@ -345,7 +345,12 @@ func (s *seeded) seedQueues(ctx context.Context, svc *connect.Client, in *string
 		return err
 	}
 	for _, name := range []string{seedQueue, seedOddQueue} {
-		if s.queueIDs[name] != "" {
+		if id := s.queueIDs[name]; id != "" {
+			if name == seedOddQueue {
+				if err := s.resetQueue(ctx, svc, in, name, id); err != nil {
+					return fmt.Errorf("%q: %w", name, err)
+				}
+			}
 			continue
 		}
 		out, err := svc.CreateQueue(ctx, &connect.CreateQueueInput{
@@ -358,6 +363,31 @@ func (s *seeded) seedQueues(ctx context.Context, svc *connect.Client, in *string
 		s.queueIDs[name], s.queueARNs[name] = aws.ToString(out.QueueId), aws.ToString(out.QueueArn)
 	}
 	return nil
+}
+
+// resetQueue sets a queue's settings back to those seedQueues makes one with, in case the queue restore test, or a run
+// that died in it, left them changed (https://github.com/sethkor/connect-backup/issues/159)
+func (s *seeded) resetQueue(ctx context.Context, svc *connect.Client, in *string, name, id string) error {
+	q := aws.String(id)
+	if _, err := svc.UpdateQueueName(ctx, &connect.UpdateQueueNameInput{InstanceId: in, QueueId: q,
+		Name: aws.String(name), Description: aws.String(seedDescription)}); err != nil {
+		return err
+	}
+	if _, err := svc.UpdateQueueHoursOfOperation(ctx, &connect.UpdateQueueHoursOfOperationInput{InstanceId: in,
+		QueueId: q, HoursOfOperationId: aws.String(s.hoursID)}); err != nil {
+		return err
+	}
+	if _, err := svc.UpdateQueueOutboundCallerConfig(ctx, &connect.UpdateQueueOutboundCallerConfigInput{InstanceId: in,
+		QueueId: q, OutboundCallerConfig: &types.OutboundCallerConfig{}}); err != nil {
+		return err
+	}
+	// No MaxContacts is no limit
+	if _, err := svc.UpdateQueueMaxContacts(ctx, &connect.UpdateQueueMaxContactsInput{InstanceId: in, QueueId: q}); err != nil {
+		return err
+	}
+	_, err := svc.UpdateQueueStatus(ctx, &connect.UpdateQueueStatusInput{InstanceId: in, QueueId: q,
+		Status: types.QueueStatusEnabled})
+	return err
 }
 
 // seedQueueConfigs are the routing profile's queues: both seeded queues, for voice
@@ -1105,8 +1135,8 @@ func seedScoredItems(mode types.EvaluationFormScoringMode) []types.EvaluationFor
 // with 48 it worked at once.
 const maxFormVersions = 40
 
-// seedEvaluationFormIn makes the seeded evaluation form, or activates its latest version if none is active. A form
-// the role or account can't have is recorded in formSkipped and isn't an error.
+// seedEvaluationFormIn makes the seeded evaluation form, or sets it back. A form the role or account can't have is
+// recorded in formSkipped and isn't an error.
 func (s *seeded) seedEvaluationFormIn(ctx context.Context, svc *connect.Client, in *string) error {
 	err := s.seedEvaluationForm(ctx, svc, in)
 	if reason := optionalSeed(err); reason != "" {
@@ -1154,9 +1184,37 @@ func (s *seeded) seedEvaluationForm(ctx context.Context, svc *connect.Client, in
 	if found != nil {
 		s.evaluationFormID = aws.ToString(found.EvaluationFormId)
 		if found.ActiveVersion != nil {
-			return nil
+			active, err := svc.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+				InstanceId: in, EvaluationFormId: found.EvaluationFormId, EvaluationFormVersion: found.ActiveVersion,
+			})
+			if err != nil {
+				return fmt.Errorf("describe the active version: %w", err)
+			}
+			if f := active.EvaluationForm; f != nil && aws.ToString(f.Description) == seedDescription &&
+				seededFormItems(f.Items) {
+				return nil
+			}
 		}
-		version = found.LatestVersion
+		// No version is active, or a run that stopped before its restore left the active one changed
+		latest, err := svc.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: found.EvaluationFormId,
+		})
+		if err != nil {
+			return fmt.Errorf("describe the latest version: %w", err)
+		}
+		if latest.EvaluationForm == nil {
+			return errors.New("describe the latest version: Connect returned no form")
+		}
+		updated, err := svc.UpdateEvaluationForm(ctx, &connect.UpdateEvaluationFormInput{
+			InstanceId: in, EvaluationFormId: found.EvaluationFormId,
+			EvaluationFormVersion: latest.EvaluationForm.EvaluationFormVersion,
+			CreateNewVersion:      aws.Bool(latest.EvaluationForm.Locked),
+			Title:                 aws.String(seedEvaluationForm), Description: aws.String(seedDescription), Items: seedFormItems(),
+		})
+		if err != nil {
+			return fmt.Errorf("set it back: %w", err)
+		}
+		version = updated.EvaluationFormVersion
 	} else {
 		var made *connect.CreateEvaluationFormOutput
 		// Connect may take a moment to free a deleted form's title
@@ -1232,7 +1290,9 @@ func withProperties(err error) error {
 }
 
 // deniableSeed records an optional step the role is denied (AccessDeniedException) in unseeded, so the tests skip its
-// checks, and returns any other error
+// checks, and returns any other error. A request Connect refuses as invalid is a failure, unlike a rule's or an
+// evaluation form's (optionalSeed), which an account without Contact Lens can't have: here it most likely means the
+// seeder's own request is wrong, which a skip would hide.
 func (s *seeded) deniableSeed(what string, err error) error {
 	var denied *types.AccessDeniedException
 	if errors.As(err, &denied) {

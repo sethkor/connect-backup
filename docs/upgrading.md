@@ -231,6 +231,8 @@ them, and still counted as failed, where before it wasn't written at all.
   it or not.
 
 **Behaviour to know about.**
+- `restore --all` without `--create-missing` refuses a backup holding a custom agent status the target lacks, before
+  any change.
 - `--instance` naming another instance than the backup's makes restore write by name into that instance.  Nothing
   else asks before it does: run with `--dry-run` first to see the mapping and every change.
 - A name the target is missing, or holds twice, refuses the restore before any change, naming every one.
@@ -276,15 +278,17 @@ backup with v0.6.0 or later first.
 [IAM Policy](iam-policy.md) section lists each with its resource):
 - Security profiles: `connect:ListSecurityProfiles`, `DescribeSecurityProfile`, `ListSecurityProfilePermissions`,
   `ListSecurityProfileApplications`, `ListSecurityProfileFlowModules`, `ListSecurityProfileAIAgents`.
-- Prompts: `connect:DescribePrompt`, `GetPromptFile`.
+- Prompts: `connect:DescribePrompt`, `GetPromptFile` (a file or S3 backup now holds each prompt's audio; one to stdout
+  doesn't).
 - Quick connects: `connect:DescribeQuickConnect`, `ListQueueQuickConnects`.
 - Hours of operation: `connect:ListHoursOfOperationOverrides`, `ListChildHoursOfOperations`.
 - Phone numbers: `connect:ListPhoneNumbersV2`, `DescribePhoneNumber`, `ListFlowAssociations`.
 - Agent statuses: `connect:ListAgentStatuses`, `DescribeAgentStatus`.
 
 Without them the backup still runs, but it reports the failures and exits non-zero.  Queues fail entirely without
-`ListQueueQuickConnects`, and hours of operation fail entirely if either of the two hours actions is missing; each new type
-(security profiles, prompts, quick connects, phone numbers, agent statuses) fails on its own and the rest backs up.
+`ListQueueQuickConnects`, and hours of operation fail entirely unless both `ListHoursOfOperationOverrides` and
+`ListChildHoursOfOperations` are allowed; each other type with new actions (security profiles, prompts, quick connects, phone
+numbers, agent statuses) fails on its own and the rest backs up.
 
 **IAM (optional).**  `s3:GetObject` on the backup bucket's objects (`bucket/*`) lets the S3 writer skip re-putting
 prompt audio that hasn't changed.  Without it the audio is put on every run (a new object version each time on a

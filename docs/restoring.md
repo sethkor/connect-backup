@@ -53,12 +53,12 @@ integration associations and their use cases: added since the backup) are kept, 
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers, security profiles, task templates, views, evaluation forms and rules get their tags
-back. With `--create` the tags are passed to the create call (task templates: tagged once made, as Connect's create
-takes no tags); in place they're put on with `TagResource`, once the rest of the object is restored. Restore adds tags
-and changes their values to the backup's, but never removes one. A tag added since the backup, by a tag policy, a cost
-tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's tags alone. Tags AWS
-sets itself (`aws:` keys) are skipped. Prompts and vocabularies get their tags back the same way.
+agent statuses, phone numbers, security profiles, prompts, task templates, views, evaluation forms, rules and
+vocabularies get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
+new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
+Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
+tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's
+tags alone. Tags AWS sets itself (`aws:` keys) are skipped.
 
 `--type` takes only the types above that restore supports (`connect-backup restore --help` lists them); every other
 backed-up folder is backup only for now.
@@ -127,7 +127,9 @@ published (Connect doesn't check saved content), so queues can name their outbou
 other; every flow's content is then written, which publishes it, once everything it names exists. An object the target
 has no match for is refused, naming them all, unless `--create-missing` is given, when it's made with its backed-up
 name. A whole-backup restore checks everything first, as a dry run, and changes nothing if any object or reference
-can't be matched; after that it stops at its first failure, like any restore. Prompts, vocabularies and flow versions
+can't be matched; after that it stops at its first failure, like any restore. The check makes no change, so it can't
+tell that the role lacks an action that makes one, such as `connect:TagResource`: that stops the restore at the first
+object needing it, with what was restored before it left changed. Prompts, vocabularies and flow versions
 are the exceptions: a prompt whose audio can't be written (from a local folder, or with no audio file in the backup) is
 skipped with a warning, the rest is restored, and the restore exits non-zero listing the skipped prompts
 ([How are prompts restored?](#how-are-prompts-restored)). A vocabulary that can't be restored is skipped the same way
@@ -137,6 +139,11 @@ restore ([How are flow versions and aliases restored?](#how-are-flow-versions-an
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
+
+Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
+lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
+only. Names, email addresses and phone numbers in a user's details are shown as `(redacted)` in a dry run's calls.
+Treat the logs of a restore as holding personal data.
 
 ```
 connect-backup --instance <target-id> restore --all --dry-run s3://my-bucket/backups/<source-id>
