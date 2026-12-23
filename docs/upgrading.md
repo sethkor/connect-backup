@@ -27,11 +27,12 @@ Restore puts back the email channel's addresses and each queue's, which v0.10.0 
 (https://github.com/sethkor/connect-backup/issues/122): `--type email-addresses`, `--type queues` for a queue's own, and `--all`.
 
 **Restoring queues.** A queue's email addresses, its default outbound one included, used to be left out without a word.
-From a backup made by v0.10.0 or later they're restored, so an address the instance doesn't have refuses `--type queues`
+From a backup made by v0.12.0 or later they're restored, so an address the instance doesn't have refuses `--type queues`
 before anything changes, and so does `--all` without `--create-missing`. `--all --create-missing` makes the address, or, where the instance can't (its email domain
 isn't set up), restores the rest without it, names it by its ID and exits non-zero; if a flow, flow module or rule
-names that address, `--all` stops there, with nothing but email addresses made. From an older backup a queue's email
-settings are left as they are, with a warning if it had a default outbound address.
+names that address, `--all` stops there, with nothing but email addresses made. Backups from
+v0.10.0 to v0.11.1 hold the addresses but not which queues have them (see v0.12.0 below). From those, and older ones, a
+queue's email settings are left as they are, with a warning if it had a default outbound address.
 
 **IAM.** Restoring from a backup that holds email addresses needs the `email-addresses` and `queues` actions in the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows).
