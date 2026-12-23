@@ -337,6 +337,15 @@ func (e *awsEnv) tryRestore(ctx context.Context, instance string, element Connec
 	return cr.Restore(ctx)
 }
 
+// errorCode is an AWS error's code, for an error whose text could hold what the public log mustn't
+func errorCode(err error) string {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.ErrorCode()
+	}
+	return "not an API error"
+}
+
 func TestAWSIntegration(t *testing.T) {
 	e := newAWSEnv(t)
 	ctx := t.Context()
@@ -977,12 +986,7 @@ func TestAWSIntegration(t *testing.T) {
 		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: "s3://" + e.bucket + "/" + key,
 			Element: EmailAddresses, ConnectSvc: e.connect, S3Svc: e.s3}
 		if err := cr.Restore(ctx); err != nil {
-			code := "not an API error"
-			var apiErr smithy.APIError
-			if errors.As(err, &apiErr) {
-				code = apiErr.ErrorCode()
-			}
-			t.Fatalf("restore email address %s failed: %s", aws.ToString(id), code)
+			t.Fatalf("restore email address %s failed: %s", aws.ToString(id), errorCode(err))
 		}
 		got, err := e.connect.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{InstanceId: in, EmailAddressId: id})
 		if err != nil {
@@ -992,6 +996,83 @@ func TestAWSIntegration(t *testing.T) {
 			aws.ToString(got.DisplayName) != aws.ToString(want.DisplayName) ||
 			!reflect.DeepEqual(aliasIDs(got.AliasConfigurations), aliasIDs(want.AliasConfigurations)) {
 			t.Errorf("email address %s isn't as backed up after the restore", aws.ToString(id))
+		}
+	})
+
+	// The domain is the one the instance's own address is on. The log names neither: only the new address's ID.
+	t.Run("email address made", func(t *testing.T) {
+		if e.denied[string(EmailAddresses)+"/"] {
+			t.Skip("the role is denied backing up email addresses")
+		}
+		in := aws.String(e.source)
+		addresses, err := searchEmailAddresses(ctx, e.connect, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(addresses) == 0 {
+			t.Skip("the source instance has no email addresses, and making one needs an email domain")
+		}
+		_, domain, ok := strings.Cut(aws.ToString(addresses[0].EmailAddress), "@")
+		if !ok {
+			t.Fatalf("email address %s has no domain", aws.ToString(addresses[0].EmailAddressId))
+		}
+		address := "restore-" + e.run + "@" + domain
+		want := emailAddressBackup{EmailAddress: aws.String(address), DisplayName: aws.String("Made by a restore"),
+			Description: aws.String("made by run " + e.run), EmailAddressId: aws.String("00000000-0000-0000-0000-0000000000e2")}
+		data, err := encodeBackup(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := filepath.Join(t.TempDir(), "address.json")
+		if err := os.WriteFile(source, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// find waits for the address to be listed, which can be a while after it's made
+		find := func() *string {
+			for range 12 {
+				made, err := searchEmailAddresses(ctx, e.connect, in)
+				if err != nil {
+					t.Fatalf("finding the address made: %v", err)
+				}
+				for _, a := range made {
+					if aws.ToString(a.EmailAddress) == address {
+						return a.EmailAddressId
+					}
+				}
+				time.Sleep(5 * time.Second)
+			}
+			return nil
+		}
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: source, Element: EmailAddresses, NewName: address,
+			ConnectSvc: e.connect, S3Svc: e.s3}
+		err = cr.Restore(ctx)
+		var denied *types.AccessDeniedException
+		if errors.As(err, &denied) && errors.Is(err, errEmailAddressNotMade) {
+			t.Skip("the role is denied connect:CreateEmailAddress")
+		}
+		if err != nil && errors.Is(err, errEmailAddressNotMade) {
+			t.Fatalf("making an email address failed: %s", errorCode(err))
+		}
+		// Any other error came after it was made, so it's still found and deleted
+		if err != nil {
+			t.Errorf("restoring an email address failed after it was made: %s", errorCode(err))
+		}
+		id := find()
+		if id == nil {
+			t.Fatalf("the address made by run %s isn't listed, so it's left in the instance: delete it by hand", e.run)
+		}
+		t.Cleanup(func() {
+			if _, err := e.connect.DeleteEmailAddress(context.Background(), &connect.DeleteEmailAddressInput{InstanceId: in,
+				EmailAddressId: id}); err != nil {
+				t.Errorf("email address %s is left in the instance: %s", aws.ToString(id), errorCode(err))
+			}
+		})
+		got, err := e.connect.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{InstanceId: in, EmailAddressId: id})
+		if err != nil {
+			t.Fatalf("describing email address %s: %s", aws.ToString(id), errorCode(err))
+		}
+		if aws.ToString(got.Description) != *want.Description || aws.ToString(got.DisplayName) != *want.DisplayName {
+			t.Errorf("email address %s wasn't made with the backup's description and display name", aws.ToString(id))
 		}
 	})
 
