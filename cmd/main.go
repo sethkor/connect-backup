@@ -321,6 +321,14 @@ func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
 	return false, nil
 }
 
+// instanceName is how the question names an instance: its alias with its ID, or its ID alone when it has no alias
+func instanceName(i *types.Instance) string {
+	if alias := aws.ToString(i.InstanceAlias); alias != "" {
+		return fmt.Sprintf("%s (%s)", alias, aws.ToString(i.Id))
+	}
+	return aws.ToString(i.Id)
+}
+
 // renameFlows checks the instance exists, prints each rename, and once confirmed makes them. Every failure is returned,
 // so main exits non-zero; so is a refusal.
 func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID *string, prefix string, allFlows bool,
@@ -355,8 +363,8 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 		if mode.confirm == nil {
 			return errors.New("nothing renamed: neither confirmed nor told not to ask")
 		}
-		ok, err := mode.confirm(fmt.Sprintf("Flows to rename in instance %s (%s): %d. Rename them?",
-			aws.ToString(result.Instance.InstanceAlias), aws.ToString(result.Instance.Id), len(renames)))
+		ok, err := mode.confirm(fmt.Sprintf("Flows to rename in instance %s: %d. Rename them?",
+			instanceName(result.Instance), len(renames)))
 		if err != nil {
 			return err
 		}

@@ -17,7 +17,7 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
-## To v0.12.0 (from v0.11.0)
+## To v0.12.0 (from v0.11.1)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)
 (https://github.com/sethkor/connect-backup/issues/126). They're backed up only: restore, `--all` included, doesn't put
@@ -51,6 +51,11 @@ no traffic distribution groups needs only `connect:ListTrafficDistributionGroups
   going to a file or a pipe, its lines are as before. `--quiet` leaves only warnings and errors.
 - The Lambda's log lines are JSON, and its summary is one line: change any metric filter, alarm or query that matches the
   old text. Each failed item now has a line of its own, at level `ERROR`.
+
+## To v0.11.1 (from v0.11.0)
+Nothing to change. When a user, phone number or email address couldn't be written to S3, the backup's error, and so its
+log, could hold the object's name: the username, number or address. It now gives the item's ID and what went wrong, or
+S3's error code alone when S3 refused it. Logs that earlier versions wrote may still hold them.
 
 ## To v0.11.0 (from v0.10.1)
 **Evaluation forms, task templates and views.** An in-place restore of an evaluation form that already is as backed up
