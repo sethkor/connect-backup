@@ -192,6 +192,7 @@ jobs:
         with:
           subject-checksums: dist/checksums.txt
       - name: Attach the attestation and publish
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -244,6 +245,8 @@ jobs:
           gh api -X DELETE "$tap/Formula/connect-backup.rb" -f branch=master -f sha="$old" \
             -f message="connect-backup $TAG: the cask replaces the formula" --jq '.commit.html_url'
       - name: Update the Scoop manifest
+        # Even when the Homebrew step failed: the release is out, and this job can't be re-run to finish it.
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -302,6 +305,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
           FORK_OWNER: ${{ vars.WINGET_FORK_OWNER }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
           MANIFESTS: ${{ needs.release.outputs.winget-manifests }}
           TAG: ${{ needs.version.outputs.tag }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -311,6 +316,8 @@ jobs:
             exit 0
           fi
           fail() { echo "::error::$*"; exit 1; }
+          # Re-running this job alone skips the version job's check of who it is
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
           [[ $FORK_OWNER =~ ^[A-Za-z0-9-]+$ ]] || fail "WINGET_FORK_OWNER '$FORK_OWNER' isn't a GitHub account name"
           version=${TAG#v}
           pkg=manifests/s/sethkor/connect-backup
