@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/url"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -114,15 +115,30 @@ func (cb ConnectBackup) describeFailed(kind ConnectElement, err error, format st
 	return cb.done(kind, fmt.Errorf("%s: %w", what, err))
 }
 
-// withoutPath drops the file name from a write error: a user's file is named for the username, which stays out of
-// the logs (writers.go)
+// withoutPath drops the file or object name from a write error: a user's file is named for the username, which stays out
+// of the logs (writers.go). A request that fails on the way to S3 quotes the object's URL, and S3's refusal can quote its
+// ARN.
 func withoutPath(err error) error {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		return fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
 	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%s: %w", urlErr.Op, urlErr.Err)
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		return codeOnlyError{apiErr}
+	}
 	return err
 }
+
+// codeOnlyError is an AWS error whose text is its code alone, for one whose message can name what mustn't be logged
+type codeOnlyError struct{ err smithy.APIError }
+
+func (e codeOnlyError) Error() string { return "refused with " + e.err.ErrorCode() }
+func (e codeOnlyError) Unwrap() error { return e.err }
 
 // wrapf wraps a non-nil err with what failed; a nil err stays nil
 func wrapf(err error, format string, args ...interface{}) error {

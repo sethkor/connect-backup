@@ -3,6 +3,7 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -602,5 +603,23 @@ func TestBackupUserErrorsHaveNoUsername(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), testUserID) || strings.Contains(err.Error(), "example.user") {
 		t.Errorf("write error %q: want the user's ID and no username", err)
+	}
+}
+
+// TestWithoutPath checks an S3 write's error loses the object's name, on the way there or refused, and keeps what
+// PermissionHint and the like look for
+func TestWithoutPath(t *testing.T) {
+	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized on arn:aws:s3:::example-bucket/users/example.user.json"}
+	for _, tt := range []struct{ err, want error }{
+		{&url.Error{Op: "Put", URL: "https://example-bucket.s3.amazonaws.com/users/example.user.json", Err: errBoom}, errBoom},
+		{denied, denied},
+	} {
+		got := withoutPath(fmt.Errorf("operation error S3: PutObject, %w", tt.err))
+		if !errors.Is(got, tt.want) || strings.Contains(got.Error(), "example.user") {
+			t.Errorf("withoutPath(%v) = %v, want it to wrap %v without the object's name", tt.err, got, tt.want)
+		}
+	}
+	if got := withoutPath(denied).Error(); !strings.Contains(got, "AccessDenied") {
+		t.Errorf("%q doesn't give the code", got)
 	}
 }
