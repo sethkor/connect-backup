@@ -212,8 +212,9 @@ publishing the current content again. **Contacts that reach the flow in those se
   content at once (`restore --type flows` with its file, or the flow editor).
 
 Limits: a restore that's killed outright (`kill -9`, a lost machine) in those seconds leaves the old content live;
-an edit someone else publishes in them is overwritten; and a draft saved on the flow and not published is likely lost,
-as with any restore of a flow. Use `--republish-versions` when the flow is quiet.
+an edit someone else publishes in them is overwritten. Edits saved on a flow and not published stay saved when a
+restore publishes the flow's content (checked against Connect in December 2026), but making a version of a flow that has
+some hasn't been tried. Use `--republish-versions` when the flow is quiet.
 
 **Aliases.** Each backed-up alias is pointed at the flow's version matching the one it had, by its own number there. An
 alias is matched by ID in the flow it came from, else by name, and made if the flow has none. **An alias is live
