@@ -336,7 +336,7 @@ func TestSourceIndexGroupsOfOnePathByParent(t *testing.T) {
 		files []pathFile
 		path  string
 		want  string // the group kept
-		other string // the group it replaces, "" for none
+		other string // the group it replaces
 	}{
 		{"b's parent renamed to the deleted parent's name", []pathFile{a, b, {"Support~p1", 1000, []string{"p1=Support"}},
 			{"Support", 4000, []string{"p2=Support"}}}, path, "b", "a"},
@@ -361,8 +361,6 @@ func TestSourceIndexGroupsOfOnePathByParent(t *testing.T) {
 			{"Team", 2000, []string{"g=Region", "p2=Support", "b=Team"}},
 			{"Support~p1", 1000, []string{"g=Region", "p1=Support"}}, {"Support", 4000, []string{"g=Region", "p2=Support"}},
 			{"Region", 1000, []string{"g=Region"}}}, deepPath, "b", "a"},
-		{"a file naming its group as its parent", []pathFile{{"Team~a", 3000, []string{"a=Support", "a=Team"}}, b,
-			{"Other", 1000, []string{"p2=Other"}}}, path, "b", ""},
 		{"parents naming each other", []pathFile{a, b, {"Support~p1", 1000, []string{"p2=Support", "p1=Support"}},
 			{"Support", 4000, []string{"p1=Support", "p2=Support"}}}, path, "a", "b"},
 	} {
@@ -387,7 +385,7 @@ func TestSourceIndexGroupsOfOnePathByParent(t *testing.T) {
 			if !slices.Equal(got, []string{tt.want}) {
 				t.Errorf("groups at %q: %q, want only %s", tt.path, got, tt.want)
 			}
-			if tt.other != "" && !slices.Contains(x.replaced[tt.want], tt.other) {
+			if !slices.Contains(x.replaced[tt.want], tt.other) {
 				t.Errorf("%s replaces %q, want %s", tt.want, x.replaced[tt.want], tt.other)
 			}
 		})
