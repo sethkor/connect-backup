@@ -216,17 +216,38 @@ func groupFolder(t *testing.T, files ...groupFile) string {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		modified := ""
-		if f.modified != 0 {
-			modified = fmt.Sprintf(`"LastModifiedTime":%d,`, f.modified)
-		}
-		body := fmt.Sprintf(`{"HierarchyPath":{"LevelOne":{"Id":"p","Name":%q},"LevelTwo":{"Id":%q,"Name":%q}},"Id":%q,`+
-			`%s"LevelId":"2","Name":%q}`, f.parent, f.id, f.own, f.id, modified, f.own)
-		if err := os.WriteFile(filepath.Join(folder, f.file+jsonExtn), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeGroupFile(t, root, pathFile{f.file, f.modified, []string{"p=" + f.parent, f.id + "=" + f.own}})
 	}
 	return root
+}
+
+// pathFile is the backup file of a group at any level: its name, when the group was last changed, 0 for a file that
+// doesn't say, and the group's path from the top, each group on it "<ID>=<name>", itself last
+type pathFile struct {
+	file     string
+	modified int
+	path     []string
+}
+
+// writeGroupFile writes f to the groups' folder of the backup at root
+func writeGroupFile(t *testing.T, root string, f pathFile) {
+	t.Helper()
+	var levels []string
+	var id, name string
+	for i, g := range f.path {
+		id, name, _ = strings.Cut(g, "=")
+		levels = append(levels, fmt.Sprintf(`"Level%s":{"Id":%q,"Name":%q}`,
+			[]string{"One", "Two", "Three", "Four", "Five"}[i], id, name))
+	}
+	modified := ""
+	if f.modified != 0 {
+		modified = fmt.Sprintf(`"LastModifiedTime":%d,`, f.modified)
+	}
+	body := fmt.Sprintf(`{"HierarchyPath":{%s},"Id":%q,%s"LevelId":"%d","Name":%q}`, strings.Join(levels, ","), id,
+		modified, len(f.path), name)
+	if err := os.WriteFile(filepath.Join(root, string(UserHierarchyGroups), f.file+jsonExtn), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestSourceIndexStaleGroupFiles reads folders holding files an earlier backup left, each into the instance it came
@@ -297,6 +318,75 @@ func TestSourceIndexStaleGroupFiles(t *testing.T) {
 				if r := x.byID[id]; shownName(r.name) != path {
 					t.Errorf("group %s read as %q, want %q", id, shownName(r.name), path)
 				}
+			}
+		})
+	}
+}
+
+// TestSourceIndexGroupsOfOnePathByParent reads, for another instance, folders where groups a and b have one path under
+// different parents: a, whose file says it changed later, is kept unless the parents say it was deleted
+func TestSourceIndexGroupsOfOnePathByParent(t *testing.T) {
+	a := pathFile{"Team~a", 3000, []string{"p1=Support", "a=Team"}}
+	b := pathFile{"Team", 2000, []string{"p2=Support", "b=Team"}}
+	deepA := pathFile{"Team~a", 3000, []string{"g1=Region", "p1=Support", "a=Team"}}
+	deepB := pathFile{"Team", 2000, []string{"g2=Region", "p2=Support", "b=Team"}}
+	const path, deepPath = "Support / Team", "Region / Support / Team"
+	for _, tt := range []struct {
+		name  string
+		files []pathFile
+		path  string
+		want  string // the group kept
+		other string // the group it replaces
+	}{
+		{"b's parent renamed to the deleted parent's name", []pathFile{a, b, {"Support~p1", 1000, []string{"p1=Support"}},
+			{"Support", 4000, []string{"p2=Support"}}}, path, "b", "a"},
+		{"a's parent changed last", []pathFile{a, b, {"Support~p1", 4000, []string{"p1=Support"}},
+			{"Support", 1000, []string{"p2=Support"}}}, path, "a", "b"},
+		{"a's parent renamed since", []pathFile{a, b, {"Support~p1", 1000, []string{"p1=Support"}},
+			{"Care", 5000, []string{"p1=Care"}}, {"Support", 1000, []string{"p2=Support"}}}, path, "b", "a"},
+		{"a's parent renamed since, b's without a file", []pathFile{a, b, {"Care", 5000, []string{"p1=Care"}}}, path, "b", "a"},
+		{"both parents renamed since", []pathFile{a, b, {"Care", 4000, []string{"p1=Care"}},
+			{"Sales", 5000, []string{"p2=Sales"}}}, path, "a", "b"},
+		// p1's Support.json was written over by p2's, once p2 had its name
+		{"a's parent without a file", []pathFile{a, b, {"Support", 4000, []string{"p2=Support"}}}, path, "b", "a"},
+		{"no parent files", []pathFile{a, b}, path, "a", "b"},
+		{"parents without times", []pathFile{a, b, {"Support~p1", 0, []string{"p1=Support"}},
+			{"Support", 0, []string{"p2=Support"}}}, path, "a", "b"},
+		// p1 changed after p2, but g2 was renamed to g1's name after g1 was deleted
+		{"b's grandparent renamed", []pathFile{deepA, deepB, {"Support~p1", 3500, []string{"g1=Region", "p1=Support"}},
+			{"Support", 2500, []string{"g2=Region", "p2=Support"}}, {"Region~g1", 1000, []string{"g1=Region"}},
+			{"Region", 4000, []string{"g2=Region"}}}, deepPath, "b", "a"},
+		{"parents under one group", []pathFile{
+			{"Team~a", 3000, []string{"g=Region", "p1=Support", "a=Team"}},
+			{"Team", 2000, []string{"g=Region", "p2=Support", "b=Team"}},
+			{"Support~p1", 1000, []string{"g=Region", "p1=Support"}}, {"Support", 4000, []string{"g=Region", "p2=Support"}},
+			{"Region", 1000, []string{"g=Region"}}}, deepPath, "b", "a"},
+		{"parents naming each other", []pathFile{a, b, {"Support~p1", 1000, []string{"p2=Support", "p1=Support"}},
+			{"Support", 4000, []string{"p1=Support", "p2=Support"}}}, path, "a", "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := groupFolder(t)
+			for _, f := range tt.files {
+				writeGroupFile(t, root, f)
+			}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), Source: root, all: true, ConnectSvc: &fakeTarget{}}
+			m := cr.mapper(aws.String(testInstanceArn))
+			if m.sameInstance() {
+				t.Fatal("the restore is into the same instance, want another")
+			}
+			x, err := m.sourceIndex(context.Background(), UserHierarchyGroups)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range x.byName[strings.ReplaceAll(tt.path, " / ", groupPathSep)] {
+				got = append(got, r.id)
+			}
+			if !slices.Equal(got, []string{tt.want}) {
+				t.Errorf("groups at %q: %q, want only %s", tt.path, got, tt.want)
+			}
+			if !slices.Contains(x.replaced[tt.want], tt.other) {
+				t.Errorf("%s replaces %q, want %s", tt.want, x.replaced[tt.want], tt.other)
 			}
 		})
 	}

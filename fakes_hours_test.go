@@ -46,9 +46,10 @@ func (f *fakeConnect) DescribeHoursOfOperation(_ context.Context, _ *connect.Des
 		return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &h}, nil
 	}
 	return &connect.DescribeHoursOfOperationOutput{HoursOfOperation: &types.HoursOfOperation{
-		HoursOfOperationId: aws.String(testHoursID),
-		Name:               aws.String("example-hours"),
-		TimeZone:           aws.String("UTC"),
+		HoursOfOperationArn: aws.String(testInstanceArn + "/operating-hours/" + testHoursID),
+		HoursOfOperationId:  aws.String(testHoursID),
+		Name:                aws.String("example-hours"),
+		TimeZone:            aws.String("UTC"),
 	}}, nil
 }
 

@@ -704,7 +704,7 @@ func roundTripSource() *fakeConnect {
 		}},
 		flowModule: &types.ContactFlowModule{
 			Arn:                             aws.String(testInstanceArn + "/flow-module/" + testModuleID),
-			Content:                         aws.String(testFlowContent),
+			Content:                         aws.String(testPlainContent),
 			Description:                     aws.String("example flow module description"),
 			ExternalInvocationConfiguration: &types.ExternalInvocationConfiguration{Enabled: true},
 			Id:                              aws.String(testModuleID),

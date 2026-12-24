@@ -31,6 +31,7 @@ func (f *fakeConnect) DescribeContactFlow(_ context.Context, in *connect.Describ
 		return &connect.DescribeContactFlowOutput{ContactFlow: f.flow}, nil
 	}
 	flow := testFlow()
+	flow.Tags = testTags()
 	return &connect.DescribeContactFlowOutput{ContactFlow: &flow}, nil
 }
 
@@ -55,7 +56,7 @@ func (f *fakeConnect) DescribeContactFlowModule(_ context.Context, in *connect.D
 		return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: f.flowModule}, nil
 	}
 	return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: &types.ContactFlowModule{
-		Content: aws.String(testFlowContent),
+		Content: aws.String(testPlainContent),
 		Id:      aws.String(testModuleID),
 		Name:    aws.String("example-module"),
 		State:   types.ContactFlowModuleStateActive,

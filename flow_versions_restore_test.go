@@ -124,7 +124,7 @@ func TestRestoreFlowVersionsLiveFlow(t *testing.T) {
 	if got := target.writeNames(); !slices.Equal(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
-	if got := aws.ToString(v.current.content); got != testFlowContent {
+	if got := aws.ToString(v.current.content); got != testPlainContent {
 		t.Errorf("the flow is left with %s, want its current content", got)
 	}
 	for i, n := range []int64{2, 3} {
@@ -170,37 +170,37 @@ func TestRestoreFlowVersionsPutBack(t *testing.T) {
 				return errBoom
 			}
 			return nil
-		}, errBoom, testFlowContent},
+		}, errBoom, testPlainContent},
 		{"cancelled", func(call any) error {
 			if _, ok := call.(*connect.CreateContactFlowVersionInput); ok {
 				cancel()
 				return ctx.Err()
 			}
 			return nil
-		}, context.Canceled, testFlowContent},
+		}, context.Canceled, testPlainContent},
 		{"not put back", func(call any) error {
 			switch in := call.(type) {
 			case *connect.CreateContactFlowVersionInput:
 				made = true
 			case *connect.UpdateContactFlowContentInput:
-				if made && aws.ToString(in.Content) == testFlowContent {
+				if made && aws.ToString(in.Content) == testPlainContent {
 					return errBoom
 				}
 			}
 			return nil
 		}, errNotPutBack, testVersionContent(3)},
 		{"current content refused", func(call any) error {
-			if in, ok := call.(*connect.UpdateContactFlowContentInput); ok && aws.ToString(in.Content) == testFlowContent {
+			if in, ok := call.(*connect.UpdateContactFlowContentInput); ok && aws.ToString(in.Content) == testPlainContent {
 				return errBoom
 			}
 			return nil
-		}, errBoom, testFlowContent},
+		}, errBoom, testPlainContent},
 		{"cancelled during the put-back", func(call any) error {
 			if in, ok := call.(*connect.UpdateContactFlowContentInput); ok && aws.ToString(in.Content) == testVersionContent(3) {
 				cancel2()
 			}
 			return nil
-		}, context.Canceled, testFlowContent},
+		}, context.Canceled, testPlainContent},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			target := targetFrom(t, Flows)
@@ -269,8 +269,8 @@ func TestMapQualifiedFlow(t *testing.T) {
 	}
 }
 
-// aliasedQueue is an edit of the golden queue that gives it an outbound flow, the flow's alias live
-var aliasedQueue = [2]string{`"Queue":{`, `"Queue":{"OutboundCallerConfig":{"OutboundFlowId":"` + testFlowID + ":" + testAliasID + `"},`}
+// aliasedQueue is an edit of the golden queue that makes its outbound flow the flow's alias live
+var aliasedQueue = [2]string{`"OutboundFlowId":"` + testFlowID + `"`, `"OutboundFlowId":"` + testFlowID + ":" + testAliasID + `"`}
 
 // lastOutboundFlow is the outbound flow the last call to set one gave the queue
 func lastOutboundFlow(target *fakeTarget) string {
@@ -299,8 +299,10 @@ func TestRestoreBackupAliasedQueue(t *testing.T) {
 	if i := slices.IndexFunc(v.aliases, func(a flowAlias) bool { return a.name == "live" }); i < 0 || v.aliases[i].id != alias {
 		t.Errorf("the queue's outbound flow is %s:%s, want the alias made, of %v", flow, alias, v.aliases)
 	}
-	if got := aws.ToString(v.current.content); got != testFlowContent {
-		t.Errorf("the flow made is left with %s, want the backup's current content", got)
+	// The queue it names is the one made
+	if got := aws.ToString(v.current.content); !strings.Contains(got, targetInstanceArn+"/queue/22222222-") ||
+		strings.Contains(got, sourceIDPrefix) {
+		t.Errorf("the flow made is left with %s, want the backup's current content, naming the target's objects", got)
 	}
 
 	target = targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
@@ -350,7 +352,7 @@ func TestRestoreModuleVersionsSettings(t *testing.T) {
 	if got := aws.ToString(v.versions[0].settings); got != `{"x":1}` {
 		t.Errorf("the version was made with settings %s, want the backup's", got)
 	}
-	if c, s := aws.ToString(v.current.content), aws.ToString(v.current.settings); c != testFlowContent || s != "{}" {
+	if c, s := aws.ToString(v.current.content), aws.ToString(v.current.settings); c != testPlainContent || s != "{}" {
 		t.Errorf("the module is left with content %s and settings %s, want its own and none", c, s)
 	}
 	wantAliases(t, v, map[string]int64{"live": 1})
@@ -452,7 +454,7 @@ func TestRestoreFlowVersionsNamingOwn(t *testing.T) {
 			if got, want := target.writeNames(), append(slices.Clone(round), round...); !slices.Equal(got, want) {
 				t.Errorf("calls %q, want %q", got, want)
 			}
-			if got := aws.ToString(v.current.content); got != testFlowContent {
+			if got := aws.ToString(v.current.content); got != testPlainContent {
 				t.Errorf("the flow is left with %s, want its current content", got)
 			}
 			wantAliases(t, v, map[string]int64{"live": 1, "next": 2})
@@ -521,7 +523,7 @@ func TestRestoreFlowVersionsNamingOwnSameInstance(t *testing.T) {
 			if got := aws.ToString(v.versions[len(v.versions)-1].content); !strings.Contains(got, want) {
 				t.Errorf("version 3 made of %s, want it to name %s", got, want)
 			}
-			if got := aws.ToString(v.current.content); got != testFlowContent {
+			if got := aws.ToString(v.current.content); got != testPlainContent {
 				t.Errorf("the flow is left with %s, want its current content", got)
 			}
 			restore(false)
@@ -551,7 +553,7 @@ func TestRestoreFlowVersionsStaleRound(t *testing.T) {
 	if err := cr.Restore(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := aws.ToString(v.current.content); got != testFlowContent {
+	if got := aws.ToString(v.current.content); got != testPlainContent {
 		t.Errorf("the flow is left with %s, want its current content", got)
 	}
 	wantAliases(t, v, map[string]int64{"live": 1, "next": 2})
@@ -583,7 +585,7 @@ func TestRestoreFlowVersionsSecondRoundFails(t *testing.T) {
 						return ctx.Err()
 					}
 				case *connect.UpdateContactFlowContentInput:
-					if made == 2 && !tt.cancel && aws.ToString(in.Content) == testFlowContent {
+					if made == 2 && !tt.cancel && aws.ToString(in.Content) == testPlainContent {
 						return errBoom
 					}
 				}
@@ -594,7 +596,7 @@ func TestRestoreFlowVersionsSecondRoundFails(t *testing.T) {
 			if err := cr.Restore(ctx); !errors.Is(err, tt.wantErr) {
 				t.Errorf("Restore() = %v, want it to wrap %v", err, tt.wantErr)
 			}
-			if got := aws.ToString(v.current.content); (got == testFlowContent) != tt.cancel {
+			if got := aws.ToString(v.current.content); (got == testPlainContent) != tt.cancel {
 				t.Errorf("the flow is left with %s", got)
 			}
 			if len(v.versions) != tt.versions {

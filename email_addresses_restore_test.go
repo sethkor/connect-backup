@@ -277,14 +277,15 @@ func TestRestoreBackupFlowNamesUnmadeAddress(t *testing.T) {
 	}
 }
 
-// restoreEmailQueue restores the golden backup's queue, given the ARN that names its instance, into target
-func restoreEmailQueue(t *testing.T, target *fakeTarget) error {
+// queueTarget is a target holding the golden queue and what it names, but for its email addresses, and the elements given
+func queueTarget(t *testing.T, elements ...ConnectElement) *fakeTarget {
 	t.Helper()
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, ConnectSvc: target, Element: Queues,
-		Source: copyBackupWith(t, Queues, "example-queue", func(b *queueBackup) {
-			b.Queue.QueueArn = aws.String(testInstanceArn + "/queue/" + testQueueID)
-		})}
-	return cr.Restore(context.Background())
+	return targetFrom(t, append([]ConnectElement{Queues, HoursOfOperation, Flows, PhoneNumbers, QuickConnects}, elements...)...)
+}
+
+// restoreEmailQueue restores the golden backup's queue into target
+func restoreEmailQueue(target *fakeTarget) error {
+	return restoreGolden(targetInstanceID, target, Queues, "example-queue", "")
 }
 
 // TestRestoreQueueEmail makes the default outbound address the backup's and adds the others the queue lacks, keeping
@@ -301,9 +302,9 @@ func TestRestoreQueueEmail(t *testing.T) {
 		"gained an address": {[]string{support, help}, support, nil, []string{sales}},
 		"gained a default":  {[]string{sales, help}, help, []string{support}, []string{help}},
 	} {
-		target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
+		target := queueTarget(t, EmailAddresses)
 		target.queueEmail, target.queueDefault = tt.current, tt.fallback
-		if err := restoreEmailQueue(t, target); err != nil {
+		if err := restoreEmailQueue(target); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		var got []any
@@ -334,11 +335,11 @@ func TestRestoreQueueEmail(t *testing.T) {
 // TestRestoreQueueEmailNamesLost checks that when a queue's addresses can't be put back after its default was replaced,
 // the error names the old default: Connect may have dropped it, and a second restore wouldn't know of it
 func TestRestoreQueueEmailNamesLost(t *testing.T) {
-	target := targetFrom(t, Queues, EmailAddresses, QuickConnects)
+	target := queueTarget(t, EmailAddresses)
 	old := targetID(testAliasEmailID)
 	target.queueEmail, target.queueDefault = []string{targetID(testEmailID), targetID(testOtherEmailID), old}, old
 	target.emailErrs = map[string]error{"AssociateQueueEmailAddresses": errBoom}
-	if err := restoreEmailQueue(t, target); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), old) {
+	if err := restoreEmailQueue(target); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), old) {
 		t.Errorf("Restore() = %v, want errBoom naming %s", err, old)
 	}
 }
@@ -423,8 +424,8 @@ func TestRestoreEmailAddressHalfDescribed(t *testing.T) {
 // TestRestoreQueueEmailRefused refuses, before any change, a queue naming an address the instance doesn't have, and one
 // that would have more addresses than a queue can: a whole-backup restore leaves that one's as they are, and says so
 func TestRestoreQueueEmailRefused(t *testing.T) {
-	target := targetFrom(t, Queues, QuickConnects)
-	if err := restoreEmailQueue(t, target); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), testEmailID) ||
+	target := queueTarget(t)
+	if err := restoreEmailQueue(target); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), testEmailID) ||
 		!strings.Contains(err.Error(), testOtherEmailID) || strings.Contains(err.Error(), "@") {
 		t.Errorf("no addresses in the target: Restore() = %v, want ErrUnmapped naming both by ID", err)
 	}
@@ -434,9 +435,9 @@ func TestRestoreQueueEmailRefused(t *testing.T) {
 	for i := range full {
 		full[i] = fmt.Sprintf("33333333-3333-3333-3333-%012d", i)
 	}
-	target = targetFrom(t, Queues, EmailAddresses, QuickConnects)
+	target = queueTarget(t, EmailAddresses)
 	target.queueEmail = full
-	if err := restoreEmailQueue(t, target); err == nil || !strings.Contains(err.Error(), "would have 51 email addresses") {
+	if err := restoreEmailQueue(target); err == nil || !strings.Contains(err.Error(), "would have 51 email addresses") {
 		t.Errorf("full queue: Restore() = %v, want it refused", err)
 	}
 	wantWrites(t, target)

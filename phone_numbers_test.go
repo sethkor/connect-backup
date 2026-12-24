@@ -341,14 +341,18 @@ func TestFlowID(t *testing.T) {
 	}
 }
 
-// TestRestoreBackupSkipsUnclaimedNumber restores the golden backup into an instance that hasn't claimed its number:
-// the number is skipped and named by ID, and everything else restored
+// TestRestoreBackupSkipsUnclaimedNumber restores a backup into an instance that hasn't claimed its number: the
+// number, which nothing else in the backup names, is skipped and named by ID, and everything else restored
 func TestRestoreBackupSkipsUnclaimedNumber(t *testing.T) {
 	elements := slices.DeleteFunc(append(slices.Clone(restorable), notRestorable...),
 		func(e ConnectElement) bool { return e == PhoneNumbers })
 	target := targetFrom(t, elements...)
+	source := goldenEdited(t, map[string][2]string{
+		"queues/example-queue.json": {`"OutboundCallerIdNumberId":"` + testPhoneID + `",`, ""},
+		"flows/example-flow.json":   {`,\"CallerId\":\"` + testPhoneArn + `\"`, ""},
+	})
 	var out strings.Builder
-	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target,
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, ConnectSvc: target,
 		DryRun: true, Out: &out}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -361,7 +365,7 @@ func TestRestoreBackupSkipsUnclaimedNumber(t *testing.T) {
 		t.Errorf("a dry run would change the unclaimed number:\n%s", out.String())
 	}
 
-	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: goldenBackup, ConnectSvc: target}
+	cr = ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, ConnectSvc: target}
 	if err := cr.RestoreBackup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
