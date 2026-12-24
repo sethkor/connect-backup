@@ -101,9 +101,15 @@ the flag. Any other failure to read it refuses the restore.
   phone number by the number and an email address by the address. In flow and module content, every ARN of the backed-up instance's objects is rewritten
   to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
   function's in the backup's account and Region to the function of the same name in the target's account and Region,
-  which must be associated with the target. ARNs in other accounts, Lex bots' and dynamic values are left as they are.
+  which must be associated with the target. ARNs in other accounts and dynamic values are left as they are.
   A flow or module named with a version number or an alias (`<flow>:2`, `<flow>:<alias ID>`) is mapped to the target
   flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
+
+Two things in flow and module content aren't mapped into another instance, and are left as backed up, with no warning:
+- **Lex bots.** The backup holds only a Lex V2 bot's alias ARN (`common/lex-v2-bots.json`). The bot and alias IDs in it
+  differ in each account and Region, and it has no name to match by. Lex V1 bots aren't mapped either. After the
+  restore, point each flow or module that names a bot at the target's own by hand.
+- **IDs on their own.** Only ARNs are mapped, so an ID that isn't part of one stays the backed-up instance's.
 
 A name the target has no object for, or has more than one of (or that the backup has twice, but for a
 [hierarchy group's](#how-is-the-user-hierarchy-restored) out-of-date files), is refused before
@@ -537,8 +543,12 @@ a restore that reads the whole folder (`--all`, or into another instance) passes
   used. Where the times don't settle it, `Team.json` is used before `Team~<id>.json`; two files with different names for
   the group are both restored, so delete the one that's out of date.
 - **Two groups with one path** (one was deleted and another made there): in the instance the backup came from, the one
-  still there is used, otherwise the one with the later `LastModifiedTime`. With `--all`, what was in the other goes to
-  it. Where neither settles it (no time, or the same one), they're refused as ambiguous before anything changes.
+  still there is used. Otherwise, if they had different parents, their parents' own files are looked at first, since
+  renaming a parent changes a group's path but not its `LastModifiedTime`: a group whose parent has another path now is
+  passed over, and of parents with one path, the current one is chosen the same way, up to the top level, then by the
+  later `LastModifiedTime`. Where the parents don't settle it (the same parent, one with no file in the backup, or no
+  times), the group with the later `LastModifiedTime` is used. With `--all`, what was in the other goes to the one used.
+  Where nothing settles it (no time, or the same one), they're refused as ambiguous before anything changes.
 
 ## Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently

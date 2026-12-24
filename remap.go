@@ -37,13 +37,14 @@ var ErrUnmapped = errors.New("no single match in the instance restored into")
 // objectRef is one object, backed up or in the target: its ID, ARN and the name it's matched by (for a hierarchy
 // group, its path of names from the top, groupPathSep between them; for a phone number or email address, the number or
 // address). own is the object's own name (a group's last name), source the backup file it was read from. modified is
-// when a backed-up group was last changed, zero when its file doesn't say. system is set for a backed-up object that
+// when a backed-up group was last changed, zero when its file doesn't say, and parent its parent group's ID, "" for a
+// top-level group or when its file doesn't say. system is set for a backed-up object that
 // restore leaves as it is: a security profile AWS manages, or an agent status that isn't a custom one. saved is set for
 // a flow of the target that's only saved, not published.
 type objectRef struct {
-	id, arn, name, own, source string
-	modified                   time.Time
-	system, saved              bool
+	id, arn, name, own, source, parent string
+	modified                           time.Time
+	system, saved                      bool
 }
 
 // objectIndex is a set of objects of one type, by ID and by name
@@ -69,8 +70,9 @@ func (x *objectIndex) add(r objectRef) {
 // folder backed up into again keeps a renamed or deleted group's (hierarchyGroupFiles).
 //   - Files of one group: the one that says it changed last is kept (newestGroups).
 //   - Groups with one path: Connect allows one at a time, so the others were deleted. In the instance the backup came
-//     from, the one still there is kept, else the one that changed last. The others are kept by ID only, and in
-//     replaced, so what names one is given the group of its path.
+//     from, the one still there is kept, else the one whose parent has the path's parent now (withCurrentParent), else
+//     the one that changed last. The others are kept by ID only, and in replaced, so what names one is given the group
+//     of its path.
 //
 // Groups with one path that this doesn't settle are all kept, and refused as ambiguous where a restore has to choose.
 func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex, error) {
@@ -79,13 +81,16 @@ func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex
 		files[r.id] = append(files[r.id], r)
 	}
 	var groups []objectRef
-	paths := map[string][]objectRef{}
+	paths, newest := map[string][]objectRef{}, map[string][]objectRef{}
 	for _, r := range refs {
-		for _, g := range newestGroups(files[r.id]) {
+		if _, ok := newest[r.id]; ok {
+			continue // another file of a group already read
+		}
+		newest[r.id] = newestGroups(files[r.id])
+		for _, g := range newest[r.id] {
 			groups = append(groups, g)
 			paths[g.name] = append(paths[g.name], g)
 		}
-		delete(files, r.id)
 	}
 
 	x := newObjectIndex()
@@ -98,7 +103,7 @@ func (m *mapper) groupIndex(ctx context.Context, refs []objectRef) (*objectIndex
 	for _, g := range groups {
 		same := paths[g.name]
 		if len(same) > 1 {
-			current, err := m.currentGroup(ctx, same)
+			current, err := m.currentGroup(ctx, same, newest)
 			if err != nil {
 				return nil, err
 			}
@@ -156,8 +161,50 @@ func latestGroups(groups []objectRef) []objectRef {
 	return latest
 }
 
-// currentGroup is the ID of the one of groups, which have one path, that has it now, "" when that isn't known
-func (m *mapper) currentGroup(ctx context.Context, groups []objectRef) (string, error) {
+// withCurrentParent is those of groups, which have one path, that can have it now, going by their parents: a group whose
+// parent is renamed gets another path, but its own LastModifiedTime stays as it was. newest is each group's newest files
+// (newestGroups), by ID. A group whose parent has another path now is left out. Of parents that all have the path,
+// Connect allowing one at a time, the current one is chosen the same way, then by the time it changed. It's all of
+// groups when they have one parent or no parent has the path, and those left when a parent has no file. A parent's
+// path is shorter than its group's, so this ends whatever the files say.
+func withCurrentParent(groups []objectRef, newest map[string][]objectRef) []objectRef {
+	if !slices.ContainsFunc(groups, func(g objectRef) bool { return g.parent != groups[0].parent }) {
+		return groups
+	}
+	i := strings.LastIndex(groups[0].name, groupPathSep)
+	if i < 0 {
+		return groups
+	}
+	parentName := groups[0].name[:i]
+	var parents, left []objectRef
+	unknown := false
+	for _, g := range groups {
+		files := newest[g.parent]
+		if len(files) == 0 {
+			unknown = true
+			left = append(left, g)
+			continue
+		}
+		if f := slices.IndexFunc(files, func(p objectRef) bool { return p.name == parentName }); f >= 0 {
+			left = append(left, g)
+			parents = append(parents, files[f])
+		}
+	}
+	if len(left) == 0 {
+		return groups
+	}
+	if unknown {
+		return left
+	}
+	parents = latestGroups(withCurrentParent(parents, newest))
+	return slices.DeleteFunc(left, func(g objectRef) bool {
+		return !slices.ContainsFunc(parents, func(p objectRef) bool { return p.id == g.parent })
+	})
+}
+
+// currentGroup is the ID of the one of groups, which have one path, that has it now, "" when that isn't known. newest is
+// each group's newest files, by ID.
+func (m *mapper) currentGroup(ctx context.Context, groups []objectRef, newest map[string][]objectRef) (string, error) {
 	if m.sameInstance() {
 		target, err := m.targetIndex(ctx, UserHierarchyGroups)
 		if err != nil {
@@ -173,7 +220,7 @@ func (m *mapper) currentGroup(ctx context.Context, groups []objectRef) (string, 
 			return onlyID(there), nil
 		}
 	}
-	return onlyID(latestGroups(groups)), nil
+	return onlyID(latestGroups(withCurrentParent(groups, newest))), nil
 }
 
 // onlyID is the ID groups share, "" when they don't share one
@@ -644,8 +691,9 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 		if g.Id == nil || g.Name == nil {
 			return objectRef{}, errors.New("no Id and Name in it")
 		}
+		parent, _ := hierarchyParent(g) // nil when the path doesn't say
 		return objectRef{id: *g.Id, arn: aws.ToString(g.Arn), name: groupPath(g), own: *g.Name,
-			modified: aws.ToTime(g.LastModifiedTime)}, nil
+			parent: aws.ToString(parent), modified: aws.ToTime(g.LastModifiedTime)}, nil
 	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(data, &top); err != nil {
@@ -953,7 +1001,7 @@ var (
 // function there to the function of the same name associated with the target. Any other ARN (another account's, a Lex
 // bot's) is left as it is. Every ARN that can't be mapped is reported, together.
 func (m *mapper) mapContent(ctx context.Context, content *string) (*string, error) {
-	if content == nil || (m.sameInstance() && len(m.created) == 0 && !m.versioned && !m.restoringVersions) {
+	if content == nil || (m.sameInstance() && !m.versioned && !m.restoringVersions) {
 		return content, nil
 	}
 	var errs []error
