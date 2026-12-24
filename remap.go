@@ -163,10 +163,11 @@ func latestGroups(groups []objectRef) []objectRef {
 
 // withCurrentParent is those of groups, which have one path, that can have it now, going by their parents: a group whose
 // parent is renamed gets another path, but its own LastModifiedTime stays as it was. newest is each group's newest files
-// (newestGroups), by ID. A group whose parent has another path now is left out. Of parents that all have the path,
-// Connect allowing one at a time, the current one is chosen the same way, then by the time it changed. It's all of
-// groups when they have one parent or no parent has the path, and those left when a parent has no file. A parent's
-// path is shorter than its group's, so this ends whatever the files say.
+// (newestGroups), by ID. Where parents' files say they have the path, only their groups are kept: a parent with no file
+// was most likely deleted, and its file written over by the one that took its name. Of several such parents, Connect
+// allowing one at a time, the current one is chosen the same way, then by the time it changed. Where none says so,
+// only a group whose parent has another path now is left out, unless that's all of them. A parent's path is shorter
+// than its group's, so this ends whatever the files say.
 func withCurrentParent(groups []objectRef, newest map[string][]objectRef) []objectRef {
 	if !slices.ContainsFunc(groups, func(g objectRef) bool { return g.parent != groups[0].parent }) {
 		return groups
@@ -176,13 +177,11 @@ func withCurrentParent(groups []objectRef, newest map[string][]objectRef) []obje
 		return groups
 	}
 	parentName := groups[0].name[:i]
-	var parents, left []objectRef
-	unknown := false
+	var parents, left, unknown []objectRef
 	for _, g := range groups {
 		files := newest[g.parent]
 		if len(files) == 0 {
-			unknown = true
-			left = append(left, g)
+			unknown = append(unknown, g)
 			continue
 		}
 		if f := slices.IndexFunc(files, func(p objectRef) bool { return p.name == parentName }); f >= 0 {
@@ -191,10 +190,10 @@ func withCurrentParent(groups []objectRef, newest map[string][]objectRef) []obje
 		}
 	}
 	if len(left) == 0 {
+		if len(unknown) > 0 {
+			return unknown
+		}
 		return groups
-	}
-	if unknown {
-		return left
 	}
 	parents = latestGroups(withCurrentParent(parents, newest))
 	return slices.DeleteFunc(left, func(g objectRef) bool {

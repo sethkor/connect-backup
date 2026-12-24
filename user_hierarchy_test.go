@@ -347,7 +347,8 @@ func TestSourceIndexGroupsOfOnePathByParent(t *testing.T) {
 		{"a's parent renamed since, b's without a file", []pathFile{a, b, {"Care", 5000, []string{"p1=Care"}}}, path, "b", "a"},
 		{"both parents renamed since", []pathFile{a, b, {"Care", 4000, []string{"p1=Care"}},
 			{"Sales", 5000, []string{"p2=Sales"}}}, path, "a", "b"},
-		{"a's parent without a file", []pathFile{a, b, {"Support", 4000, []string{"p2=Support"}}}, path, "a", "b"},
+		// p1's Support.json was written over by p2's, once p2 had its name
+		{"a's parent without a file", []pathFile{a, b, {"Support", 4000, []string{"p2=Support"}}}, path, "b", "a"},
 		{"no parent files", []pathFile{a, b}, path, "a", "b"},
 		{"parents without times", []pathFile{a, b, {"Support~p1", 0, []string{"p1=Support"}},
 			{"Support", 0, []string{"p2=Support"}}}, path, "a", "b"},

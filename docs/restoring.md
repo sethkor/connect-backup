@@ -545,9 +545,9 @@ a restore that reads the whole folder (`--all`, or into another instance) passes
 - **Two groups with one path** (one was deleted and another made there): in the instance the backup came from, the one
   still there is used. Otherwise, if they had different parents, their parents' own files are looked at first, since
   renaming a parent changes a group's path but not its `LastModifiedTime`: a group whose parent has another path now is
-  passed over, and of parents with one path, the current one is chosen the same way, up to the top level, then by the
-  later `LastModifiedTime`. Where the parents don't settle it (the same parent, one with no file in the backup, or no
-  times), the group with the later `LastModifiedTime` is used. With `--all`, what was in the other goes to the one used.
+  passed over, and so is one whose parent has no file in the backup when the other's has. Of parents with one path, the
+  current one is chosen the same way, up to the top level, then by the later `LastModifiedTime`. Where the parents don't
+  settle it (the same parent, neither with a file, or no times), the group with the later `LastModifiedTime` is used. With `--all`, what was in the other goes to the one used.
   Where nothing settles it (no time, or the same one), they're refused as ambiguous before anything changes.
 
 ## Why can't I restore a user's hierarchy group to none?
