@@ -176,7 +176,7 @@ func (f *fakeTarget) versionsOf(id *string) *fakeVersions {
 		f.flows = map[string]*fakeVersions{}
 	}
 	if f.flows[key] == nil {
-		f.flows[key] = &fakeVersions{current: versionContent{content: aws.String(testFlowContent)}}
+		f.flows[key] = &fakeVersions{current: versionContent{content: aws.String(testPlainContent)}}
 		if !strings.HasPrefix(key, "22222222-") {
 			f.flows[key].versions = []versionContent{
 				{number: targetVersion2, content: aws.String(testVersionContent(2))},

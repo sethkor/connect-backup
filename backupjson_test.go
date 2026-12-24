@@ -211,8 +211,8 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if len(fake.calls) != 1 {
-			t.Fatalf("calls = %#v, want one UpdateContactFlowContent", fake.calls)
+		if len(fake.calls) != 2 {
+			t.Fatalf("calls = %s, want UpdateContactFlowContent and TagResource", describeCalls(fake.calls))
 		}
 		in, ok := fake.calls[0].(*connect.UpdateContactFlowContentInput)
 		if !ok {
@@ -220,6 +220,11 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		}
 		if aws.ToString(in.ContactFlowId) != testFlowID || aws.ToString(in.Content) != testFlowContent {
 			t.Errorf("UpdateContactFlowContent = %#v", in)
+		}
+		tags := &connect.TagResourceInput{ResourceArn: aws.String(testInstanceArn + "/contact-flow/" + testFlowID),
+			Tags: testRestoredTags()}
+		if !reflect.DeepEqual(fake.calls[1], tags) {
+			t.Errorf("call 1 = %s, want %s", describeCalls(fake.calls[1:]), describeCalls([]interface{}{tags}))
 		}
 	})
 

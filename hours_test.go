@@ -337,7 +337,7 @@ func TestRestoreHoursEmptyRecurrence(t *testing.T) {
 // TestRestoreHoursCreateLeavesChildren makes new hours in an instance that lacks the backed-up hours' child: a copy has
 // no children, so the child isn't looked for
 func TestRestoreHoursCreateLeavesChildren(t *testing.T) {
-	source := filepath.Join(backupWithReferences(t), string(HoursOfOperation), "example-hours.json")
+	source := filepath.Join(goldenBackup, string(HoursOfOperation), "example-hours.json")
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{}}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source, Element: HoursOfOperation,
 		NewName: "example-copy", ConnectSvc: target}

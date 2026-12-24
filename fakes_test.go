@@ -44,9 +44,20 @@ const (
 	testCustomStatusID    = "00000000-0000-0000-0000-000000000014"
 	testBucket            = "example-bucket"
 	testInstanceArn       = "arn:aws:connect:us-east-1:000000000000:instance/" + testInstanceID
-	testFlowContent       = `{"Version":"2019-10-30","Actions":[]}`
+	testPlainContent      = `{"Version":"2019-10-30","Actions":[]}` // names nothing
 	testLexV2AliasArn     = "arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"
 )
+
+// testFlowContent is the flow's content, which names other objects of the instance by ARN
+var testFlowContent = flowNaming(testInstanceArn, testPhoneArn, func(id string) string { return id })
+
+// flowNaming is flow content naming the fixtures' queue, flow module, prompt and phone number, each ID passed through
+// id, in the instance of ARN instance
+func flowNaming(instance, phone string, id func(string) string) string {
+	return `{"Version":"2019-10-30","Actions":[{"Parameters":{"QueueId":"` + instance + "/queue/" + id(testQueueID) +
+		`","FlowModuleId":"` + instance + "/flow-module/" + id(testModuleID) + `","PromptId":"` + instance + "/prompt/" +
+		id(testPromptID) + `","CallerId":"` + phone + `"}}]}`
+}
 
 func testFlow() types.ContactFlow {
 	return types.ContactFlow{

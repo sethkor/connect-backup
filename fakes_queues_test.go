@@ -30,9 +30,16 @@ func (f *fakeConnect) DescribeQueue(_ context.Context, _ *connect.DescribeQueueI
 		return &connect.DescribeQueueOutput{Queue: f.queue}, nil
 	}
 	return &connect.DescribeQueueOutput{Queue: &types.Queue{
-		Name:    aws.String("example-queue"),
-		QueueId: aws.String(testQueueID),
-		Status:  types.QueueStatusEnabled,
+		HoursOfOperationId: aws.String(testHoursID),
+		Name:               aws.String("example-queue"),
+		OutboundCallerConfig: &types.OutboundCallerConfig{
+			OutboundCallerIdNumberId: aws.String(testPhoneID),
+			OutboundFlowId:           aws.String(testFlowID),
+		},
+		QueueArn: aws.String(testInstanceArn + "/queue/" + testQueueID),
+		QueueId:  aws.String(testQueueID),
+		Status:   types.QueueStatusEnabled,
+		Tags:     testTags(),
 	}}, nil
 }
 

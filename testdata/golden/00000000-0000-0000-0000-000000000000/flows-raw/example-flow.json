@@ -1,4 +1,13 @@
 {
   "Version": "2019-10-30",
-  "Actions": []
+  "Actions": [
+    {
+      "Parameters": {
+        "QueueId": "arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/queue/00000000-0000-0000-0000-000000000006",
+        "FlowModuleId": "arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/flow-module/00000000-0000-0000-0000-000000000002",
+        "PromptId": "arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/prompt/00000000-0000-0000-0000-000000000008",
+        "CallerId": "arn:aws:connect:us-east-1:000000000000:phone-number/00000000-0000-0000-0000-000000000010"
+      }
+    }
+  ]
 }
