@@ -21,6 +21,9 @@ var newerTypes = []struct {
 	{DataTables, "ListDataTables", "DescribeDataTable", len(testDataTables())},
 	{Metrics, "ListMetrics", "DescribeMetric", len(testMetrics())},
 	{Notifications, "ListNotifications", "DescribeNotification", len(testNotifications())},
+	{Workspaces, "ListWorkspaces", "DescribeWorkspace", len(testWorkspaces())},
+	{TestCases, "ListTestCases", "DescribeTestCase", len(testTestCases())},
+	{ExtractionDefinitions, "ListExtractionDefinitions", "DescribeExtractionDefinition", len(testExtractionDefinitions())},
 }
 
 // checkNewer checks the backup under out holds every golden file but those under missing, and kind's counts
@@ -74,6 +77,9 @@ func TestBackupNewerTypesLaterPageRefused(t *testing.T) {
 		{DataTables, "ListDataTables", "example-table"},
 		{Metrics, "ListMetrics", testMetricID},
 		{Notifications, "ListNotifications", testNotificationID},
+		{Workspaces, "ListWorkspaces", "example-workspace"},
+		{TestCases, "ListTestCases", testCaseID},
+		{ExtractionDefinitions, "ListExtractionDefinitions", "example-extraction"},
 	} {
 		t.Run(string(tt.kind), func(t *testing.T) {
 			out, cb, err := backupFake(t, failing(tt.list+" later page", &types.InvalidRequestException{Message: aws.String("bad token")}))
@@ -183,5 +189,6 @@ func TestDescribeBoth(t *testing.T) {
 
 // TestUnionsListed checks every union the newer types hold is listed in unions
 func TestUnionsListed(t *testing.T) {
-	checkUnionsListed(t, dataTableBackup{}, metricBackup{}, types.Notification{})
+	checkUnionsListed(t, dataTableBackup{}, metricBackup{}, types.Notification{}, workspaceBackup{}, testCaseBackup{},
+		types.ExtractionDefinition{})
 }

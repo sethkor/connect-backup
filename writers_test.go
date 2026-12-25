@@ -63,6 +63,9 @@ func TestBuildPrefix(t *testing.T) {
 		{metricBackup{MetricDefinition: types.MetricDefinition{Id: aws.String(testMetricID), Name: name}},
 			"metrics/" + testMetricID + ".json"},
 		{types.Notification{Id: aws.String(testNotificationID)}, "notifications/" + testNotificationID + ".json"},
+		{workspaceBackup{Workspace: types.Workspace{Name: name}}, "workspaces/example.json"},
+		{testCaseBackup{TestCase: types.TestCase{Id: aws.String(testCaseID), Name: name}}, "test-cases/" + testCaseID + ".json"},
+		{types.ExtractionDefinition{Name: name}, "extraction-definitions/example.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -133,7 +136,8 @@ func TestFileWriterInit(t *testing.T) {
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
 		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
 		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups),
-		string(DataTables), string(Metrics), string(Notifications), common,
+		string(DataTables), string(Metrics), string(Notifications), string(Workspaces), string(TestCases),
+		string(ExtractionDefinitions), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {

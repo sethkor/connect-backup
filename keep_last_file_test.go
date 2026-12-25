@@ -28,6 +28,9 @@ var incompleteItems = map[string]ConnectElement{
 	"ListDataTableAttributes":           DataTables,
 	"ListDataTablePrimaryValues":        DataTables,
 	"ListDataTableValues":               DataTables,
+	"ListWorkspacePages":                Workspaces,
+	"ListWorkspaceMedia":                Workspaces,
+	"SearchWorkspaceAssociations":       Workspaces,
 	"ListUseCases":                      IntegrationAssociations,
 }
 

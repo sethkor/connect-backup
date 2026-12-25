@@ -244,6 +244,9 @@ func (cb ConnectBackup) backupItems(ctx context.Context) error {
 		cb.backupDataTables(ctx),
 		cb.backupMetrics(ctx),
 		cb.backupNotifications(ctx),
+		cb.backupWorkspaces(ctx),
+		cb.backupTestCases(ctx),
+		cb.backupExtractionDefinitions(ctx),
 	)
 }
 

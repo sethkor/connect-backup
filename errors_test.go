@@ -117,6 +117,16 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		{"DescribeMetric", []string{"metrics/"}},
 		{"ListNotifications", []string{"notifications/"}},
 		{"DescribeNotification", []string{"notifications/"}},
+		{"ListWorkspaces", []string{"workspaces/"}},
+		{"DescribeWorkspace", []string{"workspaces/"}},
+		// The workspaces are written without what failed (TestBackupWorkspacePartFails)
+		{"ListWorkspacePages", nil},
+		{"ListWorkspaceMedia", nil},
+		{"SearchWorkspaceAssociations", nil},
+		{"ListTestCases", []string{"test-cases/"}},
+		{"DescribeTestCase", []string{"test-cases/"}},
+		{"ListExtractionDefinitions", []string{"extraction-definitions/"}},
+		{"DescribeExtractionDefinition", []string{"extraction-definitions/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
@@ -170,8 +180,8 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		t.Fatalf("Backup() = %v, want it to wrap %v", err, errWriteFailed)
 	}
 	// The last resource type backed up was still tried
-	if !strings.Contains(err.Error(), "write notification "+testOtherNotificationID) {
-		t.Errorf("error %q has no failed notification write: the backup stopped early", err)
+	if !strings.Contains(err.Error(), `write extraction definition "example-other-extraction"`) {
+		t.Errorf("error %q has no failed extraction definition write: the backup stopped early", err)
 	}
 	for _, nt := range newerTypes {
 		if got := cb.tally.failed[nt.kind]; got != nt.items {

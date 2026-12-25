@@ -137,6 +137,10 @@ type fakeConnect struct {
 	// metricMadeBy, when set, is who DescribeMetric says made and last changed every metric (fakes_metrics_test.go)
 	noNewerTypeInAnswer bool
 	metricMadeBy        types.CreatedByInfo
+	// workspaceMedia, when set, is example-workspace's images in place of the defaults, and workspaceSearches counts the
+	// SearchWorkspaceAssociations calls (fakes_workspaces_test.go)
+	workspaceMedia    []types.MediaItem
+	workspaceSearches int
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

@@ -149,6 +149,15 @@ type ConnectAPI interface {
 	DescribeMetric(context.Context, *connect.DescribeMetricInput, ...func(*connect.Options)) (*connect.DescribeMetricOutput, error)
 	ListNotifications(context.Context, *connect.ListNotificationsInput, ...func(*connect.Options)) (*connect.ListNotificationsOutput, error)
 	DescribeNotification(context.Context, *connect.DescribeNotificationInput, ...func(*connect.Options)) (*connect.DescribeNotificationOutput, error)
+	ListWorkspaces(context.Context, *connect.ListWorkspacesInput, ...func(*connect.Options)) (*connect.ListWorkspacesOutput, error)
+	DescribeWorkspace(context.Context, *connect.DescribeWorkspaceInput, ...func(*connect.Options)) (*connect.DescribeWorkspaceOutput, error)
+	ListWorkspacePages(context.Context, *connect.ListWorkspacePagesInput, ...func(*connect.Options)) (*connect.ListWorkspacePagesOutput, error)
+	ListWorkspaceMedia(context.Context, *connect.ListWorkspaceMediaInput, ...func(*connect.Options)) (*connect.ListWorkspaceMediaOutput, error)
+	SearchWorkspaceAssociations(context.Context, *connect.SearchWorkspaceAssociationsInput, ...func(*connect.Options)) (*connect.SearchWorkspaceAssociationsOutput, error)
+	ListTestCases(context.Context, *connect.ListTestCasesInput, ...func(*connect.Options)) (*connect.ListTestCasesOutput, error)
+	DescribeTestCase(context.Context, *connect.DescribeTestCaseInput, ...func(*connect.Options)) (*connect.DescribeTestCaseOutput, error)
+	ListExtractionDefinitions(context.Context, *connect.ListExtractionDefinitionsInput, ...func(*connect.Options)) (*connect.ListExtractionDefinitionsOutput, error)
+	DescribeExtractionDefinition(context.Context, *connect.DescribeExtractionDefinitionInput, ...func(*connect.Options)) (*connect.DescribeExtractionDefinitionOutput, error)
 
 	// rename-flows
 	UpdateContactFlowName(context.Context, *connect.UpdateContactFlowNameInput, ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error)
