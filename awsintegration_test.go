@@ -121,16 +121,25 @@ var deniable = map[string]string{
 	"connect:GetTrafficDistribution":            string(TrafficDistributionGroups) + "/",
 	"connect:ListTrafficDistributionGroupUsers": string(TrafficDistributionGroups) + "/",
 	"connect:GetCrossRegionRouting":             "common/" + string(CrossRegionRouting) + ".json",
-	// Data tables, custom metrics and notifications (issue 127): the role may not have been given these
-	"connect:ListDataTables":             string(DataTables) + "/",
-	"connect:DescribeDataTable":          string(DataTables) + "/",
-	"connect:ListDataTableAttributes":    string(DataTables) + "/",
-	"connect:ListDataTablePrimaryValues": string(DataTables) + "/",
-	"connect:ListDataTableValues":        string(DataTables) + "/",
-	"connect:ListMetrics":                string(Metrics) + "/",
-	"connect:DescribeMetric":             string(Metrics) + "/",
-	"connect:ListNotifications":          string(Notifications) + "/",
-	"connect:DescribeNotification":       string(Notifications) + "/",
+	// The types of issue 127, data tables to extraction definitions: the role may not have been given these
+	"connect:ListDataTables":               string(DataTables) + "/",
+	"connect:DescribeDataTable":            string(DataTables) + "/",
+	"connect:ListDataTableAttributes":      string(DataTables) + "/",
+	"connect:ListDataTablePrimaryValues":   string(DataTables) + "/",
+	"connect:ListDataTableValues":          string(DataTables) + "/",
+	"connect:ListMetrics":                  string(Metrics) + "/",
+	"connect:DescribeMetric":               string(Metrics) + "/",
+	"connect:ListNotifications":            string(Notifications) + "/",
+	"connect:DescribeNotification":         string(Notifications) + "/",
+	"connect:ListWorkspaces":               string(Workspaces) + "/",
+	"connect:DescribeWorkspace":            string(Workspaces) + "/",
+	"connect:ListWorkspacePages":           string(Workspaces) + "/",
+	"connect:ListWorkspaceMedia":           string(Workspaces) + "/",
+	"connect:SearchWorkspaceAssociations":  string(Workspaces) + "/",
+	"connect:ListTestCases":                string(TestCases) + "/",
+	"connect:DescribeTestCase":             string(TestCases) + "/",
+	"connect:ListExtractionDefinitions":    string(ExtractionDefinitions) + "/",
+	"connect:DescribeExtractionDefinition": string(ExtractionDefinitions) + "/",
 	// The email channel (issue 122): the role may not have been given it yet. A queue is written without its addresses
 	"connect:SearchEmailAddresses":    string(EmailAddresses) + "/",
 	"connect:DescribeEmailAddress":    string(EmailAddresses) + "/",
@@ -926,8 +935,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// Data tables, custom metrics and notifications (https://github.com/sethkor/connect-backup/issues/127) aren't seeded:
-	// the role may only read them. Any the source has are checked against Connect.
+	// Data tables, custom metrics, notifications, workspaces, test cases and extraction definitions
+	// (https://github.com/sethkor/connect-backup/issues/127) aren't seeded: the role may only read them. Any the source has are checked against Connect.
 	source := ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: aws.String(e.source)}}
 	t.Run("data tables backed up", func(t *testing.T) {
 		tables, err := allPages(ctx, connect.NewListDataTablesPaginator(e.connect, &connect.ListDataTablesInput{
@@ -953,6 +962,37 @@ func TestAWSIntegration(t *testing.T) {
 		checkUnseeded(t, e, src, Notifications, notifications, err, func(n types.Notification) string { return aws.ToString(n.Id) },
 			func(n, b types.Notification) bool {
 				return aws.ToString(b.Id) == aws.ToString(n.Id) && len(b.Content) > 0 && len(b.Recipients) > 0
+			})
+	})
+
+	t.Run("workspaces backed up", func(t *testing.T) {
+		workspaces, err := allPages(ctx, connect.NewListWorkspacesPaginator(e.connect, &connect.ListWorkspacesInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListWorkspacesOutput) []types.WorkspaceSummary { return o.WorkspaceSummaryList })
+		checkUnseeded(t, e, src, Workspaces, workspaces, err, func(s types.WorkspaceSummary) string { return aws.ToString(s.Name) },
+			func(s types.WorkspaceSummary, b workspaceBackup) bool {
+				return aws.ToString(b.Id) == aws.ToString(s.Id) && b.Pages != nil && b.Associations != nil && b.Media != nil
+			})
+	})
+	t.Run("test cases backed up", func(t *testing.T) {
+		cases, err := allPages(ctx, connect.NewListTestCasesPaginator(e.connect, &connect.ListTestCasesInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListTestCasesOutput) []types.TestCaseSummary { return o.TestCaseSummaryList })
+		checkUnseeded(t, e, src, TestCases, cases, err, func(s types.TestCaseSummary) string { return aws.ToString(s.Id) },
+			func(s types.TestCaseSummary, b testCaseBackup) bool {
+				return aws.ToString(b.Id) == aws.ToString(s.Id) && aws.ToString(b.Content) != ""
+			})
+	})
+	t.Run("extraction definitions backed up", func(t *testing.T) {
+		definitions, err := allPages(ctx, connect.NewListExtractionDefinitionsPaginator(e.connect, &connect.ListExtractionDefinitionsInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListExtractionDefinitionsOutput) []types.ExtractionDefinitionSummary {
+			return o.ExtractionDefinitionSummaryList
+		})
+		checkUnseeded(t, e, src, ExtractionDefinitions, definitions, err,
+			func(s types.ExtractionDefinitionSummary) string { return aws.ToString(s.Name) },
+			func(s types.ExtractionDefinitionSummary, b types.ExtractionDefinition) bool {
+				return aws.ToString(b.ExtractionDefinitionId) == aws.ToString(s.ExtractionDefinitionId) && b.ExtractionConfiguration != nil
 			})
 	})
 

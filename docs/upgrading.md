@@ -23,17 +23,22 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.15.0 (from v0.14.0)
-The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`) and
-notifications (`notifications/`) (https://github.com/sethkor/connect-backup/issues/127). They're backed up only: restore,
+The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
+notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases
+(`test-cases/`) and extraction definitions (`extraction-definitions/`)
+(https://github.com/sethkor/connect-backup/issues/127). They're backed up only: restore,
 `--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
 Lambda still finishes within its `Timeout` (300 seconds in the template).
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))
-`connect:ListDataTables`, `connect:ListMetrics` and `connect:ListNotifications` on the instance, and
+`connect:ListDataTables`, `connect:ListMetrics`, `connect:ListNotifications`, `connect:ListWorkspaces`,
+`connect:SearchWorkspaceAssociations`, `connect:ListTestCases` and `connect:ListExtractionDefinitions` on the instance, and
 `connect:DescribeDataTable`, `connect:ListDataTableAttributes`, `connect:ListDataTablePrimaryValues` and
-`connect:ListDataTableValues` on `instance/*/data-table/*`, `connect:DescribeMetric` on `instance/*/metric/*`, and
-`connect:DescribeNotification` on `instance/*/notification/*`. The three lists are needed even if you use none of these:
-without them everything else is backed up as before, but the backup reports a failure for each and exits non-zero (the
+`connect:ListDataTableValues` on `instance/*/data-table/*`, `connect:DescribeMetric` on `instance/*/metric/*`,
+`connect:DescribeNotification` on `instance/*/notification/*`, `connect:DescribeWorkspace`, `connect:ListWorkspacePages`
+and `connect:ListWorkspaceMedia` on `instance/*/workspace/*`, `connect:DescribeTestCase` on `instance/*`, and
+`connect:DescribeExtractionDefinition` on `instance/*/extraction-definition/*`. The six lists are needed even if you use none
+of these: without them everything else is backed up as before, but the backup reports a failure for each and exits non-zero (the
 Lambda's run errors) until the policy is updated. In an instance or Region that doesn't offer one of these, the backup
 logs that and counts it as skipped.
 
