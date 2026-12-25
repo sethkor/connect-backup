@@ -101,6 +101,6 @@ func (w *NDJSONWriter) writeLine(file string, item []byte) error {
 	if out == nil {
 		out = os.Stdout
 	}
-	_, w.failed = io.WriteString(out, lineSeparators.Replace(line.String()))
+	_, w.failed = out.Write([]byte(lineSeparators.Replace(line.String())))
 	return w.failed
 }
