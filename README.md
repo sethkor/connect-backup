@@ -108,7 +108,8 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Rules, evaluation forms, custom and default vocabularies | Yes | Yes |
 | Phone numbers | Yes | Description, flow and tags; never claims or releases a number |
 | Email addresses | Yes | Yes, but not the flow for their mail; making one needs its email domain set up |
-| Traffic distribution groups, cross-region routing | Yes | Not yet |
+| Traffic distribution groups | Yes | Their distribution and agents, with `--type` only, not `--all`; never makes a group |
+| Cross-region routing | Yes | No |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |
 
