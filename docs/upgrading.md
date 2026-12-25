@@ -22,6 +22,11 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.15.0 (from v0.14.0)
+Nothing to change. A backup to stdout prints as before; `backup --ndjson` prints it as one JSON object per line instead,
+each saying which item it holds, for a script to read ([A backup to stdout](backing-up.md#a-backup-to-stdout),
+https://github.com/sethkor/connect-backup/issues/64).
+
 ## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)

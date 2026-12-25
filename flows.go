@@ -99,7 +99,8 @@ func (cb ConnectBackup) backupFlows(ctx context.Context) error {
 // BackupFlowByName backs up the flows named name, from the instance whose ID ConnectInstance holds, under the same
 // path a full backup of that instance uses. Finding none is an error, and so is a flow it can't describe, an
 // unpublished one included: unlike a full backup, which skips it, the flow asked for wasn't backed up. Its versions
-// and aliases are backed up too, but to stdout only with AllVersions: a flow's output there stays one JSON document.
+// and aliases are backed up too, but by a StdoutWriter only with AllVersions: a flow's output there stays one JSON
+// document.
 func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error {
 	if cb.tally == nil {
 		cb.tally = newTally()
