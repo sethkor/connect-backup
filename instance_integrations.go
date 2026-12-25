@@ -577,10 +577,11 @@ func withUnset(want, now types.AuthenticationProfile) types.AuthenticationProfil
 	if want.BlockedIps == nil && len(now.BlockedIps) > 0 {
 		want.BlockedIps = now.BlockedIps
 	}
-	if want.Description == nil {
+	// Connect's API reference allows no empty description, and no duration under 15 minutes
+	if want.Description == nil && aws.ToString(now.Description) != "" {
 		want.Description = now.Description
 	}
-	if want.SessionInactivityDuration == nil {
+	if want.SessionInactivityDuration == nil && aws.ToInt32(now.SessionInactivityDuration) > 0 {
 		want.SessionInactivityDuration = now.SessionInactivityDuration
 	}
 	if want.SessionInactivityHandlingEnabled == nil {

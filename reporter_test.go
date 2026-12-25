@@ -394,8 +394,10 @@ func TestTerminalReporterInstances(t *testing.T) {
 	if !strings.Contains(progress, "Flows: 1 written") || strings.Contains(progress, "Flows: 2 written") {
 		t.Errorf("the second instance's flows aren't counted from nothing:\n%q", progress)
 	}
-	if strings.Contains(summary, "flows                              1 written") {
-		t.Errorf("the summary has one instance's flows:\n%s", summary)
+	if !slices.ContainsFunc(strings.Split(summary, "\n"), func(line string) bool {
+		return strings.HasPrefix(strings.Join(strings.Fields(line), " "), string(Flows)+" 2 written ")
+	}) {
+		t.Errorf("the summary doesn't have both instances' flows:\n%s", summary)
 	}
 }
 

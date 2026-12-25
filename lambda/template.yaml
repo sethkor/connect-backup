@@ -35,7 +35,9 @@ Resources:
     Properties:
         Description: "A Periodic trigger for backing up AWS Connect via Lambda"
         Name: Aws-Connect-Backup
-        ScheduleExpression: "rate(3 minutes)"  #Change this to your desired frequency eg (5 minutes)
+        # Change this to your desired frequency, longer than your backup takes (up to the function's Timeout): runs that
+        # overlap write the same objects and share Connect's request limits
+        ScheduleExpression: "rate(3 minutes)"
         State: ENABLED
         Targets:
           - Arn: !GetAtt ConnectBackupLambda.Arn

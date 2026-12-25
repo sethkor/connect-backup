@@ -23,13 +23,14 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.15.0 (from v0.14.0)
-**Lambda.** The template's `Timeout` is now 900 seconds, the most Lambda allows, in place of 300: each version since has
-added calls. Deploy the new `lambda/template.yaml` to have it. Only the time a run takes is billed. If your schedule runs
-more often than a backup takes, space it out, so that two don't run at once.
+**Lambda.** The template's `Timeout` is now 900 seconds, the most Lambda allows, in place of 300: a backup
+makes many more calls than when that was set. Deploy the new `lambda/template.yaml` to have it. Only the time a run takes
+is billed. The template's schedule is still every 3 minutes: if your backup takes longer than your schedule's interval,
+space it out (`ScheduleExpression`), so that runs don't overlap.
 
 **Behaviour to know about (changed).**
 - With a policy that allows the version and alias calls for some flows or modules only, a denied one no longer ends the
-  backup of the later ones' versions, unless it's the first tried. Each denied one is now a failure of its own.
+  backup of the later ones' versions, unless none before it succeeded. Each denied one is now a failure of its own.
 - A flow or module whose versions are deleted during the backup counts once as skipped, not once a version.
 - A failed search for email addresses is reported once, not a second time for the queues.
 - A routing profile is no longer left out of a backup that succeeds because the list of its manual assignment queues

@@ -148,8 +148,8 @@ func (r slogReporter) summary(t *tally) {
 // 80 columns, less the last one, where some terminals wrap already.
 const progressWidth = 79
 
-// terminalReporter keeps one line, rewritten in place, with the instance's counts of the type being backed up. It's rewritten with
-// a carriage return and spaces alone, which every terminal takes, Windows' older ones included.
+// terminalReporter keeps one line, rewritten in place, with the instance's counts of the type being backed up. It's
+// rewritten with a carriage return and spaces alone, which every terminal takes, Windows' older ones included.
 type terminalReporter struct {
 	mu     sync.Mutex
 	w      io.Writer

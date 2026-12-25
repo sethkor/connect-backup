@@ -278,11 +278,13 @@ notice in the release notes, which only link to the upgrade notes. What a user h
 
 Releases come only from `master`, and only the repository owner makes one: **Actions → Release → Run workflow** on
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
-else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count). It also refuses a commit whose zizmor, CodeQL and
+else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count).
+It also refuses a commit whose zizmor, CodeQL and
 Integration (AWS) runs on `master` haven't all finished successfully (for Integration (AWS), the newest finished
 run of that commit or of a `master` commit it differs from only in `*.md` files, since docs can't change its result); one
 still running fails it too, so release once it passes. An Integration (AWS) run still going for a docs-only commit doesn't
-hold up a release if that code's last finished run passed. One that failed does, whatever passed before it: re-run it. `.github/scripts/release-gate.sh sethkor/connect-backup <full SHA>` runs the
+hold up a release if that code's last finished run passed. One that failed does, whatever passed before it: re-run it.
+`.github/scripts/release-gate.sh sethkor/connect-backup <full SHA>` runs the
 same check by hand (it only reads). It runs the CI checks again on that commit, then the workflow tags it and
 GoReleaser builds the binaries, archives and `checksums.txt`, and writes the release notes from the merged pull
 requests' titles (grouped by `.github/release.yml`). The linux amd64 binary is run with `--version`, which must name

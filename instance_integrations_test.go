@@ -558,6 +558,18 @@ func TestRestoreAuthenticationProfileKeepsUnset(t *testing.T) {
 				SessionInactivityHandlingEnabled: aws.Bool(true)}})
 		}
 	}
+
+	// Nor is an empty value sent, which Connect's API reference doesn't allow
+	profiles[0].Description, profiles[0].SessionInactivityDuration = aws.String(""), aws.Int32(0)
+	profiles[0].AllowedIps, profiles[0].BlockedIps = []string{}, []string{}
+	dst := &fakeConnect{integrationsFake: &fakeIntegrations{authProfiles: profiles}}
+	data := `[{"Id":"` + testAuthProfileID + `","Name":"Renamed"}]`
+	if err := restoreIntegration(t, AuthenticationProfiles, data, dst, testInstanceID, false); err != nil {
+		t.Fatal(err)
+	}
+	checkCalls(t, "empty values", dst.calls, []interface{}{&connect.UpdateAuthenticationProfileInput{
+		InstanceId: aws.String(testInstanceID), AuthenticationProfileId: aws.String(testAuthProfileID),
+		Name: aws.String("Renamed"), SessionInactivityHandlingEnabled: aws.Bool(true)}})
 }
 
 // TestRestoreAuthenticationProfileOnlyWhatsHeld checks a backup holding only some settings is the same as an instance
