@@ -23,9 +23,9 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.15.0 (from v0.14.0)
-**Backups to stdout (fixed).** A backup to stdout that can't write its output (a full disk) now stops printing, reports
-it and exits non-zero. Before, it lost what it couldn't write and still exited 0, so a script may now see a failure it
-was never told of. What a backup that works prints is unchanged.
+**Backups to stdout (fixed).** A backup to stdout that can't write its output (a full disk) now stops, reports it and
+exits non-zero. Before, it lost what it couldn't write and still exited 0, so a script may now see a failure it was
+never told of. What a backup that works prints is unchanged.
 
 **Output (added).** `backup --ndjson` prints a backup to stdout as one JSON object per line, each saying
 which item it holds, for a script to read ([A backup to stdout](backing-up.md#a-backup-to-stdout),

@@ -24,6 +24,9 @@ import (
 // Expected states aren't failures in a full backup: a flow that was saved but never published (DescribeContactFlow
 // can't describe it), or an item deleted between being listed and described, is logged, skipped and counted as
 // skipped. BackupFlowByName fails on them instead: the one flow asked for wasn't backed up.
+//
+// Once a writer that prints every item to one stream (StdoutWriter, NDJSONWriter) can't, the backup stops there: the
+// rest couldn't be written. That failure is returned once, not for each item left.
 type ConnectBackup struct {
 	Svc             ConnectAPI
 	TheWriter       Writer
@@ -91,6 +94,9 @@ func (t *tally) each(fn func(kind ConnectElement, written, failed, skipped int))
 
 // start reports that the backup of a resource type starts
 func (cb ConnectBackup) start(kind ConnectElement, title string) {
+	if cb.streamFailure() != nil {
+		return
+	}
 	reporterOr(cb.Reporter).start(kind, title)
 }
 
@@ -109,7 +115,14 @@ func (cb ConnectBackup) finish() { reporterOr(cb.Reporter).summary(cb.tally) }
 
 // item counts and reports one item of kind, written or failed, and returns err. format names the item, for the report
 // of one written: a user, phone number or email address by its ID.
+//
+// Once the output has failed, an item that couldn't be read or written because of that is only counted: Backup returns
+// the failure itself (result).
 func (cb ConnectBackup) item(kind ConnectElement, err error, format string, args ...interface{}) error {
+	if (errors.Is(err, errStreamStopped) || errors.Is(err, context.Canceled)) && cb.streamFailure() != nil {
+		cb.tally.count(kind, failed)
+		return nil
+	}
 	o, text := written, ""
 	if err != nil {
 		o, text = failed, "Failed: "+err.Error()
@@ -252,6 +265,35 @@ func (cb ConnectBackup) prepare(id string) error {
 	return cb.TheWriter.init(id)
 }
 
+// stopOnFailure gives a context for the backup that ends when TheWriter, if it's one that prints to a stream, can't
+// write: the Connect calls left then fail at once instead of being made. The caller calls the function it returns when
+// the backup is done.
+func (cb ConnectBackup) stopOnFailure(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if w, ok := cb.TheWriter.(interface{ onFailure(func()) }); ok {
+		w.onFailure(cancel)
+	}
+	return ctx, cancel
+}
+
+// streamFailure is the write error that stopped a writer that prints to a stream, nil for none or another writer
+func (cb ConnectBackup) streamFailure() error {
+	if w, ok := cb.TheWriter.(interface{ failure() error }); ok {
+		return w.failure()
+	}
+	return nil
+}
+
+// result joins a backup's errors, with the write error that stopped it if they don't hold it, so a backup whose output
+// failed never passes
+func (cb ConnectBackup) result(errs []error) error {
+	err := errors.Join(errs...)
+	if failure := cb.streamFailure(); failure != nil && !errors.Is(err, failure) {
+		return errors.Join(err, wrapf(failure, "write the backup"))
+	}
+	return err
+}
+
 // backupOneInstance prepares the writer for instance id, then backs it up
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
@@ -269,6 +311,8 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 		cb.tally = newTally()
 	}
 	defer cb.finish()
+	ctx, cancel := cb.stopOnFailure(ctx)
+	defer cancel()
 
 	want := aws.ToString(cb.ConnectInstance.Id)
 	var errs []error
@@ -279,15 +323,18 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 				continue
 			}
 			found = true
+			if cb.streamFailure() != nil {
+				return
+			}
 			cb.infof("Backing up instance %s, %s", aws.ToString(v.InstanceAlias), aws.ToString(v.Id))
 			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
 		}
 	})
 
-	if err != nil {
+	if err != nil && cb.streamFailure() == nil {
 		errs = append(errs, wrapf(err, "list instances"))
-	} else if want != "" && !found {
+	} else if err == nil && want != "" && !found {
 		errs = append(errs, fmt.Errorf("instance ID %s was not found in this account and region", want))
 	}
-	return errors.Join(errs...)
+	return cb.result(errs)
 }

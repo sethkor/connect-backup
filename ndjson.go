@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 )
 
 // NDJSONWriter writes a backup as newline-delimited JSON: one object on each line, for each file a FileWriter would
@@ -18,19 +17,16 @@ import (
 //	file      the item's file in a file backup, under the instance's folder: "/" on every system
 //	item      the JSON that file holds, less any spaces between its tokens
 //
-// It's safe for concurrent use: each line is one Write, made alone.
+// Its items may be written concurrently: each line is one Write, made alone.
 type NDJSONWriter struct {
 	// Out takes the lines. Nil is os.Stdout.
 	Out io.Writer
 
-	mu       sync.Mutex
 	instance string
-	failed   error // the first write's error (writeUnlessFailed)
+	stream
 }
 
 func (w *NDJSONWriter) init(instance string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.instance = instance
 	return nil
 }
@@ -71,9 +67,6 @@ var lineSeparators = strings.NewReplacer("\u0085", `\u0085`, "\u2028", `\u2028`,
 // writeLine writes one line: item, JSON that may span lines (a raw flow's content), and what it is. An item that isn't
 // valid JSON is an error, and isn't written.
 func (w *NDJSONWriter) writeLine(file string, item []byte) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
 	kind, name, _ := strings.Cut(file, "/")
 	if kind == common {
 		kind = strings.TrimSuffix(name, jsonExtn)
@@ -95,5 +88,5 @@ func (w *NDJSONWriter) writeLine(file string, item []byte) error {
 	if out == nil {
 		out = os.Stdout
 	}
-	return writeUnlessFailed(out, &w.failed, []byte(lineSeparators.Replace(line.String())))
+	return w.put(out, []byte(lineSeparators.Replace(line.String())))
 }

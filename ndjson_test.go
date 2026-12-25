@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -157,17 +158,37 @@ func (w *cutShortWriter) Write(p []byte) (int, error) {
 	return w.Buffer.Write(p)
 }
 
-// TestNDJSONWriteFails checks a failed write fails the backup, and that nothing is written after the line it cut short
+// usersContext is a Connect client that keeps the context users are listed with, and fails that call as the SDK does
+// once the context has ended
+type usersContext struct {
+	*fakeConnect
+	err error
+}
+
+func (f *usersContext) ListUsers(ctx context.Context, in *connect.ListUsersInput, opts ...func(*connect.Options)) (*connect.ListUsersOutput, error) {
+	if f.err = ctx.Err(); f.err != nil {
+		return nil, f.err
+	}
+	return f.fakeConnect.ListUsers(ctx, in, opts...)
+}
+
+// TestNDJSONWriteFails checks a failed write fails the backup, that nothing is written after the line it cut short, and
+// that the backup stops there: later calls are cancelled, and the failure is reported once
 func TestNDJSONWriteFails(t *testing.T) {
 	out := &cutShortWriter{}
+	svc := &usersContext{fakeConnect: &fakeConnect{}}
 	cb := ConnectBackup{
-		Svc:             &fakeConnect{},
+		Svc:             svc,
 		TheWriter:       &NDJSONWriter{Out: out},
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 		tally:           newTally(),
 	}
-	if err := cb.Backup(context.Background()); !errors.Is(err, errBoom) {
-		t.Errorf("Backup() = %v, want it to wrap %v", err, errBoom)
+	err := cb.Backup(context.Background())
+	if !errors.Is(err, errBoom) || strings.Count(err.Error(), "\n") != 0 {
+		t.Errorf("Backup() = %v, want %v alone", err, errBoom)
+	}
+	if !errors.Is(svc.err, context.Canceled) {
+		t.Errorf("users were listed after the failure: context error %v, want %v", svc.err, context.Canceled)
 	}
 	if out.writes != 2 || strings.Count(out.String(), "\n") != 1 {
 		t.Errorf("%d writes, %d whole lines, want 2 and 1", out.writes, strings.Count(out.String(), "\n"))
@@ -240,5 +261,38 @@ func TestNDJSONFlowByName(t *testing.T) {
 	}
 	if want := []string{"flows/example-flow.json", "flow-versions/example-flow.json"}; !slices.Equal(files, want) {
 		t.Errorf("lines for %q, want %q", files, want)
+	}
+}
+
+// TestStreamFailureAlwaysReturned checks a backup never passes once its output has failed, even when every error left
+// is one that's only counted, as for a writer that had failed before the backup began
+func TestStreamFailureAlwaysReturned(t *testing.T) {
+	w := &NDJSONWriter{Out: &cutShortWriter{writes: 1}}
+	if err := w.writeFlowString("example-flow", "{}"); !errors.Is(err, errBoom) {
+		t.Fatalf("writeFlowString() = %v, want %v", err, errBoom)
+	}
+	cb := ConnectBackup{
+		Svc:             &fakeConnect{},
+		TheWriter:       w,
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.Backup(context.Background()); !errors.Is(err, errBoom) {
+		t.Errorf("Backup() = %v, want it to wrap %v", err, errBoom)
+	}
+	if err := cb.BackupFlowByName(context.Background(), "example-flow"); !errors.Is(err, errBoom) {
+		t.Errorf("BackupFlowByName() = %v, want it to wrap %v", err, errBoom)
+	}
+}
+
+// TestCancelledBackupReported checks a backup its caller cancels still reports it: only a failed output keeps
+// cancelled calls quiet
+func TestCancelledBackupReported(t *testing.T) {
+	cb := ConnectBackup{
+		Svc:             failing("ListUsers", context.Canceled),
+		TheWriter:       &NDJSONWriter{Out: new(bytes.Buffer)},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+	}
+	if err := cb.Backup(context.Background()); !errors.Is(err, context.Canceled) {
+		t.Errorf("Backup() = %v, want it to wrap %v", err, context.Canceled)
 	}
 }

@@ -514,8 +514,8 @@ func TestStdoutWriter(t *testing.T) {
 			t.Errorf("%s, stdout closed: error %v, want %v", name, err, os.ErrClosed)
 		}
 		os.Stdout = f
-		if err := tt.write(w); !errors.Is(err, os.ErrClosed) {
-			t.Errorf("%s, after a failed write: error %v, want %v", name, err, os.ErrClosed)
+		if err := tt.write(w); !errors.Is(err, errStreamStopped) {
+			t.Errorf("%s, after a failed write: error %v, want %v", name, err, errStreamStopped)
 		}
 
 		got, err := os.ReadFile(f.Name())

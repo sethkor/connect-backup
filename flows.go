@@ -106,6 +106,8 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 		cb.tally = newTally()
 	}
 	defer cb.finish()
+	ctx, cancel := cb.stopOnFailure(ctx)
+	defer cancel()
 
 	id := aws.ToString(cb.ConnectInstance.Id)
 	if id == "" {
@@ -145,7 +147,7 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 	} else if !foundFlow {
 		errs = append(errs, fmt.Errorf("did not find a contact flow named %q", name))
 	}
-	return errors.Join(errs...)
+	return cb.result(errs)
 }
 
 // FlowRename is one flow to rename, and its new name

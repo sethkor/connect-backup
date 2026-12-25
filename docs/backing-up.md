@@ -235,7 +235,7 @@ and `--s3`.
 
 With or without `--ndjson`, check the exit status before you use the output: after a failure an item may be missing, or
 hold only the part that could be read ([below](#when-something-fails)). If stdout itself can't be written to (a full
-disk), nothing more is printed, the last item may be cut short, and the exit status is non-zero. The output holds user
+disk), the backup stops there: the last item may be cut short, and the exit status is non-zero. The output holds user
 records, as any backup does.
 
 ## When something fails

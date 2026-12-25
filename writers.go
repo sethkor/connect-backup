@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -59,9 +58,49 @@ type S3Writer struct {
 
 type StdoutWriter struct {
 	BaseWriter
+	stream
+}
 
+// stream is how the writers that put every item in one stream write: whole items, one at a time, until a write fails.
+// That one may have cut an item short, which another would run into, so nothing more is written, and the backup is told
+// to stop. It's safe for concurrent use.
+type stream struct {
 	mu     sync.Mutex
-	failed error // the first write's error (writeUnlessFailed)
+	failed error  // the first failed write's error
+	stop   func() // called when a write has failed
+}
+
+// errStreamStopped is what an item gets when an earlier one's write failed
+var errStreamStopped = errors.New("not written, since an earlier write failed")
+
+// put writes b, a whole item, to out in one Write, or gives errStreamStopped once a write has failed
+func (s *stream) put(out io.Writer, b []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		return errStreamStopped
+	}
+	if _, s.failed = out.Write(b); s.failed != nil && s.stop != nil {
+		s.stop()
+	}
+	return s.failed
+}
+
+// onFailure has stop called when a write fails, or now if one has
+func (s *stream) onFailure(stop func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stop = stop
+	if s.failed != nil {
+		stop()
+	}
+}
+
+// failure is the first failed write's error, nil while none has
+func (s *stream) failure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed
 }
 
 type BaseWriter struct {
@@ -489,20 +528,7 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 
 // print writes one item's JSON and a newline to stdout
 func (w *StdoutWriter) print(json []byte) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return writeUnlessFailed(os.Stdout, &w.failed, append(json, '\n'))
-}
-
-// writeUnlessFailed writes b to out in one Write, unless an earlier write failed: *failed, which it sets. An item may
-// have been cut short there, which another would run into, so nothing more is written and every later item fails with
-// that error. The caller holds the lock that guards failed.
-func writeUnlessFailed(out io.Writer, failed *error, b []byte) error {
-	if *failed != nil {
-		return fmt.Errorf("not written, since an earlier write failed: %w", *failed)
-	}
-	_, *failed = out.Write(b)
-	return *failed
+	return w.put(os.Stdout, append(json, '\n'))
 }
 
 func (w *StdoutWriter) write(result interface{}) error {
