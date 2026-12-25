@@ -22,6 +22,21 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.15.0 (from v0.14.0)
+The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`) and
+notifications (`notifications/`) (https://github.com/sethkor/connect-backup/issues/127). They're backed up only: restore,
+`--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
+Lambda still finishes within its `Timeout` (300 seconds in the template).
+
+**IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))
+`connect:ListDataTables`, `connect:ListMetrics` and `connect:ListNotifications` on the instance, and
+`connect:DescribeDataTable`, `connect:ListDataTableAttributes`, `connect:ListDataTablePrimaryValues` and
+`connect:ListDataTableValues` on `instance/*/data-table/*`, `connect:DescribeMetric` on `instance/*/metric/*`, and
+`connect:DescribeNotification` on `instance/*/notification/*`. The three lists are needed even if you use none of these:
+without them everything else is backed up as before, but the backup reports a failure for each and exits non-zero (the
+Lambda's run errors) until the policy is updated. In an instance or Region that doesn't offer one of these, the backup
+logs that and counts it as skipped.
+
 ## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)

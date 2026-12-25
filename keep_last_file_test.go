@@ -25,6 +25,9 @@ var incompleteItems = map[string]ConnectElement{
 	"SearchEmailAddresses":              Queues,
 	"ListTrafficDistributionGroupUsers": TrafficDistributionGroups,
 	"ListContactFlows":                  PhoneNumbers, // their flows' names
+	"ListDataTableAttributes":           DataTables,
+	"ListDataTablePrimaryValues":        DataTables,
+	"ListDataTableValues":               DataTables,
 	"ListUseCases":                      IntegrationAssociations,
 }
 

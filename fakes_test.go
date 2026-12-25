@@ -133,6 +133,10 @@ type fakeConnect struct {
 	noEmailAddresses, noEmailAddressInAnswer bool
 	// traffic is how the Global Resiliency calls differ from their defaults (fakes_traffic_distribution_test.go)
 	traffic fakeTraffic
+	// noNewerTypeInAnswer makes the describe calls of the newer types (newer_types_test.go) answer without an item, and
+	// metricMadeBy, when set, is who DescribeMetric says made and last changed every metric (fakes_metrics_test.go)
+	noNewerTypeInAnswer bool
+	metricMadeBy        types.CreatedByInfo
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

@@ -1,0 +1,1 @@
+{"Arn":"arn:aws:connect:us-east-1:000000000000:instance/00000000-0000-0000-0000-000000000000/data-table/00000000-0000-0000-0000-0000000001a2","Attributes":[],"Id":"00000000-0000-0000-0000-0000000001a2","LastModifiedTime":1767225600,"Name":"example/empty table","PrimaryValues":[],"Status":"PUBLISHED","TimeZone":"UTC","ValueLockLevel":"NONE","Values":[]}

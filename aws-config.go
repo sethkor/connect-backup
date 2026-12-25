@@ -140,6 +140,16 @@ type ConnectAPI interface {
 	ListTrafficDistributionGroupUsers(context.Context, *connect.ListTrafficDistributionGroupUsersInput, ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupUsersOutput, error)
 	GetCrossRegionRouting(context.Context, *connect.GetCrossRegionRoutingInput, ...func(*connect.Options)) (*connect.GetCrossRegionRoutingOutput, error)
 
+	ListDataTables(context.Context, *connect.ListDataTablesInput, ...func(*connect.Options)) (*connect.ListDataTablesOutput, error)
+	DescribeDataTable(context.Context, *connect.DescribeDataTableInput, ...func(*connect.Options)) (*connect.DescribeDataTableOutput, error)
+	ListDataTableAttributes(context.Context, *connect.ListDataTableAttributesInput, ...func(*connect.Options)) (*connect.ListDataTableAttributesOutput, error)
+	ListDataTablePrimaryValues(context.Context, *connect.ListDataTablePrimaryValuesInput, ...func(*connect.Options)) (*connect.ListDataTablePrimaryValuesOutput, error)
+	ListDataTableValues(context.Context, *connect.ListDataTableValuesInput, ...func(*connect.Options)) (*connect.ListDataTableValuesOutput, error)
+	ListMetrics(context.Context, *connect.ListMetricsInput, ...func(*connect.Options)) (*connect.ListMetricsOutput, error)
+	DescribeMetric(context.Context, *connect.DescribeMetricInput, ...func(*connect.Options)) (*connect.DescribeMetricOutput, error)
+	ListNotifications(context.Context, *connect.ListNotificationsInput, ...func(*connect.Options)) (*connect.ListNotificationsOutput, error)
+	DescribeNotification(context.Context, *connect.DescribeNotificationInput, ...func(*connect.Options)) (*connect.DescribeNotificationOutput, error)
+
 	// rename-flows
 	UpdateContactFlowName(context.Context, *connect.UpdateContactFlowNameInput, ...func(*connect.Options)) (*connect.UpdateContactFlowNameOutput, error)
 

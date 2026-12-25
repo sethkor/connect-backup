@@ -192,6 +192,18 @@ func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, _ *connec
 	return &connect.ListTrafficDistributionGroupsOutput{}, f.call("ListTrafficDistributionGroups")
 }
 
+func (f *fakeConnect) ListDataTables(_ context.Context, _ *connect.ListDataTablesInput, _ ...func(*connect.Options)) (*connect.ListDataTablesOutput, error) {
+	return &connect.ListDataTablesOutput{}, f.call("ListDataTables")
+}
+
+func (f *fakeConnect) ListMetrics(_ context.Context, _ *connect.ListMetricsInput, _ ...func(*connect.Options)) (*connect.ListMetricsOutput, error) {
+	return &connect.ListMetricsOutput{}, f.call("ListMetrics")
+}
+
+func (f *fakeConnect) ListNotifications(_ context.Context, _ *connect.ListNotificationsInput, _ ...func(*connect.Options)) (*connect.ListNotificationsOutput, error) {
+	return &connect.ListNotificationsOutput{}, f.call("ListNotifications")
+}
+
 func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
 	return &connect.ListViewsOutput{}, f.call("ListViews")
 }

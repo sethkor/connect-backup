@@ -107,6 +107,16 @@ func TestBackupGoesOnPastAFailedCall(t *testing.T) {
 		// The groups are written without their users (TestBackupTrafficDistributionDenied)
 		{"ListTrafficDistributionGroupUsers", nil},
 		{"GetCrossRegionRouting", []string{"common/cross-region-routing.json"}},
+		{"ListDataTables", []string{"data-tables/"}},
+		{"DescribeDataTable", []string{"data-tables/"}},
+		// The tables are written without the list that failed (TestBackupDataTableListFails)
+		{"ListDataTableAttributes", nil},
+		{"ListDataTablePrimaryValues", nil},
+		{"ListDataTableValues", nil},
+		{"ListMetrics", []string{"metrics/"}},
+		{"DescribeMetric", []string{"metrics/"}},
+		{"ListNotifications", []string{"notifications/"}},
+		{"DescribeNotification", []string{"notifications/"}},
 		{"ListLambdaFunctions", []string{"common/lambdas.json"}},
 		{"ListLexBots", []string{"common/lex-bots.json"}},
 		{"DescribeInstance", []string{"common/instance.json"}},
@@ -160,8 +170,13 @@ func TestBackupWriteFailuresReturned(t *testing.T) {
 		t.Fatalf("Backup() = %v, want it to wrap %v", err, errWriteFailed)
 	}
 	// The last resource type backed up was still tried
-	if !strings.Contains(err.Error(), `write evaluation form "example-draft-evaluation-form"`) {
-		t.Errorf("error %q has no failed evaluation form write: the backup stopped early", err)
+	if !strings.Contains(err.Error(), "write notification "+testOtherNotificationID) {
+		t.Errorf("error %q has no failed notification write: the backup stopped early", err)
+	}
+	for _, nt := range newerTypes {
+		if got := cb.tally.failed[nt.kind]; got != nt.items {
+			t.Errorf("%s failed = %d, want %d", nt.kind, got, nt.items)
+		}
 	}
 	for _, kind := range []ConnectElement{Flows, FlowModules, Prompts, HoursOfOperation, RoutingProfileQueues,
 		RoutingProfileManualQueues, Queues, SecurityProfiles, PhoneNumbers, Instance, Users,

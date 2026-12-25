@@ -59,6 +59,10 @@ func TestBuildPrefix(t *testing.T) {
 		{trafficDistributionGroupBackup{TrafficDistributionGroup: &types.TrafficDistributionGroup{
 			Id: aws.String(testTDGID), Name: name}}, "traffic-distribution-groups/" + testTDGID + ".json"},
 		{crossRegionRouting{}, "common/cross-region-routing.json"},
+		{dataTableBackup{DataTable: types.DataTable{Name: name}}, "data-tables/example.json"},
+		{metricBackup{MetricDefinition: types.MetricDefinition{Id: aws.String(testMetricID), Name: name}},
+			"metrics/" + testMetricID + ".json"},
+		{types.Notification{Id: aws.String(testNotificationID)}, "notifications/" + testNotificationID + ".json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -128,7 +132,8 @@ func TestFileWriterInit(t *testing.T) {
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
 		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
-		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups), common,
+		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups),
+		string(DataTables), string(Metrics), string(Notifications), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {

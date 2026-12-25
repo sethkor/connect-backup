@@ -107,6 +107,17 @@
 - [X] **Cross-region routing**, the Regions it's turned off for: `common/cross-region-routing.json`. Like the groups,
   only where the instance has it: any other instance backs up without them, even when the list of groups is denied. For
   one with a replica, or one that can't be described, a denied list is a failure.
+- [X] **Data tables**, with everything in them: one file each in `data-tables/`, the table as `DescribeDataTable` gives it,
+  its columns under `Attributes`, the key of each record under `PrimaryValues` and every value under `Values` (each `[]`
+  for none; left out when it couldn't be listed, the table then counted as failed). A value for no record is its column's
+  default. Values are written as they're stored, so a table that holds personal data puts it in the backup.
+- [X] **Custom metrics:** one file each in `metrics/`, named for the metric's ID, as `DescribeMetric` gives it: the
+  published definition (its `Status` is `PUBLISHED`), or, when it's only saved or was edited since it was published, the
+  saved one (`SAVED`), with the definition last published, if there is one, under `Published`. Connect's own metrics, the same in
+  every instance, aren't backed up.
+- [X] **Notifications:** one file each in `notifications/`, named for the notification's ID, as `DescribeNotification`
+  gives it: its text in each language, priority, expiry, and recipients by ARN (not who has read it).
+  Data tables, custom metrics and notifications are backed up only: restore, `--all` included, doesn't put them back.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
@@ -171,6 +182,9 @@ your-connect-backup-workspace
        ├──evaluation-forms
        ├──vocabularies
        ├──traffic-distribution-groups
+       ├──data-tables
+       ├──metrics
+       ├──notifications
        └──common
 ````
 
@@ -218,14 +232,16 @@ if anything failed, every failure with the item it was for (users, phone numbers
 address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an
 item deleted between being listed and described, a vocabulary or traffic distribution group that isn't `ACTIVE`, and
 Connect refusing an instance the list of those groups or its cross-region routing (features it doesn't have; a denied
-list only for an instance with no replica) are logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+list only for an instance with no replica), or its data tables, custom metrics or notifications (a denied list of these is
+a failure), are logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too, and so is a `rename-flows` that wasn't confirmed. `restore` stops at its first failure and exits
 non-zero.
 
 **An item only part of which could be read** (a user without its proficiencies, a view without its versions or published
-content, a queue without its quick connects or email addresses, a traffic distribution group without its agents, a phone
+content, a queue without its quick connects or email addresses, a traffic distribution group without its agents, a data table
+without its columns, keys or values, a custom metric without its published definition, a phone
 number without its flow's name, the integration associations without one's use cases) doesn't replace the file the last
 backup wrote for it: that file is kept, even though the rest of the item may have changed since, and the item is counted
 as failed until a backup reads all of it. Where there's no file yet, what could be read is written, without the part
