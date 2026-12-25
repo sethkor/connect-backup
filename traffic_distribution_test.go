@@ -379,6 +379,32 @@ func TestRestoreTrafficDistributionUpdate(t *testing.T) {
 	}
 }
 
+// TestRestoreTrafficDistributionUpdateRefused checks a change is refused where its Regions can't be checked, and where
+// the callbacks' distribution would move the agents or the sign-ins too
+func TestRestoreTrafficDistributionUpdateRefused(t *testing.T) {
+	now := testDistribution(100, 60, true, true)
+	callbacks := &trafficDistribution{ChannelsConfig: testDistribution(100, 60, true, false).ChannelsConfig}
+	for name, g := range map[string]*connect.GetTrafficDistributionOutput{
+		"no calls":    {AgentConfig: now.AgentConfig, ChannelsConfig: now.ChannelsConfig, SignInConfig: now.SignInConfig},
+		"no agents":   {TelephonyConfig: now.TelephonyConfig, ChannelsConfig: now.ChannelsConfig, SignInConfig: now.SignInConfig},
+		"no sign-ins": {TelephonyConfig: now.TelephonyConfig, ChannelsConfig: now.ChannelsConfig, AgentConfig: now.AgentConfig},
+	} {
+		if in, err := callbacks.update(g, true); err == nil {
+			t.Errorf("%s: update = %s, want an error", name, dump(reflect.ValueOf(in)))
+		}
+	}
+}
+
+// TestRestoreTrafficDistributionUpdateFails checks Connect refusing the distribution fails the restore
+func TestRestoreTrafficDistributionUpdateFails(t *testing.T) {
+	refused := errors.New("fake: refused")
+	dst := &fakeConnect{traffic: fakeTraffic{distribution: testDistribution(0, 0, true, true)},
+		errs: map[string]error{"UpdateTrafficDistribution": refused}}
+	if err := restoreTraffic(dst, goldenTraffic(testTDGID), nil); !errors.Is(err, refused) {
+		t.Errorf("restore = %v, want %v", err, refused)
+	}
+}
+
 // TestRestoreTrafficDistributionUsers checks an agent the group lacks is associated and one added since is kept, or with
 // --remove-extras disassociated; that an agent given as an ARN is matched by its ID; and that without a list of agents
 // in the backup they're left alone, with a warning
@@ -460,6 +486,23 @@ func TestRestoreTrafficDistributionFromReplica(t *testing.T) {
 		t.Error(err)
 	}
 	checkCalls(t, "nothing to change", dst.calls, nil)
+
+	// With --remove-extras that extra would have to go
+	if err := restoreTraffic(dst, goldenTraffic(testTDGID), func(cr *ConnectRestore) { inWest(cr); cr.RemoveExtras = true }); err == nil ||
+		!strings.Contains(err.Error(), "--region us-east-1") {
+		t.Errorf("with --remove-extras, restore = %v, want an error giving the group's Region", err)
+	}
+	checkCalls(t, "an extra to remove", dst.calls, nil)
+
+	// The group's own Region, which the backup sends the calls to
+	logged = captureLog(t)
+	dst = &fakeConnect{traffic: fakeTraffic{distribution: testDistribution(0, 0, true, true)}}
+	if err := restoreTraffic(dst, goldenTraffic(testTDGID), func(cr *ConnectRestore) { cr.Config = aws.Config{Region: "us-east-1"} }); err != nil {
+		t.Error(err)
+	}
+	if len(dst.calls) != 1 || strings.Contains(logged.String(), "sends no calls to") {
+		t.Errorf("calls %s, log %q, want the update and no warning of the Region", describeCalls(dst.calls), logged)
+	}
 }
 
 // TestRestoreTrafficDistributionRefused checks what's refused before anything changes

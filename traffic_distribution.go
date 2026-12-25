@@ -365,10 +365,10 @@ func (cr *ConnectRestore) restoreTrafficUsers(ctx context.Context, svc ConnectAP
 }
 
 // update is the change that gives a group, whose distribution is now, the backed-up one d: nil when it has it already.
-// What d doesn't hold is left as it is. Connect refuses a change without TelephonyConfig, so the whole distribution is
-// sent, whatever differs. Only the default group (isDefault) takes the sign-in and channels ones. ChannelsConfig moves
-// every channel the call doesn't name, so it's sent only when it differs, beside the others: then it moves queued
-// callbacks alone.
+// What d doesn't hold is left as it is. Connect refuses a change with neither TelephonyConfig nor ChannelsConfig, so
+// the whole distribution is sent, whatever differs. Only the default group (isDefault) takes the sign-in and channels
+// ones. ChannelsConfig moves every channel the call doesn't name, so it's sent only when it differs, and only beside all
+// the others: then it moves queued callbacks alone.
 func (d *trafficDistribution) update(now *connect.GetTrafficDistributionOutput, isDefault bool) (*connect.UpdateTrafficDistributionInput, error) {
 	in := &connect.UpdateTrafficDistributionInput{TelephonyConfig: now.TelephonyConfig, AgentConfig: now.AgentConfig}
 	if isDefault {
@@ -401,16 +401,22 @@ func (d *trafficDistribution) update(now *connect.GetTrafficDistributionOutput, 
 		}
 	}
 	// Another instance's group may be between other Regions, and calls can't be shared with one a group doesn't have
-	if has := slices.Sorted(maps.Keys(percentages(now.TelephonyConfig))); len(has) > 0 {
-		for _, r := range regions {
-			if !slices.Equal(r, has) {
-				return nil, fmt.Errorf("the backup's distribution is between %s, and the group's between %s",
-					strings.Join(r, " and "), strings.Join(has, " and "))
-			}
+	has := slices.Sorted(maps.Keys(percentages(now.TelephonyConfig)))
+	if len(has) == 0 {
+		return nil, errors.New("no distribution of its calls in the answer from Connect, so which Regions it's between isn't known")
+	}
+	for _, r := range regions {
+		if !slices.Equal(r, has) {
+			return nil, fmt.Errorf("the backup's distribution is between %s, and the group's between %s",
+				strings.Join(r, " and "), strings.Join(has, " and "))
 		}
 	}
 	if !changed {
 		return nil, nil
+	}
+	if in.ChannelsConfig != nil && (in.AgentConfig == nil || in.SignInConfig == nil) {
+		return nil, errors.New("its queued callbacks can't be moved alone: neither the backup nor Connect gives its " +
+			"distribution of agents or of sign-ins, which would move with them")
 	}
 	return in, nil
 }

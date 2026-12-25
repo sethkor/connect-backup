@@ -164,7 +164,7 @@ restore ([How are flow versions and aliases restored?](#how-are-flow-versions-an
 It can't tell that Connect would refuse a call, such as making an email address whose domain isn't set up there.
 
 Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
-lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
+lacks and in a dry run (an error restoring a user's tags, and a traffic distribution group's agents, have the user's ID instead). A backup's output names them by ID
 only. Names, email addresses and phone numbers in a user's details, and an email address and its display name, are
 shown as `(redacted)` in a dry run's calls.
 Treat the logs of a restore as holding personal data.
@@ -565,7 +565,7 @@ Region they were moved away from. Restore each group's file from `traffic-distri
 - **The group must be there.** Making one is a decision for the account, so restore never does: `--create` is refused,
   and so is a group the instance doesn't have. It's matched by its ID, or, if it was made again or is another
   instance's, by its name; the default group is matched to the default group. A group whose status isn't `ACTIVE` is
-  refused (`UPDATE_IN_PROGRESS` passes: try again later). Its name, description and tags aren't restored.
+  refused, `UPDATE_IN_PROGRESS` included, which is temporary: try again later. Its name, description and tags aren't restored.
 - **Agents first.** Those the group lacks are associated, before any calls move. One added since the backup is kept, and
   logged; `--remove-extras` takes it out. In another instance they're matched by username, and one with no match
   refuses the restore. One Connect refuses (a deleted user, say) is logged, the rest and the distribution are still
