@@ -37,7 +37,7 @@ Resources:
         Name: Aws-Connect-Backup
         # Change this to your desired frequency, longer than your backup takes (up to the function's Timeout): runs that
         # overlap write the same objects and share Connect's request limits
-        ScheduleExpression: "rate(3 minutes)"
+        ScheduleExpression: "rate(20 minutes)"
         State: ENABLED
         Targets:
           - Arn: !GetAtt ConnectBackupLambda.Arn

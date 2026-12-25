@@ -25,8 +25,9 @@ your role is made some other way, add the entry's actions to that role instead.
 ## To v0.15.0 (from v0.14.0)
 **Lambda.** The template's `Timeout` is now 900 seconds, the most Lambda allows, in place of 300: a backup
 makes many more calls than when that was set. Deploy the new `lambda/template.yaml` to have it. Only the time a run takes
-is billed. The template's schedule is still every 3 minutes: if your backup takes longer than your schedule's interval,
-space it out (`ScheduleExpression`), so that runs don't overlap.
+is billed. So that runs can't overlap, the template's schedule is now every 20 minutes in place of every 3: if you
+count on a backup more often, or have your own schedule, set `ScheduleExpression` again, to longer than your backup
+takes.
 
 **Behaviour to know about (changed).**
 - With a policy that allows the version and alias calls for some flows or modules only, a denied one no longer ends the
