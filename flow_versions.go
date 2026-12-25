@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -125,25 +126,38 @@ func isAccessDenied(err error) bool {
 	return errors.As(err, &denied)
 }
 
+// versionsPass is how the backup of one flow's (or module's) versions after another goes. One denied before any has
+// succeeded ends it: the role has no permission for the calls. After one that succeeded, the role may have it for some
+// flows alone, so the rest are tried, and each one denied is a failure of its own.
+type versionsPass struct{ allowed, denied bool }
+
+// backupVersionsIn is backupVersionsOf for the next flow or module of pass
+func backupVersionsIn[A, V any](ctx context.Context, cb ConnectBackup, c versionCalls[A, V], pass *versionsPass, id, arn, name *string) error {
+	err := backupVersionsOf(ctx, cb, c, id, arn, name)
+	if err == nil {
+		pass.allowed = true
+	}
+	if isAccessDenied(err) && !pass.allowed {
+		pass.denied = true
+		cb.warnf("Denied %s %q's versions and aliases: no later %s's are tried", c.label, aws.ToString(name), c.label)
+	}
+	return err
+}
+
 // backupFlowVersions writes each flow's aliases and versions. A role without the calls' permissions fails once, not
-// once per flow: the first denied call ends it.
+// once per flow (versionsPass).
 func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 	cb.start(FlowVersions, "Flow versions and aliases")
 	calls := cb.flowVersionCalls()
 	var errs []error
-	denied := false
+	var pass versionsPass
 	pages := connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{InstanceId: cb.ConnectInstance.Id})
-	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowsOutput]{pages, &denied}, func(o *connect.ListContactFlowsOutput) {
+	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowsOutput]{pages, &pass.denied}, func(o *connect.ListContactFlowsOutput) {
 		for _, v := range o.ContactFlowSummaryList {
-			if denied {
+			if pass.denied {
 				return
 			}
-			err := backupVersionsOf(ctx, cb, calls, v.Id, v.Arn, v.Name)
-			if denied = isAccessDenied(err); denied {
-				cb.warnf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
-					calls.label)
-			}
-			errs = append(errs, err)
+			errs = append(errs, backupVersionsIn(ctx, cb, calls, &pass, v.Id, v.Arn, v.Name))
 		}
 	})
 	if err != nil {
@@ -157,19 +171,14 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 	cb.start(FlowModuleVersions, "Flow Module versions and aliases")
 	calls := cb.flowModuleVersionCalls()
 	var errs []error
-	denied := false
+	var pass versionsPass
 	pages := connect.NewListContactFlowModulesPaginator(cb.Svc, &connect.ListContactFlowModulesInput{InstanceId: cb.ConnectInstance.Id})
-	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowModulesOutput]{pages, &denied}, func(o *connect.ListContactFlowModulesOutput) {
+	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowModulesOutput]{pages, &pass.denied}, func(o *connect.ListContactFlowModulesOutput) {
 		for _, v := range o.ContactFlowModulesSummaryList {
-			if denied {
+			if pass.denied {
 				return
 			}
-			err := backupVersionsOf(ctx, cb, calls, v.Id, v.Arn, v.Name)
-			if denied = isAccessDenied(err); denied {
-				cb.warnf("Denied %s %q's versions and aliases: no later %s's are tried", calls.label, aws.ToString(v.Name),
-					calls.label)
-			}
-			errs = append(errs, err)
+			errs = append(errs, backupVersionsIn(ctx, cb, calls, &pass, v.Id, v.Arn, v.Name))
 		}
 	})
 	if err != nil {
@@ -180,7 +189,8 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 
 // backupVersionsOf writes one flow's or module's aliases and versions. One with neither gets no file. A failed call
 // writes nothing, so the last backup's file isn't replaced by one missing a version; a version deleted since it was
-// listed is left out, logged and counted as skipped.
+// listed is left out, and logged. The flow then counts once as skipped, however many are gone, beside its file written:
+// both counts are of flows.
 func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c versionCalls[A, V], id, arn, name *string) error {
 	label := fmt.Sprintf("%s %q", c.label, aws.ToString(name))
 	aliases, err := c.aliases(ctx, id)
@@ -207,11 +217,13 @@ func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c version
 	}
 	slices.Sort(numbers)
 	var versions []V
+	var gone []string
+	var goneErr error
 	for _, n := range numbers {
 		v, err := c.describe(ctx, qualified(id, n))
 		switch {
 		case err != nil && expected(err):
-			cb.skipf(c.kind, "version %d of %s: %v", n, label, err)
+			gone, goneErr = append(gone, strconv.FormatInt(n, 10)), err
 			continue
 		case err != nil:
 			return cb.done(c.kind, fmt.Errorf("describe version %d of %s: %w", n, label, err))
@@ -219,6 +231,9 @@ func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c version
 			return cb.done(c.kind, fmt.Errorf("describe version %d of %s: Connect returned none", n, label))
 		}
 		versions = append(versions, *v)
+	}
+	if len(gone) > 0 {
+		cb.skipf(c.kind, "version %s of %s: %v", strings.Join(gone, ", "), label, goneErr)
 	}
 	if len(aliases) == 0 && len(versions) == 0 {
 		return nil

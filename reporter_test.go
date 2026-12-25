@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -364,5 +365,55 @@ func TestRestoreReporter(t *testing.T) {
 				t.Errorf("progress in slog: %v, want %v", got, tt.inOut)
 			}
 		})
+	}
+}
+
+// twoInstances lists the fake instance twice
+type twoInstances struct{ *fakeConnect }
+
+func (f twoInstances) ListInstances(ctx context.Context, in *connect.ListInstancesInput, _ ...func(*connect.Options)) (*connect.ListInstancesOutput, error) {
+	o, err := f.fakeConnect.ListInstances(ctx, in)
+	if err == nil {
+		o.InstanceSummaryList = append(o.InstanceSummaryList, o.InstanceSummaryList...)
+	}
+	return o, err
+}
+
+// TestTerminalReporterInstances checks the progress line counts each instance's items from nothing, and the summary both's
+func TestTerminalReporterInstances(t *testing.T) {
+	var term bytes.Buffer
+	cb := ConnectBackup{Svc: twoInstances{&fakeConnect{}}, TheWriter: &FileWriter{BasePath: t.TempDir()},
+		Reporter: TerminalReporter(&term)}
+	if err := cb.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	progress, summary, _ := strings.Cut(term.String(), "Summary: ")
+	if n := strings.Count(progress, "Backing up instance "); n < 2 {
+		t.Fatalf("%d instances backed up, want 2 or more", n)
+	}
+	if !strings.Contains(progress, "Flows: 1 written") || strings.Contains(progress, "Flows: 2 written") {
+		t.Errorf("the second instance's flows aren't counted from nothing:\n%q", progress)
+	}
+	if strings.Contains(summary, "flows                              1 written") {
+		t.Errorf("the summary has one instance's flows:\n%s", summary)
+	}
+}
+
+// TestTerminalReporterWidth checks a progress line too long for a terminal is cut in its title, with every count kept
+func TestTerminalReporterWidth(t *testing.T) {
+	var term bytes.Buffer
+	cb := ConnectBackup{Reporter: TerminalReporter(&term), tally: newTally()}
+	cb.start(Flows, strings.Repeat("A long title ", 10))
+	_ = cb.item(Flows, nil, "a flow")
+	_ = cb.item(Flows, errBoom, "")
+	const want = "...: 1 written, 1 failed"
+	lines := strings.Split(term.String(), "\r")
+	for _, line := range lines {
+		if n := len([]rune(line)); n > progressWidth {
+			t.Errorf("%d columns, want %d at most: %q", n, progressWidth, line)
+		}
+	}
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "Backing up A long title ") || !strings.HasSuffix(last, want) {
+		t.Errorf("the line is %q, want its title cut and %q after", last, want)
 	}
 }

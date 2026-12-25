@@ -4,7 +4,7 @@ Description: >
   A Lambda that will trigger backup of AWS Connect data to S3.
 Globals:
   Function:
-    Timeout: 300
+    Timeout: 900 # The most Lambda allows: a big instance takes minutes, and only the time used is billed
 
 Parameters:
   bucketName:

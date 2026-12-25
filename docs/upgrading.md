@@ -22,6 +22,23 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.15.0 (from v0.14.0)
+**Lambda.** The template's `Timeout` is now 900 seconds, the most Lambda allows, in place of 300: each version since has
+added calls. Deploy the new `lambda/template.yaml` to have it. Only the time a run takes is billed. If your schedule runs
+more often than a backup takes, space it out, so that two don't run at once.
+
+**Behaviour to know about (changed).**
+- With a policy that allows the version and alias calls for some flows or modules only, a denied one no longer ends the
+  backup of the later ones' versions, unless it's the first tried. Each denied one is now a failure of its own.
+- A flow or module whose versions are deleted during the backup counts once as skipped, not once a version.
+- A failed search for email addresses is reported once, not a second time for the queues.
+- A routing profile is no longer left out of a backup that succeeds because the list of its manual assignment queues
+  says "not found": unless the profile itself is gone, it's written and the list counts as failed.
+- A view whose published content Connect refuses with `InvalidRequestException` is no longer taken as never published: it
+  counts as failed, and isn't written.
+- Restoring authentication profiles leaves out a backed-up allowed IP range within a wider one the instance now blocks,
+  not only the same one.
+
 ## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)
@@ -346,3 +363,11 @@ versioned bucket).
 
 **Lambda.**  Prompt audio is downloaded during the run, so it counts against the function's timeout (300 seconds in
 the template); raise `Timeout` if you have many or large prompts.
+
+## To v0.4.0 (from v0.3.0)
+**Backing up into another account's bucket.**  Objects used to be written with the `bucket-owner-full-control` ACL; now
+they're written with none.  If the bucket is in another account and still uses ACLs, pass `--bucket-owner-full-control`
+with `--s3` (for the Lambda, `BucketOwnerFullControl` in its event or `BUCKET_OWNER_FULL_CONTROL` in its environment).
+Without it the bucket's owner can't read the new objects, and nothing fails to say so
+([Writing to another account's bucket](backing-up.md#writing-to-another-accounts-bucket)).  A bucket with ACLs disabled,
+the S3 default since April 2023, needs nothing.

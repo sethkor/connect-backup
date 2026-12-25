@@ -12,7 +12,9 @@
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
   each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). In a
   full backup, finding them lists the flows and the modules a second time, with a call to list the aliases of each (and
-  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold their current content, as before.
+  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold
+  their current content, as before. The summary counts flows and modules, not versions: one with versions deleted during
+  the backup has a file without them, and counts once as written and once as skipped.
 - [X] **Routing Profiles** including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as

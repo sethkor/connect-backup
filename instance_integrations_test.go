@@ -508,7 +508,8 @@ var wantRestoreIntegrations = map[ConnectElement][]interface{}{
 	},
 	AuthenticationProfiles: {&connect.UpdateAuthenticationProfileInput{InstanceId: aws.String(testInstanceID),
 		AuthenticationProfileId: aws.String(testAuthProfileID), Name: aws.String("Default"),
-		Description: aws.String("round trip description")}},
+		Description: aws.String("round trip description"), SessionInactivityDuration: aws.Int32(30),
+		SessionInactivityHandlingEnabled: aws.Bool(true)}},
 	AttachedFilesConfigurations: {&connect.UpdateAttachedFilesConfigurationInput{InstanceId: aws.String(testInstanceID),
 		AttachmentScope: types.AttachmentScopeTask,
 		ExtensionConfiguration: &types.ExtensionConfiguration{AllowedExtensions: []types.AllowedExtension{
@@ -538,8 +539,29 @@ func TestRestoreStorageConfigsSkipsVideoStream(t *testing.T) {
 	checkCalls(t, "video stream", dst.calls, nil)
 }
 
-// TestRestoreAuthenticationProfileOnlyWhatsHeld checks a backup holding only some settings sends only those, and is
-// the same as an instance profile that matches it in them, whatever else that profile has
+// TestRestoreAuthenticationProfileKeepsUnset checks an update names the instance's own value of each setting the backup
+// leaves unset, so none is cleared were Connect to take one left out as empty
+func TestRestoreAuthenticationProfileKeepsUnset(t *testing.T) {
+	profiles := testAuthProfiles()
+	profiles[0].AllowedIps, profiles[0].BlockedIps = []string{"198.51.100.0/24"}, []string{"203.0.113.0/24"}
+	for _, held := range []string{`"SessionInactivityDuration":45`, `"SessionInactivityDuration":45,"AllowedIps":[],"BlockedIps":[]`} {
+		for _, removeExtras := range []bool{false, true} {
+			dst := &fakeConnect{integrationsFake: &fakeIntegrations{authProfiles: profiles}}
+			data := `[{"Id":"` + testAuthProfileID + `","Name":"Default",` + held + `}]`
+			if err := restoreIntegration(t, AuthenticationProfiles, data, dst, testInstanceID, removeExtras); err != nil {
+				t.Fatal(err)
+			}
+			checkCalls(t, held, dst.calls, []interface{}{&connect.UpdateAuthenticationProfileInput{
+				InstanceId: aws.String(testInstanceID), AuthenticationProfileId: aws.String(testAuthProfileID),
+				Name: aws.String("Default"), Description: profiles[0].Description, AllowedIps: profiles[0].AllowedIps,
+				BlockedIps: profiles[0].BlockedIps, SessionInactivityDuration: aws.Int32(45),
+				SessionInactivityHandlingEnabled: aws.Bool(true)}})
+		}
+	}
+}
+
+// TestRestoreAuthenticationProfileOnlyWhatsHeld checks a backup holding only some settings is the same as an instance
+// profile that matches it in them, whatever else that profile has: nothing is sent
 func TestRestoreAuthenticationProfileOnlyWhatsHeld(t *testing.T) {
 	dst := &fakeConnect{}
 	data := `[{"Id":"` + testAuthProfileID + `","Name":"Default","SessionInactivityDuration":30}]`
@@ -590,6 +612,14 @@ func TestRestoreAuthenticationProfileIPRanges(t *testing.T) {
 			want: []string{"198.51.100.0/24", "192.0.2.0/24"}},
 		{name: "only blocked ranges backed up", now: []string{"198.51.100.0/24"},
 			blocked: []string{"203.0.113.0/24"}, allowed: `["203.0.113.0/24"]`},
+		{name: "within a blocked range not allowed again", now: []string{"198.51.100.0/24"},
+			blocked: []string{"203.0.113.0/24", "2001:db8::/32"},
+			allowed: `["203.0.113.7/32","203.0.113.9","2001:db8:1::/48","192.0.2.1"]`, update: true,
+			want: []string{"198.51.100.0/24", "192.0.2.1"}},
+		{name: "partly blocked range allowed", now: []string{"198.51.100.0/24"}, blocked: []string{"203.0.113.7"},
+			allowed: `["203.0.113.0/24"]`, update: true, want: []string{"198.51.100.0/24", "203.0.113.0/24"}},
+		{name: "blocked range that isn't one", now: []string{"198.51.100.0/24"}, blocked: []string{"example"},
+			allowed: `["example","192.0.2.0/24"]`, update: true, want: []string{"198.51.100.0/24", "192.0.2.0/24"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -612,8 +642,8 @@ func TestRestoreAuthenticationProfileIPRanges(t *testing.T) {
 				}
 				return
 			}
-			if got == nil || !slices.Equal(got.AllowedIps, c.want) || got.BlockedIps != nil {
-				t.Fatalf("update %+v, want AllowedIps %v and no BlockedIps", got, c.want)
+			if got == nil || !slices.Equal(got.AllowedIps, c.want) || !slices.Equal(got.BlockedIps, c.blocked) {
+				t.Fatalf("update %+v, want AllowedIps %v and the instance's BlockedIps, %v", got, c.want, c.blocked)
 			}
 		})
 	}

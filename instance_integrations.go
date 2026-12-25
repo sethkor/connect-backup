@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -531,20 +532,22 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 			errs = append(errs, fmt.Errorf("could not describe authentication profile %s: %w", aws.ToString(p.Name), err))
 			continue
 		}
-		// Only what the backup holds is sent (an unset field leaves the instance's as it is), and not the
-		// deprecated PeriodicSessionDuration, which SessionInactivityDuration replaces. IP ranges are merged with
-		// the instance's, as associations are, unless --remove-extras (ipRanges, allowedRanges)
+		// Only what the backup holds is compared, and not the deprecated PeriodicSessionDuration, which
+		// SessionInactivityDuration replaces. IP ranges are merged with the instance's, as associations are, unless
+		// --remove-extras (ipRanges, allowedRanges)
 		want := p
-		if now := out.AuthenticationProfile; now != nil {
-			want.AllowedIps = allowedRanges(now.AllowedIps, now.BlockedIps, p.AllowedIps, cr.RemoveExtras)
-			want.BlockedIps = ipRanges(now.BlockedIps, p.BlockedIps, cr.RemoveExtras)
-			if sameAuthenticationProfile(*now, want) {
-				continue
-			}
-		} else {
-			want.AllowedIps = allowedRanges(nil, nil, p.AllowedIps, cr.RemoveExtras)
-			want.BlockedIps = ipRanges(nil, p.BlockedIps, cr.RemoveExtras)
+		now := out.AuthenticationProfile
+		if now == nil {
+			errs = append(errs, fmt.Errorf("could not describe authentication profile %s: Connect returned none",
+				aws.ToString(p.Name)))
+			continue
 		}
+		want.AllowedIps = allowedRanges(now.AllowedIps, now.BlockedIps, p.AllowedIps, cr.RemoveExtras)
+		want.BlockedIps = ipRanges(now.BlockedIps, p.BlockedIps, cr.RemoveExtras)
+		if sameAuthenticationProfile(*now, want) {
+			continue
+		}
+		want = withUnset(want, *now)
 		update := &connect.UpdateAuthenticationProfileInput{
 			InstanceId:                       cr.ConnectInstanceId,
 			AuthenticationProfileId:          targets[i],
@@ -564,7 +567,29 @@ func (cr *ConnectRestore) restoreAuthenticationProfiles(ctx context.Context) err
 	return errors.Join(errs...)
 }
 
-// ipRanges is the IP range list to send for a profile: nil (not sent, so the instance's stays) where the backup holds
+// withUnset is want with each setting it leaves unset as now has it. The admin guide says UpdateAuthenticationProfile
+// changes only the settings it's given, but no account at hand has the feature to check that on, and a list of blocked
+// ranges cleared by leaving it out would open the instance: so an update names every setting the instance has.
+func withUnset(want, now types.AuthenticationProfile) types.AuthenticationProfile {
+	if want.AllowedIps == nil && len(now.AllowedIps) > 0 {
+		want.AllowedIps = now.AllowedIps
+	}
+	if want.BlockedIps == nil && len(now.BlockedIps) > 0 {
+		want.BlockedIps = now.BlockedIps
+	}
+	if want.Description == nil {
+		want.Description = now.Description
+	}
+	if want.SessionInactivityDuration == nil {
+		want.SessionInactivityDuration = now.SessionInactivityDuration
+	}
+	if want.SessionInactivityHandlingEnabled == nil {
+		want.SessionInactivityHandlingEnabled = now.SessionInactivityHandlingEnabled
+	}
+	return want
+}
+
+// ipRanges is the IP range list to restore for a profile: nil (the instance's stays) where the backup holds
 // none, an empty list included (it can't tell an empty list from one it never had). Otherwise the instance's ranges
 // with the backed-up ones it lacks added, so a range added since the backup (a block, say) isn't dropped; with
 // --remove-extras, the backed-up list as it is, which UpdateAuthenticationProfile puts in place of the instance's.
@@ -584,10 +609,11 @@ func ipRanges(now, backedUp []string, removeExtras bool) []string {
 	return merged
 }
 
-// allowedRanges is the allowed IP range list to send for a profile, as ipRanges, but for two cases that would narrow
+// allowedRanges is the allowed IP range list to restore for a profile, as ipRanges, but for two cases that would narrow
 // or reopen access. An instance that allows every address (no allowed ranges) keeps doing so, unless --remove-extras:
-// merging the backed-up ranges in would lock out every other address. And a backed-up range the instance now blocks
-// isn't added back to its allowed list.
+// merging the backed-up ranges in would lock out every other address. And a backed-up range the instance now blocks,
+// by itself or within a wider one, isn't added back to its allowed list. One that's only partly blocked is: blocked
+// ranges take precedence, so what's blocked in it stays so.
 func allowedRanges(now, blockedNow, backedUp []string, removeExtras bool) []string {
 	if len(backedUp) == 0 {
 		return nil
@@ -599,8 +625,30 @@ func allowedRanges(now, blockedNow, backedUp []string, removeExtras bool) []stri
 		return nil
 	}
 	return ipRanges(now, slices.DeleteFunc(slices.Clone(backedUp), func(r string) bool {
-		return slices.Contains(blockedNow, r)
+		return slices.ContainsFunc(blockedNow, func(b string) bool { return rangeWithin(r, b) })
 	}), false)
+}
+
+// rangeWithin reports whether every address of the IP range r (CIDR notation, or one address) is in the range b. Two that
+// can't be read as ranges are compared as text.
+func rangeWithin(r, b string) bool {
+	inner, ok := parseRange(r)
+	outer, ok2 := parseRange(b)
+	if !ok || !ok2 {
+		return r == b
+	}
+	return outer.Bits() <= inner.Bits() && outer.Contains(inner.Addr())
+}
+
+func parseRange(s string) (netip.Prefix, bool) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p, true
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(a, a.BitLen()), true
 }
 
 // sameAuthenticationProfile reports whether a profile already has the settings an update would send: each one the
