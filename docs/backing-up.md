@@ -230,11 +230,13 @@ jq -r 'select(.type == "flows") | .file' backup.ndjson
 jq 'select(.file == "flows/Sales.json") | .item' backup.ndjson > Sales.json
 ```
 
-With `--flow-name`, the flow's versions and aliases get a line too, when it has any. Check the exit status before you use
-the output: after a failure an item may be missing, or hold only the part that could be read
-([below](#when-something-fails)), and if stdout itself can't be written to (a full disk), nothing more is printed and the
-last line may be cut short. `--ndjson` is refused with `--file` and `--s3`. The output holds user records, as any backup
-does.
+With `--flow-name`, the flow's versions and aliases get a line too, when it has any. `--ndjson` is refused with `--file`
+and `--s3`.
+
+With or without `--ndjson`, check the exit status before you use the output: after a failure an item may be missing, or
+hold only the part that could be read ([below](#when-something-fails)). If stdout itself can't be written to (a full
+disk), nothing more is printed, the last item may be cut short, and the exit status is non-zero. The output holds user
+records, as any backup does.
 
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.

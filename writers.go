@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -57,6 +59,9 @@ type S3Writer struct {
 
 type StdoutWriter struct {
 	BaseWriter
+
+	mu     sync.Mutex
+	failed error // the first write's error (writeUnlessFailed)
 }
 
 type BaseWriter struct {
@@ -482,34 +487,43 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 	return err
 }
 
-func (*StdoutWriter) write(result interface{}) error {
+// print writes one item's JSON and a newline to stdout
+func (w *StdoutWriter) print(json []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return writeUnlessFailed(os.Stdout, &w.failed, append(json, '\n'))
+}
+
+// writeUnlessFailed writes b to out in one Write, unless an earlier write failed: *failed, which it sets. An item may
+// have been cut short there, which another would run into, so nothing more is written and every later item fails with
+// that error. The caller holds the lock that guards failed.
+func writeUnlessFailed(out io.Writer, failed *error, b []byte) error {
+	if *failed != nil {
+		return fmt.Errorf("not written, since an earlier write failed: %w", *failed)
+	}
+	_, *failed = out.Write(b)
+	return *failed
+}
+
+func (w *StdoutWriter) write(result interface{}) error {
 
 	json, err := encodeBackup(result)
 
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(json))
-	return nil
+	return w.print(json)
 }
 
-func (*StdoutWriter) writeList(_ string, result interface{}) error {
-
-	json, err := encodeBackup(result)
-
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(json))
-	return nil
+func (w *StdoutWriter) writeList(_ string, result interface{}) error {
+	return w.write(result)
 }
 
-func (fw *StdoutWriter) writeFlowString(_ string, flow string) error {
+func (w *StdoutWriter) writeFlowString(_ string, flow string) error {
 
 	prettyString, err := prettyJSON(flow)
-	if err == nil {
-		fmt.Println(prettyString.String())
+	if err != nil {
+		return err
 	}
-
-	return err
+	return w.print(prettyString.Bytes())
 }

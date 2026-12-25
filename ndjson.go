@@ -3,7 +3,6 @@ package connect_backup
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -26,9 +25,7 @@ type NDJSONWriter struct {
 
 	mu       sync.Mutex
 	instance string
-	// failed is the first write's error. A line may have been cut short there, which another would run into, so
-	// nothing more is written, and every later item fails with it.
-	failed error
+	failed   error // the first write's error (writeUnlessFailed)
 }
 
 func (w *NDJSONWriter) init(instance string) error {
@@ -94,13 +91,9 @@ func (w *NDJSONWriter) writeLine(file string, item []byte) error {
 	}
 	line.WriteString("}\n")
 
-	if w.failed != nil {
-		return fmt.Errorf("not written, since an earlier write failed: %w", w.failed)
-	}
 	out := w.Out
 	if out == nil {
 		out = os.Stdout
 	}
-	_, w.failed = out.Write([]byte(lineSeparators.Replace(line.String())))
-	return w.failed
+	return writeUnlessFailed(out, &w.failed, []byte(lineSeparators.Replace(line.String())))
 }

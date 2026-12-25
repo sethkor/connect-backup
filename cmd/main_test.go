@@ -649,6 +649,29 @@ func TestRunBackupNDJSON(t *testing.T) {
 	}
 }
 
+// TestRunBackupStdoutFails checks a backup whose stdout can't be written to exits 1, in every form that prints there
+func TestRunBackupStdoutFails(t *testing.T) {
+	closed, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {"--flows-raw"}, {"--flow-name", "example-flow"}, {"--ndjson"}} {
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		old := os.Stdout
+		os.Stdout = closed
+		code := newTestRun().run(append([]string{"--instance", testInstanceID, "backup"}, args...)...)
+		os.Stdout = old
+		log.SetOutput(os.Stderr)
+		if code != 1 || !strings.Contains(logged.String(), os.ErrClosed.Error()) {
+			t.Errorf("backup %q: exit %d, want 1 and %q in the log %q", args, code, os.ErrClosed, logged.String())
+		}
+	}
+}
+
 // TestRunOutputModes checks what each mode puts on stderr for a backup and a rename, where one flow fails, and that a
 // backup's stdout is the same JSON in all of them. The progress line needs stderr to be a terminal, and the JSON
 // not to go to stdout.
