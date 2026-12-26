@@ -134,7 +134,7 @@ restored into another instance unless the number has moved there. Email addresse
 instance has their email domain set up.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: agent statuses (the custom ones), predefined attributes, data tables (without their values), views, hours of operation, prompts, the user hierarchy
+it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, data tables (without their values), hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the queues the
 target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects (but for those naming a flow the target has only saved), flow modules, flows, then
@@ -493,7 +493,7 @@ restored, and the restore exits non-zero naming it. The exception is a name that
 the other instance: which one is meant can't be told, so the restore stops before it changes anything.
 
 In another instance, content that names one of these three by its ARN is matched to the item of the same name. A flow,
-flow module, view or task template that does so needs the item to be there already: `--all --create-missing` makes these
+flow module or task template that does so needs the item to be there already: `--all --create-missing` makes these
 three after those, so it stops before it changes anything. Restore the item first, with `--type` and `--create`.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?

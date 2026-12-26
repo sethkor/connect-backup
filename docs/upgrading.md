@@ -51,7 +51,7 @@ and `--type extraction-definitions` put them back, and `restore --all` now inclu
 number can't go into another instance that hasn't the number: `restore --all` passes over it, restores the rest and exits
 non-zero ([how](restoring.md#how-are-custom-metrics-test-cases-and-extraction-definitions-restored)). A rule that names
 extraction definitions can now go into another instance. So can anything else whose content names a custom metric, test
-case or extraction definition by ARN (a flow, module, view or task template, say): it's matched by name there, where it
+case or extraction definition by ARN (a flow, module or task template, say): it's matched by name there, where it
 was refused before, but only if the instance has the item already
 ([why](restoring.md#how-are-custom-metrics-test-cases-and-extraction-definitions-restored)). The role that restores needs these types' actions in the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Without them, `restore --all` of a backup that holds
