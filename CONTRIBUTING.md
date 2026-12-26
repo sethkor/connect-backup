@@ -251,17 +251,22 @@ the seeded view, user and routing profile, it's backed up, changed, restored in 
 deleted, as are any a stopped run left. That needs the `restore --type workspaces` actions with `--create`,
 `connect:DisassociateWorkspace` and `connect:DeleteWorkspace`: without them the check is skipped, saying so.
 Custom metrics, test cases and extraction definitions aren't seeded, but the restore checks make one of each in the source
-instance, change it, restore it and delete it (no test case is run). Each needs its restore actions, `--create` ones
-included, and `connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one
-skips that check, saying so. The next run's check deletes one a stopped run left.
+instance, change it, restore it and delete it. No test case is run. The metric and the test case are backed up once
+made, and restored in place from that. Each needs its restore actions, `--create` ones included, and
+`connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one skips that
+check, saying so. The next run's check deletes one a stopped run left.
 Data tables and notifications aren't seeded either. Any you make of these six types in the source instance outside this
 repo have their backup checked (the role needs only `connect:Describe*`, `connect:List*` and `connect:Search*` for that);
 with none, only that the backup has none.
 A data table's restore is checked on a table the test makes in the source instance and deletes, which needs the
 `data-tables` actions of the [restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows), `--create` and
 `--data-table-values` included, and `connect:ListDataTables`, `connect:ListDataTablePrimaryValues` and
-`connect:DeleteDataTable`; without them it's skipped, saying so. The next run deletes one a stopped run left. Restoring a notification is tested
-only with the fakes: Connect shows one to its recipients as soon as it's made.
+`connect:DeleteDataTable`; without them it's skipped, saying so. The next run deletes one a stopped run left.
+A notification is made by its own test (`awsintegration_notifications_test.go`): it's restored from a file, backed up,
+changed, restored in place, deleted and made again. Connect shows one to its recipients as soon as it's made, so its only
+recipient is the seeded user, whom no one signs in as, never the instance, which is everyone. That needs the
+`notifications` actions of the restore IAM table and `connect:DeleteNotification`; without them it's skipped, saying so.
+The next run deletes one a stopped run left.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:
@@ -276,7 +281,8 @@ check may need an action added to it. It needs:
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
   `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteDataTable`, `connect:DeleteEmailAddress`,
-  `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
+  `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeleteNotification`,
+  `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
   `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteWorkspace`,
   `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
   `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.

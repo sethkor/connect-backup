@@ -66,7 +66,7 @@ func (f *fakeConnect) ListTestCases(_ context.Context, in *connect.ListTestCases
 }
 
 // DescribeTestCase gives a test case's content of the status asked for, and doesn't find the published one of one never
-// published. errs can fail that one apart, as "DescribeTestCase published".
+// published. As in Connect, the saved content of one that has been published says it's PUBLISHED. errs can fail that one apart, as "DescribeTestCase published".
 func (f *fakeConnect) DescribeTestCase(_ context.Context, in *connect.DescribeTestCaseInput, _ ...func(*connect.Options)) (*connect.DescribeTestCaseOutput, error) {
 	if err := f.errs["DescribeTestCase"]; err != nil {
 		return nil, err
@@ -85,6 +85,9 @@ func (f *fakeConnect) DescribeTestCase(_ context.Context, in *connect.DescribeTe
 			continue
 		}
 		if in.Status == types.TestCaseStatusSaved {
+			if c.published != nil {
+				c.saved.Status = types.TestCaseStatusPublished
+			}
 			return &connect.DescribeTestCaseOutput{TestCase: c.saved}, nil
 		}
 		if c.published != nil {

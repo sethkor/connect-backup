@@ -50,12 +50,9 @@ func (cr *ConnectRestore) restoreNotification(ctx context.Context) error {
 	svc := cr.connectAPI()
 
 	if m.sameInstance() {
-		out, err := svc.DescribeNotification(ctx, &connect.DescribeNotificationInput{InstanceId: cr.ConnectInstanceId, NotificationId: n.Id})
-		if err == nil && out.Notification == nil {
-			err = errors.New("no notification in the answer")
-		}
+		current, err := ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: cr.ConnectInstanceId}}.describeNotification(ctx, n.Id)
 		if err == nil {
-			return cr.updateNotification(ctx, svc, m, n, *out.Notification)
+			return cr.updateNotification(ctx, svc, m, n, current)
 		}
 		if !expected(err) {
 			return fmt.Errorf("could not describe notification %s: %w", id, err)
@@ -148,21 +145,22 @@ func (m *mapper) notificationRecipients(ctx context.Context, recipients []string
 // sameNotification is the ID of a notification the instance has with n's content, recipients, priority and expiry, ""
 // for none
 func (cr *ConnectRestore) sameNotification(ctx context.Context, svc ConnectAPI, n types.Notification) (string, error) {
-	list, err := (ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: cr.ConnectInstanceId}}).listNotifications(ctx)
+	cb := ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: cr.ConnectInstanceId}}
+	list, err := cb.listNotifications(ctx)
 	if err != nil {
 		return "", err
 	}
 	want := slices.Sorted(slices.Values(n.Recipients))
 	for _, s := range list {
-		out, err := svc.DescribeNotification(ctx, &connect.DescribeNotificationInput{InstanceId: cr.ConnectInstanceId, NotificationId: s.Id})
+		o, err := cb.describeNotification(ctx, s.Id)
 		if err != nil {
 			if expected(err) {
 				continue // gone since it was listed
 			}
 			return "", err
 		}
-		// Timestamps are to the second in a backup's file or Connect's answer
-		if o := out.Notification; o != nil && maps.Equal(o.Content, n.Content) && o.Priority == n.Priority && o.ExpiresAt != nil &&
+		// Compared to the second: Connect may not keep the milliseconds of the time it was given
+		if maps.Equal(o.Content, n.Content) && o.Priority == n.Priority && o.ExpiresAt != nil &&
 			o.ExpiresAt.Unix() == n.ExpiresAt.Unix() && slices.Equal(slices.Sorted(slices.Values(o.Recipients)), want) {
 			return aws.ToString(s.Id), nil
 		}

@@ -133,8 +133,7 @@
 - [X] **Extraction definitions**, what Connect is told to draw out of a contact: one file each in
   `extraction-definitions/`, as `DescribeExtractionDefinition` gives it.
 - Restore puts back all of these six types, but data table values only with `--data-table-values`, and notifications only
-  with `--type notifications` ([Restoring](restoring.md)). Test cases and notifications haven't been tested against real
-  ones.
+  with `--type notifications` ([Restoring](restoring.md)).
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`

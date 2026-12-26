@@ -35,7 +35,9 @@ type newerItem struct {
 	list   func(ctx context.Context) (map[string]string, error)
 	remove func(ctx context.Context, id string) error
 	// file is the backup's file for the item, with that ID
-	file   func(id string) any
+	file func(id string) any
+	// backup, where set, backs the item up once it's made: the restores in place are then of what it gives, not of file
+	backup func(ctx context.Context, id string) (any, error)
 	change func(ctx context.Context, id string) error
 	// restored and changed report whether the item is as the file has it, and as change left it
 	restored, changed func(ctx context.Context, id string) (bool, error)
@@ -105,6 +107,13 @@ func (item newerItem) test(t *testing.T, e *awsEnv) {
 		return id != "", err
 	})
 	item.wait(t, "the one made to be as backed up", func() (bool, error) { return item.restored(ctx, id) })
+	if item.backup != nil {
+		backup, err := item.backup(ctx, id)
+		if err != nil {
+			t.Fatalf("back up %s %s: %s", item.element, id, errorCode(err))
+		}
+		item.file = func(string) any { return backup }
+	}
 
 	if err := item.change(ctx, id); err != nil {
 		skipDenied(t, "changing "+string(item.element), err)
@@ -137,6 +146,26 @@ func (item newerItem) wait(t *testing.T, what string, ok func() (bool, error)) {
 		}
 	}
 	t.Fatalf("%s: waited a minute for %s", item.element, what)
+}
+
+// backedUpItem runs backup, one type's, into a folder of its own and reads the file it wrote for the item id into v
+func backedUpItem(t *testing.T, e *awsEnv, element ConnectElement, id string, v any, backup func(ConnectBackup) error) error {
+	t.Helper()
+	files := &FileWriter{BasePath: t.TempDir()}
+	if err := files.init(e.source); err != nil {
+		t.Fatal("the backup's folder can't be made")
+	}
+	if err := backup(ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: aws.String(e.source)}, TheWriter: files}); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(files.path, string(element), safeFileName(id)))
+	if err != nil {
+		t.Fatalf("the backup has no file for %s %s", element, id)
+	}
+	if err := decodeBackup(data, v); err != nil {
+		t.Fatalf("the backup of %s %s can't be read", element, id)
+	}
+	return nil
 }
 
 // whyRefused is an error's code, with the problems Connect names in a test case, whose content is this test's own
@@ -200,6 +229,21 @@ func newerTypesRestored(t *testing.T, e *awsEnv, flow string) {
 			file: func(id string) any {
 				published := metric(id, publishedSum, types.MetricStatusPublished)
 				return metricBackup{MetricDefinition: metric(id, savedSum, types.MetricStatusSaved), Published: &published}
+			},
+			backup: func(ctx context.Context, id string) (any, error) {
+				var b metricBackup
+				err := backedUpItem(t, e, Metrics, id, &b, func(cb ConnectBackup) error { return cb.backupMetrics(ctx) })
+				if err != nil {
+					return nil, err
+				}
+				if b.Status != types.MetricStatusSaved || b.MetricCalculation == nil || aws.ToString(b.MetricCalculation.Calculation) != savedSum {
+					t.Errorf("the backup's newest definition is %s, want the edited one, SAVED", b.Status)
+				}
+				if p := b.Published; p == nil || p.Status != types.MetricStatusPublished || p.MetricCalculation == nil ||
+					aws.ToString(p.MetricCalculation.Calculation) != publishedSum {
+					t.Errorf("the backup doesn't hold the published definition (any there: %t)", p != nil)
+				}
+				return b, nil
 			},
 			change: func(ctx context.Context, id string) error {
 				for _, qualifier := range []string{"", metricSaved} {
@@ -268,6 +312,21 @@ func newerTypesRestored(t *testing.T, e *awsEnv, flow string) {
 			file: func(id string) any {
 				published := testCase(id, "cbit published", types.TestCaseStatusPublished)
 				return testCaseBackup{TestCase: testCase(id, "cbit saved", types.TestCaseStatusSaved), Published: &published}
+			},
+			backup: func(ctx context.Context, id string) (any, error) {
+				var b testCaseBackup
+				err := backedUpItem(t, e, TestCases, id, &b, func(cb ConnectBackup) error { return cb.backupTestCases(ctx) })
+				if err != nil {
+					return nil, err
+				}
+				if b.Status != types.TestCaseStatusSaved || !strings.Contains(aws.ToString(b.Content), `"cbit saved"`) {
+					t.Errorf("the backup's newest content is %s, want the edited one, SAVED", b.Status)
+				}
+				if b.Published == nil || b.Published.Status != types.TestCaseStatusPublished ||
+					!strings.Contains(aws.ToString(b.Published.Content), `"cbit published"`) {
+					t.Errorf("the backup doesn't hold the published content (any there: %t)", b.Published != nil)
+				}
+				return b, nil
 			},
 			change: func(ctx context.Context, id string) error {
 				for _, status := range []types.TestCaseStatus{types.TestCaseStatusPublished, types.TestCaseStatusSaved} {
