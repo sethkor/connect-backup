@@ -222,7 +222,8 @@ func wrapf(err error, format string, args ...interface{}) error {
 	return fmt.Errorf("%s: %w", fmt.Sprintf(format, args...), err)
 }
 
-// backupItems backs up every resource type of the instance, whatever fails, and returns every failure
+// backupItems backs up every resource type of the instance, whatever fails, and returns every failure (once a
+// stream has failed, item leaves out those it caused)
 func (cb ConnectBackup) backupItems(ctx context.Context) error {
 	return errors.Join(
 		cb.backupInstanceAttributes(ctx),
@@ -304,7 +305,8 @@ func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error
 }
 
 // Backup backs up the instance whose ID ConnectInstance holds, or every instance in the account and region when the ID
-// is empty. It goes on past failures and returns them all, joined; an instance ID that isn't found is an error.
+// is empty. It goes on past failures, but for a failed stream (ConnectBackup),
+// and returns them all, joined; an instance ID that isn't found is an error.
 // It reports a summary at the end: the files written and failed per resource type.
 func (cb ConnectBackup) Backup(ctx context.Context) error {
 	if cb.tally == nil {

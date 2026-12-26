@@ -240,6 +240,7 @@ records, as any backup does.
 
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
+The exception is a backup to stdout, which stops when stdout can't be written to ([above](#a-backup-to-stdout)).
 At the end it prints a summary on stderr (files written, failed and skipped per resource type; not with `--quiet`) and,
 if anything failed, every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
 address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an
