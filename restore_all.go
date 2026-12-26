@@ -52,6 +52,9 @@ type backupStep struct {
 // the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
+// Between the two go custom metrics (whose filters can name queues, users and the like), extraction definitions (which
+// name nothing, and rules' actions name) and test cases, which name flows and their versions, phone numbers and almost
+// any other type. Nothing names a metric or a test case, so one that can't be restored is passed over (skippable).
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
 // claimed is skipped. Missing email addresses are made before anything else: the instance may refuse one (its domain
 // isn't set up there), and a backup whose flows name that one is refused while nothing else has changed
@@ -96,6 +99,9 @@ var backupSteps = []backupStep{
 	{redo: true},
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
+	{element: Metrics, create: true, restore: true},
+	{element: ExtractionDefinitions, create: true, restore: true},
+	{element: TestCases, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
@@ -182,7 +188,7 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
-// a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), a flow
+// a vocabulary, a custom metric, a test case, an integration config or default vocabularies file whose restore failed (integrationStep), a flow
 // version or alias (versionsStep), or an email address the instance couldn't make, its alias, or its place in a queue
 // (email_addresses.go)
 var ErrSkipped = errors.New("not everything can be restored")
@@ -479,9 +485,12 @@ func (cr *ConnectRestore) waitsForFlow(ctx context.Context, m *mapper, source st
 
 // skippable reports whether a whole-backup restore passes over err, from restoring an object of element, and goes on
 // without it: a prompt whose audio it can't write, an email address the instance can't make, and any vocabulary (one that differs from the instance's, which
-// Connect can't change, one it couldn't make, or a limit reached), which nothing but the defaults refers to
+// Connect can't change, one it couldn't make, or a limit reached), which nothing but the defaults refers to. So is any
+// custom metric or test case, which nothing refers to: a test case that calls a phone number can't go into another
+// instance until the number does, and mustn't hold up the rest.
 func skippable(ctx context.Context, element ConnectElement, err error) bool {
-	return promptAudioSkippable(err) || (ctx.Err() == nil && (element == Vocabularies || emailAddressSkippable(err)))
+	return promptAudioSkippable(err) || (ctx.Err() == nil && (element == Vocabularies || element == Metrics || element == TestCases ||
+		emailAddressSkippable(err)))
 }
 
 // restoreOne restores one file with the shared mapper and clients: made under newName when it's set, else in place

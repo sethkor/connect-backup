@@ -246,8 +246,12 @@ case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAd
 Traffic distribution groups aren't seeded: they need an instance with a replica (Connect Global Resiliency), which the
 test instances aren't, so restoring one is tested only with the fakes. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
 check there are none; without it that check is skipped, saying so.
-Data tables, custom metrics, notifications, workspaces, test cases and extraction definitions aren't seeded either: the
-role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make in the source instance outside this repo are checked; with none, only that the backup has
+Custom metrics, test cases and extraction definitions aren't seeded, but the restore checks make one of each in the source
+instance, change it, restore it and delete it (no test case is run). Each needs its restore actions, `--create` ones
+included, and `connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one
+skips that check, saying so. The next run's check deletes one a stopped run left.
+Data tables, notifications and workspaces aren't seeded either: the
+role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make of these six types in the source instance outside this repo are checked; with none, only that the backup has
 none.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
@@ -262,9 +266,9 @@ check may need an action added to it. It needs:
   `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
-  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`, `connect:DeletePrompt`,
-  `connect:DeleteQuickConnect`,
-  `connect:DeleteTaskTemplate`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`,
+  `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
+  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
   `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.

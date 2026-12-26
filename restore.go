@@ -91,7 +91,7 @@ var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, R
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
 	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
 	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions, EmailAddresses,
-	TrafficDistributionGroups}
+	TrafficDistributionGroups, Metrics, TestCases, ExtractionDefinitions}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -182,6 +182,12 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreEmailAddress(ctx)
 	case TrafficDistributionGroups:
 		return cr.restoreTrafficDistributionGroup(ctx)
+	case Metrics:
+		return cr.restoreMetric(ctx)
+	case TestCases:
+		return cr.restoreTestCase(ctx)
+	case ExtractionDefinitions:
+		return cr.restoreExtractionDefinition(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

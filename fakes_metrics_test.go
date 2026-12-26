@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -117,4 +118,62 @@ func (f *fakeConnect) DescribeMetric(_ context.Context, in *connect.DescribeMetr
 		return &connect.DescribeMetricOutput{Metric: d}, nil
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such metric")}
+}
+
+// testNewMetricID is the ID CreateMetric gives the metric it makes
+const testNewMetricID = "00000000-0000-0000-0000-0000000001c9"
+
+func (f *fakeConnect) CreateMetric(_ context.Context, in *connect.CreateMetricInput, _ ...func(*connect.Options)) (*connect.CreateMetricOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateMetric"]; err != nil {
+		return nil, err
+	}
+	if f.noNewerTypeInAnswer {
+		return &connect.CreateMetricOutput{}, nil
+	}
+	return &connect.CreateMetricOutput{MetricId: aws.String(testNewMetricID)}, nil
+}
+
+// UpdateMetricContent and UpdateMetricMetadata record the call. errs can fail those of the saved definition alone, as
+// "UpdateMetricContent saved" and "UpdateMetricMetadata saved".
+func (f *fakeConnect) UpdateMetricContent(_ context.Context, in *connect.UpdateMetricContentInput, _ ...func(*connect.Options)) (*connect.UpdateMetricContentOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["UpdateMetricContent saved"]; err != nil && strings.HasSuffix(aws.ToString(in.MetricId), metricSaved) {
+		return nil, err
+	}
+	return &connect.UpdateMetricContentOutput{}, f.errs["UpdateMetricContent"]
+}
+
+func (f *fakeConnect) UpdateMetricMetadata(_ context.Context, in *connect.UpdateMetricMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateMetricMetadataOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["UpdateMetricMetadata saved"]; err != nil && strings.HasSuffix(aws.ToString(in.MetricId), metricSaved) {
+		return nil, err
+	}
+	return &connect.UpdateMetricMetadataOutput{}, f.errs["UpdateMetricMetadata"]
+}
+
+// The other instance's custom metrics (fakeTarget)
+
+func (f *fakeTarget) ListMetrics(_ context.Context, in *connect.ListMetricsInput, _ ...func(*connect.Options)) (*connect.ListMetricsOutput, error) {
+	if in.Type != types.MetricTypeCustomerManaged {
+		return nil, fmt.Errorf("fake: ListMetrics asked for type %q, want CUSTOMER_MANAGED", in.Type)
+	}
+	return &connect.ListMetricsOutput{MetricSummaryList: summaries(f, Metrics, func(id, arn, name *string) types.MetricSummary {
+		return types.MetricSummary{Id: id, Arn: arn, Name: name, Type: types.MetricTypeCustomerManaged}
+	})}, nil
+}
+
+func (f *fakeTarget) CreateMetric(_ context.Context, in *connect.CreateMetricInput, _ ...func(*connect.Options)) (*connect.CreateMetricOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateMetricOutput{MetricId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateMetricContent(_ context.Context, in *connect.UpdateMetricContentInput, _ ...func(*connect.Options)) (*connect.UpdateMetricContentOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateMetricContentOutput{}, nil
+}
+
+func (f *fakeTarget) UpdateMetricMetadata(_ context.Context, in *connect.UpdateMetricMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateMetricMetadataOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateMetricMetadataOutput{}, nil
 }
