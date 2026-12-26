@@ -45,7 +45,8 @@ func (g *notificationGuard) CreateNotification(ctx context.Context, in *connect.
 // madeNotifications describes each notification of the instance the test made, a stopped run's too, by ID: those with
 // its text in any language, and those of ids. It describes the rest after an error.
 func madeNotifications(ctx context.Context, svc ConnectAPI, in *string, ids []string) (map[string]types.Notification, error) {
-	all, err := (ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: in}}).listNotifications(ctx)
+	cb := ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: in}}
+	all, err := cb.listNotifications(ctx)
 	if err != nil {
 		return nil, wrapf(err, "list notifications")
 	}
@@ -53,22 +54,19 @@ func madeNotifications(ctx context.Context, svc ConnectAPI, in *string, ids []st
 	var errs []error
 	for _, n := range all {
 		id := aws.ToString(n.Id)
-		o, err := svc.DescribeNotification(ctx, &connect.DescribeNotificationInput{InstanceId: in, NotificationId: n.Id})
+		described, err := cb.describeNotification(ctx, n.Id)
 		if err != nil {
 			if !expected(err) { // else gone since it was listed
 				errs = append(errs, wrapf(err, "describe a notification"))
 			}
 			continue
 		}
-		if o.Notification == nil {
-			continue
-		}
 		ours := slices.Contains(ids, id)
-		for _, text := range o.Notification.Content {
+		for _, text := range described.Content {
 			ours = ours || strings.HasPrefix(text, seedNotification)
 		}
 		if ours {
-			made[id] = *o.Notification
+			made[id] = described
 		}
 	}
 	return made, errors.Join(errs...)
@@ -192,6 +190,8 @@ func testNotificationRestore(t *testing.T, e *awsEnv, s *seeded) {
 	restore(first)
 	id, n := only(wait("the notification made to be listed", one))
 	asBackedUp("made", n)
+	_, err = e.connect.DescribeNotification(ctx, &connect.DescribeNotificationInput{InstanceId: in, NotificationId: aws.String(id)})
+	checkTimesStillNeeded(t, "notification", "notificationReader", err)
 
 	root := t.TempDir()
 	files := &FileWriter{BasePath: root}

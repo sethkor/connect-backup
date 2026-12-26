@@ -16,17 +16,26 @@ func (cb ConnectBackup) backupNotifications(ctx context.Context) error {
 		return cb.listNotifications(ctx)
 	}, func(n types.Notification) error {
 		id := aws.ToString(n.Id)
-		o, err := cb.Svc.DescribeNotification(ctx, &connect.DescribeNotificationInput{
-			InstanceId: cb.ConnectInstance.Id, NotificationId: n.Id,
-		})
-		if err == nil && (o.Notification == nil || o.Notification.Id == nil) {
-			err = errors.New("no notification in the answer")
-		}
+		described, err := cb.describeNotification(ctx, n.Id)
 		if err != nil {
 			return cb.describeFailed(Notifications, err, "describe notification %s", id)
 		}
-		return cb.wrote(Notifications, cb.TheWriter.write(*o.Notification), "notification %s", id)
+		return cb.wrote(Notifications, cb.TheWriter.write(described), "notification %s", id)
 	})
+}
+
+// describeNotification gives a notification as DescribeNotification does
+func (cb ConnectBackup) describeNotification(ctx context.Context, id *string) (types.Notification, error) {
+	o, err := notificationReader{cb.Svc}.DescribeNotification(ctx, &connect.DescribeNotificationInput{
+		InstanceId: cb.ConnectInstance.Id, NotificationId: id,
+	})
+	if err != nil {
+		return types.Notification{}, err
+	}
+	if o.Notification == nil || o.Notification.Id == nil {
+		return types.Notification{}, errors.New("no notification in the answer")
+	}
+	return *o.Notification, nil
 }
 
 // listNotifications lists every notification. The SDK has no paginator for ListNotifications.
@@ -34,7 +43,7 @@ func (cb ConnectBackup) listNotifications(ctx context.Context) ([]types.Notifica
 	var all []types.Notification
 	var next *string
 	for {
-		o, err := cb.Svc.ListNotifications(ctx, &connect.ListNotificationsInput{
+		o, err := notificationReader{cb.Svc}.ListNotifications(ctx, &connect.ListNotificationsInput{
 			InstanceId: cb.ConnectInstance.Id, MaxResults: aws.Int32(listPage), NextToken: next,
 		})
 		if err != nil {

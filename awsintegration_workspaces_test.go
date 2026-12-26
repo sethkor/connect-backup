@@ -41,15 +41,16 @@ func deleteTestWorkspaces(ctx context.Context, svc *connect.Client, in *string) 
 	return nil
 }
 
-// checkWorkspaceTimesStillNeeded describes a workspace as the SDK reads it, without workspaceReader, and logs how Connect
-// gives its time. Once that works workspaceReader isn't needed, and a notice in the run's summary says so.
-func checkWorkspaceTimesStillNeeded(ctx context.Context, t *testing.T, svc ConnectAPI, in, id *string) {
+// checkTimesStillNeeded takes the error of describing an item, a workspace say, as the SDK reads it, without its reader
+// (answer_times.go), and logs how Connect gives its times. Once that works the reader isn't needed, and a notice in the
+// run's summary says so.
+func checkTimesStillNeeded(t *testing.T, item, reader string, err error) {
 	t.Helper()
-	if _, err := svc.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id}); err != nil {
-		t.Logf("the SDK alone doesn't read a workspace: %s", errorCode(err))
+	if err != nil {
+		t.Logf("the SDK alone doesn't read a %s: %s", item, errorCode(err))
 		return
 	}
-	const done = "The SDK now reads Connect's workspace times itself: remove workspace_times.go (its TODO)"
+	done := "The SDK now reads Connect's " + item + " times itself: remove " + reader + " (the TODO in answer_times.go)"
 	t.Log(done)
 	// On a line of its own, where GitHub Actions looks for it
 	fmt.Println("\n::notice::" + done)
@@ -98,7 +99,8 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 
 	described, err := workspaceReader{e.connect}.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id})
 	must("describing the workspace", err)
-	checkWorkspaceTimesStillNeeded(ctx, t, e.connect, in, id)
+	_, err = e.connect.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id})
+	checkTimesStillNeeded(t, "workspace", "workspaceReader", err)
 	instance, _, _ := strings.Cut(aws.ToString(described.Workspace.Arn), "/workspace/")
 	const page = seedPrefix + "page"
 	_, err = e.connect.CreateWorkspacePage(ctx, &connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id,
