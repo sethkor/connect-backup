@@ -254,9 +254,15 @@ Custom metrics, test cases and extraction definitions aren't seeded, but the res
 instance, change it, restore it and delete it (no test case is run). Each needs its restore actions, `--create` ones
 included, and `connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one
 skips that check, saying so. The next run's check deletes one a stopped run left.
-Data tables and notifications aren't seeded either: the
-role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make of these six types in the source instance outside this repo are checked; with none, only that the backup has
-none.
+Data tables and notifications aren't seeded either. Any you make of these six types in the source instance outside this
+repo have their backup checked (the role needs only `connect:Describe*`, `connect:List*` and `connect:Search*` for that);
+with none, only that the backup has none.
+A data table's restore is checked on a table the test makes in the source instance and deletes, which needs the
+`data-tables` actions of the [restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows), `--create` and
+`--data-table-values` included, and `connect:ListDataTables`, `connect:ListDataTablePrimaryValues` and
+`connect:DeleteDataTable`; without them it's skipped, saying so. The next run deletes one a stopped run left. Give the
+role `connect:DeleteDataTable` before `connect:CreateDataTable`, or the table stays. Restoring a notification is tested
+only with the fakes: Connect shows one to its recipients as soon as it's made.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:

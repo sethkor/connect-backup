@@ -69,7 +69,8 @@ func targetChildHours() []objectRef {
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
 		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
-		EvaluationForms, Rules, Vocabularies, EmailAddresses, Metrics, ExtractionDefinitions, TestCases, Workspaces}
+		EvaluationForms, Rules, Vocabularies, EmailAddresses, Metrics, ExtractionDefinitions, TestCases, Workspaces,
+		DataTables}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -250,7 +251,8 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	// (the target has none at all; the instance's own two are skipped)
 	want := []string{"CreateEmailAddress", "CreateEmailAddress", "CreateEmailAddress", "CreateAgentStatus",
 		"CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
-		"CreateView", "CreateView", "CreateVocabulary", "CreateVocabulary", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+		"CreateView", "CreateView", "CreateDataTable", "CreateDataTable", "CreateDataTableAttribute",
+		"CreateDataTableAttribute", "CreateVocabulary", "CreateVocabulary", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
 		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
 		"CreateUser", "CreateQuickConnect", "CreateContactFlowModule", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateContactFlowModuleVersion", "CreateContactFlowModuleAlias", "CreateContactFlowVersion",
@@ -598,7 +600,7 @@ func TestRestoreFlowIntoAnotherInstance(t *testing.T) {
 
 // TestMapContent maps the ARNs in a flow's content to the target, and leaves those outside the source instance alone
 func TestMapContent(t *testing.T) {
-	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers, TaskTemplates, Views)
+	target := targetFrom(t, Queues, Flows, Users, PhoneNumbers, TaskTemplates, Views, DataTables)
 	target.lambdas = []string{"arn:aws:lambda:eu-west-1:111111111111:function:example-fn"}
 	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Join(goldenBackup, "flows", "x.json"),
 		ConnectSvc: target}
@@ -613,6 +615,7 @@ func TestMapContent(t *testing.T) {
 		src("/phone-number/" + testPhoneID),
 		src("/task-template/" + testTaskTemplateID),
 		src("/view/"+testViewID) + ":$LATEST",
+		src("/data-table/" + testDataTableID),
 		src(""),
 		"arn:aws:connect:us-east-1:000000000000:phone-number/" + testPhoneID,
 		"arn:aws:lambda:us-east-1:000000000000:function:example-fn:live",
@@ -626,6 +629,7 @@ func TestMapContent(t *testing.T) {
 		tgt("/phone-number/" + targetID(testPhoneID)),
 		tgt("/task-template/" + targetID(testTaskTemplateID)),
 		tgt("/view/"+targetID(testViewID)) + ":$LATEST",
+		tgt("/data-table/" + targetID(testDataTableID)),
 		targetInstanceArn,
 		"arn:aws:connect:eu-west-1:111111111111:phone-number/" + targetID(testPhoneID),
 		"arn:aws:lambda:eu-west-1:111111111111:function:example-fn:live",

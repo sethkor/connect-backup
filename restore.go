@@ -45,6 +45,10 @@ type ConnectRestore struct {
 	// had, to make the version again, and then its current content again. Without it such a version is reported and
 	// left out. Contacts reaching the flow meanwhile run the old content.
 	RepublishVersions bool
+	// RestoreDataTableValues has a restore of data tables put their values back too: it adds those the instance lacks and
+	// overwrites those that differ, live and with no undo, and deletes none. Without it only a table's definition is
+	// restored.
+	RestoreDataTableValues bool
 	// Reporter takes the restore's progress. Nil logs it as plain lines, through the log package, which warnings, what's
 	// skipped and a dry run's output don't depend on: they're printed whatever Reporter is.
 	Reporter Reporter
@@ -52,6 +56,8 @@ type ConnectRestore struct {
 	// all is set for a whole-backup restore, whose Source is the backup's folder; stub has a create make the object
 	// with only what it needs to exist (RestoreBackup restores the rest in place after)
 	all, stub bool
+	// onlyValues has a data table's restore leave its definition, which a whole-backup restore has restored already
+	onlyValues bool
 	// sleep, when set, replaces sleepContext as the wait between looks at a vocabulary Connect is making (tests)
 	sleep func(context.Context, time.Duration) error
 	// checking is set for the silent dry run a whole-backup restore makes before it changes anything
@@ -91,7 +97,7 @@ var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, R
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
 	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
 	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions, EmailAddresses,
-	TrafficDistributionGroups, Metrics, TestCases, ExtractionDefinitions, Workspaces}
+	TrafficDistributionGroups, Metrics, TestCases, ExtractionDefinitions, Workspaces, DataTables, Notifications}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -190,6 +196,10 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreExtractionDefinition(ctx)
 	case Workspaces:
 		return cr.restoreWorkspace(ctx)
+	case DataTables:
+		return cr.restoreDataTable(ctx)
+	case Notifications:
+		return cr.restoreNotification(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

@@ -402,6 +402,166 @@ func errorCode(err error) string {
 	return "not an API error"
 }
 
+// seedTablePrefix starts the name of a data table a test made
+const seedTablePrefix = seedPrefix + "table "
+
+// deleteTestTables deletes the source instance's data tables whose names start with prefix, the tests' own
+func deleteTestTables(ctx context.Context, e *awsEnv, prefix string) error {
+	in := aws.String(e.source)
+	tables, err := allPages(ctx, connect.NewListDataTablesPaginator(e.connect, &connect.ListDataTablesInput{InstanceId: in,
+		MaxResults: aws.Int32(listPage)}), func(o *connect.ListDataTablesOutput) []types.DataTableSummary { return o.DataTableSummaryList })
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range tables {
+		if strings.HasPrefix(aws.ToString(s.Name), prefix) {
+			_, err := e.connect.DeleteDataTable(ctx, &connect.DeleteDataTableInput{InstanceId: in, DataTableId: s.Id})
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkDataTableRestore makes a data table by restoring it under a new name with its values, backs it up, changes its
+// description and a value, and restores it in place: without its values, which must leave the changed one, then with them
+func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
+	if err := deleteTestTables(ctx, e, seedTablePrefix); err != nil {
+		if featureMissing(err) {
+			t.Skipf("the source instance hasn't data tables (%s)", errorCode(err))
+		}
+		skipDenied(t, "restoring a data table", err)
+		t.Fatalf("deleting the data tables a stopped run left: %s", errorCode(err))
+	}
+	in, name := aws.String(e.source), seedTablePrefix+e.run
+	restore := func(source, create string, values bool) error {
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Source: source, Element: DataTables, NewName: create,
+			ConnectSvc: e.connect, S3Svc: e.s3, RestoreDataTableValues: values}
+		return cr.Restore(ctx)
+	}
+	record := func(site string) []types.PrimaryValueResponse {
+		return []types.PrimaryValueResponse{{AttributeName: aws.String("site"), Value: aws.String(site)}}
+	}
+	text := types.DataTableAttributeValueTypeText
+	want := dataTableBackup{
+		DataTable: types.DataTable{Id: aws.String("00000000-0000-0000-0000-0000000001a1"), Name: aws.String(name),
+			Description: aws.String("made by run " + e.run), TimeZone: aws.String("UTC"), Status: types.DataTableStatusPublished,
+			ValueLockLevel: types.DataTableLockLevelValue},
+		Attributes: []types.DataTableAttribute{{Name: aws.String("open"), ValueType: text, Validation: &types.Validation{MaxLength: 20}},
+			{Name: aws.String("site"), ValueType: text, Primary: true}},
+		PrimaryValues: []types.RecordPrimaryValue{},
+		Values: []types.DataTableValueSummary{{AttributeName: aws.String("open"), Value: aws.String("no")},
+			{AttributeName: aws.String("open"), Value: aws.String("yes"), PrimaryValues: record("north"), RecordId: aws.String("north")},
+			{AttributeName: aws.String("open"), Value: aws.String("no"), PrimaryValues: record("south"), RecordId: aws.String("south")}},
+	}
+	source := filepath.Join(t.TempDir(), "table.json")
+	data, err := encodeBackup(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Even a create that failed may have made it
+	t.Cleanup(func() {
+		if err := deleteTestTables(context.Background(), e, name); err != nil {
+			t.Errorf("data table %q may be left in the instance: %s", name, errorCode(err))
+		}
+	})
+	if err := restore(source, name, true); err != nil {
+		skipDenied(t, "restoring a data table", err)
+		t.Fatalf("making the data table: %v", err)
+	}
+
+	// The table as Connect has it, once ok says it shows what was last written
+	backedUp := func(what string, ok func(dataTableBackup) bool) dataTableBackup {
+		t.Helper()
+		for range 12 {
+			tables, err := allPages(ctx, connect.NewListDataTablesPaginator(e.connect, &connect.ListDataTablesInput{InstanceId: in,
+				MaxResults: aws.Int32(listPage)}), func(o *connect.ListDataTablesOutput) []types.DataTableSummary { return o.DataTableSummaryList })
+			if err != nil {
+				t.Fatalf("listing the data tables: %s", errorCode(err))
+			}
+			for _, s := range tables {
+				if aws.ToString(s.Name) != name {
+					continue
+				}
+				base := t.TempDir()
+				cb := ConnectBackup{Svc: e.connect, TheWriter: &FileWriter{BasePath: base}, ConnectInstance: types.Instance{Id: in}}
+				if err := cb.prepare(e.source); err != nil {
+					t.Fatal(err)
+				}
+				if err := cb.backupDataTable(ctx, s); err != nil {
+					skipDenied(t, "backing up a data table", err)
+					t.Fatalf("backing up the data table: %s", errorCode(err))
+				}
+				source = filepath.Join(base, e.source, string(DataTables), safeFileName(name))
+				data, err := os.ReadFile(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var b dataTableBackup
+				decode(t, data, &b)
+				if ok(b) {
+					return b
+				}
+			}
+			time.Sleep(5 * time.Second)
+		}
+		t.Fatalf("the data table doesn't show %s after a minute", what)
+		return dataTableBackup{}
+	}
+	defaultOf := func(b dataTableBackup) string {
+		for _, v := range b.Values {
+			if aws.ToString(v.AttributeName) == "open" && len(v.PrimaryValues) == 0 {
+				return aws.ToString(v.Value)
+			}
+		}
+		return ""
+	}
+	made := backedUp("its values, a default and two records' ones", func(b dataTableBackup) bool {
+		return defaultOf(b) == "no" && len(b.PrimaryValues) == 2
+	})
+	backup := source // each look at the table writes its own file: this one is the backup
+
+	if _, err := e.connect.UpdateDataTableMetadata(ctx, &connect.UpdateDataTableMetadataInput{InstanceId: in, DataTableId: made.Id,
+		Name: made.Name, Description: aws.String("changed by run " + e.run), TimeZone: made.TimeZone,
+		ValueLockLevel: made.ValueLockLevel}); err != nil {
+		skipDenied(t, "changing a data table", err)
+		t.Fatalf("changing the data table: %s", errorCode(err))
+	}
+	change := types.DataTableValue{AttributeName: aws.String("open"), Value: aws.String("changed")}
+	for _, v := range made.Values {
+		if aws.ToString(v.AttributeName) == "open" && len(v.PrimaryValues) == 0 {
+			change.LockVersion = v.LockVersion
+		}
+	}
+	out, err := e.connect.BatchUpdateDataTableValue(ctx, &connect.BatchUpdateDataTableValueInput{InstanceId: in, DataTableId: made.Id,
+		Values: []types.DataTableValue{change}})
+	if err != nil {
+		skipDenied(t, "changing a data table's values", err)
+		t.Fatalf("changing a value: %s", errorCode(err))
+	}
+	if len(out.Failed) > 0 {
+		t.Fatalf("changing a value: refused: %s", aws.ToString(out.Failed[0].Message)) // the test's own value
+	}
+	backedUp("its changes", func(b dataTableBackup) bool {
+		return defaultOf(b) == "changed" && aws.ToString(b.Description) == "changed by run "+e.run
+	})
+
+	if err := restore(backup, "", false); err != nil {
+		t.Fatalf("restoring the data table in place: %v", err)
+	}
+	restored := func(b dataTableBackup) bool { return aws.ToString(b.Description) == "made by run "+e.run }
+	if got := defaultOf(backedUp("its description restored", restored)); got != "changed" {
+		t.Errorf("the default is %q after a restore without the values, want it left", got)
+	}
+	if err := restore(backup, "", true); err != nil {
+		t.Fatalf("restoring the data table's values: %v", err)
+	}
+	backedUp("its value restored", func(b dataTableBackup) bool { return defaultOf(b) == "no" })
+}
+
 // testEmailPrefix and testEmailDisplayName mark an email address a test made
 const (
 	testEmailPrefix      = "restore-"
@@ -953,6 +1113,9 @@ func TestAWSIntegration(t *testing.T) {
 				return aws.ToString(b.Id) == aws.ToString(s.Id) && b.Attributes != nil && b.PrimaryValues != nil && b.Values != nil
 			})
 	})
+	// Makes a table of its own, which nothing uses and no contact reaches, and deletes it. Notifications have no such check:
+	// Connect shows one to its recipients once it's made, and won't make one with none, so a test can't make one nobody sees.
+	t.Run("data table made, then restored in place", func(t *testing.T) { checkDataTableRestore(ctx, t, e) })
 	t.Run("custom metrics backed up", func(t *testing.T) {
 		metrics, err := allPages(ctx, connect.NewListMetricsPaginator(e.connect, &connect.ListMetricsInput{
 			InstanceId: aws.String(e.source), Type: types.MetricTypeCustomerManaged, MaxResults: aws.Int32(listPage),
