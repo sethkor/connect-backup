@@ -242,7 +242,7 @@ Making one also needs what Connect calls with the role's permissions, listed in 
 The check that Connect makes no address on a domain that isn't set up needs the same (and, in
 case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAddress`).
 Traffic distribution groups aren't seeded: they need an instance with a replica (Connect Global Resiliency), which the
-test instances aren't. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
+test instances aren't, so restoring one is tested only with the fakes. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
 check there are none; without it that check is skipped, saying so.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore

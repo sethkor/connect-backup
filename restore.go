@@ -34,8 +34,8 @@ type ConnectRestore struct {
 	// CreateMissing has RestoreBackup make each backed-up object the instance has no object of the same name for
 	CreateMissing bool
 	// RemoveExtras has an association restore (Lambda functions, Lex bots, approved origins, security keys,
-	// integration associations and their use cases) remove what the instance has and the backup doesn't. Without it
-	// they're kept.
+	// integration associations and their use cases, traffic distribution groups' agents) remove what the instance has
+	// and the backup doesn't. Without it they're kept.
 	RemoveExtras bool
 	// IntoAnotherInstance allows a restore into another instance than the one the backup came from, where objects are
 	// matched, and overwritten, by name. Without it that's refused with ErrOtherInstance (a dry run goes ahead).
@@ -90,7 +90,8 @@ var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, R
 	UserHierarchyStructure, UserHierarchyGroups, PhoneNumbers, Lambdas, LexBots, LexV2Bots, Attributes, Prompts,
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
 	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
-	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions, EmailAddresses}
+	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions, EmailAddresses,
+	TrafficDistributionGroups}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -179,6 +180,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreDefaultVocabularies(ctx)
 	case EmailAddresses:
 		return cr.restoreEmailAddress(ctx)
+	case TrafficDistributionGroups:
+		return cr.restoreTrafficDistributionGroup(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

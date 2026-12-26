@@ -23,6 +23,12 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.15.0 (from v0.14.0)
+**Traffic distribution groups (Connect Global Resiliency).** `restore --type traffic-distribution-groups` puts back a
+group's distribution and agents, from any backup that holds them (v0.13.0 or later)
+(https://github.com/sethkor/connect-backup/issues/126). It moves live calls and agents, so `restore --all` still leaves
+the groups alone, and now says so. The role that runs it needs the type's actions in the
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows); the backup's policy doesn't change.
+
 **Lambda.** The template's `Timeout` is now 900 seconds, the most Lambda allows, in place of 300: a backup
 makes many more calls than when that was set. Deploy the new `lambda/template.yaml` to have it. Only the time a run takes
 is billed. So that runs can't overlap, the template's schedule is now every 20 minutes in place of every 3: if you
