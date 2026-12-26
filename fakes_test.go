@@ -137,6 +137,8 @@ type fakeConnect struct {
 	// metricMadeBy, when set, is who DescribeMetric says made and last changed every metric (fakes_metrics_test.go)
 	noNewerTypeInAnswer bool
 	metricMadeBy        types.CreatedByInfo
+	// described are the items described so far (describedAgain)
+	described map[string]bool
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

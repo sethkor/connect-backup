@@ -38,6 +38,21 @@ func wholeList[O, T any](ctx context.Context, p paginator[O], items func(O) []T)
 	return all, nil
 }
 
+// deletedSince is describe's error when an item was deleted after it was described: a list of what's in it, whose errors
+// errs are, didn't find it, and neither does describe, which describes it again. It's nil when the item is still there: a
+// list that finds nothing is then a failure like any other, or the item would be skipped by every backup.
+func deletedSince(describe func() error, errs ...error) error {
+	for _, err := range errs {
+		if err != nil && expected(err) {
+			if again := describe(); again != nil && expected(again) {
+				return again
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
 // featureMissing reports whether err, from listing a type, is Connect saying the instance or Region hasn't the feature,
 // not that the list failed: it refuses the request (notAvailable), finds nothing for an instance that's there, or
 // doesn't know the call. Access denied isn't taken as that: a role without the permission is answered the same.

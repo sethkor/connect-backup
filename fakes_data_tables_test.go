@@ -93,6 +93,20 @@ func checkList(instance *string, size *int32) error {
 	return checkEmailPage(size, 100)
 }
 
+// describedAgain is what method, a describe, fails with for an item it has described before: errs's "<method> again", for
+// an item deleted while it was backed up
+func (f *fakeConnect) describedAgain(method string, id *string) error {
+	key := method + " " + aws.ToString(id)
+	if f.described[key] {
+		return f.errs[method+" again"]
+	}
+	if f.described == nil {
+		f.described = map[string]bool{}
+	}
+	f.described[key] = true
+	return nil
+}
+
 // ListDataTables lists the tables one to a page, so the backup must follow NextToken
 func (f *fakeConnect) ListDataTables(_ context.Context, in *connect.ListDataTablesInput, _ ...func(*connect.Options)) (*connect.ListDataTablesOutput, error) {
 	if err := f.errs["ListDataTables"]; err != nil {
@@ -117,6 +131,9 @@ func (f *fakeConnect) ListDataTables(_ context.Context, in *connect.ListDataTabl
 
 func (f *fakeConnect) DescribeDataTable(_ context.Context, in *connect.DescribeDataTableInput, _ ...func(*connect.Options)) (*connect.DescribeDataTableOutput, error) {
 	if err := f.errs["DescribeDataTable"]; err != nil {
+		return nil, err
+	}
+	if err := f.describedAgain("DescribeDataTable", in.DataTableId); err != nil {
 		return nil, err
 	}
 	if f.noNewerTypeInAnswer {
