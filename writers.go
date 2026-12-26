@@ -63,12 +63,19 @@ type StdoutWriter struct {
 
 // stream is how the writers that put every item in one stream write: whole items, one at a time, until a write fails.
 // That one may have cut an item short, which another would run into, so nothing more is written, and the backup is told
-// to stop. It's safe for concurrent use.
+// to stop. The writer can't be used again after that. It's safe for concurrent use.
 type stream struct {
 	mu     sync.Mutex
-	failed error  // the first failed write's error
+	failed error  // the first failed write's error, a *streamError
 	stop   func() // called when a write has failed
 }
+
+// streamError is a failed write to a stream. It has a type of its own so that it stays one error, known again wherever
+// it's returned (ConnectBackup.result): withoutPath leaves it as it is, since a stream's path names no item.
+type streamError struct{ err error }
+
+func (e *streamError) Error() string { return e.err.Error() }
+func (e *streamError) Unwrap() error { return e.err }
 
 // errStreamStopped is what an item gets when an earlier one's write failed
 var errStreamStopped = errors.New("not written, since an earlier write failed")
@@ -80,8 +87,11 @@ func (s *stream) put(out io.Writer, b []byte) error {
 	if s.failed != nil {
 		return errStreamStopped
 	}
-	if _, s.failed = out.Write(b); s.failed != nil && s.stop != nil {
-		s.stop()
+	if _, err := out.Write(b); err != nil {
+		s.failed = &streamError{err}
+		if s.stop != nil {
+			s.stop()
+		}
 	}
 	return s.failed
 }

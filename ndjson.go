@@ -17,7 +17,8 @@ import (
 //	file      the item's file in a file backup, under the instance's folder: "/" on every system
 //	item      the JSON that file holds, less any spaces between its tokens
 //
-// Its items may be written concurrently: each line is one Write, made alone.
+// Its items may be written concurrently: each line is one Write, made alone. Once a Write fails nothing more is written:
+// use a new NDJSONWriter for another backup.
 type NDJSONWriter struct {
 	// Out takes the lines. Nil is os.Stdout.
 	Out io.Writer

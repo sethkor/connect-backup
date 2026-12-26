@@ -101,13 +101,20 @@ func (cb ConnectBackup) start(kind ConnectElement, title string) {
 }
 
 // infof reports progress, warnf something the user should look at. Neither may name a user, phone number or email
-// address but by ID (reporter.go).
+// address but by ID (reporter.go). Once a stream has failed they're silent, as start is: the backup has stopped.
 func (cb ConnectBackup) infof(format string, args ...interface{}) {
-	reporterOr(cb.Reporter).message(slog.LevelInfo, fmt.Sprintf(format, args...))
+	cb.message(slog.LevelInfo, format, args...)
 }
 
 func (cb ConnectBackup) warnf(format string, args ...interface{}) {
-	reporterOr(cb.Reporter).message(slog.LevelWarn, fmt.Sprintf(format, args...))
+	cb.message(slog.LevelWarn, format, args...)
+}
+
+func (cb ConnectBackup) message(level slog.Level, format string, args ...interface{}) {
+	if cb.streamFailure() != nil {
+		return
+	}
+	reporterOr(cb.Reporter).message(level, fmt.Sprintf(format, args...))
 }
 
 // finish reports the summary
@@ -144,9 +151,13 @@ func (cb ConnectBackup) done(kind ConnectElement, err error) error {
 	return cb.item(kind, err, "%s", kind)
 }
 
-// skipf counts and reports one item of kind skipped; format says what, and why
+// skipf counts and reports one item of kind skipped; format says what, and why. Once a stream has failed it's only
+// counted.
 func (cb ConnectBackup) skipf(kind ConnectElement, format string, args ...interface{}) {
 	cb.tally.count(kind, skipped)
+	if cb.streamFailure() != nil {
+		return
+	}
 	reporterOr(cb.Reporter).item(kind, skipped, "Skipped "+fmt.Sprintf(format, args...))
 }
 
@@ -191,8 +202,12 @@ func (cb ConnectBackup) writeItem(b interface{}, complete bool) error {
 
 // withoutPath drops the file or object name from a write error: a user's file is named for the username, which stays out
 // of the logs (writers.go). A request that fails on the way to S3 quotes the object's URL, and S3's refusal can quote its
-// ARN.
+// ARN. A stream's error names no item, so it's returned as it is.
 func withoutPath(err error) error {
+	var streamErr *streamError
+	if errors.As(err, &streamErr) {
+		return err
+	}
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		return fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
@@ -305,8 +320,8 @@ func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error
 }
 
 // Backup backs up the instance whose ID ConnectInstance holds, or every instance in the account and region when the ID
-// is empty. It goes on past failures, but for a failed stream (ConnectBackup),
-// and returns them all, joined; an instance ID that isn't found is an error.
+// is empty. It goes on past failures, except a failed write to a stream (see ConnectBackup), and returns them all,
+// joined; an instance ID that isn't found is an error.
 // It reports a summary at the end: the files written and failed per resource type.
 func (cb ConnectBackup) Backup(ctx context.Context) error {
 	if cb.tally == nil {

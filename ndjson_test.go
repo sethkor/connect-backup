@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -261,6 +262,64 @@ func TestNDJSONFlowByName(t *testing.T) {
 	}
 	if want := []string{"flows/example-flow.json", "flow-versions/example-flow.json"}; !slices.Equal(files, want) {
 		t.Errorf("lines for %q, want %q", files, want)
+	}
+}
+
+// failingAt fails the write of the first line that holds text, as a full disk fails os.Stdout's
+type failingAt struct {
+	text   string
+	failed bool
+}
+
+func (w *failingAt) Write(p []byte) (int, error) {
+	if !bytes.Contains(p, []byte(w.text)) {
+		return len(p), nil
+	}
+	w.failed = true
+	return 0, &os.PathError{Op: "write", Path: "/dev/stdout", Err: errBoom}
+}
+
+// messages is a Reporter that keeps what a backup says after out has failed, but for the summary
+type messages struct {
+	quietReporter
+	out  *failingAt
+	late []string
+}
+
+func (m *messages) keep(text string) {
+	if m.out.failed {
+		m.late = append(m.late, text)
+	}
+}
+
+func (m *messages) start(_ ConnectElement, title string)          { m.keep(title) }
+func (m *messages) item(_ ConnectElement, _ outcome, text string) { m.keep(text) }
+func (m *messages) message(_ slog.Level, text string)             { m.keep(text) }
+
+// TestStreamFailureReportedOnce checks a failed write is returned and reported once, whatever item it was for: a user's,
+// phone number's or email address's error has the item's path taken off (withoutPath). Nothing else is said after it.
+func TestStreamFailureReportedOnce(t *testing.T) {
+	for _, kind := range []ConnectElement{Attributes, LexBots, Flows, Users, PhoneNumbers, EmailAddresses,
+		RoutingProfileQueues, Queues, EvaluationForms} {
+		out := &failingAt{text: `"type":"` + string(kind) + `"`}
+		said := &messages{out: out}
+		cb := ConnectBackup{
+			Svc:             &fakeConnect{},
+			TheWriter:       &NDJSONWriter{Out: out},
+			ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+			Reporter:        said,
+		}
+		err := cb.Backup(context.Background())
+		if !out.failed {
+			t.Errorf("%s: no line was written", kind)
+			continue
+		}
+		if !errors.Is(err, errBoom) || strings.Count(err.Error(), errBoom.Error()) != 1 || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: Backup() = %v, want %v alone, once", kind, err, errBoom)
+		}
+		if len(said.late) != 1 || !strings.Contains(said.late[0], errBoom.Error()) {
+			t.Errorf("%s: reported %q after the failure, want the failure alone", kind, said.late)
+		}
 	}
 }
 
