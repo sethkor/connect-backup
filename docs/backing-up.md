@@ -117,7 +117,7 @@
   every instance, aren't backed up.
 - [X] **Notifications:** one file each in `notifications/`, named for the notification's ID, as `DescribeNotification`
   gives it: its text in each language, priority, expiry, and recipients by ARN (not who has read it).
-  Data tables, custom metrics and notifications are backed up only: restore, `--all` included, doesn't put them back.
+- **Backed up only:** data tables, custom metrics and notifications. Restore, `--all` included, doesn't put them back.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
@@ -233,7 +233,8 @@ address). Expected states aren't failures: a flow that was saved but never publi
 item deleted between being listed and described, a vocabulary or traffic distribution group that isn't `ACTIVE`, and
 Connect refusing an instance the list of those groups or its cross-region routing (features it doesn't have; a denied
 list only for an instance with no replica), or its data tables, custom metrics or notifications (a denied list of these is
-a failure), are logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+a failure), are logged, skipped and counted as skipped. When Connect refuses one of these last lists only as an invalid
+request, there's a warning too, `--quiet` or not: if the instance does have some, please report it. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too, and so is a `rename-flows` that wasn't confirmed. `restore` stops at its first failure and exits
