@@ -4,6 +4,7 @@ package connect_backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,7 +36,9 @@ type newerItem struct {
 	list   func(ctx context.Context) (map[string]string, error)
 	remove func(ctx context.Context, id string) error
 	// file is the backup's file for the item, with that ID
-	file   func(id string) any
+	file func(id string) any
+	// backup, where set, backs the item up once it's made: the restores in place are then of what it gives, not of file
+	backup func(ctx context.Context, id string) (any, error)
 	change func(ctx context.Context, id string) error
 	// restored and changed report whether the item is as the file has it, and as change left it
 	restored, changed func(ctx context.Context, id string) (bool, error)
@@ -105,6 +108,13 @@ func (item newerItem) test(t *testing.T, e *awsEnv) {
 		return id != "", err
 	})
 	item.wait(t, "the one made to be as backed up", func() (bool, error) { return item.restored(ctx, id) })
+	if item.backup != nil {
+		backup, err := item.backup(ctx, id)
+		if err != nil {
+			t.Fatalf("back up %s %s: %s", item.element, id, errorCode(err))
+		}
+		item.file = func(string) any { return backup }
+	}
 
 	if err := item.change(ctx, id); err != nil {
 		skipDenied(t, "changing "+string(item.element), err)
@@ -268,6 +278,29 @@ func newerTypesRestored(t *testing.T, e *awsEnv, flow string) {
 			file: func(id string) any {
 				published := testCase(id, "cbit published", types.TestCaseStatusPublished)
 				return testCaseBackup{TestCase: testCase(id, "cbit saved", types.TestCaseStatusSaved), Published: &published}
+			},
+			backup: func(ctx context.Context, id string) (any, error) {
+				files := &FileWriter{BasePath: t.TempDir()}
+				if err := files.init(e.source); err != nil {
+					return nil, err
+				}
+				if err := (ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: in}, TheWriter: files}).backupTestCases(ctx); err != nil {
+					return nil, err
+				}
+				data, err := os.ReadFile(filepath.Join(files.path, string(TestCases), safeFileName(id)))
+				if err != nil {
+					t.Fatal("the backup has no file for the test case")
+				}
+				var b testCaseBackup
+				if err := json.Unmarshal(data, &b); err != nil {
+					t.Fatal("the test case's backup can't be read")
+				}
+				if b.Status != types.TestCaseStatusSaved || !strings.Contains(aws.ToString(b.Content), `"cbit saved"`) ||
+					b.Published == nil || !strings.Contains(aws.ToString(b.Published.Content), `"cbit published"`) {
+					t.Errorf("the backup doesn't hold the saved and the published test case (newest %s, published there: %t)", b.Status,
+						b.Published != nil)
+				}
+				return b, nil
 			},
 			change: func(ctx context.Context, id string) error {
 				for _, status := range []types.TestCaseStatus{types.TestCaseStatusPublished, types.TestCaseStatusSaved} {
