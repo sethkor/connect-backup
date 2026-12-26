@@ -92,16 +92,12 @@ func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) err
 }
 
 // publishedView is the view's latest published content ($LATEST). For a view never published it's nil, with Connect's
-// refusal: its API reference says it gives an error, not which, so an InvalidRequestException or a
-// ResourceNotFoundException is taken as that, unless the view has versions (backupView). A view deleted meanwhile
-// answers the latter too; its versions' list then skips it.
+// refusal: a ResourceNotFoundException, as the integration run showed (the API reference doesn't say which error it is).
+// It isn't taken as that if the view has versions (backupView). A view deleted meanwhile answers the same; its versions'
+// list then skips it. Any other error is a failure.
 func (cb ConnectBackup) publishedView(ctx context.Context, id *string) (view *types.View, refused smithy.APIError, err error) {
 	result, err := cb.Svc.DescribeView(ctx, &connect.DescribeViewInput{InstanceId: cb.ConnectInstance.Id, ViewId: id})
-	var invalid *types.InvalidRequestException
 	var notFound *types.ResourceNotFoundException
-	if errors.As(err, &invalid) {
-		return nil, invalid, nil
-	}
 	if errors.As(err, &notFound) {
 		return nil, notFound, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 )
 
@@ -92,6 +93,9 @@ func TestBackupQueueEmailAddressesUnknown(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "not authorized") {
 				t.Fatalf("Backup() = %v, want the denied call", err)
 			}
+			if n := strings.Count(err.Error(), "not authorized"); n != 1 {
+				t.Errorf("the denied call is reported %d times, want 1: %v", n, err)
+			}
 			if counts.failed[Queues] != failed {
 				t.Errorf("%d queues failed, want %d", counts.failed[Queues], failed)
 			}
@@ -153,6 +157,34 @@ func TestBackupEmailAddressErrorsHaveNoAddress(t *testing.T) {
 		err := cb.backupEmailAddresses(context.Background())
 		if err == nil || !strings.Contains(err.Error(), testEmailID) || strings.Contains(err.Error(), "@") {
 			t.Errorf("%s: error %v, want the address's ID and no address", name, err)
+		}
+	}
+}
+
+// countedSearches counts the searches for the instance's email addresses, each by its first page
+type countedSearches struct {
+	*fakeConnect
+	searches int
+}
+
+func (f *countedSearches) SearchEmailAddresses(ctx context.Context, in *connect.SearchEmailAddressesInput, _ ...func(*connect.Options)) (*connect.SearchEmailAddressesOutput, error) {
+	if in.NextToken == nil {
+		f.searches++
+	}
+	return f.fakeConnect.SearchEmailAddresses(ctx, in)
+}
+
+// TestBackupSearchesEmailAddressesOnce checks an instance's backup searches for its email addresses once, for their files
+// and its queues', and the next instance's backup again
+func TestBackupSearchesEmailAddressesOnce(t *testing.T) {
+	fake := &countedSearches{fakeConnect: &fakeConnect{}}
+	cb := ConnectBackup{Svc: fake, TheWriter: &FileWriter{BasePath: t.TempDir()}}
+	for want := 1; want <= 2; want++ {
+		if err := cb.backupOneInstance(context.Background(), aws.String(testInstanceID)); err != nil {
+			t.Fatal(err)
+		}
+		if fake.searches != want {
+			t.Errorf("%d searches after %d instances", fake.searches, want)
 		}
 	}
 }

@@ -186,8 +186,47 @@ func TestBackupFlowVersionsDeniedPages(t *testing.T) {
 	}
 }
 
-// TestBackupFlowVersionGone checks a version deleted since it was listed is left out, counted as skipped, and the rest
-// written, and that with AllVersions a failed list of versions writes no file
+// someFlowsDenied lists three flows, with the aliases of the one with ID deniedFlow denied
+type someFlowsDenied struct {
+	*fakeConnect
+	deniedFlow string
+}
+
+func (f someFlowsDenied) ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
+	o := &connect.ListContactFlowsOutput{}
+	for _, id := range []string{"first", "second", "third"} {
+		o.ContactFlowSummaryList = append(o.ContactFlowSummaryList, types.ContactFlowSummary{Id: aws.String(id), Name: aws.String(id)})
+	}
+	return o, nil
+}
+
+func (f someFlowsDenied) ListContactFlowAliases(ctx context.Context, in *connect.ListContactFlowAliasesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error) {
+	if aws.ToString(in.ContactFlowId) == f.deniedFlow {
+		return nil, &types.AccessDeniedException{Message: aws.String("not allowed")}
+	}
+	return f.fakeConnect.ListContactFlowAliases(ctx, in)
+}
+
+// TestBackupFlowVersionsSomeDenied checks a role allowed some flows alone has the versions of those after a denied one
+// backed up, unless the first flow is the denied one
+func TestBackupFlowVersionsSomeDenied(t *testing.T) {
+	for denied, written := range map[string]int{"first": 0, "second": 2, "third": 2} {
+		cb := ConnectBackup{Svc: someFlowsDenied{&fakeConnect{}, denied}, TheWriter: &FileWriter{BasePath: t.TempDir()},
+			tally: newTally(), ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+		if err := cb.prepare(testInstanceID); err != nil {
+			t.Fatal(err)
+		}
+		if err := cb.backupFlowVersions(context.Background()); !isAccessDenied(err) {
+			t.Errorf("%s flow denied: %v, want access denied", denied, err)
+		}
+		if w, f := cb.tally.written[FlowVersions], cb.tally.failed[FlowVersions]; w != written || f != 1 {
+			t.Errorf("%s flow denied: %d written, %d failed, want %d and 1", denied, w, f, written)
+		}
+	}
+}
+
+// TestBackupFlowVersionGone checks the versions deleted since they were listed are left out, the flow counted once as
+// skipped, and the rest written, and that with AllVersions a failed list of versions writes no file
 func TestBackupFlowVersionGone(t *testing.T) {
 	out := t.TempDir()
 	cb := ConnectBackup{TheWriter: &FileWriter{BasePath: out}, AllVersions: true, tally: newTally(),
@@ -199,8 +238,8 @@ func TestBackupFlowVersionGone(t *testing.T) {
 	if f, _ := readVersions(t, out); len(f.Versions) != 0 || len(f.Aliases) != 2 {
 		t.Errorf("%d versions and %d aliases, want 0 and 2", len(f.Versions), len(f.Aliases))
 	}
-	if s, w, f := cb.tally.skipped[FlowVersions], cb.tally.written[FlowVersions], cb.tally.failed[FlowVersions]; s != testLastVersion || w != 1 || f != 0 {
-		t.Errorf("%d skipped, %d written, %d failed, want %d, 1 and 0", s, w, f, testLastVersion)
+	if s, w, f := cb.tally.skipped[FlowVersions], cb.tally.written[FlowVersions], cb.tally.failed[FlowVersions]; s != 1 || w != 1 || f != 0 {
+		t.Errorf("%d skipped, %d written, %d failed, want 1, 1 and 0", s, w, f)
 	}
 
 	out = t.TempDir()

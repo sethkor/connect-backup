@@ -725,3 +725,15 @@ func (d *dryRunConnect) ListContactFlowModuleVersions(ctx context.Context, in *c
 	}
 	return d.ConnectAPI.ListContactFlowModuleVersions(ctx, in, opts...)
 }
+
+func (d *dryRunConnect) UpdateTrafficDistribution(_ context.Context, in *connect.UpdateTrafficDistributionInput, _ ...func(*connect.Options)) (*connect.UpdateTrafficDistributionOutput, error) {
+	return dryRun(d, "UpdateTrafficDistribution", in, &connect.UpdateTrafficDistributionOutput{})
+}
+
+func (d *dryRunConnect) AssociateTrafficDistributionGroupUser(_ context.Context, in *connect.AssociateTrafficDistributionGroupUserInput, _ ...func(*connect.Options)) (*connect.AssociateTrafficDistributionGroupUserOutput, error) {
+	return dryRun(d, "AssociateTrafficDistributionGroupUser", in, &connect.AssociateTrafficDistributionGroupUserOutput{})
+}
+
+func (d *dryRunConnect) DisassociateTrafficDistributionGroupUser(_ context.Context, in *connect.DisassociateTrafficDistributionGroupUserInput, _ ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error) {
+	return dryRun(d, "DisassociateTrafficDistributionGroupUser", in, &connect.DisassociateTrafficDistributionGroupUserOutput{})
+}

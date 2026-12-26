@@ -38,10 +38,13 @@ type ConnectBackup struct {
 	// tally counts the files written and failed per resource type, for the summary Backup reports. Nil is fine: the
 	// backup functions then count nothing.
 	tally *tally
+	// emails is the instance's email addresses, searched for once in its backup (backupOneInstance). Nil searches each
+	// time.
+	emails *emailSearch
 }
 
-// tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module version left
-// out of its flow's file counts as skipped too. It's safe for concurrent use.
+// tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module whose
+// versions file lacks one deleted meanwhile counts once as skipped too. It's safe for concurrent use.
 type tally struct {
 	mu      sync.Mutex
 	order   []ConnectElement
@@ -313,6 +316,7 @@ func (cb ConnectBackup) result(errs []error) error {
 // backupOneInstance prepares the writer for instance id, then backs it up
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
+	cb.emails = &emailSearch{}
 	if err := cb.prepare(aws.ToString(id)); err != nil {
 		return wrapf(err, "instance %s: prepare the destination", aws.ToString(id))
 	}
@@ -343,7 +347,8 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 			if cb.streamFailure() != nil {
 				return
 			}
-			cb.infof("Backing up instance %s, %s", aws.ToString(v.InstanceAlias), aws.ToString(v.Id))
+			reporterOr(cb.Reporter).instance(fmt.Sprintf("Backing up instance %s, %s", aws.ToString(v.InstanceAlias),
+				aws.ToString(v.Id)))
 			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
 		}
 	})

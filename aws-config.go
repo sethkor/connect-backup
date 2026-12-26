@@ -221,6 +221,9 @@ type ConnectAPI interface {
 	AssociateUserProficiencies(context.Context, *connect.AssociateUserProficienciesInput, ...func(*connect.Options)) (*connect.AssociateUserProficienciesOutput, error)
 	UpdateUserProficiencies(context.Context, *connect.UpdateUserProficienciesInput, ...func(*connect.Options)) (*connect.UpdateUserProficienciesOutput, error)
 	UpdateRoutingProfileAgentAvailabilityTimer(context.Context, *connect.UpdateRoutingProfileAgentAvailabilityTimerInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileAgentAvailabilityTimerOutput, error)
+	UpdateTrafficDistribution(context.Context, *connect.UpdateTrafficDistributionInput, ...func(*connect.Options)) (*connect.UpdateTrafficDistributionOutput, error)
+	AssociateTrafficDistributionGroupUser(context.Context, *connect.AssociateTrafficDistributionGroupUserInput, ...func(*connect.Options)) (*connect.AssociateTrafficDistributionGroupUserOutput, error)
+	DisassociateTrafficDistributionGroupUser(context.Context, *connect.DisassociateTrafficDistributionGroupUserInput, ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.
