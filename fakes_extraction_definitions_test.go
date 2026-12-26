@@ -62,3 +62,45 @@ func (f *fakeConnect) DescribeExtractionDefinition(_ context.Context, in *connec
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such extraction definition")}
 }
+
+// testExtractionID is the first extraction definition's ID, and testNewExtractionID the one CreateExtractionDefinition
+// gives the definition it makes
+const (
+	testExtractionID    = "00000000-0000-0000-0000-000000000191"
+	testNewExtractionID = "00000000-0000-0000-0000-000000000199"
+)
+
+func (f *fakeConnect) CreateExtractionDefinition(_ context.Context, in *connect.CreateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateExtractionDefinition"]; err != nil {
+		return nil, err
+	}
+	if f.noNewerTypeInAnswer {
+		return &connect.CreateExtractionDefinitionOutput{}, nil
+	}
+	return &connect.CreateExtractionDefinitionOutput{ExtractionDefinitionId: aws.String(testNewExtractionID)}, nil
+}
+
+func (f *fakeConnect) UpdateExtractionDefinition(_ context.Context, in *connect.UpdateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateExtractionDefinitionOutput{}, f.errs["UpdateExtractionDefinition"]
+}
+
+// The other instance's extraction definitions (fakeTarget)
+
+func (f *fakeTarget) ListExtractionDefinitions(context.Context, *connect.ListExtractionDefinitionsInput, ...func(*connect.Options)) (*connect.ListExtractionDefinitionsOutput, error) {
+	return &connect.ListExtractionDefinitionsOutput{ExtractionDefinitionSummaryList: summaries(f, ExtractionDefinitions,
+		func(id, arn, name *string) types.ExtractionDefinitionSummary {
+			return types.ExtractionDefinitionSummary{ExtractionDefinitionId: id, ExtractionDefinitionArn: arn, Name: name}
+		})}, nil
+}
+
+func (f *fakeTarget) CreateExtractionDefinition(_ context.Context, in *connect.CreateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateExtractionDefinitionOutput{ExtractionDefinitionId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateExtractionDefinition(_ context.Context, in *connect.UpdateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateExtractionDefinitionOutput{}, nil
+}

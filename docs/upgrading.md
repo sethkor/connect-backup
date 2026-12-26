@@ -26,11 +26,11 @@ your role is made some other way, add the entry's actions to that role instead.
 The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
 notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases
 (`test-cases/`) and extraction definitions (`extraction-definitions/`)
-(https://github.com/sethkor/connect-backup/issues/127). Workspaces are restored too, with `--type
-workspaces` or `--all` ([How are workspaces restored?](restoring.md#how-are-workspaces-restored),
-https://github.com/sethkor/connect-backup/issues/257). The role that restores them needs the type's actions in the
+(https://github.com/sethkor/connect-backup/issues/127). Custom metrics, test cases, extraction definitions and workspaces
+are restored too, with `--type` or `--all` ([Restoring](restoring.md),
+https://github.com/sethkor/connect-backup/issues/257). The role that restores them needs the types' actions in the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows), and `restore --all` of a backup that holds any now
-needs them too. The rest are backed up only: restore, `--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
+needs them too. Data tables and notifications are backed up only. A data table's values are read page by page, so with large tables check the
 Lambda still finishes within its `Timeout` (900 seconds in the template, below).
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))
@@ -44,6 +44,15 @@ and `connect:ListWorkspaceMedia` on `instance/*/workspace/*`, `connect:DescribeT
 of these: without them everything else is backed up as before, but the backup reports a failure for each and exits non-zero (the
 Lambda's run errors) until the policy is updated. In an instance or Region that doesn't offer one of these, the backup
 logs that and counts it as skipped.
+
+**Restoring custom metrics, test cases and extraction definitions (added).** `restore --type metrics`, `--type test-cases`
+and `--type extraction-definitions` put them back, and `restore --all` now includes them
+(https://github.com/sethkor/connect-backup/issues/257). Restore never runs a test case. A test case that names a phone
+number can't go into another instance that hasn't the number: `restore --all` passes over it, restores the rest and exits
+non-zero ([how](restoring.md#how-are-custom-metrics-test-cases-and-extraction-definitions-restored)). A rule that names
+extraction definitions can now go into another instance. The role that restores needs these types' actions in the
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Without them, `restore --all` of a backup that holds
+any stops, or passes over the metrics and test cases it can't write. The backup's policy doesn't change.
 
 **Backups to stdout (fixed).** A backup to stdout that can't write its output (a full disk) now stops, reports it and
 exits non-zero. Before, it lost what it couldn't write and still exited 0, so a script may now see a failure it was

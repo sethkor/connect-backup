@@ -250,8 +250,12 @@ A workspace is made by its own test (`awsintegration_workspaces_test.go`), not t
 the seeded view, user and routing profile, it's backed up, changed, restored in place and as a copy, and both are
 deleted, as are any a stopped run left. That needs the `restore --type workspaces` actions with `--create`,
 `connect:DisassociateWorkspace` and `connect:DeleteWorkspace`: without them the check is skipped, saying so.
-Data tables, custom metrics, notifications, test cases and extraction definitions aren't seeded either: the
-role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make in the source instance outside this repo are checked; with none, only that the backup has
+Custom metrics, test cases and extraction definitions aren't seeded, but the restore checks make one of each in the source
+instance, change it, restore it and delete it (no test case is run). Each needs its restore actions, `--create` ones
+included, and `connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one
+skips that check, saying so. The next run's check deletes one a stopped run left.
+Data tables and notifications aren't seeded either: the
+role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make of these six types in the source instance outside this repo are checked; with none, only that the backup has
 none.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
@@ -266,9 +270,9 @@ check may need an action added to it. It needs:
   `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
-  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`, `connect:DeletePrompt`,
-  `connect:DeleteQuickConnect`,
-  `connect:DeleteTaskTemplate`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`,
+  `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
+  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
   `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.

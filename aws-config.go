@@ -252,6 +252,14 @@ type ConnectAPI interface {
 	UpdateTrafficDistribution(context.Context, *connect.UpdateTrafficDistributionInput, ...func(*connect.Options)) (*connect.UpdateTrafficDistributionOutput, error)
 	AssociateTrafficDistributionGroupUser(context.Context, *connect.AssociateTrafficDistributionGroupUserInput, ...func(*connect.Options)) (*connect.AssociateTrafficDistributionGroupUserOutput, error)
 	DisassociateTrafficDistributionGroupUser(context.Context, *connect.DisassociateTrafficDistributionGroupUserInput, ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error)
+
+	CreateMetric(context.Context, *connect.CreateMetricInput, ...func(*connect.Options)) (*connect.CreateMetricOutput, error)
+	UpdateMetricContent(context.Context, *connect.UpdateMetricContentInput, ...func(*connect.Options)) (*connect.UpdateMetricContentOutput, error)
+	UpdateMetricMetadata(context.Context, *connect.UpdateMetricMetadataInput, ...func(*connect.Options)) (*connect.UpdateMetricMetadataOutput, error)
+	CreateTestCase(context.Context, *connect.CreateTestCaseInput, ...func(*connect.Options)) (*connect.CreateTestCaseOutput, error)
+	UpdateTestCase(context.Context, *connect.UpdateTestCaseInput, ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error)
+	CreateExtractionDefinition(context.Context, *connect.CreateExtractionDefinitionInput, ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error)
+	UpdateExtractionDefinition(context.Context, *connect.UpdateExtractionDefinitionInput, ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

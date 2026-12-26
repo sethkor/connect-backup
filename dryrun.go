@@ -809,3 +809,44 @@ func (d *dryRunConnect) ListWorkspaceMedia(ctx context.Context, in *connect.List
 	}
 	return d.ConnectAPI.ListWorkspaceMedia(ctx, in, opts...)
 }
+
+// The calls for custom metrics, test cases and extraction definitions
+
+func (d *dryRunConnect) CreateMetric(_ context.Context, in *connect.CreateMetricInput, _ ...func(*connect.Options)) (*connect.CreateMetricOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateMetric", in, &connect.CreateMetricOutput{MetricId: id, MetricArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateMetricContent(_ context.Context, in *connect.UpdateMetricContentInput, _ ...func(*connect.Options)) (*connect.UpdateMetricContentOutput, error) {
+	return dryRun(d, "UpdateMetricContent", in, &connect.UpdateMetricContentOutput{})
+}
+
+func (d *dryRunConnect) UpdateMetricMetadata(_ context.Context, in *connect.UpdateMetricMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateMetricMetadataOutput, error) {
+	return dryRun(d, "UpdateMetricMetadata", in, &connect.UpdateMetricMetadataOutput{})
+}
+
+func (d *dryRunConnect) CreateTestCase(_ context.Context, in *connect.CreateTestCaseInput, _ ...func(*connect.Options)) (*connect.CreateTestCaseOutput, error) {
+	shown := *in
+	shown.EntryPoint, shown.Content = redactEntryPoint(in.EntryPoint), redactNumbers(in.Content)
+	shown.InitializationData = redactNumbers(in.InitializationData)
+	shown.SyntheticCustomerConfiguration = redactSynthetic(in.SyntheticCustomerConfiguration)
+	id := d.madeID()
+	return dryRun(d, "CreateTestCase", &shown, &connect.CreateTestCaseOutput{TestCaseId: id, TestCaseArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateTestCase(_ context.Context, in *connect.UpdateTestCaseInput, _ ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error) {
+	shown := *in
+	shown.EntryPoint, shown.Content = redactEntryPoint(in.EntryPoint), redactNumbers(in.Content)
+	shown.InitializationData = redactNumbers(in.InitializationData)
+	shown.SyntheticCustomerConfiguration = redactSynthetic(in.SyntheticCustomerConfiguration)
+	return dryRun(d, "UpdateTestCase", &shown, &connect.UpdateTestCaseOutput{})
+}
+
+func (d *dryRunConnect) CreateExtractionDefinition(_ context.Context, in *connect.CreateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateExtractionDefinition", in, &connect.CreateExtractionDefinitionOutput{ExtractionDefinitionId: id, ExtractionDefinitionArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateExtractionDefinition(_ context.Context, in *connect.UpdateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error) {
+	return dryRun(d, "UpdateExtractionDefinition", in, &connect.UpdateExtractionDefinitionOutput{})
+}

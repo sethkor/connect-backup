@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -207,9 +209,9 @@ func (m *mapper) mapBareID(ctx context.Context, id string) (string, error) {
 		"in instance %s", ErrUnmapped, id, m.target.id)
 }
 
-// mapRuleActions maps the IDs a rule's actions name into the target: a task action's flow, a notification's users
-// and an automated evaluation's form. A Cases action (a template, fields, an SLA's field) or an information extraction
-// can't be mapped into another instance, and refuses the restore.
+// mapRuleActions maps the IDs a rule's actions name into the target: a task action's flow, a notification's users,
+// an automated evaluation's form and an information extraction's definitions. A Cases action (a template, fields, an
+// SLA's field) can't be mapped into another instance, and refuses the restore.
 func (m *mapper) mapRuleActions(ctx context.Context, actions []types.RuleAction) ([]types.RuleAction, error) {
 	if actions == nil {
 		return nil, nil
@@ -247,14 +249,34 @@ func (m *mapper) mapRuleActions(ctx context.Context, actions []types.RuleAction)
 			c.EvaluationFormId = form
 			a.SubmitAutoEvaluationAction = &c
 		}
+		if e := a.ExtractInformationAction; e != nil {
+			c := *e
+			var err error
+			c.RulesExtractionDefinitions, err = m.mapRuleExtractions(ctx, c.RulesExtractionDefinitions)
+			errs = append(errs, err)
+			a.ExtractInformationAction = &c
+		}
 		if !m.sameInstance() && (a.CreateCaseAction != nil || a.UpdateCaseAction != nil ||
-			(a.AssignSlaAction != nil && a.AssignSlaAction.CaseSlaConfiguration != nil) ||
-			(a.ExtractInformationAction != nil && len(a.ExtractInformationAction.RulesExtractionDefinitions) > 0)) {
-			errs = append(errs, fmt.Errorf("%w: its %s action names Cases templates or fields, or extraction "+
-				"definitions, which restore doesn't back up, so it can't be matched in instance %s", ErrUnmapped,
-				a.ActionType, m.target.id))
+			(a.AssignSlaAction != nil && a.AssignSlaAction.CaseSlaConfiguration != nil)) {
+			errs = append(errs, fmt.Errorf("%w: its %s action names Cases templates or fields, which restore doesn't back "+
+				"up, so it can't be matched in instance %s", ErrUnmapped, a.ActionType, m.target.id))
 		}
 		out[i] = a
+	}
+	return out, errors.Join(errs...)
+}
+
+// mapRuleExtractions maps the extraction definitions an information extraction names, each by its ID or its ARN
+func (m *mapper) mapRuleExtractions(ctx context.Context, definitions []types.RulesExtractionDefinitionIdentifier) ([]types.RulesExtractionDefinitionIdentifier, error) {
+	out := slices.Clone(definitions)
+	var errs []error
+	for i, d := range out {
+		mapped, err := m.mapContent(ctx, d.Identifier)
+		if err == nil && !strings.HasPrefix(aws.ToString(d.Identifier), "arn:") {
+			mapped, err = m.refID(ctx, ExtractionDefinitions, d.Identifier, "")
+		}
+		errs = append(errs, err)
+		out[i].Identifier = mapped
 	}
 	return out, errors.Join(errs...)
 }

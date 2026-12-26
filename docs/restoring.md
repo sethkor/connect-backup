@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -42,6 +42,11 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] **Custom vocabularies** (Contact Lens): a missing one made with `--create`, one the instance has checked against the
   backup, as Connect can't change one: `--type vocabularies`; and each language's default: `--type default-vocabularies`
   (`common/default-vocabularies.json`) ([How are vocabularies restored?](#how-are-vocabularies-restored))
+- [X] **Custom metrics**, their name, description, calculation, unit and trend, saved or published as backed up:
+  `--type metrics`
+- [X] **Test cases**, which restore never runs, saved or published as backed up: `--type test-cases`
+- [X] **Extraction definitions:** `--type extraction-definitions` ([How are custom metrics, test cases and extraction
+  definitions restored?](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored))
 - [X] **The instance's Lambda functions, Lex bots and attributes**, in place only, from their file in `common/`:
   `--type lambdas` (`common/lambdas.json`), `--type lex-bots` (`common/lex-bots.json`), `--type lex-v2-bots`
   (`common/lex-v2-bots.json`) and `--type attributes` (`common/attributes.json`)
@@ -62,7 +67,7 @@ them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
 agent statuses, phone numbers, email addresses, security profiles, prompts, task templates, views, evaluation forms, rules,
-vocabularies and workspaces get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
+vocabularies, custom metrics, test cases, extraction definitions and workspaces get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
 new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
 Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
 tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's
@@ -130,9 +135,9 @@ it came from) in dependency order: agent statuses (the custom ones), predefined 
 templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the queues the
 target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects (but for those naming a flow the target has only saved), flow modules, flows, then
 those quick connects, every queue with its quick connects and email addresses, module and flow versions and aliases, the task templates whole (once the flows they name
-are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
-templates), workspaces (whose pages name views, and which are assigned to users and routing profiles), then the security
-profiles whole, and last phone numbers, each routed to its flow once the flows are
+are published), evaluation forms, custom metrics, extraction definitions, test cases, rules (whose actions and
+conditions name flows, users, forms, extraction definitions, queues and task templates), workspaces (whose pages
+name views, and which are assigned to users and routing profiles), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
 published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
 default. It first makes the email addresses the target lacks, then restores the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
@@ -153,12 +158,13 @@ tell that the role lacks an action that makes one, such as `connect:TagResource`
 object needing it, with what was restored before it left changed. Nor can it tell that the target has no email domain for
 an address it would make, or that a name is taken: if an object was renamed since the backup to the name of one that's
 since gone, `--create-missing` can't make the missing one, and the restore stops there. Rename the object back, then run
-it again. Prompts, email addresses, vocabularies and flow versions are the exceptions to stopping at the first failure:
+it again. Prompts, email addresses, vocabularies, custom metrics, test cases and flow versions are the exceptions to stopping at the first failure:
 a prompt whose audio can't be written (from a local folder, or with no audio file
 in the backup), and an email address the instance can't make, or its alias, are skipped with a warning, the rest is
 restored, and the restore exits non-zero listing what it skipped ([How are prompts
 restored?](#how-are-prompts-restored), [How are email addresses restored?](#how-are-email-addresses-restored)). A vocabulary that can't be restored is skipped the same way
-([How are vocabularies restored?](#how-are-vocabularies-restored)). Flow versions and aliases, restored once the flows
+([How are vocabularies restored?](#how-are-vocabularies-restored)), and so is a custom metric or test case, which
+nothing else names. Flow versions and aliases, restored once the flows
 are published, are passed over the same way when they can't be; an object naming one that isn't there refuses the
 restore ([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
 
@@ -169,7 +175,8 @@ It can't tell that Connect would refuse a call, such as making an email address 
 Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
 lacks and in a dry run (an error restoring a user's tags, and a traffic distribution group's agents, have the user's ID instead). A backup's output names them by ID
 only. Names, email addresses and phone numbers in a user's details, and an email address and its display name, are
-shown as `(redacted)` in a dry run's calls.
+shown as `(redacted)` in a dry run's calls. So are a test case's phone numbers. What its synthetic customer knows and
+says is left out of them.
 Treat the logs of a restore as holding personal data.
 
 ```
@@ -359,10 +366,11 @@ a second such restore is too, once the first has made them.
 Connect can't change a rule's event source, so the rule keeps its own (`--create NAME` makes a new rule with the
 backed-up event source). In another instance the rule restored over is the one of the same name there, and what it
 names by ID is mapped by name: the flow a task action starts, the users a notification goes to (and those it
-excludes), the form an automated evaluation submits, and each ID in its conditions (Connect's rules language names
-queues, routing profiles, task templates and the like by ID), found by looking it up among the backup's objects. An ID
-in the conditions that's no backed-up object's (a value that merely looks like an ID, say), a Cases action (its template and fields aren't backed up), an information extraction or an
-event source that's a third-party integration (with `--create`) can't be mapped, and refuses the restore before
+excludes), the form an automated evaluation submits, the definitions an information extraction uses, and each ID in
+its conditions (Connect's rules language names queues, routing profiles, task templates and the like by ID), found by
+looking it up among the backup's objects. An ID in the conditions that's no backed-up object's (a value that merely
+looks like an ID, say), a Cases action (its template and fields aren't backed up) or an event source that's a
+third-party integration (with `--create`) can't be mapped, and refuses the restore before
 anything changes. In the instance the backup came from, everything is sent as it was backed up, but for the IDs of
 objects the restore has just made again (`--all --create-missing`), which become the new ones. `restore --all`
 restores evaluation forms and then rules after the flows, users and queues they name, and doesn't restore again a
@@ -436,6 +444,47 @@ restored: Connect numbers each version as it's made. A view refers to nothing re
 or a task template by ARN: in another instance those ARNs are mapped to the objects of the same name, a view's version
 qualifier (`:$LATEST`, `:2`) kept as it is, so a flow naming a numbered version of a view that restore made, or that
 the other instance numbers differently, can fail to publish: point it at `$LATEST`.
+
+## How are custom metrics, test cases and extraction definitions restored?
+Each restores in place by its ID (in another instance, over the one of its name there), or with `--create NAME` as a new
+one. Its tags go back too. Restoring again writes the same again and makes nothing twice. Two of one name in the other
+instance are refused, as which one is meant isn't known: Connect doesn't say that the names of custom metrics and test
+cases are unique.
+
+**Published, then edited.** Connect keeps a custom metric's or test case's published version apart from an edit that's
+only saved. Where the backup holds both (`Published` in its file), the published one is written first, and the saved one
+after it, so you get both back. If the second write fails, the restore fails and says that only the published part is
+restored: run it again. Where the backup holds one version, only that one is written:
+
+- An item only saved in the backup isn't unpublished if it has been published since.
+- An edit saved since the backup of a published item may stay as the item's saved version.
+
+In another instance both versions get the newest name, the one the item is matched by.
+
+**Custom metrics.** An ID or ARN in a metric's filters (a queue's, say) is mapped to the object of the same name in the
+other instance. One that's no backed-up object's can't be, and the metric is refused before anything changes. Connect's
+own metrics, which a custom metric is worked out from, are the same in every instance.
+
+**Test cases.** Restore never runs a test case. In another instance:
+
+- The flow it starts at, and each object its content names by ID or ARN, becomes the one of the same name there. A Lambda
+  function it names must be associated with that instance.
+- Its phone numbers, the ones it calls from and to and any in its content, must be that instance's. A number belongs to
+  one instance at a time, so a test case that calls one can't go into another until the number has moved there.
+- An ID in its content that's no backed-up object's is refused, unless the content uses it to name one of its own steps
+  or it's in the content's `Metadata`.
+- In its initialization data, the attributes the test sets, an ID or number that's no backed-up object's is kept as it is.
+
+A test case with anything that can't be mapped is refused whole, before anything of it changes. In the instance the
+backup came from, it's sent as it was backed up. Connect checks a published test case's content, and refuses one that's
+no longer valid. A synthetic customer added since the backup is kept if the backup has none, as Connect has no way to
+take one off.
+
+**Extraction definitions.** The name, label, prompt hint and what to do when nothing is found. A definition refers to
+nothing else, but rules can name one, so `restore --all` restores them before the rules.
+
+With `restore --all`, a custom metric or a test case that can't be restored is passed over with a warning, the rest is
+restored, and the restore exits non-zero naming it.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
