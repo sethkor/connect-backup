@@ -70,9 +70,9 @@ type backupStep struct {
 // defaults are set. One that can't be restored is passed over (skippable). The instance's integration config refers to
 // nothing restored here, so it goes first, each type from its file in common/ (integrationSteps). Flow and module
 // versions and aliases go once every flow is published; what named one the instance didn't have yet (a queue's outbound
-// flow, another flow) names the flow alone until then, and is restored again after (redoStep). Data tables, which flows
-// can name, go before them; their values, which can name nearly anything, are restored near the end, and only when asked
-// for.
+// flow, another flow) names the flow alone until then, and is restored again after (redoStep). Data tables' definitions
+// name nothing, so they go before the views and flows, which can name them; their values, which can name nearly
+// anything, are restored near the end, and only when asked for.
 var backupSteps = []backupStep{
 	{element: EmailAddresses, create: true, stub: true},
 	{element: StorageConfigs, restore: true},
@@ -83,8 +83,8 @@ var backupSteps = []backupStep{
 	{element: AttachedFilesConfigurations, restore: true},
 	{element: AgentStatuses, create: true, restore: true},
 	{element: PredefinedAttributes, create: true, restore: true},
-	{element: Views, create: true, restore: true},
 	{element: DataTables, create: true, restore: true},
+	{element: Views, create: true, restore: true},
 	{element: Vocabularies, create: true, stub: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},

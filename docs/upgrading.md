@@ -64,8 +64,7 @@ backup holding data tables needs the actions in the `data-tables` row of the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows), `connect:ListDataTables` for `--all` or another
 instance: without them `restore --all` stops, before it changes anything if it's a read that's denied. A flow, or
 other content, that names a data table by ARN is now mapped to the table of the same name in another instance, where it
-was refused before. A view that names one needs the table to be there already: `restore --all` makes tables after views,
-so it stops before it changes anything.
+was refused before.
 
 **Restoring notifications (added).** `--type notifications` restores one notification. `restore --all` leaves them alone,
 and says so, as making one again shows it to people again ([How are notifications

@@ -388,10 +388,10 @@ var workspaceNames = []ConnectElement{Workspaces, Views, Users, RoutingProfiles,
 // TestRestoreWorkspaceIntoAnotherInstance maps each page's view, one of Connect's own among them, the ARN and the ID in
 // its InputData, and who the workspace is assigned to
 func TestRestoreWorkspaceIntoAnotherInstance(t *testing.T) {
-	target := targetFrom(t, append(slices.Clone(workspaceNames), DataTables)...)
+	target := targetFrom(t, append(slices.Clone(workspaceNames), DataTables, Metrics)...)
 	source := copyBackupWith(t, Workspaces, "example-workspace", func(b *workspaceBackup) {
 		b.Pages[0].ResourceArn = aws.String("arn:aws:connect:us-east-1:aws:view/example-managed")
-		b.Pages[1].InputData = aws.String(`{"queue":"` + testInstanceArn + "/queue/" + testQueueID + `","user":"` + testUserID + `","table":"` + testDataTableID + `"}`)
+		b.Pages[1].InputData = aws.String(`{"queue":"` + testInstanceArn + "/queue/" + testQueueID + `","user":"` + testUserID + `","table":"` + testDataTableID + `","metric":"` + testEditedMetricID + `"}`)
 	})
 	if _, err := restoreWorkspaceFrom(target, source, intoTarget); err != nil {
 		t.Fatal(err)
@@ -420,7 +420,7 @@ func TestRestoreWorkspaceIntoAnotherInstance(t *testing.T) {
 		t.Errorf("the page shows %s, want %s", aws.ToString(page.ResourceArn), want)
 	}
 	if want := `{"queue":"` + targetInstanceArn + "/queue/" + targetID(testQueueID) + `","user":"` + targetID(testUserID) +
-		`","table":"` + targetID(testDataTableID) + `"}`; aws.ToString(page.InputData) != want {
+		`","table":"` + targetID(testDataTableID) + `","metric":"` + targetID(testEditedMetricID) + `"}`; aws.ToString(page.InputData) != want {
 		t.Errorf("the page's InputData is %s, want %s", aws.ToString(page.InputData), want)
 	}
 }

@@ -250,9 +250,8 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 	// flow is published and the two naming it after), and of the agent statuses only the custom one
 	// (the target has none at all; the instance's own two are skipped)
 	want := []string{"CreateEmailAddress", "CreateEmailAddress", "CreateEmailAddress", "CreateAgentStatus",
-		"CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateView",
-		"CreateView", "CreateView", "CreateDataTable", "CreateDataTable", "CreateDataTableAttribute",
-		"CreateDataTableAttribute", "CreateVocabulary", "CreateVocabulary", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
+		"CreatePredefinedAttribute", "CreatePredefinedAttribute", "CreateDataTable", "CreateDataTable",
+		"CreateDataTableAttribute", "CreateDataTableAttribute", "CreateView", "CreateView", "CreateView", "CreateVocabulary", "CreateVocabulary", "CreateHoursOfOperation", "CreateUserHierarchyGroup", "CreateSecurityProfile",
 		"CreateContactFlow", "CreateTaskTemplate", "CreateTaskTemplate", "CreateQueue", "CreateRoutingProfile",
 		"CreateUser", "CreateQuickConnect", "CreateContactFlowModule", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateContactFlowModuleVersion", "CreateContactFlowModuleAlias", "CreateContactFlowVersion",

@@ -134,7 +134,7 @@ restored into another instance unless the number has moved there. Email addresse
 instance has their email domain set up.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, data tables (without their values), hours of operation, prompts, the user hierarchy
+it came from) in dependency order: agent statuses (the custom ones), predefined attributes, data tables (without their values), views, hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the queues the
 target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects (but for those naming a flow the target has only saved), flow modules, flows, then

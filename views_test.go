@@ -197,6 +197,33 @@ func TestRestoreViewIntoAnotherInstance(t *testing.T) {
 	}
 }
 
+// TestRestoreBackupViewNamesMissingTable restores a whole backup whose view names a data table by ARN into an instance
+// that has neither: the table is made first, and the view is made naming it
+func TestRestoreBackupViewNamesMissingTable(t *testing.T) {
+	table := testInstanceArn + "/data-table/" + testDataTableID
+	file := copyBackupWith(t, Views, "example-view", func(b *viewBackup) {
+		b.Content.Template = aws.String(`{"Table":"` + table + `"}`)
+	})
+	target := targetFrom(t, slices.DeleteFunc(slices.Concat(restorable, notRestorable), func(e ConnectElement) bool {
+		return e == DataTables || e == Views
+	})...)
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, CreateMissing: true,
+		Source: filepath.Dir(filepath.Dir(file)), ConnectSvc: target}
+	if err := cr.RestoreBackup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range target.writes {
+		if in, ok := w.(*connect.CreateViewInput); ok && aws.ToString(in.Name) == "example-view" {
+			if got := aws.ToString(in.Content.Template); strings.Contains(got, table) ||
+				!strings.Contains(got, targetInstanceArn+"/data-table/22222222-") {
+				t.Errorf("the view was made with %s, want it naming the table made", got)
+			}
+			return
+		}
+	}
+	t.Errorf("the view wasn't made: %q", target.writeNames())
+}
+
 // TestBackupViewPublishedRefused checks what a view whose published content Connect refuses to describe is taken for:
 // with versions, which only published content gets, it's counted as failed and written with its saved content alone;
 // without, it's taken as never published, and the log says so, unless the versions couldn't be listed
