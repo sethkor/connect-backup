@@ -12,6 +12,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -85,9 +86,27 @@ func listQueueEmailAddresses(ctx context.Context, svc ConnectAPI, in, id *string
 	}
 }
 
+// emailSearch holds what one search for an instance's email addresses gave
+type emailSearch struct {
+	once   sync.Once
+	listed []types.EmailAddressMetadata
+	err    error
+}
+
+// searchEmails is every email address of the instance, searched for once in an instance's backup: the addresses' files
+// and the queues' then name the same ones
+func (cb ConnectBackup) searchEmails(ctx context.Context) ([]types.EmailAddressMetadata, error) {
+	s := cb.emails
+	if s == nil {
+		s = &emailSearch{}
+	}
+	s.once.Do(func() { s.listed, s.err = searchEmailAddresses(ctx, cb.Svc, cb.ConnectInstance.Id) })
+	return s.listed, s.err
+}
+
 // emailAddressIndex is each email address of the instance, by ID
 func (cb ConnectBackup) emailAddressIndex(ctx context.Context) (map[string]*string, error) {
-	all, err := searchEmailAddresses(ctx, cb.Svc, cb.ConnectInstance.Id)
+	all, err := cb.searchEmails(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +120,7 @@ func (cb ConnectBackup) emailAddressIndex(ctx context.Context) (map[string]*stri
 // backupEmailAddresses writes each email address, with its tags and alias, to one file named for the address
 func (cb ConnectBackup) backupEmailAddresses(ctx context.Context) error {
 	cb.start(EmailAddresses, "Email Addresses")
-	listed, err := searchEmailAddresses(ctx, cb.Svc, cb.ConnectInstance.Id)
+	listed, err := cb.searchEmails(ctx)
 	if err != nil {
 		return cb.done(EmailAddresses, err)
 	}

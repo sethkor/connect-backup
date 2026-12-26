@@ -601,14 +601,23 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 	if len(missing) == 0 {
 		return waiting, errors.Join(errs...)
 	}
-	failMissing := func(err error) {
-		for _, c := range missing {
+	failAll := func(versions []versionContent, err error) {
+		for _, c := range versions {
 			fail(c.number, fmt.Errorf("version %d of %s wasn't made: %w", c.number, v.label(), err))
 		}
 	}
-	if err := m.currentAgain(ctx, v, missing); err != nil {
-		failMissing(err)
-		return waiting, errors.Join(errs...)
+	if of, err := m.currentAgain(ctx, v, missing); err != nil {
+		if errors.Is(err, errNotPutBack) || ctx.Err() != nil {
+			of = missing
+		}
+		failAll(of, err)
+		// The others can still be made: directly, or by publishing them
+		missing = slices.DeleteFunc(missing, func(c versionContent) bool {
+			return slices.ContainsFunc(of, func(f versionContent) bool { return f.number == c.number })
+		})
+		if len(missing) == 0 {
+			return waiting, errors.Join(errs...)
+		}
 	}
 	// Content this restore has just published may take a moment to be what Connect gives: anything older put back
 	// would undo it
@@ -619,7 +628,7 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 		err = errors.New("no content in Connect's answer")
 	}
 	if err != nil {
-		failMissing(fmt.Errorf("could not read the current content: %w", err))
+		failAll(missing, fmt.Errorf("could not read the current content: %w", err))
 		return waiting, errors.Join(errs...)
 	}
 
@@ -699,27 +708,29 @@ func (m *mapper) makeVersions(ctx context.Context, v *flowVersions, targetID str
 
 // currentAgain restores v's flow or module again, in a whole-backup restore, when its current content was restored
 // naming a flow alone, in place of a version or alias made since, and is one of the missing versions' content: that
-// version can then be made of it. redoStep would restore it again later, so this publishes nothing it wouldn't.
-func (m *mapper) currentAgain(ctx context.Context, v *flowVersions, missing []versionContent) error {
+// version can then be made of it. redoStep would restore it again later, so this publishes nothing it wouldn't. When it
+// fails, it also returns the missing versions that can't be made for it: those of the current content, or all of them
+// where that couldn't be read or mapped to tell.
+func (m *mapper) currentAgain(ctx context.Context, v *flowVersions, missing []versionContent) ([]versionContent, error) {
 	if len(m.redo) == 0 {
-		return nil
+		return nil, nil
 	}
 	x, err := m.sourceIndex(ctx, v.element)
 	if err != nil {
-		return err
+		return missing, err
 	}
 	again := redo{v.element, x.byID[v.id].source}
 	i := slices.Index(m.redo, again)
 	if i < 0 {
-		return nil
+		return nil, nil
 	}
 	data, err := m.read(ctx, again.source)
 	if err != nil {
-		return err
+		return missing, err
 	}
 	var current struct{ Content, Settings *string }
 	if err := json.Unmarshal(data, &current); err != nil {
-		return fmt.Errorf("%s: %w", again.source, err)
+		return missing, fmt.Errorf("%s: %w", again.source, err)
 	}
 	// Nothing is made for this: what the missing versions name already is, and anything else can wait for redoStep
 	strict, restoring, deferred := m.strict, m.restoringVersions, m.deferred
@@ -727,23 +738,27 @@ func (m *mapper) currentAgain(ctx context.Context, v *flowVersions, missing []ve
 	m.strict, m.restoringVersions = true, false
 	content, err := m.mapContent(ctx, current.Content)
 	if errors.Is(err, ErrUnmapped) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return missing, err
 	}
-	if !slices.ContainsFunc(missing, func(c versionContent) bool {
-		return sameVersion(c, versionContent{content: content, settings: current.Settings})
-	}) {
-		return nil
+	var of []versionContent
+	for _, c := range missing {
+		if sameVersion(c, versionContent{content: content, settings: current.Settings}) {
+			of = append(of, c)
+		}
+	}
+	if len(of) == 0 {
+		return nil, nil
 	}
 	m.strict = false
 	m.logf("%s: restored again, with the flow versions and aliases it names", v.label())
 	if err := m.restoreAgain(ctx, again); err != nil {
-		return err
+		return of, err
 	}
 	m.redo = slices.Delete(m.redo, i, i+1)
-	return nil
+	return nil, nil
 }
 
 // readBack reads the target flow's current content until it's want, just published: a version is made of whatever is

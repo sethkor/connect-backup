@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -605,6 +606,84 @@ func TestRunBackupToStdout(t *testing.T) {
 	}
 }
 
+// TestRunBackupNDJSON checks backup --ndjson writes one object per line to stdout, for the whole instance and for one
+// flow, and that --file refuses it before anything is read
+func TestRunBackupNDJSON(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		files []string // among the lines' files
+		only  bool     // and no others
+	}{
+		{name: "instance", files: []string{"common/instance.json", "flows/example-flow.json", "users/example.user.json"}},
+		{name: "flow", args: []string{"--flow-name", "example-flow"}, files: []string{"flows/example-flow.json"}, only: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestRun()
+			var code int
+			out := captureStdout(t, func() {
+				code = r.run(append([]string{"--instance", testInstanceID, "backup", "--ndjson"}, tt.args...)...)
+			})
+			if code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
+			}
+			var files []string
+			for line := range strings.Lines(out) {
+				var l struct {
+					Instance, Type, File string
+					Item                 json.RawMessage
+				}
+				if err := json.Unmarshal([]byte(line), &l); err != nil {
+					t.Fatalf("line %q: %v", line, err)
+				}
+				if l.Instance != testInstanceID || l.Type == "" || len(l.Item) == 0 {
+					t.Errorf("line %q: want the instance, a type and an item", line)
+				}
+				files = append(files, l.File)
+			}
+			for _, want := range tt.files {
+				if !slices.Contains(files, want) {
+					t.Errorf("no line for %s in %q", want, files)
+				}
+			}
+			if tt.only && len(files) != len(tt.files) {
+				t.Errorf("lines for %q, want only %q", files, tt.files)
+			}
+		})
+	}
+
+	r := newTestRun()
+	if code := r.run("--instance", testInstanceID, "backup", "--ndjson", "--file", t.TempDir()); code != 1 {
+		t.Errorf("--ndjson with --file: exit %d, want 1", code)
+	}
+	if r.loaded || !strings.Contains(r.stderr.String(), "--ndjson applies only to a backup to stdout") {
+		t.Errorf("--ndjson with --file: AWS configuration loaded %v, stderr %q", r.loaded, r.stderr.String())
+	}
+}
+
+// TestRunBackupStdoutFails checks a backup whose stdout can't be written to exits 1, in every form that prints there
+func TestRunBackupStdoutFails(t *testing.T) {
+	closed, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {"--flows-raw"}, {"--flow-name", "example-flow"}, {"--ndjson"}} {
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		old := os.Stdout
+		os.Stdout = closed
+		code := newTestRun().run(append([]string{"--instance", testInstanceID, "backup"}, args...)...)
+		os.Stdout = old
+		log.SetOutput(os.Stderr)
+		if code != 1 || !strings.Contains(logged.String(), os.ErrClosed.Error()) {
+			t.Errorf("backup %q: exit %d, want 1 and %q in the log %q", args, code, os.ErrClosed, logged.String())
+		}
+	}
+}
+
 // TestRunOutputModes checks what each mode puts on stderr for a backup and a rename, where one flow fails, and that a
 // backup's stdout is the same JSON in all of them. The progress line needs stderr to be a terminal, and the JSON
 // not to go to stdout.
@@ -787,7 +866,7 @@ func TestRunRestore(t *testing.T) {
 		"agent-statuses", "predefined-attributes", "task-templates", "views", "instance-storage-configs",
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
 		"attached-files-configurations", "evaluation-forms", "rules", "vocabularies", "default-vocabularies",
-		"flow-versions", "flow-module-versions", "email-addresses"}) {
+		"flow-versions", "flow-module-versions", "email-addresses", "traffic-distribution-groups"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -1090,7 +1169,7 @@ func TestRestoreTypeEnum(t *testing.T) {
 }
 
 // TestCheckBackupFlags checks --bucket-owner-full-control is refused unless the backup goes to S3
-// (https://github.com/sethkor/connect-backup/issues/105)
+// (https://github.com/sethkor/connect-backup/issues/105), and --ndjson unless it goes to stdout
 func TestCheckBackupFlags(t *testing.T) {
 	dest := &url.URL{Scheme: "s3", Host: "example-bucket"}
 	tests := []struct {
@@ -1098,17 +1177,21 @@ func TestCheckBackupFlags(t *testing.T) {
 		file    string
 		s3      *url.URL
 		owner   bool
+		ndjson  bool
 		wantErr bool
 	}{
-		{"stdout", "", nil, false, false},
-		{"s3", "", dest, false, false},
-		{"s3 with the ACL", "", dest, true, false},
-		{"stdout with the ACL", "", nil, true, true},
-		{"file with the ACL", "backup", nil, true, true},
-		{"file and s3 with the ACL", "backup", dest, true, true},
+		{"stdout", "", nil, false, false, false},
+		{"s3", "", dest, false, false, false},
+		{"s3 with the ACL", "", dest, true, false, false},
+		{"stdout with the ACL", "", nil, true, false, true},
+		{"file with the ACL", "backup", nil, true, false, true},
+		{"file and s3 with the ACL", "backup", dest, true, false, true},
+		{"stdout as NDJSON", "", nil, false, true, false},
+		{"file as NDJSON", "backup", nil, false, true, true},
+		{"s3 as NDJSON", "", dest, false, true, true},
 	}
 	for _, tt := range tests {
-		if err := checkBackupFlags(tt.file, tt.s3, tt.owner); (err != nil) != tt.wantErr {
+		if err := checkBackupFlags(tt.file, tt.s3, tt.owner, tt.ndjson); (err != nil) != tt.wantErr {
 			t.Errorf("%s: checkBackupFlags() = %v, want error %v", tt.name, err, tt.wantErr)
 		}
 	}

@@ -81,6 +81,9 @@ With AWS credentials set up as for the AWS CLI, and [a role that may read your i
 connect-backup --instance <instance-id> backup --file ./backups
 connect-backup --instance <instance-id> backup --s3 s3://my-bucket/backups
 
+# Or print it, one JSON object per line, for a script
+connect-backup --instance <instance-id> backup --ndjson
+
 # See what restoring one flow would change, then restore it
 connect-backup --instance <instance-id> restore --type flows --dry-run ./backups/<instance-id>/flows/Sales.json
 connect-backup --instance <instance-id> restore --type flows ./backups/<instance-id>/flows/Sales.json
@@ -108,7 +111,8 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Rules, evaluation forms, custom and default vocabularies | Yes | Yes |
 | Phone numbers | Yes | Description, flow and tags; never claims or releases a number |
 | Email addresses | Yes | Yes, but not the flow for their mail; making one needs its email domain set up |
-| Traffic distribution groups, cross-region routing | Yes | Not yet |
+| Traffic distribution groups | Yes | Their distribution and agents, with `--type` only, not `--all`; never makes a group |
+| Cross-region routing | Yes | No |
 | Data tables, custom metrics, notifications | Yes | Not yet |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |

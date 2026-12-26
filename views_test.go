@@ -82,17 +82,25 @@ func TestBackupViewNoAnswer(t *testing.T) {
 // written nowhere, and the backup goes on: written without it, its restore would lose the published content. Both
 // published views fail; the one never published is written.
 func TestBackupViewPublishedFails(t *testing.T) {
-	out, cb, err := backupFake(t, &fakeConnect{errs: map[string]error{"DescribeView published": errBoom}})
-	if err == nil || !strings.Contains(err.Error(), `describe view "example-edited-view"'s published content`) {
-		t.Fatalf("Backup() = %v, want the failure, naming the view", err)
-	}
-	if cb.tally.failed[Views] != 2 || cb.tally.written[Views] != len(testViews())-2 {
-		t.Errorf("views: %d failed, %d written, want 2 and %d", cb.tally.failed[Views], cb.tally.written[Views],
-			len(testViews())-2)
-	}
-	got, want := listFiles(t, out), goldenWithout(t, "views/example-edited-view.json", "views/example-view.json")
-	if !slices.Equal(got, want) {
-		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	for name, failure := range map[string]error{
+		"failed": errBoom,
+		// Not what Connect answers for a view never published
+		"invalid request": &types.InvalidRequestException{Message: aws.String("refused")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, cb, err := backupFake(t, failing("DescribeView published", failure))
+			if !errors.Is(err, failure) || !strings.Contains(err.Error(), `describe view "example-edited-view"'s published content`) {
+				t.Fatalf("Backup() = %v, want the failure, naming the view", err)
+			}
+			if cb.tally.failed[Views] != 2 || cb.tally.written[Views] != len(testViews())-2 {
+				t.Errorf("views: %d failed, %d written, want 2 and %d", cb.tally.failed[Views], cb.tally.written[Views],
+					len(testViews())-2)
+			}
+			got, want := listFiles(t, out), goldenWithout(t, "views/example-edited-view.json", "views/example-view.json")
+			if !slices.Equal(got, want) {
+				t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+			}
+		})
 	}
 }
 
@@ -193,37 +201,34 @@ func TestRestoreViewIntoAnotherInstance(t *testing.T) {
 // with versions, which only published content gets, it's counted as failed and written with its saved content alone;
 // without, it's taken as never published, and the log says so, unless the versions couldn't be listed
 func TestBackupViewPublishedRefused(t *testing.T) {
-	for _, refused := range []error{&types.InvalidRequestException{Message: aws.String("refused")},
-		&types.ResourceNotFoundException{Message: aws.String("not found")}} {
-		var logs bytes.Buffer
-		log.SetOutput(&logs)
-		t.Cleanup(func() { log.SetOutput(os.Stderr) })
-		out, cb, err := backupFake(t, failing("DescribeView published", refused))
-		if !errors.Is(err, refused) || !strings.Contains(err.Error(), `view "example-view" has versions`) {
-			t.Fatalf("Backup() = %v, want the refusal, naming the view that has versions", err)
-		}
-		if cb.tally.failed[Views] != 1 || cb.tally.written[Views] != len(testViews())-1 {
-			t.Errorf("views: %d failed, %d written, want 1 and %d", cb.tally.failed[Views], cb.tally.written[Views],
-				len(testViews())-1)
-		}
-		if got, want := listFiles(t, out), goldenWithout(t); !slices.Equal(got, want) {
-			t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
-		}
-		for _, name := range []string{"example-view", "example-edited-view"} {
-			if got := readViewFile(t, out, name); got.Content == nil || got.Published != nil {
-				t.Errorf("%s written with content %v and published content %v, want its saved content alone", name,
-					got.Content != nil, got.Published != nil)
-			}
-		}
-		if !strings.Contains(logs.String(), `View "example-edited-view": taken as never published`) {
-			t.Errorf("the log doesn't say the view was taken as never published:\n%s", logs.String())
-		}
-	}
-
+	refused := &types.ResourceNotFoundException{Message: aws.String("not found")}
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
-	_, _, err := backupFake(t, &fakeConnect{errs: map[string]error{"ListViewVersions": errBoom,
-		"DescribeView published": &types.InvalidRequestException{Message: aws.String("refused")}}})
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	out, cb, err := backupFake(t, failing("DescribeView published", refused))
+	if !errors.Is(err, refused) || !strings.Contains(err.Error(), `view "example-view" has versions`) {
+		t.Fatalf("Backup() = %v, want the refusal, naming the view that has versions", err)
+	}
+	if cb.tally.failed[Views] != 1 || cb.tally.written[Views] != len(testViews())-1 {
+		t.Errorf("views: %d failed, %d written, want 1 and %d", cb.tally.failed[Views], cb.tally.written[Views],
+			len(testViews())-1)
+	}
+	if got, want := listFiles(t, out), goldenWithout(t); !slices.Equal(got, want) {
+		t.Errorf("files written\ngot:  %q\nwant: %q", got, want)
+	}
+	for _, name := range []string{"example-view", "example-edited-view"} {
+		if got := readViewFile(t, out, name); got.Content == nil || got.Published != nil {
+			t.Errorf("%s written with content %v and published content %v, want its saved content alone", name,
+				got.Content != nil, got.Published != nil)
+		}
+	}
+	if !strings.Contains(logs.String(), `View "example-edited-view": taken as never published`) {
+		t.Errorf("the log doesn't say the view was taken as never published:\n%s", logs.String())
+	}
+
+	logs.Reset()
+	_, _, err = backupFake(t, &fakeConnect{errs: map[string]error{"ListViewVersions": errBoom,
+		"DescribeView published": refused}})
 	if !errors.Is(err, errBoom) || strings.Contains(logs.String(), `View "example-edited-view": taken as never published`) {
 		t.Errorf("versions not listed: Backup() = %v, want that failure, and nothing logged as never published:\n%s", err,
 			logs.String())

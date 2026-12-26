@@ -49,7 +49,7 @@ type promptAudio struct {
 }
 
 // audioWriter is a Writer that can keep a prompt's audio next to the prompt's JSON. FileWriter and S3Writer are;
-// StdoutWriter isn't, so a backup to stdout writes the prompts' JSON only and downloads no audio.
+// StdoutWriter and NDJSONWriter aren't, so a backup to stdout writes the prompts' JSON only and downloads no audio.
 type audioWriter interface {
 	writePromptAudio(name string, audio promptAudio) error
 }

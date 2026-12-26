@@ -122,7 +122,7 @@ func (f *fakeConnect) ListViews(_ context.Context, in *connect.ListViewsInput, _
 }
 
 // DescribeView describes the listed view the ID names: its newest content for <ID>:$SAVED, its published content for the
-// ID alone, which Connect refuses (InvalidRequestException, assumed: unchecked against Connect) for a view never
+// ID alone, which Connect refuses (ResourceNotFoundException, as the integration run showed) for a view never
 // published
 func (f *fakeConnect) DescribeView(_ context.Context, in *connect.DescribeViewInput, _ ...func(*connect.Options)) (*connect.DescribeViewOutput, error) {
 	if err := f.errs["DescribeView"]; err != nil {
@@ -137,7 +137,7 @@ func (f *fakeConnect) DescribeView(_ context.Context, in *connect.DescribeViewIn
 			return &connect.DescribeViewOutput{View: &v.saved}, nil
 		case aws.ToString(v.saved.Id):
 			if v.published == nil {
-				return nil, &types.InvalidRequestException{Message: aws.String("fake: the view has no published content")}
+				return nil, &types.ResourceNotFoundException{Message: aws.String("fake: the view has no published content")}
 			}
 			if err := f.errs["DescribeView published"]; err != nil {
 				return nil, err

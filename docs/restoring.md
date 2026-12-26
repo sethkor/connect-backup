@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -50,9 +50,12 @@ You can restore AWS Connect elements you have previously backed up:
   integration-associations` (with their use cases), `--type authentication-profiles` and `--type
   attached-files-configurations` ([How is the instance's integration config
   restored?](#how-is-the-instances-integration-config-restored))
+- [X] **Traffic distribution groups** (Connect Global Resiliency), the distribution and agents of a group the instance
+  has: `--type traffic-distribution-groups`, never with `--all` ([How are traffic distribution groups
+  restored?](#how-are-traffic-distribution-groups-restored))
 
 Associations the instance has and the backup doesn't (Lambda functions, Lex bots, approved origins, security keys,
-integration associations and their use cases: added since the backup) are kept, and logged; `--remove-extras` removes
+integration associations and their use cases, a traffic distribution group's agents: added since the backup) are kept, and logged; `--remove-extras` removes
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
@@ -133,7 +136,8 @@ for the storage configs, approved origins and security keys when the target is a
 say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
 `--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
-bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Flows the target doesn't have are first made saved, not
+bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Nor traffic
+distribution groups, which it logs that it leaves alone ([why](#how-are-traffic-distribution-groups-restored)). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. Connect
 refuses a quick connect naming a flow that's only saved, so one naming a flow the restore makes, or an earlier
@@ -160,7 +164,7 @@ restore ([How are flow versions and aliases restored?](#how-are-flow-versions-an
 It can't tell that Connect would refuse a call, such as making an email address whose domain isn't set up there.
 
 Restore's output names users by username, so you can tell who is affected: in errors, in the list of objects the target
-lacks and in a dry run (an error restoring a user's tags has the user's ID instead). A backup's output names them by ID
+lacks and in a dry run (an error restoring a user's tags, and a traffic distribution group's agents, have the user's ID instead). A backup's output names them by ID
 only. Names, email addresses and phone numbers in a user's details, and an email address and its display name, are
 shown as `(redacted)` in a dry run's calls.
 Treat the logs of a restore as holding personal data.
@@ -477,12 +481,13 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
   to the instance's profile with its ID, or in another instance the one of its name; a profile with neither refuses
   the restore before any change, naming them all. Only a profile whose settings differ is updated (name, description,
   allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
-  duration). Only the settings the backup holds are compared and sent: one it leaves out, or an empty IP range list,
-  stays as the instance has it. A backed-up IP range list is added to the instance's, so a range allowed or blocked
+  duration). Only the settings the backup holds are compared: one it leaves out, or an empty IP range list, stays as
+  the instance has it, and an update sends it as it is there. A backed-up IP range list is added to the instance's, so a range allowed or blocked
   since the backup is kept; with `--remove-extras` it replaces the instance's list. Two exceptions keep access from
   changing by surprise: an instance with no allowed ranges (every address allowed) is left so, unless
   `--remove-extras` is given, when the backed-up list is put in place; and a backed-up allowed range the instance now
-  blocks isn't added back to its allowed list.
+  blocks, by itself or within a wider one, isn't added back to its allowed list. (One it blocks only part of is: Connect
+  gives blocked addresses precedence, so that part stays blocked.)
 - **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
   differ.
 - **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A
@@ -551,6 +556,36 @@ a restore that reads the whole folder (`--all`, or into another instance) passes
   parents don't settle it (the same parent, neither with a file, both with another path now, or no times or equal
   ones), the group with the later `LastModifiedTime` is used. With `--all`, what was in the other goes to the one used.
   Where nothing settles it (no time, or the same one), they're refused as ambiguous before anything changes.
+
+## How are traffic distribution groups restored?
+**This moves live calls and agents between Regions**, so try it with `--dry-run` first. For the same reason `restore
+--all` leaves the groups alone, and says so: a whole restore often follows an outage, and would send calls back to the
+Region they were moved away from. Restore each group's file from `traffic-distribution-groups/` with
+`--type traffic-distribution-groups`.
+
+- **The group must be there.** Making one is a decision for the account, so restore never does: `--create` is refused,
+  and so is a group the instance doesn't have. It's matched by its ID, or, if it was made again or is another
+  instance's, by its name; the default group is matched to the default group. A group whose status isn't `ACTIVE` is
+  refused, `UPDATE_IN_PROGRESS` included, which is temporary: try again later. Its name, description and tags aren't restored.
+- **Agents first.** Those the group lacks are associated, before any calls move. One added since the backup is kept, and
+  logged; `--remove-extras` takes it out. In another instance they're matched by username, and one with no match
+  refuses the restore. One Connect refuses (a deleted user, say) is logged, the rest and the distribution are still
+  restored, and the restore exits non-zero.
+- **Then the distribution**, if it differs: each Region's share of the calls and of the agents, and for the default group
+  which Regions take sign-ins and queued callbacks (Connect lets no other group set those). The group must be between the
+  same two Regions as the backup's, or the restore is refused.
+- **Which Region to run in.** AWS says to change a distribution from the Region that should take the calls, so give that
+  one as `--region`, with the same `--instance` (a replica has its source's ID); restore warns when the backup sends no
+  calls to the Region it runs in. Connect changes a group's agents only in the Region the group was made in: from the
+  other one, the distribution is restored, and the restore exits non-zero if any agent needed changing, naming the Region
+  to run it in.
+
+**Cross-region routing** (`common/cross-region-routing.json`) isn't restored: Connect can only turn it on or off for
+every Region at once, which changes which agents live contacts reach. To change it yourself, use Connect's
+`UpdateCrossRegionRouting`.
+
+The restore follows AWS's documentation; it hasn't been tested against a real group, which needs an instance with a
+replica in another Region.
 
 ## Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently

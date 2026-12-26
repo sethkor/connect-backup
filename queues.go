@@ -27,14 +27,18 @@ type queueBackup struct {
 // backupQueues writes each standard queue, with its quick connects and email addresses, to one file named for the
 // queue. A queue whose describe fails isn't written. One whose quick connect or email address list fails is counted as
 // failed, and written without that list only where it has no file yet (writeItem): a restore of it leaves the queue's as
-// they are. If the instance's email addresses can't be listed, that one failure is returned, counted against no queue,
-// and every queue is without its own: one with no file yet is written, and one that has a file keeps it and is counted
+// they are. If the instance's email addresses can't be listed, that one failure is counted against no queue (in an
+// instance's backup backupEmailAddresses, which runs first, has returned it already: here it's only a warning), and every
+// queue is without its own: one with no file yet is written, and one that has a file keeps it and is counted
 // as failed.
 func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 	cb.start(Queues, "Queue")
 	var errs []error
 	addresses, addressesErr := cb.emailAddressIndex(ctx)
-	if addressesErr != nil {
+	switch {
+	case addressesErr != nil && cb.emails != nil:
+		cb.warnf("Queues are backed up without their email addresses, as the instance's couldn't be listed")
+	case addressesErr != nil:
 		errs = append(errs, wrapf(addressesErr, "queues backed up without their email addresses"))
 	}
 

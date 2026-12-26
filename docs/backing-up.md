@@ -12,7 +12,9 @@
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
   each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). In a
   full backup, finding them lists the flows and the modules a second time, with a call to list the aliases of each (and
-  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold their current content, as before.
+  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold
+  their current content, as before. The summary counts flows and modules, not versions: one with versions deleted during
+  the backup has a file without them, and counts once as written and once as skipped.
 - [X] **Routing Profiles** including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as
@@ -202,13 +204,13 @@ and a trailing `/` is kept, so `s3://bucket/prefix/a.json/` asks for `prefix/a.j
 If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
 The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
 `--s3`), and so are its aliases and versions (`flow-versions/<name>.json`), when it has any.
-To stdout only the flow is printed, unless `--versions` is given.
+To stdout only the flow is printed, unless `--versions` or `--ndjson` ([below](#a-backup-to-stdout)) is given.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
 ## Output
-stdout is only for what you asked for: the backup's JSON (without `--file` or `--s3`), what `restore --dry-run` would do
-and the flows `rename-flows` would rename. Everything else goes to stderr:
+stdout is only for what you asked for: the backup's JSON (without `--file` or `--s3`, [below](#a-backup-to-stdout)),
+what `restore --dry-run` would do and the flows `rename-flows` would rename. Everything else goes to stderr:
 
 - By default, a backup with `--file` or `--s3`, in a terminal, shows its progress in one line per resource type, rewritten
   in place, then a summary of what was written, failed and skipped per type. With stderr elsewhere (a pipe, a file, cron,
@@ -225,8 +227,36 @@ The exit status is the same in every mode.
 Go callers choose with `ConnectBackup.Reporter` and `ConnectRestore.Reporter` (`QuietReporter`, `TerminalReporter`,
 `SlogReporter`); unset, plain lines go through the `log` package.
 
+## A backup to stdout
+Without `--file` or `--s3`, `backup` prints each item's JSON one after another, with nothing to say which is which. For a
+script, add `--ndjson`: it prints one JSON object on each line ([NDJSON](https://github.com/ndjson/ndjson-spec)), one for
+each file `--file` would write except prompt audio, with
+
+- `instance`: the instance's ID (without `--instance`, one backup holds every instance)
+- `type`: the item's folder (`flows`, `queues`, `flows-raw`), or for a file in `common/` its name without `.json`
+  (`instance`, `lambdas`)
+- `file`: the file, under the instance's folder: `flows/Sales.json`, with `/` on Windows too
+- `item`: that file's JSON, on one line
+
+For example, with [jq](https://jqlang.org/), list the flows, then take one out as the file `--file` would have made:
+
+```
+connect-backup --instance <instance-id> backup --ndjson > backup.ndjson
+jq -r 'select(.type == "flows") | .file' backup.ndjson
+jq 'select(.file == "flows/Sales.json") | .item' backup.ndjson > Sales.json
+```
+
+With `--flow-name`, the flow's versions and aliases get a line too, when it has any. `--ndjson` is refused with `--file`
+and `--s3`.
+
+With or without `--ndjson`, check the exit status before you use the output: after a failure an item may be missing, or
+hold only the part that could be read ([below](#when-something-fails)). If stdout itself can't be written to (a full
+disk), the backup stops there: the last item may be cut short, and the exit status is non-zero. The output holds user
+records, as any backup does.
+
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
+The exception is a backup to stdout, which stops when stdout can't be written to ([above](#a-backup-to-stdout)).
 At the end it prints a summary on stderr (files written, failed and skipped per resource type; not with `--quiet`) and,
 if anything failed, every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
 address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an

@@ -15,6 +15,10 @@ import (
 // so the SDK, has a number: the SDK fails to read the answer ("deserialization failed, expected number, got "1"",
 // seen against Connect on 2026-12-22 with SDK v1.223.0). versionLister lists flow and module versions with the numbers
 // put right before the SDK reads them. An answer that has numbers already is left as it is.
+//
+// TODO: remove this file, its test and versionLister's uses once the SDK reads Connect's answer. SDK v1.224.1 still
+// can't. The integration run lists versions without it and says when it's no longer needed
+// (checkVersionNumbersStillNeeded).
 type versionLister struct{ ConnectAPI }
 
 func (l versionLister) ListContactFlowVersions(ctx context.Context, in *connect.ListContactFlowVersionsInput, opts ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error) {

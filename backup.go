@@ -24,6 +24,9 @@ import (
 // Expected states aren't failures in a full backup: a flow that was saved but never published (DescribeContactFlow
 // can't describe it), or an item deleted between being listed and described, is logged, skipped and counted as
 // skipped. BackupFlowByName fails on them instead: the one flow asked for wasn't backed up.
+//
+// Once a writer that prints every item to one stream (StdoutWriter, NDJSONWriter) can't, the backup stops there: the
+// rest couldn't be written. That failure is returned once, not for each item left.
 type ConnectBackup struct {
 	Svc             ConnectAPI
 	TheWriter       Writer
@@ -35,10 +38,13 @@ type ConnectBackup struct {
 	// tally counts the files written and failed per resource type, for the summary Backup reports. Nil is fine: the
 	// backup functions then count nothing.
 	tally *tally
+	// emails is the instance's email addresses, searched for once in its backup (backupOneInstance). Nil searches each
+	// time.
+	emails *emailSearch
 }
 
-// tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module version left
-// out of its flow's file counts as skipped too. It's safe for concurrent use.
+// tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module whose
+// versions file lacks one deleted meanwhile counts once as skipped too. It's safe for concurrent use.
 type tally struct {
 	mu      sync.Mutex
 	order   []ConnectElement
@@ -91,17 +97,27 @@ func (t *tally) each(fn func(kind ConnectElement, written, failed, skipped int))
 
 // start reports that the backup of a resource type starts
 func (cb ConnectBackup) start(kind ConnectElement, title string) {
+	if cb.streamFailure() != nil {
+		return
+	}
 	reporterOr(cb.Reporter).start(kind, title)
 }
 
 // infof reports progress, warnf something the user should look at. Neither may name a user, phone number or email
-// address but by ID (reporter.go).
+// address but by ID (reporter.go). Once a stream has failed they're silent, as start is: the backup has stopped.
 func (cb ConnectBackup) infof(format string, args ...interface{}) {
-	reporterOr(cb.Reporter).message(slog.LevelInfo, fmt.Sprintf(format, args...))
+	cb.message(slog.LevelInfo, format, args...)
 }
 
 func (cb ConnectBackup) warnf(format string, args ...interface{}) {
-	reporterOr(cb.Reporter).message(slog.LevelWarn, fmt.Sprintf(format, args...))
+	cb.message(slog.LevelWarn, format, args...)
+}
+
+func (cb ConnectBackup) message(level slog.Level, format string, args ...interface{}) {
+	if cb.streamFailure() != nil {
+		return
+	}
+	reporterOr(cb.Reporter).message(level, fmt.Sprintf(format, args...))
 }
 
 // finish reports the summary
@@ -109,7 +125,14 @@ func (cb ConnectBackup) finish() { reporterOr(cb.Reporter).summary(cb.tally) }
 
 // item counts and reports one item of kind, written or failed, and returns err. format names the item, for the report
 // of one written: a user, phone number or email address by its ID.
+//
+// Once the output has failed, an item that couldn't be read or written because of that is only counted: Backup returns
+// the failure itself (result).
 func (cb ConnectBackup) item(kind ConnectElement, err error, format string, args ...interface{}) error {
+	if (errors.Is(err, errStreamStopped) || errors.Is(err, context.Canceled)) && cb.streamFailure() != nil {
+		cb.tally.count(kind, failed)
+		return nil
+	}
 	o, text := written, ""
 	if err != nil {
 		o, text = failed, "Failed: "+err.Error()
@@ -131,9 +154,13 @@ func (cb ConnectBackup) done(kind ConnectElement, err error) error {
 	return cb.item(kind, err, "%s", kind)
 }
 
-// skipf counts and reports one item of kind skipped; format says what, and why
+// skipf counts and reports one item of kind skipped; format says what, and why. Once a stream has failed it's only
+// counted.
 func (cb ConnectBackup) skipf(kind ConnectElement, format string, args ...interface{}) {
 	cb.tally.count(kind, skipped)
+	if cb.streamFailure() != nil {
+		return
+	}
 	reporterOr(cb.Reporter).item(kind, skipped, "Skipped "+fmt.Sprintf(format, args...))
 }
 
@@ -178,8 +205,12 @@ func (cb ConnectBackup) writeItem(b interface{}, complete bool) error {
 
 // withoutPath drops the file or object name from a write error: a user's file is named for the username, which stays out
 // of the logs (writers.go). A request that fails on the way to S3 quotes the object's URL, and S3's refusal can quote its
-// ARN.
+// ARN. A stream's error names no item, so it's returned as it is.
 func withoutPath(err error) error {
+	var streamErr *streamError
+	if errors.As(err, &streamErr) {
+		return err
+	}
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		return fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
@@ -209,7 +240,8 @@ func wrapf(err error, format string, args ...interface{}) error {
 	return fmt.Errorf("%s: %w", fmt.Sprintf(format, args...), err)
 }
 
-// backupItems backs up every resource type of the instance, whatever fails, and returns every failure
+// backupItems backs up every resource type of the instance, whatever fails, and returns every failure (once a
+// stream has failed, item leaves out those it caused)
 func (cb ConnectBackup) backupItems(ctx context.Context) error {
 	return errors.Join(
 		cb.backupInstanceAttributes(ctx),
@@ -255,9 +287,39 @@ func (cb ConnectBackup) prepare(id string) error {
 	return cb.TheWriter.init(id)
 }
 
+// stopOnFailure gives a context for the backup that ends when TheWriter, if it's one that prints to a stream, can't
+// write: the Connect calls left then fail at once instead of being made. The caller calls the function it returns when
+// the backup is done.
+func (cb ConnectBackup) stopOnFailure(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	if w, ok := cb.TheWriter.(interface{ onFailure(func()) }); ok {
+		w.onFailure(cancel)
+	}
+	return ctx, cancel
+}
+
+// streamFailure is the write error that stopped a writer that prints to a stream, nil for none or another writer
+func (cb ConnectBackup) streamFailure() error {
+	if w, ok := cb.TheWriter.(interface{ failure() error }); ok {
+		return w.failure()
+	}
+	return nil
+}
+
+// result joins a backup's errors, with the write error that stopped it if they don't hold it, so a backup whose output
+// failed never passes
+func (cb ConnectBackup) result(errs []error) error {
+	err := errors.Join(errs...)
+	if failure := cb.streamFailure(); failure != nil && !errors.Is(err, failure) {
+		return errors.Join(err, wrapf(failure, "write the backup"))
+	}
+	return err
+}
+
 // backupOneInstance prepares the writer for instance id, then backs it up
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
+	cb.emails = &emailSearch{}
 	if err := cb.prepare(aws.ToString(id)); err != nil {
 		return wrapf(err, "instance %s: prepare the destination", aws.ToString(id))
 	}
@@ -265,13 +327,16 @@ func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error
 }
 
 // Backup backs up the instance whose ID ConnectInstance holds, or every instance in the account and region when the ID
-// is empty. It goes on past failures and returns them all, joined; an instance ID that isn't found is an error.
+// is empty. It goes on past failures, except a failed write to a stream (see ConnectBackup), and returns them all,
+// joined; an instance ID that isn't found is an error.
 // It reports a summary at the end: the files written and failed per resource type.
 func (cb ConnectBackup) Backup(ctx context.Context) error {
 	if cb.tally == nil {
 		cb.tally = newTally()
 	}
 	defer cb.finish()
+	ctx, cancel := cb.stopOnFailure(ctx)
+	defer cancel()
 
 	want := aws.ToString(cb.ConnectInstance.Id)
 	var errs []error
@@ -282,15 +347,19 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 				continue
 			}
 			found = true
-			cb.infof("Backing up instance %s, %s", aws.ToString(v.InstanceAlias), aws.ToString(v.Id))
+			if cb.streamFailure() != nil {
+				return
+			}
+			reporterOr(cb.Reporter).instance(fmt.Sprintf("Backing up instance %s, %s", aws.ToString(v.InstanceAlias),
+				aws.ToString(v.Id)))
 			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
 		}
 	})
 
-	if err != nil {
+	if err != nil && cb.streamFailure() == nil {
 		errs = append(errs, wrapf(err, "list instances"))
-	} else if want != "" && !found {
+	} else if err == nil && want != "" && !found {
 		errs = append(errs, fmt.Errorf("instance ID %s was not found in this account and region", want))
 	}
-	return errors.Join(errs...)
+	return cb.result(errs)
 }
