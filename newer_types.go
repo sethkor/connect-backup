@@ -62,13 +62,17 @@ func featureMissing(err error) bool {
 }
 
 // backupListed backs up each item list gives with one. A list Connect refuses for want of the feature (featureMissing)
-// is logged and counted as skipped. Any other failure of it, a refusal after an item was listed included, is returned,
-// once the items listed before it are backed up. title names the type in the log.
+// is logged and counted as skipped, with a warning when Connect only calls the request invalid, which it could for another
+// reason. Any other failure of it, a refusal after an item was listed included, is returned, once the items listed before
+// it are backed up. title names the type in the log.
 func backupListed[T any](cb ConnectBackup, kind ConnectElement, title string, list func() ([]T, error), one func(T) error) error {
 	cb.start(kind, title)
 	items, err := list()
 	if err != nil && len(items) == 0 && featureMissing(err) {
 		cb.skipf(kind, "%s, which Connect doesn't offer this instance: %v", kind, err)
+		if notAvailable(err) {
+			cb.warnf("The backup has no %s: Connect refused to list them, which is taken as this instance not having the feature. If it has some, please report this.", kind)
+		}
 		return nil
 	}
 	var errs []error

@@ -1,7 +1,10 @@
 package connect_backup
 
 import (
+	"bytes"
 	"errors"
+	"log"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +41,8 @@ func checkNewer(t *testing.T, out string, cb ConnectBackup, kind ConnectElement,
 }
 
 // TestBackupNewerTypesMissing checks an instance or Region without one of the features backs up without it, saying so,
-// and that a denied list, which may be a role that lacks the permission, is a failure
+// with a warning when Connect only calls the request invalid, and that a denied list, which may be a role that lacks the
+// permission, is a failure
 func TestBackupNewerTypesMissing(t *testing.T) {
 	for _, nt := range newerTypes {
 		folder := []string{string(nt.kind) + "/"}
@@ -49,9 +53,16 @@ func TestBackupNewerTypesMissing(t *testing.T) {
 			&smithy.GenericAPIError{Code: "UnknownOperationException", Message: "unknown"},
 		} {
 			t.Run(string(nt.kind)+" "+refused.ErrorCode(), func(t *testing.T) {
+				var logs bytes.Buffer
+				log.SetOutput(&logs)
+				t.Cleanup(func() { log.SetOutput(os.Stderr) })
 				out, cb, err := backupFake(t, failing(nt.list, refused))
 				if err != nil {
 					t.Fatalf("Backup() = %v, want nil: the type is skipped", err)
+				}
+				warned := strings.Contains(logs.String(), "The backup has no "+string(nt.kind)+":")
+				if want := strings.HasPrefix(refused.ErrorCode(), "Invalid"); warned != want {
+					t.Errorf("warned: %t, want %t:\n%s", warned, want, logs.String())
 				}
 				checkNewer(t, out, cb, nt.kind, folder, 0, 0, 1)
 			})
