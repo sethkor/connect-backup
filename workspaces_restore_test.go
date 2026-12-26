@@ -115,6 +115,9 @@ func TestRestoreWorkspaceInPlace(t *testing.T) {
 						Images:  &types.WorkspaceThemeImages{Logo: &types.ImagesLogo{Default: aws.String("https://images.example/now.png")}}}}},
 				&connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: types.MediaTypeImageLogoLightHorizontal,
 					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(testLogo)))},
+				// As backed up already, but the theme was written without the workspace's own link to it
+				&connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: types.MediaTypeImageLogoLightFavicon,
+					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(testFavicon)))},
 				&connect.UpdateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: pages[0].Page,
 					ResourceArn: pages[0].ResourceArn, Slug: aws.String("")},
 				&connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: pages[1].Page,
@@ -137,6 +140,19 @@ func TestRestoreWorkspaceInPlace(t *testing.T) {
 				t.Errorf("the added user said to be kept: %v\n%s", kept, logs)
 			}
 		})
+	}
+}
+
+// TestRestoreWorkspaceAssignedToNoOne keeps who a workspace is assigned to when the backup has no one, and says so
+func TestRestoreWorkspaceAssignedToNoOne(t *testing.T) {
+	target := &fakeTarget{workspace: restoredWorkspace()}
+	source := copyBackupWith(t, Workspaces, "example-workspace", func(b *workspaceBackup) { b.Associations = []workspaceAssociation{} })
+	logs, err := restoreWorkspaceFrom(target, source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(target.writes) != 0 || !strings.Contains(logs, "assignment to agent/"+testUserID) {
+		t.Errorf("wrote %s and said %q, want nothing written and the user said to be kept", describeCalls(target.writes), logs)
 	}
 }
 
@@ -372,10 +388,10 @@ var workspaceNames = []ConnectElement{Workspaces, Views, Users, RoutingProfiles,
 // TestRestoreWorkspaceIntoAnotherInstance maps each page's view, one of Connect's own among them, the ARN and the ID in
 // its InputData, and who the workspace is assigned to
 func TestRestoreWorkspaceIntoAnotherInstance(t *testing.T) {
-	target := targetFrom(t, workspaceNames...)
+	target := targetFrom(t, append(slices.Clone(workspaceNames), DataTables)...)
 	source := copyBackupWith(t, Workspaces, "example-workspace", func(b *workspaceBackup) {
 		b.Pages[0].ResourceArn = aws.String("arn:aws:connect:us-east-1:aws:view/example-managed")
-		b.Pages[1].InputData = aws.String(`{"queue":"` + testInstanceArn + "/queue/" + testQueueID + `","user":"` + testUserID + `"}`)
+		b.Pages[1].InputData = aws.String(`{"queue":"` + testInstanceArn + "/queue/" + testQueueID + `","user":"` + testUserID + `","table":"` + testDataTableID + `"}`)
 	})
 	if _, err := restoreWorkspaceFrom(target, source, intoTarget); err != nil {
 		t.Fatal(err)
@@ -403,7 +419,8 @@ func TestRestoreWorkspaceIntoAnotherInstance(t *testing.T) {
 	if want := targetInstanceArn + "/view/" + targetID(testEditedViewID); aws.ToString(page.ResourceArn) != want {
 		t.Errorf("the page shows %s, want %s", aws.ToString(page.ResourceArn), want)
 	}
-	if want := `{"queue":"` + targetInstanceArn + "/queue/" + targetID(testQueueID) + `","user":"` + targetID(testUserID) + `"}`; aws.ToString(page.InputData) != want {
+	if want := `{"queue":"` + targetInstanceArn + "/queue/" + targetID(testQueueID) + `","user":"` + targetID(testUserID) +
+		`","table":"` + targetID(testDataTableID) + `"}`; aws.ToString(page.InputData) != want {
 		t.Errorf("the page's InputData is %s, want %s", aws.ToString(page.InputData), want)
 	}
 }

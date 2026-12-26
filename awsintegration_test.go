@@ -28,7 +28,8 @@ package connect_backup
 // one added since (when the test role may tag: it skips otherwise); a flow restored into the target instance under its
 // own name has the source's content; an edited custom metric, an edited test case (never run) and an extraction
 // definition are made by their restore, changed, restored in place and deleted (awsintegration_newer_types_test.go; each
-// skips where the role is denied); a prompt restored as a copy from the backup in S3 has the backup's audio, and one
+// skips where the role is denied), and so, made by Connect's own calls and backed up first, are a workspace, which only
+// the seeded user is assigned to (awsintegration_workspaces_test.go), and a data table with its values; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
 // restored over itself has nothing to write; S3 keeps an object an incomplete item would replace; and the whole backup restored into the target (seeded with the same names,
 // some of its references and its agent status's description and its security profile's permissions changed and its
 // queue flow, module and seeded prompt deleted) makes the prompt again with its audio, and leaves every reference naming the target's object of the same name, and nothing naming
@@ -426,6 +427,9 @@ func deleteTestTables(ctx context.Context, e *awsEnv, prefix string) error {
 // checkDataTableRestore makes a data table by restoring it under a new name with its values, backs it up, changes its
 // description and a value, and restores it in place: without its values, which must leave the changed one, then with them
 func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
+	// A role that may not delete one makes none
+	_, err := e.connect.DeleteDataTable(ctx, &connect.DeleteDataTableInput{InstanceId: aws.String(e.source), DataTableId: aws.String(notAnItem)})
+	skipDenied(t, "deleting a data table", err)
 	if err := deleteTestTables(ctx, e, seedTablePrefix); err != nil {
 		if featureMissing(err) {
 			t.Skipf("the source instance hasn't data tables (%s)", errorCode(err))
@@ -470,7 +474,7 @@ func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
 	})
 	if err := restore(source, name, true); err != nil {
 		skipDenied(t, "restoring a data table", err)
-		t.Fatalf("making the data table: %v", err)
+		t.Fatalf("making the data table: %s", whyRefused(err)) // the logs are public, and a message can hold an ARN
 	}
 
 	// The table as Connect has it, once ok says it shows what was last written
@@ -550,14 +554,14 @@ func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
 	})
 
 	if err := restore(backup, "", false); err != nil {
-		t.Fatalf("restoring the data table in place: %v", err)
+		t.Fatalf("restoring the data table in place: %s", whyRefused(err))
 	}
 	restored := func(b dataTableBackup) bool { return aws.ToString(b.Description) == "made by run "+e.run }
 	if got := defaultOf(backedUp("its description restored", restored)); got != "changed" {
 		t.Errorf("the default is %q after a restore without the values, want it left", got)
 	}
 	if err := restore(backup, "", true); err != nil {
-		t.Fatalf("restoring the data table's values: %v", err)
+		t.Fatalf("restoring the data table's values: %s", whyRefused(err))
 	}
 	backedUp("its value restored", func(b dataTableBackup) bool { return defaultOf(b) == "no" })
 }
@@ -3120,9 +3124,9 @@ func TestAWSIntegration(t *testing.T) {
 			t.Log("the source's email addresses aren't restored into the target")
 			without = append(without, string(EmailAddresses)+"/")
 		}
-		// Nor are its custom metrics, test cases and extraction definitions, made outside this repo or left by a stopped run
-		// (newerTypesRestored): nothing would delete the target's
-		for _, element := range []ConnectElement{Metrics, TestCases, ExtractionDefinitions} {
+		// Nor are its custom metrics, test cases, extraction definitions, workspaces and data tables, made outside this repo
+		// or left by a stopped run of their own tests: nothing would delete the target's
+		for _, element := range []ConnectElement{Metrics, TestCases, ExtractionDefinitions, Workspaces, DataTables} {
 			if len(e.keys(t, src+string(element)+"/")) > 0 {
 				t.Logf("the source's %s aren't restored into the target", element)
 				without = append(without, string(element)+"/")

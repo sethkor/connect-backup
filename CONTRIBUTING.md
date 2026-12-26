@@ -260,8 +260,7 @@ with none, only that the backup has none.
 A data table's restore is checked on a table the test makes in the source instance and deletes, which needs the
 `data-tables` actions of the [restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows), `--create` and
 `--data-table-values` included, and `connect:ListDataTables`, `connect:ListDataTablePrimaryValues` and
-`connect:DeleteDataTable`; without them it's skipped, saying so. The next run deletes one a stopped run left. Give the
-role `connect:DeleteDataTable` before `connect:CreateDataTable`, or the table stays. Restoring a notification is tested
+`connect:DeleteDataTable`; without them it's skipped, saying so. The next run deletes one a stopped run left. Restoring a notification is tested
 only with the fakes: Connect shows one to its recipients as soon as it's made.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
@@ -276,9 +275,10 @@ check may need an action added to it. It needs:
   `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
-  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`,
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteDataTable`, `connect:DeleteEmailAddress`,
   `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
-  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
+  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteWorkspace`,
+  `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
   `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.

@@ -489,7 +489,8 @@ take one off.
 nothing else, but rules can name one, so `restore --all` restores them before the rules.
 
 With `restore --all`, a custom metric or a test case that can't be restored is passed over with a warning, the rest is
-restored, and the restore exits non-zero naming it.
+restored, and the restore exits non-zero naming it. The exception is a name that two of them share, in the backup or in
+the other instance: which one is meant can't be told, so the restore stops before it changes anything.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
@@ -701,7 +702,9 @@ gives how many values would be added and changed.
   not tried again or overwritten. A table whose lock level is `NONE` has no such check, and a change made in the moment
   between the read and the write is lost.
 - If any value fails, the rest are still restored, and the restore exits non-zero naming each by its record's ID and its
-  attribute. Restore again: it reads the values afresh and writes only what still differs.
+  attribute. Restore again: it reads the values afresh and writes only what still differs. If it was a new table
+  (`--create`), delete that table and run the same command. Without `--create`, the restore writes to the table that was
+  backed up (in another instance, the one of its name), not to the new one.
 - In a value, or a record's primary value, an ARN of one of the backed-up instance's objects is mapped as in a
   [flow's content](#restoring-to-another-connect-instance), and so is an ID in quotes that an expression gives `XLOOKUP`,
   `ALOOKUP` or `HOOP`. One with no match, or a lookup in another instance that doesn't name its table or hours in quotes,

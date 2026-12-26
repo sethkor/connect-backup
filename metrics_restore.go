@@ -175,7 +175,8 @@ var (
 	// anyARNPattern is any service's ARN, to its end
 	anyARNPattern = regexp.MustCompile(`arn:aws[a-z-]*:[^\s"'\\,;(){}<>]+`)
 	// valueRefs are the types an ID in a metric's filters or a test case is looked for among
-	valueRefs = slices.Concat(ruleFunctionRefs, []ConnectElement{Views, EmailAddresses, Metrics, ExtractionDefinitions})
+	valueRefs = slices.Concat(ruleFunctionRefs, []ConnectElement{Views, EmailAddresses, DataTables, Metrics,
+		ExtractionDefinitions})
 )
 
 // mapValue maps what one string of a metric or a test case names into the target: its ARNs as a flow's content's are

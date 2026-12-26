@@ -68,7 +68,7 @@ func (f *fakeTables) ListHoursOfOperations(context.Context, *connect.ListHoursOf
 		out.HoursOfOperationSummaryList = append(out.HoursOfOperationSummaryList, types.HoursOfOperationSummary{
 			Id: aws.String(h.id), Name: aws.String(h.name)})
 	}
-	return out, nil
+	return out, f.errs["ListHoursOfOperations"]
 }
 
 func (f *fakeTables) ListDataTables(_ context.Context, in *connect.ListDataTablesInput, _ ...func(*connect.Options)) (*connect.ListDataTablesOutput, error) {

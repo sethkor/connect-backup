@@ -502,7 +502,8 @@ func (cr *ConnectRestore) waitsForFlow(ctx context.Context, m *mapper, source st
 // without it: a prompt whose audio it can't write, an email address the instance can't make, and any vocabulary (one that differs from the instance's, which
 // Connect can't change, one it couldn't make, or a limit reached), which nothing but the defaults refers to. So is any
 // custom metric or test case, which nothing refers to: a test case that calls a phone number can't go into another
-// instance until the number does, and mustn't hold up the rest.
+// instance until the number does, and mustn't hold up the rest. Two of one name aren't: find stops the restore, as it does
+// for any type, since writing to the wrong one can't be undone.
 func skippable(ctx context.Context, element ConnectElement, err error) bool {
 	return promptAudioSkippable(err) || (ctx.Err() == nil && (element == Vocabularies || element == Metrics || element == TestCases ||
 		emailAddressSkippable(err)))

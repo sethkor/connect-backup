@@ -52,7 +52,7 @@ func (cr *ConnectRestore) restoreNotification(ctx context.Context) error {
 	if m.sameInstance() {
 		out, err := svc.DescribeNotification(ctx, &connect.DescribeNotificationInput{InstanceId: cr.ConnectInstanceId, NotificationId: n.Id})
 		if err == nil && out.Notification == nil {
-			err = errors.New("Connect returned no notification")
+			err = errors.New("no notification in the answer")
 		}
 		if err == nil {
 			return cr.updateNotification(ctx, svc, m, n, *out.Notification)

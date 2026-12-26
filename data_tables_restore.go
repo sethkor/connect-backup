@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 // restoreDataTable restores a data table file (as backupDataTable writes it) in place, by the table's ID (in another
@@ -118,8 +120,7 @@ func (cr *ConnectRestore) createDataTable(ctx context.Context, svc ConnectAPI, m
 	}
 	for _, a := range primaryFirst(b.Attributes) {
 		if err := cr.createTableAttribute(ctx, svc, m, out.Id, cr.NewName, a); err != nil {
-			return nil, fmt.Errorf("data table %q is made, but not all its attributes (restore it again, without "+
-				"--create, for the rest): %w", cr.NewName, err)
+			return nil, fmt.Errorf("data table %q is made, but not all its attributes (%s): %w", cr.NewName, retryCreate, err)
 		}
 	}
 	return out.Id, nil
@@ -380,6 +381,10 @@ func (m *mapper) tableValues(ctx context.Context, b dataTableBackup) ([]tableVal
 	var errs []error
 	seen := map[string]bool{}
 	bareIDs := 0
+	// Mapping prints the names of what it maps, which here would be part of a value
+	shown := m.out
+	m.out = io.Discard
+	defer func() { m.out = shown }()
 	for _, s := range b.Values {
 		if s.AttributeName == nil || s.Value == nil {
 			return nil, fmt.Errorf("the backup has a value with no AttributeName and Value, in record %s", aws.ToString(s.RecordId))
@@ -417,6 +422,7 @@ func (m *mapper) tableValues(ctx context.Context, b dataTableBackup) ([]tableVal
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
+	m.out = shown
 	if bareIDs > 0 {
 		m.warn("data table %q: %d values are an ID on its own, which restore can't map: they're restored as backed up",
 			aws.ToString(b.Name), bareIDs)
@@ -424,10 +430,16 @@ func (m *mapper) tableValues(ctx context.Context, b dataTableBackup) ([]tableVal
 	return out, nil
 }
 
-// hideValue is err, from mapping value v, without what v holds: Connect's object names and ARNs are part of it
+// hideValue is err, from mapping value v, without what v holds: Connect's object names and ARNs are part of it, and any
+// error can quote them
 func hideValue(v tableValue, instance string, err error) error {
 	if !errors.Is(err, ErrUnmapped) {
-		return err
+		cause := "couldn't be looked up"
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) {
+			cause = "couldn't be looked up: " + codeOnlyError{apiErr}.Error()
+		}
+		return hiddenNumberError{err, fmt.Sprintf("%s refers to an object that %s (what it holds isn't shown)", v.where(), cause)}
 	}
 	return hiddenNumberError{err, fmt.Sprintf("%s refers to an object with %v, %s (what it holds isn't shown)", v.where(),
 		ErrUnmapped, instance)}
@@ -597,10 +609,19 @@ func (cr *ConnectRestore) restoreTableValues(ctx context.Context, svc ConnectAPI
 		more = fmt.Sprintf(" and %d more", len(shown)-most)
 		shown = shown[:most]
 	}
-	text := fmt.Sprintf("data table %q: %d of %d values weren't restored (restore again to retry them): %s%s", name, len(w.failed),
-		len(add)+len(change), strings.Join(shown, "; "), more)
+	retry := "restore again to retry them"
+	if cr.NewName != "" {
+		retry = retryCreate
+	}
+	text := fmt.Sprintf("data table %q: %d of %d values weren't restored (%s): %s%s", name, len(w.failed),
+		len(add)+len(change), retry, strings.Join(shown, "; "), more)
 	return hiddenNumberError{errors.Join(append(w.errs, errValues)...), text}
 }
+
+// retryCreate is what to do about a table --create only partly made. Without --create, a restore would write to the table
+// the backup was taken of, not the new one; with it again, Connect refuses the name while the new one has it.
+const retryCreate = "to try again, delete it, then run the same restore; without --create it would overwrite the table " +
+	"that was backed up, not this one"
 
 // errValues is the error of a table some of whose values weren't restored
 var errValues = errors.New("values weren't restored")

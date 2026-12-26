@@ -229,8 +229,19 @@ func TestRestoreDataTableCreatePartial(t *testing.T) {
 	f := sourceTables()
 	f.errs["CreateDataTableAttribute"] = errBoom
 	_, err := restoreTable(t, f, writeTables(t, testTable(nil)), func(cr *ConnectRestore) { cr.NewName = "copy" })
-	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "is made, but not all its attributes") {
-		t.Errorf("Restore() = %v, want it to say the table is made", err)
+	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "is made, but not all its attributes") ||
+		!strings.Contains(err.Error(), retryCreate) {
+		t.Errorf("Restore() = %v, want it to say the table is made, and how to try again", err)
+	}
+
+	// Made whole, but not its values: restoring without --create would overwrite the table that was backed up
+	f = sourceTables()
+	f.errs["BatchCreateDataTableValue"] = &types.InvalidRequestException{Message: aws.String("refused")}
+	_, err = restoreTable(t, f, writeTables(t, testTable(nil)), func(cr *ConnectRestore) {
+		cr.RestoreDataTableValues, cr.NewName = true, "copy"
+	})
+	if !errors.Is(err, errValues) || !strings.Contains(err.Error(), retryCreate) {
+		t.Errorf("Restore() = %v, want the values' failure, and how to try again", err)
 	}
 }
 
@@ -482,6 +493,34 @@ func TestRestoreDataTableUnmapped(t *testing.T) {
 			t.Errorf("Restore() = %v, want ErrUnmapped naming the record", err)
 		} else if s := err.Error() + out; strings.Contains(s, testHoursID) || strings.Contains(s, secretValue) {
 			t.Errorf("the value is shown: %q", s)
+		}
+		wantNames(t, f)
+	}
+}
+
+// TestRestoreDataTableLookupDenied shows neither the value nor the name of what it refers to when that can't be looked up,
+// nor, in a dry run, when it can
+func TestRestoreDataTableLookupDenied(t *testing.T) {
+	root := writeTables(t, testTable(func(b *dataTableBackup) { setValue(b, "north", testInstanceArn+"/operating-hours/"+testHoursID) }))
+	for _, denied := range []error{&types.AccessDeniedException{Message: aws.String("not authorised")}, nil} {
+		f := otherTables(otherTable(nil))
+		if denied != nil {
+			f.errs["ListHoursOfOperations"] = denied
+		}
+		out, err := restoreTable(t, f, root, func(cr *ConnectRestore) {
+			cr.RestoreDataTableValues, cr.IntoAnotherInstance, cr.DryRun = true, true, true
+		})
+		if !errors.Is(err, denied) {
+			t.Errorf("Restore() = %v, want %v", err, denied)
+		}
+		if err != nil {
+			if !strings.Contains(err.Error(), "record-1") || !strings.Contains(err.Error(), "AccessDeniedException") {
+				t.Errorf("Restore() = %v, want it to name the record and the refusal", err)
+			}
+			out += err.Error()
+		}
+		if strings.Contains(out, testHoursID) || strings.Contains(out, "example-hours") {
+			t.Errorf("what the value refers to is shown: %q", out)
 		}
 		wantNames(t, f)
 	}
