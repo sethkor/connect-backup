@@ -56,7 +56,9 @@ type backupStep struct {
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
 // Between the two go custom metrics (whose filters can name queues, users and the like), extraction definitions (which
 // name nothing, and rules' actions name) and test cases, which name flows and their versions, phone numbers and almost
-// any other type. Nothing names a metric or a test case, so one that can't be restored is passed over (skippable).
+// any other type. Nothing needs a metric or a test case, so one that can't be restored is passed over (skippable).
+// Content that names one of the three by its ARN is matched, but what's restored before them (a flow, module, view or
+// task template) is refused, in the check pass, when the target doesn't have the item yet.
 // Workspaces, whose pages name views and can give them the ID of nearly anything, and which are assigned to users and
 // routing profiles, go after those: nothing refers to them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't

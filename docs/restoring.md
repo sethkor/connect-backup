@@ -492,6 +492,10 @@ With `restore --all`, a custom metric or a test case that can't be restored is p
 restored, and the restore exits non-zero naming it. The exception is a name that two of them share, in the backup or in
 the other instance: which one is meant can't be told, so the restore stops before it changes anything.
 
+In another instance, content that names one of these three by its ARN is matched to the item of the same name. A flow,
+flow module, view or task template that does so needs the item to be there already: `--all --create-missing` makes these
+three after those, so it stops before it changes anything. Restore the item first, with `--type` and `--create`.
+
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
 copy; a file named otherwise, such as `lex-bots.json` given for `--type lex-v2-bots`, is refused before any call). The
