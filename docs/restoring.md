@@ -470,7 +470,8 @@ In another instance both versions get the newest name, the one the item is match
 other instance. One that's no backed-up object's can't be, and the metric is refused before anything changes. Connect's
 own metrics, which a custom metric is worked out from, are the same in every instance.
 
-**Test cases.** Restore never runs a test case. In another instance:
+**Test cases.** Restore never runs a test case. Backing one up and restoring it follow AWS's documentation, but haven't
+been tested against a real one: check the first you restore. In another instance:
 
 - The flow it starts at, and each object its content names by ID or ARN, becomes the one of the same name there. A Lambda
   function it names must be associated with that instance.
@@ -718,7 +719,8 @@ gives how many values would be added and changed.
 
 ## How are notifications restored?
 Making a notification shows it to people again, so `restore --all` leaves notifications alone, and says so. Restore one
-from its file in `notifications/` with `--type notifications`.
+from its file in `notifications/` with `--type notifications`. Backing one up and restoring it follow AWS's
+documentation, but haven't been tested against a real one.
 
 - **The instance still has it:** its content is put back, if it differs. That's all Connect can change: its recipients,
   priority and expiry stay as they are, and restore leaves its tags.
