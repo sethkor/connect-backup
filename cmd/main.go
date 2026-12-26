@@ -94,7 +94,7 @@ func newCLI() *cli {
 	c.all = c.restore.Flag("all", "Restore every object of the backup folder given, in dependency order, instead of one --type file").Default("false").Bool()
 	c.create = c.restore.Flag("create", "Restore the object as a new one with this name (an email address: with this address) instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
-	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys, integration associations (and use cases) and traffic distribution groups' agents the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
+	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys, integration associations (and use cases), traffic distribution groups' agents and workspaces' assignments the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
 	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
 	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()

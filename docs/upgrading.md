@@ -26,8 +26,11 @@ your role is made some other way, add the entry's actions to that role instead.
 The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
 notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases
 (`test-cases/`) and extraction definitions (`extraction-definitions/`)
-(https://github.com/sethkor/connect-backup/issues/127). They're backed up only: restore,
-`--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
+(https://github.com/sethkor/connect-backup/issues/127). Workspaces are restored too, with `--type
+workspaces` or `--all` ([How are workspaces restored?](restoring.md#how-are-workspaces-restored),
+https://github.com/sethkor/connect-backup/issues/257). The role that restores them needs the type's actions in the
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows), and `restore --all` of a backup that holds any now
+needs them too. The rest are backed up only: restore, `--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
 Lambda still finishes within its `Timeout` (900 seconds in the template, below).
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))

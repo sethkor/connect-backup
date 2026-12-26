@@ -246,7 +246,11 @@ case it does make one, `connect:SearchEmailAddresses` and `connect:DeleteEmailAd
 Traffic distribution groups aren't seeded: they need an instance with a replica (Connect Global Resiliency), which the
 test instances aren't, so restoring one is tested only with the fakes. The role needs `connect:ListTrafficDistributionGroups` on `traffic-distribution-group/*` even to
 check there are none; without it that check is skipped, saying so.
-Data tables, custom metrics, notifications, workspaces, test cases and extraction definitions aren't seeded either: the
+A workspace is made by its own test (`awsintegration_workspaces_test.go`), not the seeder: named `cbit workspace RUN`, of
+the seeded view, user and routing profile, it's backed up, changed, restored in place and as a copy, and both are
+deleted, as are any a stopped run left. That needs the `restore --type workspaces` actions with `--create`,
+`connect:DisassociateWorkspace` and `connect:DeleteWorkspace`: without them the check is skipped, saying so.
+Data tables, custom metrics, notifications, test cases and extraction definitions aren't seeded either: the
 role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make in the source instance outside this repo are checked; with none, only that the backup has
 none.
 

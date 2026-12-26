@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -53,14 +53,16 @@ You can restore AWS Connect elements you have previously backed up:
 - [X] **Traffic distribution groups** (Connect Global Resiliency), the distribution and agents of a group the instance
   has: `--type traffic-distribution-groups`, never with `--all` ([How are traffic distribution groups
   restored?](#how-are-traffic-distribution-groups-restored))
+- [X] **Workspaces**, with their theme, images, pages, assignments (users and routing profiles) and visibility:
+  `--type workspaces` ([How are workspaces restored?](#how-are-workspaces-restored))
 
 Associations the instance has and the backup doesn't (Lambda functions, Lex bots, approved origins, security keys,
-integration associations and their use cases, a traffic distribution group's agents: added since the backup) are kept, and logged; `--remove-extras` removes
+integration associations and their use cases, a traffic distribution group's agents, a workspace's assignments: added since the backup) are kept, and logged; `--remove-extras` removes
 them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
-agent statuses, phone numbers, email addresses, security profiles, prompts, task templates, views, evaluation forms, rules and
-vocabularies get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
+agent statuses, phone numbers, email addresses, security profiles, prompts, task templates, views, evaluation forms, rules,
+vocabularies and workspaces get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
 new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
 Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
 tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's
@@ -129,7 +131,8 @@ templates made naming those flows, without their wrap-up flow modules), email ad
 target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects (but for those naming a flow the target has only saved), flow modules, flows, then
 those quick connects, every queue with its quick connects and email addresses, module and flow versions and aliases, the task templates whole (once the flows they name
 are published), evaluation forms, rules (whose actions and conditions name flows, users, forms, queues and task
-templates), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
+templates), workspaces (whose pages name views, and which are assigned to users and routing profiles), then the security
+profiles whole, and last phone numbers, each routed to its flow once the flows are
 published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
 default. It first makes the email addresses the target lacks, then restores the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
@@ -586,6 +589,34 @@ every Region at once, which changes which agents live contacts reach. To change 
 
 The restore follows AWS's documentation; it hasn't been tested against a real group, which needs an instance with a
 replica in another Region.
+
+## How are workspaces restored?
+A workspace restores in place by its ID (in another instance, the workspace of its name there), or with `--create NAME`
+as a new one. Only what differs is written, in this order: its name, description and title; its theme's colours and
+fonts; its images; its pages; who it's assigned to; who can see it; then its tags.
+
+- **Everything it names is matched first.** In another instance, each page's view and each assigned user and routing
+  profile is the one of the same name there. In a page's `InputData`, the ARNs and the IDs on their own of backed-up
+  objects are mapped too. One that can't be matched, an ID the backup doesn't know included, refuses the restore before
+  anything changes. A page showing one of Connect's own views shows the same one there.
+- **No one is shown a half-restored workspace.** A new one is hidden (`NONE`) as soon as it's made, and gets the backup's
+  visibility last. If a part fails, the rest is still restored, but the workspace isn't shown to more people than before.
+  The error says what was and wasn't restored, and the visibility it was left with, and the restore exits non-zero.
+  Then run it again, first deleting a workspace that `--create` made: Connect keeps workspace names unique.
+- **A workspace people already use stays visible while it's restored.** Hiding it would take it from the agents working
+  in it, and leave them without it if the restore failed, so they may see it change part by part. To avoid that, set it
+  to `NONE` yourself first: the restore shows it again at the end. When the backup's visibility is narrower than the
+  workspace's now (`ASSIGNED` and it's `PUBLIC`, say), it's narrowed first, before anything is put in it, and if that
+  fails nothing else is changed.
+- **Images** are restored from the backup's copy. The links to them in the backed-up theme may be dead, so restore never
+  writes them. Changing the theme's colours or fonts sends the workspace's own links back with them, unless one is signed
+  or too long. An image the backup names but doesn't hold is left as it is, with a warning.
+- **Pages** are matched by name. A new workspace may already have its system pages (`HOME`, `AGENT_EXPERIENCE`): one
+  that's there is updated, and one that isn't is made. A page the backup doesn't hold is kept.
+- **Assignments** the workspace lacks are added, and Connect's answer is checked for each. One the backup doesn't hold is
+  kept, and logged; `--remove-extras` removes it.
+- **What the backup couldn't read** (its pages, assignments or images, left out of the file) is left as the workspace has
+  it, with a warning. The workspace is then not shown to more people: check it, and set its visibility yourself.
 
 ## Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently

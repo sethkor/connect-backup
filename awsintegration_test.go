@@ -938,7 +938,7 @@ func TestAWSIntegration(t *testing.T) {
 	})
 
 	// Data tables, custom metrics, notifications, workspaces, test cases and extraction definitions
-	// (https://github.com/sethkor/connect-backup/issues/127) aren't seeded: the role may only read them. Any the source has are checked against Connect.
+	// (https://github.com/sethkor/connect-backup/issues/127) aren't seeded (testWorkspaceRestore makes a workspace of its own). Any the source has are checked against Connect.
 	source := ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: aws.String(e.source)}}
 	t.Run("data tables backed up", func(t *testing.T) {
 		tables, err := allPages(ctx, connect.NewListDataTablesPaginator(e.connect, &connect.ListDataTablesInput{
@@ -2230,6 +2230,8 @@ func TestAWSIntegration(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("workspace restored", func(t *testing.T) { testWorkspaceRestore(t, e, s) })
 
 	t.Run("agent status restored in place", func(t *testing.T) {
 		key := src + "agent-statuses/" + safeFileName(seedAgentStatus)

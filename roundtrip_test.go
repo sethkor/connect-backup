@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -576,6 +577,41 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			return calls
 		}
 		t.Fatalf("no view in the source for %s", file)
+		return nil
+	},
+	// The fresh instance's workspaces are the source's already, so in place nothing is written. A new one is hidden while
+	// its images, pages and assignments are put in, never with the theme's link to the source's image.
+	Workspaces: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		if newName == "" {
+			return nil
+		}
+		in, id := aws.String(testInstanceID), aws.String(testNewWorkspaceID)
+		for _, w := range testWorkspaces() {
+			if aws.ToString(w.Name)+jsonExtn != file {
+				continue
+			}
+			calls := []interface{}{&connect.CreateWorkspaceInput{InstanceId: in, Name: aws.String(newName),
+				Description: w.Description, Title: w.Title, Tags: restoredTags(w.Tags)},
+				&connect.UpdateWorkspaceVisibilityInput{InstanceId: in, WorkspaceId: id, Visibility: types.VisibilityNone}}
+			if aws.ToString(w.Id) != testWorkspaceID {
+				return calls
+			}
+			for _, i := range []struct {
+				kind types.MediaType
+				data string
+			}{{types.MediaTypeImageLogoLightHorizontal, testLogo}, {types.MediaTypeImageLogoLightFavicon, testFavicon}} {
+				calls = append(calls, &connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: i.kind,
+					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(i.data)))})
+			}
+			for _, p := range testWorkspacePages() {
+				calls = append(calls, &connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: p.Page,
+					ResourceArn: p.ResourceArn, InputData: p.InputData, Slug: p.Slug})
+			}
+			return append(calls, &connect.AssociateWorkspaceInput{InstanceId: in, WorkspaceId: id, ResourceArns: []string{
+				testInstanceArn + "/agent/" + testUserID, testInstanceArn + "/routing-profile/" + testProfileID}},
+				&connect.UpdateWorkspaceVisibilityInput{InstanceId: in, WorkspaceId: id, Visibility: w.Visibility})
+		}
+		t.Fatalf("no workspace in the source for %s", file)
 		return nil
 	},
 	Rules: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {

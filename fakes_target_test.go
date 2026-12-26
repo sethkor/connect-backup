@@ -56,6 +56,8 @@ type fakeTarget struct {
 	// queueDefault, when set, is every queue's default outbound address, which leaves queueEmail when another replaces it
 	queueDefault string
 	emailErrs    map[string]error
+	// workspace is what the target's workspaces hold, and how its calls fail (fakes_workspaces_restore_test.go)
+	workspace fakeTargetWorkspace
 	// saved holds the flows that are only saved, by ID: a quick connect naming one is refused, as Connect does
 	saved map[string]bool
 }

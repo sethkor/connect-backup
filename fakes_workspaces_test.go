@@ -12,6 +12,7 @@ import (
 const (
 	testWorkspaceID      = "00000000-0000-0000-0000-0000000001e1"
 	testEmptyWorkspaceID = "00000000-0000-0000-0000-0000000001e2"
+	testNewWorkspaceID   = "00000000-0000-0000-0000-0000000001e3" // what CreateWorkspace makes
 	// The workspace's images: one Connect gives by a signed link (fakeAudioServer answers it), one as base64
 	testLogoPath     = "/logo.png"
 	testLogoURL      = "https://" + testAudioHost + testLogoPath + "?X-Amz-Signature=" + testSignature
@@ -77,6 +78,15 @@ func (f *fakeConnect) DescribeWorkspace(_ context.Context, in *connect.DescribeW
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such workspace")}
 }
 
+// testWorkspacePages are example-workspace's pages: a system page and its own
+func testWorkspacePages() []types.WorkspacePage {
+	return []types.WorkspacePage{
+		{Page: aws.String("HOME"), ResourceArn: aws.String(testInstanceArn + "/view/" + testViewID)},
+		{InputData: aws.String(`{"a":1}`), Page: aws.String("Example page"),
+			ResourceArn: aws.String(testInstanceArn + "/view/" + testEditedViewID), Slug: aws.String("example-page")},
+	}
+}
+
 // ListWorkspacePages gives example-workspace its two pages, a page each
 func (f *fakeConnect) ListWorkspacePages(_ context.Context, in *connect.ListWorkspacePagesInput, _ ...func(*connect.Options)) (*connect.ListWorkspacePagesOutput, error) {
 	if err := f.errs["ListWorkspacePages"]; err != nil {
@@ -88,11 +98,11 @@ func (f *fakeConnect) ListWorkspacePages(_ context.Context, in *connect.ListWork
 	if aws.ToString(in.WorkspaceId) != testWorkspaceID {
 		return &connect.ListWorkspacePagesOutput{}, nil
 	}
-	page, next, err := pageOf([][]types.WorkspacePage{
-		{{Page: aws.String("HOME"), ResourceArn: aws.String(testInstanceArn + "/view/example-home")}},
-		{{InputData: aws.String(`{"a":1}`), Page: aws.String("Example page"),
-			ResourceArn: aws.String(testInstanceArn + "/view/example-view"), Slug: aws.String("example-page")}},
-	}, in.NextToken)
+	var pages [][]types.WorkspacePage
+	for _, p := range testWorkspacePages() {
+		pages = append(pages, []types.WorkspacePage{p})
+	}
+	page, next, err := pageOf(pages, in.NextToken)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +150,7 @@ func (f *fakeConnect) SearchWorkspaceAssociations(_ context.Context, in *connect
 	page, next, err := pageOf([][]types.WorkspaceAssociationSearchSummary{
 		{{ResourceArn: aws.String(testInstanceArn + "/agent/" + testUserID), ResourceId: aws.String(testUserID),
 			ResourceName: aws.String(testAssignedUser), ResourceType: aws.String("USER"), WorkspaceId: aws.String(testWorkspaceID)}},
-		{{ResourceArn: aws.String(testInstanceArn + "/routing-profile/example"), ResourceId: aws.String("example"),
+		{{ResourceArn: aws.String(testInstanceArn + "/routing-profile/" + testProfileID), ResourceId: aws.String(testProfileID),
 			ResourceName: aws.String("example-routing-profile"), ResourceType: aws.String("ROUTING_PROFILE"),
 			WorkspaceArn: f.associatedArn()}},
 	}, in.NextToken)
@@ -148,4 +158,52 @@ func (f *fakeConnect) SearchWorkspaceAssociations(_ context.Context, in *connect
 		return nil, err
 	}
 	return &connect.SearchWorkspaceAssociationsOutput{WorkspaceAssociations: page, NextToken: next}, nil
+}
+
+// The calls a restore of a workspace makes, recorded
+
+func (f *fakeConnect) CreateWorkspace(_ context.Context, in *connect.CreateWorkspaceInput, _ ...func(*connect.Options)) (*connect.CreateWorkspaceOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.CreateWorkspaceOutput{WorkspaceId: aws.String(testNewWorkspaceID),
+		WorkspaceArn: aws.String(testInstanceArn + "/workspace/" + testNewWorkspaceID)}, f.errs["CreateWorkspace"]
+}
+
+func (f *fakeConnect) UpdateWorkspaceMetadata(_ context.Context, in *connect.UpdateWorkspaceMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspaceMetadataOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateWorkspaceMetadataOutput{}, f.errs["UpdateWorkspaceMetadata"]
+}
+
+func (f *fakeConnect) UpdateWorkspaceTheme(_ context.Context, in *connect.UpdateWorkspaceThemeInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspaceThemeOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateWorkspaceThemeOutput{}, f.errs["UpdateWorkspaceTheme"]
+}
+
+func (f *fakeConnect) UpdateWorkspaceVisibility(_ context.Context, in *connect.UpdateWorkspaceVisibilityInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspaceVisibilityOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateWorkspaceVisibilityOutput{}, f.errs["UpdateWorkspaceVisibility"]
+}
+
+func (f *fakeConnect) CreateWorkspacePage(_ context.Context, in *connect.CreateWorkspacePageInput, _ ...func(*connect.Options)) (*connect.CreateWorkspacePageOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.CreateWorkspacePageOutput{}, f.errs["CreateWorkspacePage"]
+}
+
+func (f *fakeConnect) UpdateWorkspacePage(_ context.Context, in *connect.UpdateWorkspacePageInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspacePageOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateWorkspacePageOutput{}, f.errs["UpdateWorkspacePage"]
+}
+
+func (f *fakeConnect) ImportWorkspaceMedia(_ context.Context, in *connect.ImportWorkspaceMediaInput, _ ...func(*connect.Options)) (*connect.ImportWorkspaceMediaOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.ImportWorkspaceMediaOutput{}, f.errs["ImportWorkspaceMedia"]
+}
+
+func (f *fakeConnect) AssociateWorkspace(_ context.Context, in *connect.AssociateWorkspaceInput, _ ...func(*connect.Options)) (*connect.AssociateWorkspaceOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateWorkspaceOutput{SuccessfulList: associated(in.ResourceArns)}, f.errs["AssociateWorkspace"]
+}
+
+func (f *fakeConnect) DisassociateWorkspace(_ context.Context, in *connect.DisassociateWorkspaceInput, _ ...func(*connect.Options)) (*connect.DisassociateWorkspaceOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateWorkspaceOutput{SuccessfulList: associated(in.ResourceArns)}, f.errs["DisassociateWorkspace"]
 }

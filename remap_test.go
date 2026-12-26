@@ -69,7 +69,7 @@ func targetChildHours() []objectRef {
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
 		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
-		EvaluationForms, Rules, Vocabularies, EmailAddresses}
+		EvaluationForms, Rules, Vocabularies, EmailAddresses, Workspaces}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -99,7 +99,8 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
 		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent",
 		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule", "AssociateDefaultVocabulary", "UpdateEmailAddressMetadata",
-		"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig", "AssociateQueueEmailAddresses"} {
+		"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig", "AssociateQueueEmailAddresses",
+		"UpdateWorkspaceMetadata", "ImportWorkspaceMedia", "UpdateWorkspacePage", "AssociateWorkspace", "UpdateWorkspaceVisibility"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -250,7 +251,8 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 		"CreateUser", "CreateQuickConnect", "CreateContactFlowModule", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateContactFlowModuleVersion", "CreateContactFlowModuleAlias", "CreateContactFlowVersion",
 		"CreateContactFlowVersion", "CreateContactFlowAlias", "CreateContactFlowAlias",
-		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
+		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule",
+		"CreateWorkspace", "CreateWorkspace", "CreateWorkspacePage"} // its HOME page is there, so it's updated
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
@@ -331,6 +333,12 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 				if got := ruleRefs(in.Actions); !slices.Equal(got, want) {
 					t.Errorf("rule made with flow and user %q, want the ones made, %q", got, want)
 				}
+			}
+		case *connect.AssociateWorkspaceInput:
+			want := []string{targetInstanceArn + "/agent/" + made["CreateUserInput"],
+				targetInstanceArn + "/routing-profile/" + made["CreateRoutingProfileInput"]}
+			if !slices.Equal(in.ResourceArns, want) {
+				t.Errorf("workspace assigned to %q, want the user and routing profile made, %q", in.ResourceArns, want)
 			}
 		case *connect.UpdateRuleInput, *connect.UpdateEvaluationFormInput:
 			t.Errorf("%T: a rule or form this restore made was restored again", in)
@@ -462,7 +470,7 @@ func TestRestoreBackupDryRun(t *testing.T) {
 	}
 	for _, want := range []string{"would call CreateQueue ", "would call UpdateContactFlowContent ",
 		"would call CreateQuickConnect ", "would call CreateEvaluationForm ", "would call ActivateEvaluationForm ",
-		"would call CreateRule ", "would call CreateVocabulary ", "would call AssociateDefaultVocabulary ",
+		"would call CreateRule ", "would call CreateWorkspace ", "would call CreateWorkspacePage ", "would call CreateVocabulary ", "would call AssociateDefaultVocabulary ",
 		"would call CreateEmailAddress ", "would call AssociateEmailAddressAlias ",
 		"would call UpdateQueueOutboundEmailConfig ", "email addresses with backup ID " + testEmailID + ": backup ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
 		if !strings.Contains(out.String(), want) {

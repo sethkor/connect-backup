@@ -114,7 +114,8 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Traffic distribution groups | Yes | Their distribution and agents, with `--type` only, not `--all`; never makes a group |
 | Cross-region routing | Yes | No |
 | Data tables, custom metrics, notifications | Yes | Not yet |
-| Workspaces, test cases, extraction definitions | Yes | Not yet |
+| Workspaces, with their pages, images and assignments | Yes | Yes |
+| Test cases, extraction definitions | Yes | Not yet |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |
 

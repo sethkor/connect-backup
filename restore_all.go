@@ -52,6 +52,8 @@ type backupStep struct {
 // the flows are made (saved), naming them but not its wrap-up module (Connect refuses a template naming no flow), and
 // restored in place, module and all, once the flows are published. Evaluation forms (whose review notifications name users) and then rules (whose actions name
 // flows, users and evaluation forms, and whose conditions name queues, task templates and the like) go after them.
+// Workspaces, whose pages name views and can give them the ID of nearly anything, and which are assigned to users and
+// routing profiles, go after those: nothing refers to them.
 // Phone numbers go last, routed to their flows once those are published; one the instance hasn't
 // claimed is skipped. Missing email addresses are made before anything else: the instance may refuse one (its domain
 // isn't set up there), and a backup whose flows name that one is refused while nothing else has changed
@@ -97,6 +99,7 @@ var backupSteps = []backupStep{
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
+	{element: Workspaces, create: true, restore: true},
 	{element: SecurityProfiles, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
 	{element: Vocabularies, restore: true},

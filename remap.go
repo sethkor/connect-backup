@@ -666,6 +666,7 @@ var backupRefFields = map[ConnectElement]refFields{
 	UserHierarchyGroups:  {"", "Id", "Arn", "Name"},
 	TaskTemplates:        {"", "Id", "Arn", "Name"},
 	Views:                {"", "Id", "Arn", "Name"},
+	Workspaces:           {"", "Id", "Arn", "Name"},
 	Rules:                {"", "RuleId", "RuleArn", "Name"},
 	// Named for the flow or module they belong to
 	FlowVersions:       {"", "Id", "Arn", "Name"},
@@ -855,6 +856,14 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			InstanceId: in, Type: types.ViewTypeCustomerManaged,
 		}), func(o *connect.ListViewsOutput) {
 			for _, v := range o.ViewsSummaryList {
+				add(v.Id, v.Arn, v.Name)
+			}
+		})
+	case Workspaces:
+		err = eachPage(ctx, connect.NewListWorkspacesPaginator(m.svc, &connect.ListWorkspacesInput{
+			InstanceId: in, MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListWorkspacesOutput) {
+			for _, v := range o.WorkspaceSummaryList {
 				add(v.Id, v.Arn, v.Name)
 			}
 		})
