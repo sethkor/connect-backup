@@ -29,7 +29,9 @@ package connect_backup
 // own name has the source's content; an edited custom metric, an edited test case (never run) and an extraction
 // definition are made by their restore, changed, restored in place and deleted (awsintegration_newer_types_test.go; each
 // skips where the role is denied), and so, made by Connect's own calls and backed up first, are a workspace, which only
-// the seeded user is assigned to (awsintegration_workspaces_test.go), and a data table with its values; a prompt restored as a copy from the backup in S3 has the backup's audio, and one
+// the seeded user is assigned to (awsintegration_workspaces_test.go), and a data table with its values; a notification,
+// for the seeded user alone, is made by its restore, changed, restored in place, deleted and made again once
+// (awsintegration_notifications_test.go); a prompt restored as a copy from the backup in S3 has the backup's audio, and one
 // restored over itself has nothing to write; S3 keeps an object an incomplete item would replace; and the whole backup restored into the target (seeded with the same names,
 // some of its references and its agent status's description and its security profile's permissions changed and its
 // queue flow, module and seeded prompt deleted) makes the prompt again with its audio, and leaves every reference naming the target's object of the same name, and nothing naming
@@ -1172,8 +1174,7 @@ func TestAWSIntegration(t *testing.T) {
 				return aws.ToString(b.Id) == aws.ToString(s.Id) && b.Attributes != nil && b.PrimaryValues != nil && b.Values != nil
 			})
 	})
-	// Makes a table of its own, which nothing uses and no contact reaches, and deletes it. Notifications have no such check:
-	// Connect shows one to its recipients once it's made, and won't make one with none, so a test can't make one nobody sees.
+	// Makes a table of its own, which nothing uses and no contact reaches, and deletes it
 	t.Run("data table made, then restored in place", func(t *testing.T) { checkDataTableRestore(ctx, t, e) })
 	t.Run("custom metrics backed up", func(t *testing.T) {
 		metrics, err := allPages(ctx, connect.NewListMetricsPaginator(e.connect, &connect.ListMetricsInput{
@@ -2459,6 +2460,7 @@ func TestAWSIntegration(t *testing.T) {
 	})
 
 	t.Run("workspace restored", func(t *testing.T) { testWorkspaceRestore(t, e, s) })
+	t.Run("notification restored", func(t *testing.T) { testNotificationRestore(t, e, s) })
 
 	t.Run("agent status restored in place", func(t *testing.T) {
 		key := src + "agent-statuses/" + safeFileName(seedAgentStatus)
