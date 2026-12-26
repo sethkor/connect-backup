@@ -26,8 +26,8 @@ your role is made some other way, add the entry's actions to that role instead.
 The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
 notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases
 (`test-cases/`) and extraction definitions (`extraction-definitions/`)
-(https://github.com/sethkor/connect-backup/issues/127). They're backed up only: restore,
-`--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
+(https://github.com/sethkor/connect-backup/issues/127). Custom metrics, workspaces, test cases and extraction
+definitions are backed up only: restore, `--all` included, doesn't put them back. A data table's values are read page by page, so with large tables check the
 Lambda still finishes within its `Timeout` (900 seconds in the template, below).
 
 **IAM.** Deploy the new `lambda/template.yaml`, or add to your own policy ([IAM policy](iam-policy.md))
@@ -41,6 +41,18 @@ and `connect:ListWorkspaceMedia` on `instance/*/workspace/*`, `connect:DescribeT
 of these: without them everything else is backed up as before, but the backup reports a failure for each and exits non-zero (the
 Lambda's run errors) until the policy is updated. In an instance or Region that doesn't offer one of these, the backup
 logs that and counts it as skipped.
+
+**Restoring data tables (added).** `restore --all` now restores each data table's definition, and `--type data-tables`
+one table's. Their values are left, and the output says so, unless you give `--data-table-values`, which overwrites live
+values with no undo ([How are data tables restored?](restoring.md#how-are-data-tables-restored)). A role that restores a
+backup holding data tables needs the actions in the `data-tables` row of the
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows), `connect:ListDataTables` for `--all` or another
+instance: without them `restore --all` stops, before it changes anything if it's a read that's denied. A flow that names a
+data table by ARN is now mapped to the table of the same name in another instance, where it was refused before.
+
+**Restoring notifications (added).** `--type notifications` restores one notification. `restore --all` leaves them alone,
+and says so, as making one again shows it to people again ([How are notifications
+restored?](restoring.md#how-are-notifications-restored)).
 
 **Backups to stdout (fixed).** A backup to stdout that can't write its output (a full disk) now stops, reports it and
 exits non-zero. Before, it lost what it couldn't write and still exited 0, so a script may now see a failure it was

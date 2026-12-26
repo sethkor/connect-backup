@@ -674,6 +674,7 @@ var backupRefFields = map[ConnectElement]refFields{
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
 	EmailAddresses:  {"", "EmailAddressId", "EmailAddressArn", "EmailAddress"},
 	Vocabularies:    {"", "Id", "Arn", "Name"},
+	DataTables:      {"", "Id", "Arn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -897,6 +898,14 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 					}
 				}
 			})
+	case DataTables:
+		err = eachPage(ctx, connect.NewListDataTablesPaginator(m.svc, &connect.ListDataTablesInput{InstanceId: in,
+			MaxResults: aws.Int32(listPage)}),
+			func(o *connect.ListDataTablesOutput) {
+				for _, v := range o.DataTableSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
 	default:
 		return nil, fmt.Errorf("%s can't be matched by name", element)
 	}
@@ -974,6 +983,7 @@ var arnTypes = map[string]ConnectElement{
 	"rule":                 Rules,
 	"evaluation-form":      EvaluationForms,
 	"email-address":        EmailAddresses,
+	"data-table":           DataTables,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
 	"phone-number": PhoneNumbers,
 }

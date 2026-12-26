@@ -737,3 +737,79 @@ func (d *dryRunConnect) AssociateTrafficDistributionGroupUser(_ context.Context,
 func (d *dryRunConnect) DisassociateTrafficDistributionGroupUser(_ context.Context, in *connect.DisassociateTrafficDistributionGroupUserInput, _ ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error) {
 	return dryRun(d, "DisassociateTrafficDistributionGroupUser", in, &connect.DisassociateTrafficDistributionGroupUserOutput{})
 }
+
+func (d *dryRunConnect) CreateDataTable(_ context.Context, in *connect.CreateDataTableInput, _ ...func(*connect.Options)) (*connect.CreateDataTableOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateDataTable", in, &connect.CreateDataTableOutput{Id: id, Arn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateDataTableMetadata(_ context.Context, in *connect.UpdateDataTableMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateDataTableMetadataOutput, error) {
+	return dryRun(d, "UpdateDataTableMetadata", in, &connect.UpdateDataTableMetadataOutput{})
+}
+
+func (d *dryRunConnect) CreateDataTableAttribute(_ context.Context, in *connect.CreateDataTableAttributeInput, _ ...func(*connect.Options)) (*connect.CreateDataTableAttributeOutput, error) {
+	return dryRun(d, "CreateDataTableAttribute", in, &connect.CreateDataTableAttributeOutput{Name: in.Name, AttributeId: d.madeID()})
+}
+
+func (d *dryRunConnect) UpdateDataTableAttribute(_ context.Context, in *connect.UpdateDataTableAttributeInput, _ ...func(*connect.Options)) (*connect.UpdateDataTableAttributeOutput, error) {
+	return dryRun(d, "UpdateDataTableAttribute", in, &connect.UpdateDataTableAttributeOutput{Name: in.Name})
+}
+
+// shownValues is a data table values call as a dry run prints it: how many values, never one of them, as they may hold
+// personal data
+type shownValues struct {
+	InstanceId, DataTableId *string
+	Values                  string
+}
+
+func showValues(instance, table *string, values []types.DataTableValue) *shownValues {
+	return &shownValues{instance, table, fmt.Sprintf("(%d, not shown)", len(values))}
+}
+
+func (d *dryRunConnect) BatchCreateDataTableValue(_ context.Context, in *connect.BatchCreateDataTableValueInput, _ ...func(*connect.Options)) (*connect.BatchCreateDataTableValueOutput, error) {
+	out := &connect.BatchCreateDataTableValueOutput{}
+	for _, v := range in.Values {
+		out.Successful = append(out.Successful, types.BatchCreateDataTableValueSuccessResult{AttributeName: v.AttributeName,
+			PrimaryValues: v.PrimaryValues})
+	}
+	return dryRun(d, "BatchCreateDataTableValue", showValues(in.InstanceId, in.DataTableId, in.Values), out)
+}
+
+func (d *dryRunConnect) BatchUpdateDataTableValue(_ context.Context, in *connect.BatchUpdateDataTableValueInput, _ ...func(*connect.Options)) (*connect.BatchUpdateDataTableValueOutput, error) {
+	out := &connect.BatchUpdateDataTableValueOutput{}
+	for _, v := range in.Values {
+		out.Successful = append(out.Successful, types.BatchUpdateDataTableValueSuccessResult{AttributeName: v.AttributeName,
+			PrimaryValues: v.PrimaryValues})
+	}
+	return dryRun(d, "BatchUpdateDataTableValue", showValues(in.InstanceId, in.DataTableId, in.Values), out)
+}
+
+func (d *dryRunConnect) DescribeDataTable(ctx context.Context, in *connect.DescribeDataTableInput, opts ...func(*connect.Options)) (*connect.DescribeDataTableOutput, error) {
+	if isDryRunID(in.DataTableId) {
+		return &connect.DescribeDataTableOutput{DataTable: &types.DataTable{Id: in.DataTableId}}, nil
+	}
+	return d.ConnectAPI.DescribeDataTable(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListDataTableAttributes(ctx context.Context, in *connect.ListDataTableAttributesInput, opts ...func(*connect.Options)) (*connect.ListDataTableAttributesOutput, error) {
+	if isDryRunID(in.DataTableId) {
+		return &connect.ListDataTableAttributesOutput{}, nil
+	}
+	return d.ConnectAPI.ListDataTableAttributes(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListDataTableValues(ctx context.Context, in *connect.ListDataTableValuesInput, opts ...func(*connect.Options)) (*connect.ListDataTableValuesOutput, error) {
+	if isDryRunID(in.DataTableId) {
+		return &connect.ListDataTableValuesOutput{}, nil
+	}
+	return d.ConnectAPI.ListDataTableValues(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) CreateNotification(_ context.Context, in *connect.CreateNotificationInput, _ ...func(*connect.Options)) (*connect.CreateNotificationOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateNotification", in, &connect.CreateNotificationOutput{NotificationId: id, NotificationArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateNotificationContent(_ context.Context, in *connect.UpdateNotificationContentInput, _ ...func(*connect.Options)) (*connect.UpdateNotificationContentOutput, error) {
+	return dryRun(d, "UpdateNotificationContent", in, &connect.UpdateNotificationContentOutput{})
+}

@@ -35,6 +35,8 @@ type backupStep struct {
 	published bool
 	// redo restores again what named a flow version or alias before it was restored
 	redo bool
+	// values restores the data tables' values, when asked to (dataTableValuesStep)
+	values bool
 }
 
 // backupSteps is the dependency order of a whole-backup restore: each type after the types it refers to. Flows are
@@ -61,7 +63,9 @@ type backupStep struct {
 // defaults are set. One that can't be restored is passed over (skippable). The instance's integration config refers to
 // nothing restored here, so it goes first, each type from its file in common/ (integrationSteps). Flow and module
 // versions and aliases go once every flow is published; what named one the instance didn't have yet (a queue's outbound
-// flow, another flow) names the flow alone until then, and is restored again after (redoStep).
+// flow, another flow) names the flow alone until then, and is restored again after (redoStep). Data tables, which flows
+// can name, go before them; their values, which can name nearly anything, are restored near the end, and only when asked
+// for.
 var backupSteps = []backupStep{
 	{element: EmailAddresses, create: true, stub: true},
 	{element: StorageConfigs, restore: true},
@@ -73,6 +77,7 @@ var backupSteps = []backupStep{
 	{element: AgentStatuses, create: true, restore: true},
 	{element: PredefinedAttributes, create: true, restore: true},
 	{element: Views, create: true, restore: true},
+	{element: DataTables, create: true, restore: true},
 	{element: Vocabularies, create: true, stub: true},
 	{element: HoursOfOperation, create: true, stub: true},
 	{element: HoursOfOperation, restore: true},
@@ -97,6 +102,7 @@ var backupSteps = []backupStep{
 	{element: TaskTemplates, restore: true},
 	{element: EvaluationForms, create: true, restore: true},
 	{element: Rules, create: true, restore: true},
+	{element: DataTables, values: true},
 	{element: SecurityProfiles, restore: true},
 	{element: PhoneNumbers, restore: true, skipMissing: true},
 	{element: Vocabularies, restore: true},
@@ -161,6 +167,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if err := cr.leaveTraffic(ctx, m); err != nil {
 		return err
 	}
+	if err := cr.leaveNotifications(ctx, m); err != nil {
+		return err
+	}
 	for _, step := range backupSteps {
 		if err := cr.backupStep(ctx, m, step); err != nil {
 			return err
@@ -183,8 +192,8 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 // ErrSkipped is returned, wrapped, by a whole-backup restore that passed over objects it couldn't restore and restored
 // the rest: a prompt whose audio Connect would have to read from a local backup, or that has no audio in the backup,
 // a vocabulary, an integration config or default vocabularies file whose restore failed (integrationStep), a flow
-// version or alias (versionsStep), or an email address the instance couldn't make, its alias, or its place in a queue
-// (email_addresses.go)
+// version or alias (versionsStep), a data table's values (dataTableValuesStep), or an email address the instance
+// couldn't make, its alias, or its place in a queue (email_addresses.go)
 var ErrSkipped = errors.New("not everything can be restored")
 
 // skip records that a whole-backup restore passed over an object, and warns: in a dry run where it prints, otherwise
@@ -337,6 +346,9 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backupStep) error {
 	if step.redo {
 		return cr.redoStep(ctx, m)
+	}
+	if step.values {
+		return cr.dataTableValuesStep(ctx, m)
 	}
 	if step.element == FlowVersions || step.element == FlowModuleVersions {
 		return cr.versionsStep(ctx, m, step.element)

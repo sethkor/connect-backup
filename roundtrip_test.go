@@ -416,6 +416,34 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			&connect.UpdateTrafficDistributionInput{Id: id, AgentConfig: d.AgentConfig, TelephonyConfig: d.TelephonyConfig},
 		}
 	},
+	// The fresh instance's tables and notifications are the source's: in place, nothing is written. A table's values
+	// aren't restored unless asked for.
+	Notifications: func(*testing.T, *fakeConnect, string, string) []interface{} { return nil },
+	DataTables: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		if newName == "" {
+			return nil
+		}
+		in := aws.String(testInstanceID)
+		for _, d := range testDataTables() {
+			if safeFileName(aws.ToString(d.Name)) != file {
+				continue
+			}
+			calls := []interface{}{&connect.CreateDataTableInput{InstanceId: in, Name: aws.String(newName),
+				Description: d.Description, Status: d.Status, TimeZone: d.TimeZone, ValueLockLevel: d.ValueLockLevel, Tags: d.Tags}}
+			if aws.ToString(d.Id) != testDataTableID {
+				return calls // the empty table
+			}
+			for _, page := range testDataTableAttributes() {
+				for _, a := range page {
+					calls = append(calls, &connect.CreateDataTableAttributeInput{InstanceId: in, DataTableId: aws.String(testNewDataTableID),
+						Name: a.Name, Description: a.Description, ValueType: a.ValueType, Primary: a.Primary, Validation: a.Validation})
+				}
+			}
+			return calls
+		}
+		t.Fatalf("no data table in the source for %s", file)
+		return nil
+	},
 	QuickConnects: func(t *testing.T, src *fakeConnect, newName, file string) []interface{} {
 		var q types.QuickConnect
 		for _, c := range src.quickConnectList() {
@@ -768,7 +796,7 @@ func init() {
 // (a new prompt's audio has to be in S3: TestRestorePromptCreate) and email addresses (TestRestoreEmailAddressCreate)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
 	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true,
-	EmailAddresses: true, TrafficDistributionGroups: true}
+	EmailAddresses: true, TrafficDistributionGroups: true, Notifications: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

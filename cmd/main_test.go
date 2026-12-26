@@ -1083,6 +1083,8 @@ func TestRunUsageErrors(t *testing.T) {
 			"--create-missing applies to a whole backup"},
 		{"restore of a queue with --republish-versions", []string{"restore", "--type", "queues", "--republish-versions", "backup.json"},
 			"--republish-versions applies to flow versions"},
+		{"restore of a queue with --data-table-values", []string{"restore", "--type", "queues", "--data-table-values", "backup.json"},
+			"--data-table-values applies to data tables"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
 		{"restore of a type it can't restore", []string{"restore", "--type", "routing-profile-queues", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},

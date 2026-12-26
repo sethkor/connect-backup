@@ -25,7 +25,7 @@ It's the right tool if you want an instance managed as a stack from here on. It 
 - **It doesn't cover everything.** Its [supported types](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/generate-IaC-supported-resources.html)
   (read December 2026) leave out, among others, the user hierarchy structure, Contact Lens rules, flow module versions
   and aliases, workspaces and notifications. connect-backup backs up all of these, and
-  restores all but workspaces and notifications. A template models at most 500 resources, so a large instance's users, queues and flows
+  restores all but workspaces. A template models at most 500 resources, so a large instance's users, queues and flows
   need several templates. Write-only properties, such as a user's password, have to be filled in by hand.
 - **Restoring means deploying a stack.** connect-backup writes the [types it restores](restoring.md#restoration) back into an
   instance as it is, one type or the whole backup, with a `--dry-run` first. Most go into the same instance or another,
