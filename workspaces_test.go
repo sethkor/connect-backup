@@ -67,7 +67,7 @@ func TestBackupWorkspacesReadBack(t *testing.T) {
 
 // TestBackupWorkspacePartFails checks a workspace part of which can't be read is written without it, not with none, and
 // counted as failed (TestIncompleteItemKeepsLastFile checks the last backup's file is kept), and that one deleted
-// meanwhile is skipped
+// meanwhile is skipped, but not one that's still there
 func TestBackupWorkspacePartFails(t *testing.T) {
 	n := len(testWorkspaces())
 	for method, missing := range map[string]func(workspaceBackup) bool{
@@ -91,11 +91,16 @@ func TestBackupWorkspacePartFails(t *testing.T) {
 	gone := &types.ResourceNotFoundException{Message: aws.String("not found")}
 	for _, method := range []string{"ListWorkspacePages", "ListWorkspaceMedia"} {
 		t.Run(method+" deleted", func(t *testing.T) {
-			out, cb, err := backupFake(t, failing(method, gone))
+			out, cb, err := backupFake(t, &fakeConnect{errs: map[string]error{method: gone, "DescribeWorkspace again": gone}})
 			if err != nil {
 				t.Errorf("Backup() = %v, want nil: the workspaces are skipped", err)
 			}
 			checkNewer(t, out, cb, Workspaces, []string{"workspaces/"}, 0, 0, n)
+			out, cb, err = backupFake(t, failing(method, gone))
+			if !errors.Is(err, gone) {
+				t.Errorf("Backup() = %v, want %v: the workspaces are still there", err, gone)
+			}
+			checkNewer(t, out, cb, Workspaces, nil, 0, n, 0)
 		})
 	}
 	// The search isn't about one workspace, so finding nothing there isn't a deleted one
@@ -103,6 +108,16 @@ func TestBackupWorkspacePartFails(t *testing.T) {
 	if err == nil || cb.tally.failed[Workspaces] != n {
 		t.Errorf("Backup() = %v, %d failed, want the search's error and %d", err, cb.tally.failed[Workspaces], n)
 	}
+}
+
+// TestBackupWorkspaceAssociationUnnamed checks an association that names no workspace is a failure: a workspace written
+// without it would look unassigned
+func TestBackupWorkspaceAssociationUnnamed(t *testing.T) {
+	out, cb, err := backupFake(t, &fakeConnect{noWorkspaceInAssociation: true})
+	if err == nil || !strings.Contains(err.Error(), "an association names no workspace") {
+		t.Errorf("Backup() = %v, want the unnamed workspace", err)
+	}
+	checkNewer(t, out, cb, Workspaces, nil, 0, len(testWorkspaces()), 0)
 }
 
 // TestBackupWorkspaceImageUnread checks a workspace with an image that can't be read is a failure that names the image
@@ -146,6 +161,7 @@ func TestMediaBytes(t *testing.T) {
 		"data URL":      {source: "data:image/png;base64," + encoded},
 		"link":          {source: testLogoURL, answer: answer(http.StatusOK, "image/png", testLogo)},
 		"text data URL": {source: "data:text/plain," + testSignature, wantErr: "isn't base64"},
+		"SVG data URL":  {source: `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg">`, wantErr: "isn't base64"},
 		"not base64":    {source: "x " + testSignature, wantErr: "neither a link nor base64"},
 		"http link":     {source: "http://" + testAudioHost + "/?" + testSignature, wantErr: "isn't an https URL"},
 		"refused":       {source: testLogoURL, answer: answer(http.StatusForbidden, "text/xml", testSignature), wantErr: "HTTP status 403"},

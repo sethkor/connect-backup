@@ -37,7 +37,7 @@ func TestBackupTestCasesReadBack(t *testing.T) {
 }
 
 // TestBackupTestCasePublishedRefused checks a test case listed as published, whose published content Connect refuses, is
-// a failure
+// a failure, and its saved one doesn't replace the last backup's file
 func TestBackupTestCasePublishedRefused(t *testing.T) {
 	refused := &types.InvalidRequestException{Message: aws.String("refused")}
 	out, cb, err := backupFake(t, failing("DescribeTestCase published", refused))
@@ -45,4 +45,16 @@ func TestBackupTestCasePublishedRefused(t *testing.T) {
 		t.Errorf("Backup() = %v, want %v", err, refused)
 	}
 	checkNewer(t, out, cb, TestCases, nil, 1, 2, 0)
+
+	if _, err = backupTo(&FileWriter{BasePath: out}, &fakeConnect{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = backupTo(&FileWriter{BasePath: out}, failing("DescribeTestCase published", refused)); !errors.Is(err, errKept) {
+		t.Errorf("Backup() = %v, want %v", err, errKept)
+	}
+	var got testCaseBackup
+	readBackup(t, out, TestCases, testEditedCaseID, &got)
+	if got.Published == nil {
+		t.Error("the test case's file was replaced by one without its published content")
+	}
 }

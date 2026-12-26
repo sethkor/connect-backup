@@ -40,7 +40,8 @@ func TestBackupDataTablesReadBack(t *testing.T) {
 }
 
 // TestBackupDataTableListFails checks a table one of whose lists fails is written without it, not with none, and counted
-// as failed (TestIncompleteItemKeepsLastFile checks the last backup's file is kept), and one deleted meanwhile is skipped
+// as failed (TestIncompleteItemKeepsLastFile checks the last backup's file is kept), and one deleted meanwhile is skipped,
+// but not one that's still there
 func TestBackupDataTableListFails(t *testing.T) {
 	n := len(testDataTables())
 	for method, missing := range map[string]func(dataTableBackup) bool{
@@ -61,11 +62,17 @@ func TestBackupDataTableListFails(t *testing.T) {
 			}
 		})
 		t.Run(method+" deleted", func(t *testing.T) {
-			out, cb, err := backupFake(t, failing(method, &types.ResourceNotFoundException{Message: aws.String("not found")}))
+			gone := &types.ResourceNotFoundException{Message: aws.String("not found")}
+			out, cb, err := backupFake(t, &fakeConnect{errs: map[string]error{method: gone, "DescribeDataTable again": gone}})
 			if err != nil {
 				t.Errorf("Backup() = %v, want nil: the tables are skipped", err)
 			}
 			checkNewer(t, out, cb, DataTables, []string{"data-tables/"}, 0, 0, n)
+			out, cb, err = backupFake(t, failing(method, gone))
+			if !errors.Is(err, gone) {
+				t.Errorf("Backup() = %v, want %v: the tables are still there", err, gone)
+			}
+			checkNewer(t, out, cb, DataTables, nil, 0, n, 0)
 		})
 	}
 }

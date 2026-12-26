@@ -62,7 +62,8 @@ func (cb ConnectBackup) backupWorkspaces(ctx context.Context) error {
 func (cb ConnectBackup) backupWorkspace(ctx context.Context, w types.WorkspaceSummary, associations func() (map[string][]workspaceAssociation, error)) error {
 	name := aws.ToString(w.Name)
 	instance := cb.ConnectInstance.Id
-	o, err := cb.Svc.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: instance, WorkspaceId: w.Id})
+	describe := &connect.DescribeWorkspaceInput{InstanceId: instance, WorkspaceId: w.Id}
+	o, err := cb.Svc.DescribeWorkspace(ctx, describe)
 	if err != nil {
 		return cb.describeFailed(Workspaces, err, "describe workspace %q", name)
 	}
@@ -77,10 +78,11 @@ func (cb ConnectBackup) backupWorkspace(ctx context.Context, w types.WorkspaceSu
 		&connect.ListWorkspacePagesInput{InstanceId: instance, WorkspaceId: w.Id, MaxResults: aws.Int32(contentPage)}),
 		func(o *connect.ListWorkspacePagesOutput) []types.WorkspacePage { return o.WorkspacePageList })
 	media, mediaErr := cb.Svc.ListWorkspaceMedia(ctx, &connect.ListWorkspaceMediaInput{InstanceId: instance, WorkspaceId: w.Id})
-	for _, err := range []error{pagesErr, mediaErr} {
-		if err != nil && expected(err) {
-			return cb.describeFailed(Workspaces, err, "workspace %q: list its content", name)
-		}
+	if err := deletedSince(func() error {
+		_, err := cb.Svc.DescribeWorkspace(ctx, describe)
+		return err
+	}, pagesErr, mediaErr); err != nil {
+		return cb.describeFailed(Workspaces, err, "describe workspace %q again", name)
 	}
 	if mediaErr == nil {
 		b.Media, mediaErr = readMedia(ctx, media.Media)
@@ -112,6 +114,12 @@ func (cb ConnectBackup) workspaceAssociations(ctx context.Context) (map[string][
 	byWorkspace := map[string][]workspaceAssociation{}
 	for _, a := range found {
 		id := aws.ToString(a.WorkspaceId)
+		if id == "" { // optional in the answer, like the ARN, which ends with it
+			_, id, _ = strings.Cut(aws.ToString(a.WorkspaceArn), "/workspace/")
+		}
+		if id == "" {
+			return nil, errors.New("an association names no workspace")
+		}
 		byWorkspace[id] = append(byWorkspace[id], workspaceAssociation{
 			ResourceArn: a.ResourceArn, ResourceId: a.ResourceId, ResourceType: a.ResourceType})
 	}
@@ -138,8 +146,8 @@ func readMedia(ctx context.Context, items []types.MediaItem) ([]workspaceMedia, 
 // (Connect's API reference says "the source URL or data"). A link may be signed, so it's never written, and no error
 // holds it.
 func mediaBytes(ctx context.Context, source string) ([]byte, error) {
-	encoded := source
-	if strings.Contains(source, "://") {
+	encoded, isData := source, strings.HasPrefix(source, "data:")
+	if !isData && strings.Contains(source, "://") {
 		d, err := download(ctx, source, maxWorkspaceMedia, "an image")
 		if err != nil {
 			return nil, fmt.Errorf("download: %w", err)
@@ -150,7 +158,7 @@ func mediaBytes(ctx context.Context, source string) ([]byte, error) {
 		}
 		return d.data, nil
 	}
-	if strings.HasPrefix(source, "data:") {
+	if isData {
 		head, data, _ := strings.Cut(source, ",")
 		if !strings.HasSuffix(head, ";base64") {
 			return nil, errors.New("a data: URL that isn't base64")

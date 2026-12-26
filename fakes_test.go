@@ -141,6 +141,10 @@ type fakeConnect struct {
 	// SearchWorkspaceAssociations calls (fakes_workspaces_test.go)
 	workspaceMedia    []types.MediaItem
 	workspaceSearches int
+	// noWorkspaceInAssociation has the search give an association without its workspace
+	noWorkspaceInAssociation bool
+	// described are the items described so far (describedAgain)
+	described map[string]bool
 	// userProficiencyPages, when set, replaces testUserProficiencyPages as ListUserProficiencies's answer
 	userProficiencyPages [][]types.UserProficiency
 	// noRule and noEvaluationForm make DescribeRule and DescribeEvaluationForm answer without one, and

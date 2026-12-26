@@ -224,7 +224,7 @@ func TestBackupViewPublishedRefused(t *testing.T) {
 	log.SetOutput(&logs)
 	_, _, err := backupFake(t, &fakeConnect{errs: map[string]error{"ListViewVersions": errBoom,
 		"DescribeView published": &types.InvalidRequestException{Message: aws.String("refused")}}})
-	if !errors.Is(err, errBoom) || strings.Contains(logs.String(), "never published") {
+	if !errors.Is(err, errBoom) || strings.Contains(logs.String(), `View "example-edited-view": taken as never published`) {
 		t.Errorf("versions not listed: Backup() = %v, want that failure, and nothing logged as never published:\n%s", err,
 			logs.String())
 	}

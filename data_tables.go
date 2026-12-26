@@ -37,7 +37,8 @@ func (cb ConnectBackup) backupDataTables(ctx context.Context) error {
 func (cb ConnectBackup) backupDataTable(ctx context.Context, t types.DataTableSummary) error {
 	name := aws.ToString(t.Name)
 	instance := cb.ConnectInstance.Id
-	o, err := cb.Svc.DescribeDataTable(ctx, &connect.DescribeDataTableInput{InstanceId: instance, DataTableId: t.Id})
+	describe := &connect.DescribeDataTableInput{InstanceId: instance, DataTableId: t.Id}
+	o, err := cb.Svc.DescribeDataTable(ctx, describe)
 	if err != nil {
 		return cb.describeFailed(DataTables, err, "describe data table %q", name)
 	}
@@ -59,10 +60,11 @@ func (cb ConnectBackup) backupDataTable(ctx context.Context, t types.DataTableSu
 		&connect.ListDataTableValuesInput{InstanceId: instance, DataTableId: t.Id, MaxResults: aws.Int32(contentPage)}),
 		func(o *connect.ListDataTableValuesOutput) []types.DataTableValueSummary { return o.Values })
 
-	for _, err := range []error{attributesErr, primaryErr, valuesErr} {
-		if err != nil && expected(err) {
-			return cb.describeFailed(DataTables, err, "data table %q: list its content", name)
-		}
+	if err := deletedSince(func() error {
+		_, err := cb.Svc.DescribeDataTable(ctx, describe)
+		return err
+	}, attributesErr, primaryErr, valuesErr); err != nil {
+		return cb.describeFailed(DataTables, err, "describe data table %q again", name)
 	}
 	listErr := errors.Join(
 		wrapf(attributesErr, "data table %q: list its attributes", name),

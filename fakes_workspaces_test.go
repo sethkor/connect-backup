@@ -63,6 +63,9 @@ func (f *fakeConnect) DescribeWorkspace(_ context.Context, in *connect.DescribeW
 	if err := f.errs["DescribeWorkspace"]; err != nil {
 		return nil, err
 	}
+	if err := f.describedAgain("DescribeWorkspace", in.WorkspaceId); err != nil {
+		return nil, err
+	}
 	if f.noNewerTypeInAnswer {
 		return &connect.DescribeWorkspaceOutput{}, nil
 	}
@@ -116,6 +119,14 @@ func (f *fakeConnect) ListWorkspaceMedia(_ context.Context, in *connect.ListWork
 	}}, nil
 }
 
+// associatedArn is how the routing profile's association names its workspace, by ARN alone, or not at all
+func (f *fakeConnect) associatedArn() *string {
+	if f.noWorkspaceInAssociation {
+		return nil
+	}
+	return aws.String(testInstanceArn + "/workspace/" + testWorkspaceID)
+}
+
 // SearchWorkspaceAssociations gives every workspace's associations, a page each: example-workspace's user and routing
 // profile
 func (f *fakeConnect) SearchWorkspaceAssociations(_ context.Context, in *connect.SearchWorkspaceAssociationsInput, _ ...func(*connect.Options)) (*connect.SearchWorkspaceAssociationsOutput, error) {
@@ -131,7 +142,7 @@ func (f *fakeConnect) SearchWorkspaceAssociations(_ context.Context, in *connect
 			ResourceName: aws.String(testAssignedUser), ResourceType: aws.String("USER"), WorkspaceId: aws.String(testWorkspaceID)}},
 		{{ResourceArn: aws.String(testInstanceArn + "/routing-profile/example"), ResourceId: aws.String("example"),
 			ResourceName: aws.String("example-routing-profile"), ResourceType: aws.String("ROUTING_PROFILE"),
-			WorkspaceId: aws.String(testWorkspaceID)}},
+			WorkspaceArn: f.associatedArn()}},
 	}, in.NextToken)
 	if err != nil {
 		return nil, err
