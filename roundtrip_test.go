@@ -625,11 +625,12 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 				return calls
 			}
 			for _, i := range []struct {
-				kind types.MediaType
-				data string
-			}{{types.MediaTypeImageLogoLightHorizontal, testLogo}, {types.MediaTypeImageLogoLightFavicon, testFavicon}} {
+				kind       types.MediaType
+				form, data string
+			}{{types.MediaTypeImageLogoLightHorizontal, "data:image/png;base64,", testLogo},
+				{types.MediaTypeImageLogoLightFavicon, "data:image/x-icon;base64,", testFavicon}} {
 				calls = append(calls, &connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: i.kind,
-					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(i.data)))})
+					MediaSource: aws.String(i.form + base64.StdEncoding.EncodeToString([]byte(i.data)))})
 			}
 			for _, p := range testWorkspacePages() {
 				calls = append(calls, &connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: p.Page,

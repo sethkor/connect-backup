@@ -126,6 +126,9 @@ func (f *fakeTarget) UpdateWorkspacePage(_ context.Context, in *connect.UpdateWo
 }
 
 func (f *fakeTarget) ImportWorkspaceMedia(_ context.Context, in *connect.ImportWorkspaceMediaInput, _ ...func(*connect.Options)) (*connect.ImportWorkspaceMediaOutput, error) {
+	if !strings.HasPrefix(aws.ToString(in.MediaSource), "data:image/") {
+		return nil, &types.InvalidRequestException{Message: aws.String("Image source must be either valid base64 data URL or a presigned S3 URL")}
+	}
 	f.writes = append(f.writes, in)
 	return &connect.ImportWorkspaceMediaOutput{}, f.workspace.errs["ImportWorkspaceMedia"]
 }

@@ -37,8 +37,8 @@ type workspaceAssociation struct {
 	ResourceType *string
 }
 
-// workspaceMedia is one of a workspace's images, its bytes as base64, which is how ImportWorkspaceMedia takes them. Data
-// is left out for an image Connect lists without a source.
+// workspaceMedia is one of a workspace's images, its bytes as base64. Data is left out for an image Connect lists
+// without a source.
 type workspaceMedia struct {
 	Type types.MediaType
 	Data []byte

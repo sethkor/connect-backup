@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
@@ -241,7 +242,7 @@ func (cr *ConnectRestore) applyWorkspace(ctx context.Context, svc ConnectAPI, m 
 				continue
 			}
 			_, err := svc.ImportWorkspaceMedia(ctx, &connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id,
-				MediaType: i.Type, MediaSource: aws.String(base64.StdEncoding.EncodeToString(i.Data))})
+				MediaType: i.Type, MediaSource: aws.String(imageURL(i.Data))})
 			failed = append(failed, wrapf(err, "could not import its image %s", i.Type))
 		}
 		part("images", errors.Join(failed...))
@@ -296,6 +297,16 @@ func (cr *ConnectRestore) setVisibility(ctx context.Context, svc ConnectAPI, id 
 		InstanceId: cr.ConnectInstanceId, WorkspaceId: id, Visibility: v,
 	})
 	return wrapf(err, "could not set its visibility to %s", v)
+}
+
+// imageURL is an image as Connect takes it, a data: URL. Its API reference says "a base64-encoded string", but Connect
+// refuses base64 alone ("Image source must be either valid base64 data URL or a presigned S3 URL", seen 2026-12-26).
+func imageURL(data []byte) string {
+	kind, _, _ := strings.Cut(http.DetectContentType(data), ";")
+	if strings.HasPrefix(kind, "text/") && bytes.Contains(data, []byte("<svg")) {
+		kind = "image/svg+xml" // text, as far as DetectContentType knows
+	}
+	return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
 // orCleared is the backed-up text want as an update takes it, where nil leaves what's there: an empty one when the
@@ -532,7 +543,7 @@ func (m *mapper) memberInstance(ctx context.Context) (string, error) {
 }
 
 // member is the kind (workspaceUser or workspaceProfile) and ID of what an association assigns the workspace to: "" for
-// any other kind, or one without an ID
+// any other kind, or one without an ID. The ARN tells the kind where Connect gives a type its API reference doesn't have.
 func (a workspaceAssociation) member() (kind, id string) {
 	resource := aws.ToString(a.ResourceArn)
 	switch aws.ToString(a.ResourceType) {
@@ -540,7 +551,7 @@ func (a workspaceAssociation) member() (kind, id string) {
 		kind = workspaceUser
 	case "ROUTING_PROFILE":
 		kind = workspaceProfile
-	case "":
+	default:
 		for _, k := range []string{workspaceUser, workspaceProfile} {
 			if strings.Contains(resource, "/"+k+"/") {
 				kind = k
