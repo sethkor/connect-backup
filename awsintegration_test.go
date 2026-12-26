@@ -121,6 +121,25 @@ var deniable = map[string]string{
 	"connect:GetTrafficDistribution":            string(TrafficDistributionGroups) + "/",
 	"connect:ListTrafficDistributionGroupUsers": string(TrafficDistributionGroups) + "/",
 	"connect:GetCrossRegionRouting":             "common/" + string(CrossRegionRouting) + ".json",
+	// The types of issue 127, data tables to extraction definitions: the role may not have been given these
+	"connect:ListDataTables":               string(DataTables) + "/",
+	"connect:DescribeDataTable":            string(DataTables) + "/",
+	"connect:ListDataTableAttributes":      string(DataTables) + "/",
+	"connect:ListDataTablePrimaryValues":   string(DataTables) + "/",
+	"connect:ListDataTableValues":          string(DataTables) + "/",
+	"connect:ListMetrics":                  string(Metrics) + "/",
+	"connect:DescribeMetric":               string(Metrics) + "/",
+	"connect:ListNotifications":            string(Notifications) + "/",
+	"connect:DescribeNotification":         string(Notifications) + "/",
+	"connect:ListWorkspaces":               string(Workspaces) + "/",
+	"connect:DescribeWorkspace":            string(Workspaces) + "/",
+	"connect:ListWorkspacePages":           string(Workspaces) + "/",
+	"connect:ListWorkspaceMedia":           string(Workspaces) + "/",
+	"connect:SearchWorkspaceAssociations":  string(Workspaces) + "/",
+	"connect:ListTestCases":                string(TestCases) + "/",
+	"connect:DescribeTestCase":             string(TestCases) + "/",
+	"connect:ListExtractionDefinitions":    string(ExtractionDefinitions) + "/",
+	"connect:DescribeExtractionDefinition": string(ExtractionDefinitions) + "/",
 	// The email channel (issue 122): the role may not have been given it yet. A queue is written without its addresses
 	"connect:SearchEmailAddresses":    string(EmailAddresses) + "/",
 	"connect:DescribeEmailAddress":    string(EmailAddresses) + "/",
@@ -228,6 +247,40 @@ func (e *awsEnv) backup(t *testing.T, name, instance string) string {
 		}
 	}
 	return path.Join(e.run, name, instance) + "/"
+}
+
+// checkUnseeded checks the backup under src has one file for each item of kind that listing the source gives, named by
+// file, and that holds reports each file holds its item. It's for a type the tests can't seed: denied, refused or with no
+// items, the rest of the check is skipped, saying so.
+func checkUnseeded[S, B any](t *testing.T, e *awsEnv, src string, kind ConnectElement, listed []S, listErr error, file func(S) string, holds func(S, B) bool) {
+	t.Helper()
+	if e.denied[string(kind)+"/"] {
+		t.Skipf("the role is denied backing up %s", kind)
+	}
+	refused := listErr != nil && featureMissing(listErr)
+	if listErr != nil && !refused {
+		t.Fatalf("list %s: %v", kind, withoutPath(listErr))
+	}
+	if files := e.keys(t, src+string(kind)+"/"); len(files) != len(listed) {
+		t.Errorf("%d files of %s in the backup, want one for each of the instance's %d", len(files), kind, len(listed))
+	}
+	if refused {
+		// The code alone: the logs are public
+		t.Skipf("the list is %v, so only that the backup goes on and has no %s is checked", withoutPath(listErr), kind)
+	}
+	if len(listed) == 0 {
+		t.Skipf("the source instance has no %s: only that its backup has none is checked", kind)
+	}
+	for i, item := range listed { // named by number: the logs are public
+		var got B
+		if err := decodeBackup(e.get(t, src+string(kind)+"/"+safeFileName(file(item))), &got); err != nil {
+			t.Errorf("%s, item %d: %v", kind, i+1, err)
+			continue
+		}
+		if !holds(item, got) {
+			t.Errorf("%s, item %d: the file doesn't hold the whole of it", kind, i+1)
+		}
+	}
 }
 
 // keys lists the object keys under prefix, without it
@@ -719,6 +772,8 @@ func TestAWSIntegration(t *testing.T) {
 			t.Errorf("the flow's current logic: %v, want %v", got, want)
 		}
 
+		checkVersionNumbersStillNeeded(ctx, t, e.connect, e.source, b.Id)
+
 		// Every version, of this flow alone
 		dest := url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "versions")}
 		cb := ConnectBackup{Svc: e.connect, TheWriter: &S3Writer{Destination: dest, Config: e.cfg, S3Client: e.s3},
@@ -880,6 +935,67 @@ func TestAWSIntegration(t *testing.T) {
 				t.Errorf("traffic distribution group %q: the file doesn't hold it, its distribution and its users", aws.ToString(g.Name))
 			}
 		}
+	})
+
+	// Data tables, custom metrics, notifications, workspaces, test cases and extraction definitions
+	// (https://github.com/sethkor/connect-backup/issues/127) aren't seeded: the role may only read them. Any the source has are checked against Connect.
+	source := ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: aws.String(e.source)}}
+	t.Run("data tables backed up", func(t *testing.T) {
+		tables, err := allPages(ctx, connect.NewListDataTablesPaginator(e.connect, &connect.ListDataTablesInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}),
+			func(o *connect.ListDataTablesOutput) []types.DataTableSummary { return o.DataTableSummaryList })
+		checkUnseeded(t, e, src, DataTables, tables, err, func(s types.DataTableSummary) string { return aws.ToString(s.Name) },
+			func(s types.DataTableSummary, b dataTableBackup) bool {
+				return aws.ToString(b.Id) == aws.ToString(s.Id) && b.Attributes != nil && b.PrimaryValues != nil && b.Values != nil
+			})
+	})
+	t.Run("custom metrics backed up", func(t *testing.T) {
+		metrics, err := allPages(ctx, connect.NewListMetricsPaginator(e.connect, &connect.ListMetricsInput{
+			InstanceId: aws.String(e.source), Type: types.MetricTypeCustomerManaged, MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListMetricsOutput) []types.MetricSummary { return o.MetricSummaryList })
+		checkUnseeded(t, e, src, Metrics, metrics, err, func(s types.MetricSummary) string { return aws.ToString(s.Id) },
+			func(s types.MetricSummary, b metricBackup) bool {
+				return aws.ToString(b.Id) == aws.ToString(s.Id) && b.MetricCalculation != nil && b.Type == types.MetricTypeCustomerManaged
+			})
+	})
+	t.Run("notifications backed up", func(t *testing.T) {
+		notifications, err := source.listNotifications(ctx)
+		checkUnseeded(t, e, src, Notifications, notifications, err, func(n types.Notification) string { return aws.ToString(n.Id) },
+			func(n, b types.Notification) bool {
+				return aws.ToString(b.Id) == aws.ToString(n.Id) && len(b.Content) > 0 && len(b.Recipients) > 0
+			})
+	})
+
+	t.Run("workspaces backed up", func(t *testing.T) {
+		workspaces, err := allPages(ctx, connect.NewListWorkspacesPaginator(e.connect, &connect.ListWorkspacesInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListWorkspacesOutput) []types.WorkspaceSummary { return o.WorkspaceSummaryList })
+		checkUnseeded(t, e, src, Workspaces, workspaces, err, func(s types.WorkspaceSummary) string { return aws.ToString(s.Name) },
+			func(s types.WorkspaceSummary, b workspaceBackup) bool {
+				return aws.ToString(b.Id) == aws.ToString(s.Id) && b.Pages != nil && b.Associations != nil && b.Media != nil
+			})
+	})
+	t.Run("test cases backed up", func(t *testing.T) {
+		cases, err := allPages(ctx, connect.NewListTestCasesPaginator(e.connect, &connect.ListTestCasesInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListTestCasesOutput) []types.TestCaseSummary { return o.TestCaseSummaryList })
+		checkUnseeded(t, e, src, TestCases, cases, err, func(s types.TestCaseSummary) string { return aws.ToString(s.Id) },
+			func(s types.TestCaseSummary, b testCaseBackup) bool {
+				return aws.ToString(b.Id) == aws.ToString(s.Id) && aws.ToString(b.Content) != ""
+			})
+	})
+	t.Run("extraction definitions backed up", func(t *testing.T) {
+		definitions, err := allPages(ctx, connect.NewListExtractionDefinitionsPaginator(e.connect, &connect.ListExtractionDefinitionsInput{
+			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListExtractionDefinitionsOutput) []types.ExtractionDefinitionSummary {
+			return o.ExtractionDefinitionSummaryList
+		})
+		checkUnseeded(t, e, src, ExtractionDefinitions, definitions, err,
+			func(s types.ExtractionDefinitionSummary) string { return aws.ToString(s.Name) },
+			func(s types.ExtractionDefinitionSummary, b types.ExtractionDefinition) bool {
+				return aws.ToString(b.ExtractionDefinitionId) == aws.ToString(s.ExtractionDefinitionId) && b.ExtractionConfiguration != nil
+			})
 	})
 
 	// Vocabularies (https://github.com/sethkor/connect-backup/issues/121): the seeded one, with its content, and its
@@ -3396,4 +3512,19 @@ func formWeights(items []types.EvaluationFormItem) []string {
 		}
 	}
 	return out
+}
+
+// checkVersionNumbersStillNeeded lists the flow's versions as the SDK reads them, without versionLister. Once that works
+// it says flow_version_numbers.go can go, in the log and as a notice on the run. It never fails the run: nothing's wrong.
+func checkVersionNumbersStillNeeded(ctx context.Context, t *testing.T, svc ConnectAPI, instance string, flow *string) {
+	t.Helper()
+	o, err := svc.ListContactFlowVersions(ctx, &connect.ListContactFlowVersionsInput{InstanceId: aws.String(instance),
+		ContactFlowId: flow})
+	if err != nil || len(o.ContactFlowVersionSummaryList) == 0 || aws.ToInt64(o.ContactFlowVersionSummaryList[0].Version) == 0 {
+		return
+	}
+	const done = "The SDK now reads Connect's flow version numbers itself: remove flow_version_numbers.go (its TODO)"
+	t.Log(done)
+	// On a line of its own, where GitHub Actions looks for it
+	fmt.Println("\n::notice::" + done)
 }

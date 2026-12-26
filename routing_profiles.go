@@ -41,10 +41,11 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 			queues, queuesErr := cb.routingProfileQueues(ctx, id)
 			manual, manualErr := cb.routingProfileManualQueues(ctx, id)
 			var gone error
-			for _, listErr := range []error{queuesErr, manualErr} {
-				if expected(listErr) {
-					gone = listErr
-				}
+			switch {
+			case expected(queuesErr):
+				gone = queuesErr
+			case expected(manualErr) && cb.routingProfileGone(ctx, v.Id):
+				gone = manualErr
 			}
 			if gone != nil {
 				errs = append(errs, cb.describeFailed(RoutingProfiles, gone, "routing profile %q", name))
@@ -71,6 +72,17 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 		errs = append(errs, cb.done(RoutingProfiles, wrapf(err, "list routing profiles")))
 	}
 	return errors.Join(errs...)
+}
+
+// routingProfileGone reports whether Connect no longer finds the routing profile id. It's asked when the list of manual
+// assignment queues, a proficiency routing feature, says not found: were that ever the answer for a profile that's still
+// there, taking it as deleted would leave the profile out of a backup that succeeds. Unless the profile is known to be
+// gone, the list has failed.
+func (cb ConnectBackup) routingProfileGone(ctx context.Context, id *string) bool {
+	_, err := cb.Svc.DescribeRoutingProfile(ctx, &connect.DescribeRoutingProfileInput{
+		InstanceId: cb.ConnectInstance.Id, RoutingProfileId: id,
+	})
+	return expected(err)
 }
 
 type backupRoutingProfileQueueSummary struct {

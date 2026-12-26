@@ -33,8 +33,8 @@ const promptAudioTimeout = 2 * time.Minute
 // maxPromptAudio caps one prompt's audio, in bytes: Connect takes prompt files up to 50 MB. Tests lower it.
 var maxPromptAudio int64 = 50 << 20
 
-// promptAudioHTTP downloads prompt audio. It follows no redirects: a presigned S3 URL answers itself, and a redirect's
-// error would carry the URL. Tests replace its Transport.
+// promptAudioHTTP downloads prompt audio, and workspaces' images (workspaces.go). It follows no redirects: a presigned
+// S3 URL answers itself, and a redirect's error would carry the URL. Tests replace its Transport.
 var promptAudioHTTP = &http.Client{
 	Timeout:       promptAudioTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -49,7 +49,7 @@ type promptAudio struct {
 }
 
 // audioWriter is a Writer that can keep a prompt's audio next to the prompt's JSON. FileWriter and S3Writer are;
-// StdoutWriter isn't, so a backup to stdout writes the prompts' JSON only and downloads no audio.
+// StdoutWriter and NDJSONWriter aren't, so a backup to stdout writes the prompts' JSON only and downloads no audio.
 type audioWriter interface {
 	writePromptAudio(name string, audio promptAudio) error
 }
@@ -114,14 +114,32 @@ func (cb ConnectBackup) backupPromptAudio(ctx context.Context, prompt types.Prom
 
 // downloadPromptAudio fetches the audio at presigned, a GetPromptFile URL. No error it returns holds the URL.
 func downloadPromptAudio(ctx context.Context, presigned string) (promptAudio, error) {
+	d, err := download(ctx, presigned, maxPromptAudio, "a prompt")
+	if err != nil {
+		return promptAudio{}, err
+	}
+	extn, contentType := audioType(d.urlPath, d.contentType)
+	return promptAudio{data: d.data, extn: extn, contentType: contentType}, nil
+}
+
+// downloaded is what download fetched: its bytes, the content type the answer gave and the URL's path
+type downloaded struct {
+	data        []byte
+	contentType string
+	urlPath     string
+}
+
+// download fetches what's at presigned, a link Connect gave for a prompt's audio or a workspace's image, limit bytes at
+// most. what names it in the error for more ("a prompt"). No error it returns holds the URL.
+func download(ctx context.Context, presigned string, limit int64, what string) (downloaded, error) {
 	u, err := url.Parse(presigned)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		// url.Parse's error quotes the URL, so it isn't passed on
-		return promptAudio{}, errors.New("the presigned URL from Connect isn't an https URL")
+		return downloaded{}, errors.New("the presigned URL from Connect isn't an https URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return promptAudio{}, redact(err, presigned)
+		return downloaded{}, redact(err, presigned)
 	}
 	resp, err := promptAudioHTTP.Do(req)
 	if err != nil {
@@ -129,32 +147,30 @@ func downloadPromptAudio(ctx context.Context, presigned string) (promptAudio, er
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err // its message quotes the URL
 		}
-		return promptAudio{}, redact(err, presigned)
+		return downloaded{}, redact(err, presigned)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	// S3's error body names the bucket and key and may echo the request, so only the status is kept
 	if resp.StatusCode != http.StatusOK {
-		return promptAudio{}, fmt.Errorf("HTTP status %d", resp.StatusCode)
+		return downloaded{}, fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
-	if resp.ContentLength > maxPromptAudio {
-		return promptAudio{}, fmt.Errorf("%d bytes, more than the %d a prompt can be", resp.ContentLength, maxPromptAudio)
+	if resp.ContentLength > limit {
+		return downloaded{}, fmt.Errorf("%d bytes, more than the %d %s can be", resp.ContentLength, limit, what)
 	}
-	// A known length sizes the buffer once: growing it by doubling would take up to three times the audio (a Lambda's
+	// A known length sizes the buffer once: growing it by doubling would take up to three times its size (a Lambda's
 	// memory). ReadFrom wants bytes.MinRead free before each read, so that's added, or the last read would grow it.
 	var buf bytes.Buffer
 	if resp.ContentLength > 0 {
 		buf.Grow(int(resp.ContentLength) + bytes.MinRead)
 	}
-	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, maxPromptAudio+1)); err != nil {
-		return promptAudio{}, redact(err, presigned)
+	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, limit+1)); err != nil {
+		return downloaded{}, redact(err, presigned)
 	}
-	data := buf.Bytes()
-	if int64(len(data)) > maxPromptAudio {
-		return promptAudio{}, fmt.Errorf("more than the %d bytes a prompt can be", maxPromptAudio)
+	if int64(buf.Len()) > limit {
+		return downloaded{}, fmt.Errorf("more than the %d bytes %s can be", limit, what)
 	}
-	extn, contentType := audioType(u.Path, resp.Header.Get("Content-Type"))
-	return promptAudio{data: data, extn: extn, contentType: contentType}, nil
+	return downloaded{data: buf.Bytes(), contentType: resp.Header.Get("Content-Type"), urlPath: u.Path}, nil
 }
 
 // redact returns err's message with the presigned URL and its query (the signature) taken out, as a new error: it

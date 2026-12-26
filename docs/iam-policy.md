@@ -69,6 +69,16 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListEvaluationForms
                 - connect:ListDefaultVocabularies
                 - connect:SearchEmailAddresses # needs the instance, and connect:DescribeEmailAddress below
+                - connect:ListDataTables
+                - connect:ListMetrics
+                - connect:ListNotifications
+                - connect:ListWorkspaces
+                - connect:SearchWorkspaceAssociations
+                - connect:ListExtractionDefinitions
+                # AWS's list of Connect's actions has neither of these, nor an ARN for a test case: instance/* covers one
+                # beneath the instance
+                - connect:ListTestCases
+                - connect:DescribeTestCase
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
             - Effect: Allow
@@ -179,6 +189,36 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:DescribeEmailAddress
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/email-address/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/email-address/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeDataTable
+                - connect:ListDataTableAttributes
+                - connect:ListDataTablePrimaryValues
+                - connect:ListDataTableValues
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/data-table/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/data-table/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeMetric # a metric's saved definition too, as <metric ID>:$SAVED
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/metric/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/metric/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeNotification
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/notification/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/notification/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeWorkspace
+                - connect:ListWorkspacePages
+                - connect:ListWorkspaceMedia
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/workspace/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/workspace/*"
+            - Effect: Allow
+              Action:
+                - connect:DescribeExtractionDefinition
+              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/extraction-definition/*"
+#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/extraction-definition/*"
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:

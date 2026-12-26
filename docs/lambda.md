@@ -71,5 +71,5 @@ the error it returned as a line of its own, which isn't in this format.
 To count failed items in an alarm or query, match `outcome` = `failed`, not `level` = `ERROR`: a failed backup also logs
 one `ERROR` line holding all its failures, and a bad setting or destination is an `ERROR` too. A backup that failed before
 its first item (the instance wasn't found, say) has a `Summary` of zeros, and one that couldn't list what other items
-refer to (the email addresses queues name, the flows of phone numbers) fails with no `failed` item, so to catch every failed run, alarm on the
+refer to (the flows of phone numbers) fails with no `failed` item, so to catch every failed run, alarm on the
 function's `Errors` metric.

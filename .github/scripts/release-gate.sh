@@ -3,9 +3,12 @@
 # inside release.yml are green for the commit it's about to release:
 #   - zizmor and CodeQL: their own run on master (push or Run workflow) for that exact commit; both run on every push
 #     to master, with no path filters.
-#   - Integration (AWS): its newest run on master (push or Run workflow) for that commit, or for an earlier master
-#     commit from which only *.md files changed (docs can't change its result).
-# A run still queued or running fails the gate too: release once it passes.
+#   - Integration (AWS): its newest finished run on master (push or Run workflow) for that commit, or for an earlier
+#     master commit from which only *.md files changed (docs can't change its result). A newer run of the same code
+#     that's still queued or running is passed over, so a docs-only merge doesn't hold up a release of code that has
+#     passed. One that finished any other way than success is never passed over, whatever passed before it: the same
+#     code has failed since, so re-run it. Nor is an unfinished re-run, whose earlier attempt's result it hides.
+# Otherwise a run still queued or running fails the gate too: release once it passes.
 # release.yml runs it in its version job with the job's token; it only reads, so it can also be run by hand with any
 # gh login that can read the repository: .github/scripts/release-gate.sh sethkor/connect-backup "$(git rev-parse HEAD)"
 set -euo pipefail
@@ -17,11 +20,11 @@ failed=0
 fail() { echo "::error::$*"; failed=1; }
 
 # runs WORKFLOW_FILE [QUERY]: the workflow's runs on master from a push or Run workflow, newest first, one per line:
-# head_sha status conclusion html_url
+# head_sha status conclusion html_url run_attempt
 runs() {
   gh api "repos/$repo/actions/workflows/$1/runs?branch=master&per_page=30${2:+&$2}" --jq '.workflow_runs[]
     | select(.event == "push" or .event == "workflow_dispatch")
-    | [.head_sha, .status, (.conclusion // "none"), .html_url] | @tsv'
+    | [.head_sha, .status, (.conclusion // "none"), .html_url, .run_attempt] | @tsv'
 }
 
 # verdict NAME STATUS CONCLUSION URL SHA: fails unless the run completed successfully.
@@ -47,11 +50,11 @@ for wf in zizmor.yml:zizmor codeql.yml:CodeQL; do
     fail "no $name run on master for $sha (.github/workflows/$file); run it with Run workflow on master, then release"
     continue
   fi
-  IFS=$'\t' read -r _ status conclusion url <<<"$run"
+  IFS=$'\t' read -r _ status conclusion url _ <<<"$run"
   verdict "$name" "$status" "$conclusion" "$url" "$sha"
 done
 
-# Integration (AWS): the newest run whose commit is this one, or an ancestor with only *.md changed since.
+# Integration (AWS): the newest finished run whose commit is this one, or an ancestor with only *.md changed since.
 # docs_only_since BASE: 0 if BASE is SHA or an ancestor of it with only *.md files changed between them (a rename
 # counts by both names), 1 if not, 2 if GitHub couldn't be asked (an error, never read as "not docs-only").
 docs_only_since() {
@@ -66,11 +69,12 @@ docs_only_since() {
 }
 found=""
 seen=""
+unfinished="" # the newest run of this code, when it's passed over
 if ! list=$(runs integration-aws.yml); then
   fail "couldn't list the Integration (AWS) runs"
   exit 1
 fi
-while IFS=$'\t' read -r head status conclusion url; do
+while IFS=$'\t' read -r head status conclusion url attempt; do
   [ -n "$head" ] || continue
   seen+="${seen:+, }${head:0:12} $status/$conclusion"
   rc=0
@@ -80,14 +84,22 @@ while IFS=$'\t' read -r head status conclusion url; do
     exit 1
   fi
   if [ "$rc" = 0 ]; then
-    found=1
     note=$sha
     [ "$head" = "$sha" ] || note="$head (only *.md changed from it to $sha)"
+    if [ "$status" != completed ] && [ "$attempt" = 1 ]; then
+      echo "Integration (AWS): the run for $note hasn't finished ($status, $url); looking for an earlier one of the same code"
+      unfinished=${unfinished:-"$status, $url"}
+      continue
+    fi
+    found=1
     verdict "Integration (AWS)" "$status" "$conclusion" "$url" "$note"
     break
   fi
 done <<<"$list"
-if [ -z "$found" ]; then
+if [ -z "$found" ] && [ -n "$unfinished" ]; then
+  fail "the Integration (AWS) run for $sha or a docs-only ancestor of it is still running ($unfinished), and no earlier" \
+    "run of the same code has finished; release once it passes"
+elif [ -z "$found" ]; then
   fail "no Integration (AWS) run on master for $sha or a docs-only ancestor of it (newest runs: ${seen:-none});" \
     "run it with Run workflow on master, then release"
 fi

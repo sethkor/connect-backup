@@ -25,6 +25,12 @@ var incompleteItems = map[string]ConnectElement{
 	"SearchEmailAddresses":              Queues,
 	"ListTrafficDistributionGroupUsers": TrafficDistributionGroups,
 	"ListContactFlows":                  PhoneNumbers, // their flows' names
+	"ListDataTableAttributes":           DataTables,
+	"ListDataTablePrimaryValues":        DataTables,
+	"ListDataTableValues":               DataTables,
+	"ListWorkspacePages":                Workspaces,
+	"ListWorkspaceMedia":                Workspaces,
+	"SearchWorkspaceAssociations":       Workspaces,
 	"ListUseCases":                      IntegrationAssociations,
 }
 
@@ -159,7 +165,7 @@ func TestRefusedPublishedViewKeepsLastFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := &types.InvalidRequestException{Message: aws.String("refused")}
+	refused := &types.ResourceNotFoundException{Message: aws.String("refused")}
 	counts, err := backupTo(&FileWriter{BasePath: out}, failing("DescribeView published", refused))
 	if !errors.Is(err, refused) || !errors.Is(err, errKept) || counts.failed[Views] != 1 {
 		t.Errorf("Backup() = %v, %d views failed, want %v and %v, and 1", err, counts.failed[Views], refused, errKept)

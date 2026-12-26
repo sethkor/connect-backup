@@ -93,9 +93,15 @@ func TestBackupEvaluationFormDeleted(t *testing.T) {
 	}
 }
 
-// TestEvaluationFormUnionsListed walks an evaluation form's type, and the types its unions' members hold, and checks
-// every union in it is listed in unions: one that isn't would be written as its value, which can't be read back
+// TestEvaluationFormUnionsListed checks every union an evaluation form holds is listed in unions
 func TestEvaluationFormUnionsListed(t *testing.T) {
+	checkUnionsListed(t, types.EvaluationForm{})
+}
+
+// checkUnionsListed walks each value's type, and the types its unions' members hold, and checks every union in it is
+// listed in unions: one that isn't would be written as its value, which can't be read back
+func checkUnionsListed(t *testing.T, values ...any) {
+	t.Helper()
 	seen := map[reflect.Type]bool{}
 	var walk func(reflect.Type, string)
 	walk = func(rt reflect.Type, path string) {
@@ -110,7 +116,7 @@ func TestEvaluationFormUnionsListed(t *testing.T) {
 		case reflect.Interface:
 			u, ok := unions[rt]
 			if !ok {
-				t.Errorf("%s: union %s isn't listed in evaluationFormUnions", path, rt)
+				t.Errorf("%s: union %s isn't listed in unions", path, rt)
 				return
 			}
 			for name, member := range u.byName {
@@ -124,7 +130,9 @@ func TestEvaluationFormUnionsListed(t *testing.T) {
 			}
 		}
 	}
-	walk(reflect.TypeOf(types.EvaluationForm{}), "EvaluationForm")
+	for _, v := range values {
+		walk(reflect.TypeOf(v), reflect.TypeOf(v).Name())
+	}
 }
 
 // TestEvaluationFormUnionsRoundTrip writes and reads back an item of every kind each evaluation form union has, as an

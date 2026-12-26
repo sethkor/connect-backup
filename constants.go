@@ -101,4 +101,15 @@ const (
 	CrossRegionRouting        ConnectElement = "cross-region-routing"
 )
 
+// Data tables, custom metrics, notifications, workspaces, test cases and extraction definitions
+// (https://github.com/sethkor/connect-backup/issues/127), one file each
+const (
+	DataTables            ConnectElement = "data-tables"
+	Metrics               ConnectElement = "metrics"
+	Notifications         ConnectElement = "notifications"
+	Workspaces            ConnectElement = "workspaces"
+	TestCases             ConnectElement = "test-cases"
+	ExtractionDefinitions ConnectElement = "extraction-definitions"
+)
+
 type lambdaStrings []string

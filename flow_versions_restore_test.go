@@ -743,3 +743,46 @@ func TestRestoreBackupCurrentAgainRefused(t *testing.T) {
 		t.Errorf("module versions %v and aliases %v made, want none", module.versions, module.aliases)
 	}
 }
+
+// TestRestoreBackupCurrentAgainRefusedOthersMade checks that where a module's current content is refused once it names the
+// alias made, only the version of that content isn't made: another is, and the current content is put back after
+func TestRestoreBackupCurrentAgainRefusedOthersMade(t *testing.T) {
+	alias := testInstanceArn + "/contact-flow/" + testFlowID + ":" + testAliasID
+	root := goldenEdited(t, map[string][2]string{
+		"flows-module/example-module.json":         {`\"Actions\":[]`, `\"StartAction\":\"` + alias + `\",\"Actions\":[]`},
+		"flow-module-versions/example-module.json": {`\"StartAction\":\"v2\"`, `\"StartAction\":\"` + alias + `\"`},
+	})
+	file := filepath.Join(root, "flow-module-versions", "example-module.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte(`"Versions":[`), []byte(`"Versions":[{"Content":"{\"Version\":\"2019-10-30\",`+
+		`\"StartAction\":\"v1\",\"Actions\":[]}","Id":"`+testModuleID+`","Name":"example-module","Settings":"{}","Version":1},`), 1)
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
+	target.versionsOf(aws.String(targetID(testFlowID))).aliases = nil
+	module := target.versionsOf(aws.String(targetID(testModuleID)))
+	module.versions, module.aliases = nil, nil
+	target.versionErr = func(call any) error {
+		in, ok := call.(*connect.UpdateContactFlowModuleContentInput)
+		if ok && strings.Contains(aws.ToString(in.Content), targetID(testFlowID)+":") {
+			return errBoom
+		}
+		return nil
+	}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root,
+		ConnectSvc: target, RepublishVersions: true}
+	if err := cr.RestoreBackup(context.Background()); !errors.Is(err, errBoom) {
+		t.Errorf("RestoreBackup() = %v, want it to wrap %v", err, errBoom)
+	}
+	if len(module.versions) != 1 || !strings.Contains(aws.ToString(module.versions[0].content), `"v1"`) || len(module.aliases) != 0 {
+		t.Errorf("module versions %v and aliases %v made, want version 1's content alone, and no alias", module.versions,
+			module.aliases)
+	}
+	if got := aws.ToString(module.current.content); !strings.Contains(got, targetID(testFlowID)+`"`) {
+		t.Errorf("the module is left with %s, want its current content, naming the flow alone", got)
+	}
+}

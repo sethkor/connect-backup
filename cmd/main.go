@@ -45,6 +45,7 @@ type cli struct {
 	rawFlow     *bool
 	versions    *bool
 	flowName    *string
+	ndjson      *bool
 
 	restore       *kingpin.CmdClause
 	typ           *string
@@ -84,6 +85,7 @@ func newCLI() *cli {
 	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
 	c.versions = c.backup.Flag("versions", "Back up every published version of each flow and flow module, not only the versions an alias points at").Default("false").Bool()
 	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
+	c.ndjson = c.backup.Flag("ndjson", "Write to stdout as one JSON object per line (NDJSON), each naming its item's instance, type and file; not with --file or --s3").Default("false").Bool()
 
 	c.restore = app.Command("restore", "Restore a connect component, or with --all a whole backup, into --instance (the instance it came from or another)")
 	// The values and the help come from the types Restore handles, so they can't drift from it
@@ -185,7 +187,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		return 1
 	}
 	if command == c.backup.FullCommand() {
-		if err := checkBackupFlags(*c.file, *c.s3, *c.bucketOwner); err != nil {
+		if err := checkBackupFlags(*c.file, *c.s3, *c.bucketOwner, *c.ndjson); err != nil {
 			c.app.Errorf("%s", err)
 			return 1
 		}
@@ -228,6 +230,8 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 				BucketOwnerFullControl: *c.bucketOwner,
 				S3Client:               d.s3(cfg),
 			}
+		} else if *c.ndjson {
+			theWriter = &connect_backup.NDJSONWriter{}
 		}
 
 		cb := connect_backup.ConnectBackup{
@@ -377,8 +381,12 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 }
 
 // checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3, and no --file, which takes
-// precedence): no ACL applies to a file or to stdout, so the flag would be silently ignored
-func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl bool) error {
+// precedence): no ACL applies to a file or to stdout, so the flag would be silently ignored. --ndjson is refused with
+// either: it's how a backup to stdout is written.
+func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl, ndjson bool) error {
+	if ndjson && (s3 != nil || file != "") {
+		return errors.New("--ndjson applies only to a backup to stdout: use it without --file and --s3")
+	}
 	if bucketOwnerFullControl && (s3 == nil || file != "") {
 		return errors.New("--bucket-owner-full-control applies only to a backup to S3: use it with --s3 and without --file")
 	}

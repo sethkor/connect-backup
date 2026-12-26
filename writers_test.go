@@ -59,6 +59,13 @@ func TestBuildPrefix(t *testing.T) {
 		{trafficDistributionGroupBackup{TrafficDistributionGroup: &types.TrafficDistributionGroup{
 			Id: aws.String(testTDGID), Name: name}}, "traffic-distribution-groups/" + testTDGID + ".json"},
 		{crossRegionRouting{}, "common/cross-region-routing.json"},
+		{dataTableBackup{DataTable: types.DataTable{Name: name}}, "data-tables/example.json"},
+		{metricBackup{MetricDefinition: types.MetricDefinition{Id: aws.String(testMetricID), Name: name}},
+			"metrics/" + testMetricID + ".json"},
+		{types.Notification{Id: aws.String(testNotificationID)}, "notifications/" + testNotificationID + ".json"},
+		{workspaceBackup{Workspace: types.Workspace{Name: name}}, "workspaces/example.json"},
+		{testCaseBackup{TestCase: types.TestCase{Id: aws.String(testCaseID), Name: name}}, "test-cases/" + testCaseID + ".json"},
+		{types.ExtractionDefinition{Name: name}, "extraction-definitions/example.json"},
 		{types.Instance{}, "common/instance.json"},
 		{[]types.Attribute{}, "common/attributes.json"},
 		{lambdaStrings{}, "common/lambdas.json"},
@@ -128,7 +135,9 @@ func TestFileWriterInit(t *testing.T) {
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
 		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
-		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups), common,
+		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups),
+		string(DataTables), string(Metrics), string(Notifications), string(Workspaces), string(TestCases),
+		string(ExtractionDefinitions), common,
 	} {
 		fi, err := os.Stat(filepath.Join(base, testInstanceID, dir))
 		if err != nil {
@@ -318,9 +327,9 @@ func TestFileWriterModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The instance folder, its 26 child folders and the 3 files
-	if checked != 30 {
-		t.Errorf("checked %d paths, want 30", checked)
+	// The instance folder, its 32 child folders and the 3 files
+	if checked != 36 {
+		t.Errorf("checked %d paths, want 36", checked)
 	}
 }
 
@@ -468,5 +477,62 @@ func TestWriteFileChmodFailureLoggedOnce(t *testing.T) {
 	}
 	if strings.Contains(out, ".user") {
 		t.Errorf("log %q names a file", out)
+	}
+}
+
+// TestStdoutWriter checks what each kind of item prints, that a write that fails is an error, and that nothing is
+// printed after it, where it might run into an item cut short
+func TestStdoutWriter(t *testing.T) {
+	old := os.Stdout
+	t.Cleanup(func() { os.Stdout = old })
+	dir := t.TempDir()
+	stdout := func(name string) *os.File {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	closed := stdout("closed")
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tt := range map[string]struct {
+		write func(*StdoutWriter) error
+		want  string
+	}{
+		"prompt": {func(w *StdoutWriter) error { return w.write(types.Prompt{Name: aws.String("example-prompt")}) },
+			`{"Name":"example-prompt"}` + "\n"},
+		"list": {func(w *StdoutWriter) error {
+			return w.writeList("example-profile", []types.RoutingProfileQueueConfigSummary{})
+		}, "[]\n"},
+		"raw flow": {func(w *StdoutWriter) error { return w.writeFlowString("example-flow", `{"Version":"1"}`) },
+			"{\n  \"Version\": \"1\"\n}\n"},
+	} {
+		f := stdout(strings.ReplaceAll(name, " ", "-"))
+		os.Stdout = f
+		if err := tt.write(&StdoutWriter{}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+
+		w := &StdoutWriter{}
+		os.Stdout = closed
+		if err := tt.write(w); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("%s, stdout closed: error %v, want %v", name, err, os.ErrClosed)
+		}
+		os.Stdout = f
+		if err := tt.write(w); !errors.Is(err, errStreamStopped) {
+			t.Errorf("%s, after a failed write: error %v, want %v", name, err, errStreamStopped)
+		}
+
+		got, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tt.want {
+			t.Errorf("%s: printed %q, want %q", name, got, tt.want)
+		}
 	}
 }

@@ -19,6 +19,8 @@ import (
 // plain lines through the log package. The others are QuietReporter, TerminalReporter and SlogReporter: like Writer,
 // it's implemented only here. All are safe for concurrent use.
 type Reporter interface {
+	// instance says the backup of an instance starts, as a line of text
+	instance(text string)
 	// start says the backup of a resource type starts; title is its name for people
 	start(kind ConnectElement, title string)
 	// item says how one item went, and what that was, as a line of text
@@ -68,6 +70,8 @@ func summaryLines(t *tally) []string {
 // failure isn't printed when it happens: the backup returns them all, for its caller to print.
 type plainReporter struct{}
 
+func (plainReporter) instance(text string) { log.Print(text) }
+
 func (plainReporter) start(_ ConnectElement, title string) { log.Print("Backing up " + title) }
 
 func (plainReporter) item(_ ConnectElement, o outcome, text string) {
@@ -90,6 +94,7 @@ type quietReporter struct{}
 // skipped in an expected state (a flow never published, say) aren't warnings.
 func QuietReporter() Reporter { return quietReporter{} }
 
+func (quietReporter) instance(string)                      {}
 func (quietReporter) start(ConnectElement, string)         {}
 func (quietReporter) item(ConnectElement, outcome, string) {}
 func (quietReporter) summary(*tally)                       {}
@@ -106,6 +111,8 @@ type slogReporter struct{ l *slog.Logger }
 // warn and each failure at error as it happens. The summary is one info record, with the totals (zeros when nothing was
 // attempted) and, under "types", each type's counts.
 func SlogReporter(l *slog.Logger) Reporter { return slogReporter{l} }
+
+func (r slogReporter) instance(text string) { r.l.Info(text) }
 
 func (r slogReporter) start(kind ConnectElement, title string) {
 	r.l.Info("Backing up "+title, "type", string(kind))
@@ -136,8 +143,13 @@ func (r slogReporter) summary(t *tally) {
 	r.l.Info("Summary", "written", w, "failed", f, "skipped", s, slog.Group("types", types...))
 }
 
-// terminalReporter keeps one line, rewritten in place, with the counts of the type being backed up. It's rewritten with
-// a carriage return and spaces alone, which every terminal takes, Windows' older ones included.
+// progressWidth is the most columns the progress line takes. A line wider than the terminal wraps, and rewriting it would
+// leave parts of it on the screen. The standard library can't give a terminal's width, so this fits the usual narrowest,
+// 80 columns, less the last one, where some terminals wrap already.
+const progressWidth = 79
+
+// terminalReporter keeps one line, rewritten in place, with the instance's counts of the type being backed up. It's
+// rewritten with a carriage return and spaces alone, which every terminal takes, Windows' older ones included.
 type terminalReporter struct {
 	mu     sync.Mutex
 	w      io.Writer
@@ -160,13 +172,19 @@ func (r *terminalReporter) show() {
 		return
 	}
 	written, failed, skipped := r.counts.of(r.kind)
-	line := fmt.Sprintf("Backing up %s: %d written", r.title, written)
+	counts := fmt.Sprintf(": %d written", written)
 	if failed > 0 {
-		line += fmt.Sprintf(", %d failed", failed)
+		counts += fmt.Sprintf(", %d failed", failed)
 	}
 	if skipped > 0 {
-		line += fmt.Sprintf(", %d skipped", skipped)
+		counts += fmt.Sprintf(", %d skipped", skipped)
 	}
+	// Too long, the title is cut, never the counts
+	title := []rune("Backing up " + r.title)
+	if room := progressWidth - len(counts); len(title) > room {
+		title = append(title[:max(0, room-3)], []rune("...")...)
+	}
+	line := string(title) + counts
 	width := utf8.RuneCountInString(line)
 	_, _ = fmt.Fprint(r.w, "\r"+line+strings.Repeat(" ", max(0, r.width-width)))
 	r.width = width
@@ -181,6 +199,18 @@ func (r *terminalReporter) print(lines ...string) {
 	for _, line := range lines {
 		_, _ = fmt.Fprintln(r.w, line)
 	}
+}
+
+// reset forgets the counts and the types: what's backed up next counts from nothing. The caller holds mu.
+func (r *terminalReporter) reset() {
+	r.title, r.counts, r.titles = "", newTally(), map[ConnectElement]string{}
+}
+
+func (r *terminalReporter) instance(text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reset()
+	r.print(text)
 }
 
 func (r *terminalReporter) start(kind ConnectElement, title string) {
@@ -214,7 +244,6 @@ func (r *terminalReporter) message(_ slog.Level, text string) {
 func (r *terminalReporter) summary(t *tally) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// The next instance's backup counts from nothing
-	r.title, r.counts, r.titles = "", newTally(), map[ConnectElement]string{}
+	r.reset()
 	r.print(summaryLines(t)...)
 }

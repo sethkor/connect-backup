@@ -49,6 +49,8 @@ func fakeAudioServer(r *http.Request) (*http.Response, error) {
 	switch r.URL.Path {
 	case testOtherAudioPath:
 		content = testOtherAudio
+	case testLogoPath: // a workspace's image (fakes_workspaces_test.go)
+		content = testLogo
 	case testGoldenAudioPath:
 		data, err := os.ReadFile(filepath.Join(goldenBackup, "prompts", "example-prompt.wav"))
 		if err != nil {

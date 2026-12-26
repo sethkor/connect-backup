@@ -12,7 +12,9 @@
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives
   each. `--versions` saves every version, not only those an alias points at (a call and up to 256 KB each). In a
   full backup, finding them lists the flows and the modules a second time, with a call to list the aliases of each (and
-  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold their current content, as before.
+  one for its versions with `--versions`). A flow with neither has no file, and the flows' and modules' own files hold
+  their current content, as before. The summary counts flows and modules, not versions: one with versions deleted during
+  the backup has a file without them, and counts once as written and once as skipped.
 - [X] **Routing Profiles** including Routing Profile Queues, the profile's agent availability timer (in its file, as
   `DescribeRoutingProfile` gives it) and its manual assignment queues (proficiency routing's queues agents pick
   contacts from): one file per profile in `routing-profile-manual-assignment-queues/`, named for the profile's ID, as
@@ -107,6 +109,30 @@
 - [X] **Cross-region routing**, the Regions it's turned off for: `common/cross-region-routing.json`. Like the groups,
   only where the instance has it: any other instance backs up without them, even when the list of groups is denied. For
   one with a replica, or one that can't be described, a denied list is a failure.
+- [X] **Data tables**, with everything in them: one file each in `data-tables/`, the table as `DescribeDataTable` gives it,
+  its columns under `Attributes`, the key of each record under `PrimaryValues` and every value under `Values` (each `[]`
+  for none; left out when it couldn't be listed, the table then counted as failed). A value for no record is its column's
+  default. Values are written as they're stored, so a table that holds personal data puts it in the backup.
+- [X] **Custom metrics:** one file each in `metrics/`, named for the metric's ID, as `DescribeMetric` gives it: the
+  published definition (its `Status` is `PUBLISHED`), or, when it's only saved or was edited since it was published, the
+  saved one (`SAVED`), with the definition last published, if there is one, under `Published`. Connect's own metrics, the same in
+  every instance, aren't backed up.
+- [X] **Notifications:** one file each in `notifications/`, named for the notification's ID, as `DescribeNotification`
+  gives it: its text in each language, priority, expiry, and recipients by ARN (not who has read it).
+- [X] **Workspaces:** one file each in `workspaces/`, the workspace as `DescribeWorkspace` gives it, theme included, its
+  pages (the view each shows, by ARN) under `Pages`, the users and routing profiles it's assigned to, by ARN, under
+  `Associations`, and its logos and favicons under `Media`, each image's bytes as base64 (each list `[]` for none; left out
+  when it couldn't be read, the workspace then counted as failed). Connect may give an image as a link, which is
+  downloaded: that needs HTTPS out of wherever the backup runs. The link itself, which may be signed, is never written,
+  and one in the theme is written without its query.
+- [X] **Test cases:** one file each in `test-cases/`, named for the test case's ID, as `DescribeTestCase` gives it: the
+  published content (its `Status` is `PUBLISHED`), or, when it's only saved or was edited since it was published, the
+  saved one (`SAVED`), with the content last published, if there is one, under `Published`. The results of its runs aren't
+  backed up.
+- [X] **Extraction definitions**, what Connect is told to draw out of a contact: one file each in
+  `extraction-definitions/`, as `DescribeExtractionDefinition` gives it.
+- **Backed up only:** data tables, custom metrics, notifications, workspaces, test cases and extraction definitions.
+  Restore, `--all` included, doesn't put them back.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
@@ -171,6 +197,12 @@ your-connect-backup-workspace
        ├──evaluation-forms
        ├──vocabularies
        ├──traffic-distribution-groups
+       ├──data-tables
+       ├──metrics
+       ├──notifications
+       ├──workspaces
+       ├──test-cases
+       ├──extraction-definitions
        └──common
 ````
 
@@ -188,13 +220,13 @@ and a trailing `/` is kept, so `s3://bucket/prefix/a.json/` asks for `prefix/a.j
 If you wish to only backup or export a single contact flow, pass `--flow-name` and `--instance` to the backup command.
 The flow is written where a full backup of that instance puts it (`<instance-id>/flows/<name>.json` under `--file` or
 `--s3`), and so are its aliases and versions (`flow-versions/<name>.json`), when it has any.
-To stdout only the flow is printed, unless `--versions` is given.
+To stdout only the flow is printed, unless `--versions` or `--ndjson` ([below](#a-backup-to-stdout)) is given.
 
 The default behaviour is to backup every connect instance found unless you specify an instance with `--instance`
 
 ## Output
-stdout is only for what you asked for: the backup's JSON (without `--file` or `--s3`), what `restore --dry-run` would do
-and the flows `rename-flows` would rename. Everything else goes to stderr:
+stdout is only for what you asked for: the backup's JSON (without `--file` or `--s3`, [below](#a-backup-to-stdout)),
+what `restore --dry-run` would do and the flows `rename-flows` would rename. Everything else goes to stderr:
 
 - By default, a backup with `--file` or `--s3`, in a terminal, shows its progress in one line per resource type, rewritten
   in place, then a summary of what was written, failed and skipped per type. With stderr elsewhere (a pipe, a file, cron,
@@ -211,21 +243,54 @@ The exit status is the same in every mode.
 Go callers choose with `ConnectBackup.Reporter` and `ConnectRestore.Reporter` (`QuietReporter`, `TerminalReporter`,
 `SlogReporter`); unset, plain lines go through the `log` package.
 
+## A backup to stdout
+Without `--file` or `--s3`, `backup` prints each item's JSON one after another, with nothing to say which is which. For a
+script, add `--ndjson`: it prints one JSON object on each line ([NDJSON](https://github.com/ndjson/ndjson-spec)), one for
+each file `--file` would write except prompt audio, with
+
+- `instance`: the instance's ID (without `--instance`, one backup holds every instance)
+- `type`: the item's folder (`flows`, `queues`, `flows-raw`), or for a file in `common/` its name without `.json`
+  (`instance`, `lambdas`)
+- `file`: the file, under the instance's folder: `flows/Sales.json`, with `/` on Windows too
+- `item`: that file's JSON, on one line
+
+For example, with [jq](https://jqlang.org/), list the flows, then take one out as the file `--file` would have made:
+
+```
+connect-backup --instance <instance-id> backup --ndjson > backup.ndjson
+jq -r 'select(.type == "flows") | .file' backup.ndjson
+jq 'select(.file == "flows/Sales.json") | .item' backup.ndjson > Sales.json
+```
+
+With `--flow-name`, the flow's versions and aliases get a line too, when it has any. `--ndjson` is refused with `--file`
+and `--s3`.
+
+With or without `--ndjson`, check the exit status before you use the output: after a failure an item may be missing, or
+hold only the part that could be read ([below](#when-something-fails)). If stdout itself can't be written to (a full
+disk), the backup stops there: the last item may be cut short, and the exit status is non-zero. The output holds user
+records, as any backup does.
+
 ## When something fails
 A failed Connect call or write doesn't stop a backup: that item is skipped and the backup goes on with everything else.
+The exception is a backup to stdout, which stops when stdout can't be written to ([above](#a-backup-to-stdout)).
 At the end it prints a summary on stderr (files written, failed and skipped per resource type; not with `--quiet`) and,
 if anything failed, every failure with the item it was for (users, phone numbers and email addresses by ID, never by username, number or
 address). Expected states aren't failures: a flow that was saved but never published (the API can't describe it), an
 item deleted between being listed and described, a vocabulary or traffic distribution group that isn't `ACTIVE`, and
 Connect refusing an instance the list of those groups or its cross-region routing (features it doesn't have; a denied
-list only for an instance with no replica) are logged, skipped and counted as skipped. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
+list only for an instance with no replica), or its data tables, custom metrics, notifications, workspaces, test cases
+or extraction definitions (a denied list of these is a failure), are logged, skipped and counted as skipped. When Connect
+refuses one of these last lists only as an invalid request, there's a warning too, `--quiet` or not: if the instance does
+have some, please report it. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
 the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too, and so is a `rename-flows` that wasn't confirmed. `restore` stops at its first failure and exits
 non-zero.
 
 **An item only part of which could be read** (a user without its proficiencies, a view without its versions or published
-content, a queue without its quick connects or email addresses, a traffic distribution group without its agents, a phone
+content, a queue without its quick connects or email addresses, a traffic distribution group without its agents, a data table
+without its columns, keys or values, a custom metric without its published definition, a workspace
+without its pages, assignments or images, a test case without its published content, a phone
 number without its flow's name, the integration associations without one's use cases) doesn't replace the file the last
 backup wrote for it: that file is kept, even though the rest of the item may have changed since, and the item is counted
 as failed until a backup reads all of it. Where there's no file yet, what could be read is written, without the part

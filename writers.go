@@ -7,7 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/url"
@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -57,6 +58,59 @@ type S3Writer struct {
 
 type StdoutWriter struct {
 	BaseWriter
+	stream
+}
+
+// stream is how the writers that put every item in one stream write: whole items, one at a time, until a write fails.
+// That one may have cut an item short, which another would run into, so nothing more is written, and the backup is told
+// to stop. The writer can't be used again after that. It's safe for concurrent use.
+type stream struct {
+	mu     sync.Mutex
+	failed error  // the first failed write's error, a *streamError
+	stop   func() // called when a write has failed
+}
+
+// streamError is a failed write to a stream. It has a type of its own so that it stays one error, known again wherever
+// it's returned (ConnectBackup.result): withoutPath leaves it as it is, since a stream's path names no item.
+type streamError struct{ err error }
+
+func (e *streamError) Error() string { return e.err.Error() }
+func (e *streamError) Unwrap() error { return e.err }
+
+// errStreamStopped is what an item gets when an earlier one's write failed
+var errStreamStopped = errors.New("not written, since an earlier write failed")
+
+// put writes b, a whole item, to out in one Write, or gives errStreamStopped once a write has failed
+func (s *stream) put(out io.Writer, b []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		return errStreamStopped
+	}
+	if _, err := out.Write(b); err != nil {
+		s.failed = &streamError{err}
+		if s.stop != nil {
+			s.stop()
+		}
+	}
+	return s.failed
+}
+
+// onFailure has stop called when a write fails, or now if one has
+func (s *stream) onFailure(stop func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stop = stop
+	if s.failed != nil {
+		stop()
+	}
+}
+
+// failure is the first failed write's error, nil while none has
+func (s *stream) failure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed
 }
 
 type BaseWriter struct {
@@ -132,6 +186,18 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(TrafficDistributionGroups) + separator + safeFileName(*r.TrafficDistributionGroup.Id)
 	case crossRegionRouting:
 		objectPrefix = common + separator + string(CrossRegionRouting) + jsonExtn
+	case dataTableBackup:
+		objectPrefix = string(DataTables) + separator + safeFileName(*r.Name)
+	case metricBackup:
+		objectPrefix = string(Metrics) + separator + safeFileName(*r.Id)
+	case types.Notification:
+		objectPrefix = string(Notifications) + separator + safeFileName(*r.Id)
+	case workspaceBackup:
+		objectPrefix = string(Workspaces) + separator + safeFileName(*r.Name)
+	case testCaseBackup:
+		objectPrefix = string(TestCases) + separator + safeFileName(*r.Id)
+	case types.ExtractionDefinition:
+		objectPrefix = string(ExtractionDefinitions) + separator + safeFileName(*r.Name)
 	case types.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
 	case []types.Attribute:
@@ -199,7 +265,9 @@ func (fw *FileWriter) init(instance string) error {
 		string(Queues), string(SecurityProfiles), string(PhoneNumbers), string(AgentStatuses),
 		string(PredefinedAttributes), string(RoutingProfileManualQueues), string(TaskTemplates), string(Views),
 		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
-		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups), common,
+		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups),
+		string(DataTables), string(Metrics), string(Notifications), string(Workspaces), string(TestCases),
+		string(ExtractionDefinitions), common,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {
@@ -482,34 +550,30 @@ func (s3w *S3Writer) writeFlowString(fileName string, flow string) error {
 	return err
 }
 
-func (*StdoutWriter) write(result interface{}) error {
+// print writes one item's JSON and a newline to stdout
+func (w *StdoutWriter) print(json []byte) error {
+	return w.put(os.Stdout, append(json, '\n'))
+}
+
+func (w *StdoutWriter) write(result interface{}) error {
 
 	json, err := encodeBackup(result)
 
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(json))
-	return nil
+	return w.print(json)
 }
 
-func (*StdoutWriter) writeList(_ string, result interface{}) error {
-
-	json, err := encodeBackup(result)
-
-	if err != nil {
-		return err
-	}
-	fmt.Println(string(json))
-	return nil
+func (w *StdoutWriter) writeList(_ string, result interface{}) error {
+	return w.write(result)
 }
 
-func (fw *StdoutWriter) writeFlowString(_ string, flow string) error {
+func (w *StdoutWriter) writeFlowString(_ string, flow string) error {
 
 	prettyString, err := prettyJSON(flow)
-	if err == nil {
-		fmt.Println(prettyString.String())
+	if err != nil {
+		return err
 	}
-
-	return err
+	return w.print(prettyString.Bytes())
 }

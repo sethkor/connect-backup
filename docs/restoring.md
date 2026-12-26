@@ -481,12 +481,13 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
   to the instance's profile with its ID, or in another instance the one of its name; a profile with neither refuses
   the restore before any change, naming them all. Only a profile whose settings differ is updated (name, description,
   allowed and blocked IP ranges, session inactivity duration and handling; not the deprecated periodic session
-  duration). Only the settings the backup holds are compared and sent: one it leaves out, or an empty IP range list,
-  stays as the instance has it. A backed-up IP range list is added to the instance's, so a range allowed or blocked
+  duration). Only the settings the backup holds are compared: one it leaves out, or an empty IP range list, stays as
+  the instance has it, and an update sends it as it is there. A backed-up IP range list is added to the instance's, so a range allowed or blocked
   since the backup is kept; with `--remove-extras` it replaces the instance's list. Two exceptions keep access from
   changing by surprise: an instance with no allowed ranges (every address allowed) is left so, unless
   `--remove-extras` is given, when the backed-up list is put in place; and a backed-up allowed range the instance now
-  blocks isn't added back to its allowed list.
+  blocks, by itself or within a wider one, isn't added back to its allowed list. (One it blocks only part of is: Connect
+  gives blocked addresses precedence, so that part stays blocked.)
 - **Attached files configurations** are updated, per attachment scope, where the allowed extensions or the size limit
   differ.
 - **Storage configs** are restored per resource type the file holds; a resource type it doesn't hold is left alone. A

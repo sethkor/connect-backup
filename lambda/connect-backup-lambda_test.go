@@ -171,6 +171,30 @@ func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, _ *connec
 	return &connect.ListTrafficDistributionGroupsOutput{}, f.call("ListTrafficDistributionGroups")
 }
 
+func (f *fakeConnect) ListDataTables(_ context.Context, _ *connect.ListDataTablesInput, _ ...func(*connect.Options)) (*connect.ListDataTablesOutput, error) {
+	return &connect.ListDataTablesOutput{}, f.call("ListDataTables")
+}
+
+func (f *fakeConnect) ListMetrics(_ context.Context, _ *connect.ListMetricsInput, _ ...func(*connect.Options)) (*connect.ListMetricsOutput, error) {
+	return &connect.ListMetricsOutput{}, f.call("ListMetrics")
+}
+
+func (f *fakeConnect) ListNotifications(_ context.Context, _ *connect.ListNotificationsInput, _ ...func(*connect.Options)) (*connect.ListNotificationsOutput, error) {
+	return &connect.ListNotificationsOutput{}, f.call("ListNotifications")
+}
+
+func (f *fakeConnect) ListWorkspaces(_ context.Context, _ *connect.ListWorkspacesInput, _ ...func(*connect.Options)) (*connect.ListWorkspacesOutput, error) {
+	return &connect.ListWorkspacesOutput{}, f.call("ListWorkspaces")
+}
+
+func (f *fakeConnect) ListTestCases(_ context.Context, _ *connect.ListTestCasesInput, _ ...func(*connect.Options)) (*connect.ListTestCasesOutput, error) {
+	return &connect.ListTestCasesOutput{}, f.call("ListTestCases")
+}
+
+func (f *fakeConnect) ListExtractionDefinitions(_ context.Context, _ *connect.ListExtractionDefinitionsInput, _ ...func(*connect.Options)) (*connect.ListExtractionDefinitionsOutput, error) {
+	return &connect.ListExtractionDefinitionsOutput{}, f.call("ListExtractionDefinitions")
+}
+
 func (f *fakeConnect) ListViews(_ context.Context, _ *connect.ListViewsInput, _ ...func(*connect.Options)) (*connect.ListViewsOutput, error) {
 	return &connect.ListViewsOutput{}, f.call("ListViews")
 }

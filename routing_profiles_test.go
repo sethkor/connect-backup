@@ -483,3 +483,45 @@ func TestRestoreManualQueuesInChunks(t *testing.T) {
 		t.Errorf("sent %v to a call, %d in all, want 10 then 1, each once", sizes, len(sent))
 	}
 }
+
+// profileDeleted finds the routing profile when it's first described, and not after
+type profileDeleted struct {
+	*fakeConnect
+	described int
+}
+
+func (f *profileDeleted) DescribeRoutingProfile(ctx context.Context, in *connect.DescribeRoutingProfileInput, _ ...func(*connect.Options)) (*connect.DescribeRoutingProfileOutput, error) {
+	if f.described++; f.described > 1 {
+		return nil, &types.ResourceNotFoundException{Message: aws.String("not found")}
+	}
+	return f.fakeConnect.DescribeRoutingProfile(ctx, in)
+}
+
+// TestBackupRoutingProfileManualQueuesNotFound checks a "not found" from the list of a profile's manual assignment queues
+// skips the profile only when it's gone by then: one that's still there is written, and the list counted as failed
+func TestBackupRoutingProfileManualQueuesNotFound(t *testing.T) {
+	notFound := &types.ResourceNotFoundException{Message: aws.String("not found")}
+	fake := func() *fakeConnect { return failing("ListRoutingProfileManualAssignmentQueues", notFound) }
+
+	out := t.TempDir()
+	counts, err := backupTo(&FileWriter{BasePath: out}, &profileDeleted{fakeConnect: fake()})
+	if err != nil {
+		t.Fatalf("deleted: Backup() = %v, want nil: the profile is skipped", err)
+	}
+	if counts.skipped[RoutingProfiles] != 1 || counts.written[RoutingProfiles] != 0 || counts.failed[RoutingProfileManualQueues] != 0 {
+		t.Errorf("deleted: %d profiles skipped, %d written, %d lists failed, want 1, 0 and 0",
+			counts.skipped[RoutingProfiles], counts.written[RoutingProfiles], counts.failed[RoutingProfileManualQueues])
+	}
+
+	out = t.TempDir()
+	counts, err = backupTo(&FileWriter{BasePath: out}, fake())
+	if !errors.Is(err, notFound) {
+		t.Fatalf("still there: Backup() = %v, want it to wrap %v", err, notFound)
+	}
+	if counts.written[RoutingProfiles] != 1 || counts.written[RoutingProfileQueues] != 1 ||
+		counts.failed[RoutingProfileManualQueues] != 1 || counts.skipped[RoutingProfiles] != 0 {
+		t.Errorf("still there: %d profiles and %d lists of queues written, %d lists failed, %d profiles skipped, want 1, 1, 1 and 0",
+			counts.written[RoutingProfiles], counts.written[RoutingProfileQueues], counts.failed[RoutingProfileManualQueues],
+			counts.skipped[RoutingProfiles])
+	}
+}
