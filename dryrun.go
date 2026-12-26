@@ -737,3 +737,116 @@ func (d *dryRunConnect) AssociateTrafficDistributionGroupUser(_ context.Context,
 func (d *dryRunConnect) DisassociateTrafficDistributionGroupUser(_ context.Context, in *connect.DisassociateTrafficDistributionGroupUserInput, _ ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error) {
 	return dryRun(d, "DisassociateTrafficDistributionGroupUser", in, &connect.DisassociateTrafficDistributionGroupUserOutput{})
 }
+
+// The workspace calls (workspaces_restore.go). A new workspace has no pages or images, and no one can see it
+
+func (d *dryRunConnect) CreateWorkspace(_ context.Context, in *connect.CreateWorkspaceInput, _ ...func(*connect.Options)) (*connect.CreateWorkspaceOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateWorkspace", in, &connect.CreateWorkspaceOutput{WorkspaceId: id, WorkspaceArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateWorkspaceMetadata(_ context.Context, in *connect.UpdateWorkspaceMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspaceMetadataOutput, error) {
+	return dryRun(d, "UpdateWorkspaceMetadata", in, &connect.UpdateWorkspaceMetadataOutput{})
+}
+
+func (d *dryRunConnect) UpdateWorkspaceTheme(_ context.Context, in *connect.UpdateWorkspaceThemeInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspaceThemeOutput, error) {
+	return dryRun(d, "UpdateWorkspaceTheme", in, &connect.UpdateWorkspaceThemeOutput{})
+}
+
+func (d *dryRunConnect) UpdateWorkspaceVisibility(_ context.Context, in *connect.UpdateWorkspaceVisibilityInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspaceVisibilityOutput, error) {
+	return dryRun(d, "UpdateWorkspaceVisibility", in, &connect.UpdateWorkspaceVisibilityOutput{})
+}
+
+func (d *dryRunConnect) CreateWorkspacePage(_ context.Context, in *connect.CreateWorkspacePageInput, _ ...func(*connect.Options)) (*connect.CreateWorkspacePageOutput, error) {
+	return dryRun(d, "CreateWorkspacePage", in, &connect.CreateWorkspacePageOutput{})
+}
+
+func (d *dryRunConnect) UpdateWorkspacePage(_ context.Context, in *connect.UpdateWorkspacePageInput, _ ...func(*connect.Options)) (*connect.UpdateWorkspacePageOutput, error) {
+	return dryRun(d, "UpdateWorkspacePage", in, &connect.UpdateWorkspacePageOutput{})
+}
+
+// ImportWorkspaceMedia prints the image's size, not the image
+func (d *dryRunConnect) ImportWorkspaceMedia(_ context.Context, in *connect.ImportWorkspaceMediaInput, _ ...func(*connect.Options)) (*connect.ImportWorkspaceMediaOutput, error) {
+	shown := *in
+	shown.MediaSource = aws.String(fmt.Sprintf("(%d characters of base64)", len(aws.ToString(in.MediaSource))))
+	return dryRun(d, "ImportWorkspaceMedia", &shown, &connect.ImportWorkspaceMediaOutput{})
+}
+
+// associated is the answer to a call associating or disassociating arns, had each worked
+func associated(arns []string) []types.SuccessfulBatchAssociationSummary {
+	var out []types.SuccessfulBatchAssociationSummary
+	for _, a := range arns {
+		out = append(out, types.SuccessfulBatchAssociationSummary{ResourceArn: aws.String(a)})
+	}
+	return out
+}
+
+func (d *dryRunConnect) AssociateWorkspace(_ context.Context, in *connect.AssociateWorkspaceInput, _ ...func(*connect.Options)) (*connect.AssociateWorkspaceOutput, error) {
+	return dryRun(d, "AssociateWorkspace", in, &connect.AssociateWorkspaceOutput{SuccessfulList: associated(in.ResourceArns)})
+}
+
+func (d *dryRunConnect) DisassociateWorkspace(_ context.Context, in *connect.DisassociateWorkspaceInput, _ ...func(*connect.Options)) (*connect.DisassociateWorkspaceOutput, error) {
+	return dryRun(d, "DisassociateWorkspace", in, &connect.DisassociateWorkspaceOutput{SuccessfulList: associated(in.ResourceArns)})
+}
+
+func (d *dryRunConnect) DescribeWorkspace(ctx context.Context, in *connect.DescribeWorkspaceInput, opts ...func(*connect.Options)) (*connect.DescribeWorkspaceOutput, error) {
+	if isDryRunID(in.WorkspaceId) {
+		return &connect.DescribeWorkspaceOutput{Workspace: &types.Workspace{Id: in.WorkspaceId, Visibility: types.VisibilityNone}}, nil
+	}
+	return d.ConnectAPI.DescribeWorkspace(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListWorkspacePages(ctx context.Context, in *connect.ListWorkspacePagesInput, opts ...func(*connect.Options)) (*connect.ListWorkspacePagesOutput, error) {
+	if isDryRunID(in.WorkspaceId) {
+		return &connect.ListWorkspacePagesOutput{}, nil
+	}
+	return d.ConnectAPI.ListWorkspacePages(ctx, in, opts...)
+}
+
+func (d *dryRunConnect) ListWorkspaceMedia(ctx context.Context, in *connect.ListWorkspaceMediaInput, opts ...func(*connect.Options)) (*connect.ListWorkspaceMediaOutput, error) {
+	if isDryRunID(in.WorkspaceId) {
+		return &connect.ListWorkspaceMediaOutput{}, nil
+	}
+	return d.ConnectAPI.ListWorkspaceMedia(ctx, in, opts...)
+}
+
+// The calls for custom metrics, test cases and extraction definitions
+
+func (d *dryRunConnect) CreateMetric(_ context.Context, in *connect.CreateMetricInput, _ ...func(*connect.Options)) (*connect.CreateMetricOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateMetric", in, &connect.CreateMetricOutput{MetricId: id, MetricArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateMetricContent(_ context.Context, in *connect.UpdateMetricContentInput, _ ...func(*connect.Options)) (*connect.UpdateMetricContentOutput, error) {
+	return dryRun(d, "UpdateMetricContent", in, &connect.UpdateMetricContentOutput{})
+}
+
+func (d *dryRunConnect) UpdateMetricMetadata(_ context.Context, in *connect.UpdateMetricMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateMetricMetadataOutput, error) {
+	return dryRun(d, "UpdateMetricMetadata", in, &connect.UpdateMetricMetadataOutput{})
+}
+
+func (d *dryRunConnect) CreateTestCase(_ context.Context, in *connect.CreateTestCaseInput, _ ...func(*connect.Options)) (*connect.CreateTestCaseOutput, error) {
+	shown := *in
+	shown.EntryPoint, shown.Content = redactEntryPoint(in.EntryPoint), redactNumbers(in.Content)
+	shown.InitializationData = redactNumbers(in.InitializationData)
+	shown.SyntheticCustomerConfiguration = redactSynthetic(in.SyntheticCustomerConfiguration)
+	id := d.madeID()
+	return dryRun(d, "CreateTestCase", &shown, &connect.CreateTestCaseOutput{TestCaseId: id, TestCaseArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateTestCase(_ context.Context, in *connect.UpdateTestCaseInput, _ ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error) {
+	shown := *in
+	shown.EntryPoint, shown.Content = redactEntryPoint(in.EntryPoint), redactNumbers(in.Content)
+	shown.InitializationData = redactNumbers(in.InitializationData)
+	shown.SyntheticCustomerConfiguration = redactSynthetic(in.SyntheticCustomerConfiguration)
+	return dryRun(d, "UpdateTestCase", &shown, &connect.UpdateTestCaseOutput{})
+}
+
+func (d *dryRunConnect) CreateExtractionDefinition(_ context.Context, in *connect.CreateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error) {
+	id := d.madeID()
+	return dryRun(d, "CreateExtractionDefinition", in, &connect.CreateExtractionDefinitionOutput{ExtractionDefinitionId: id, ExtractionDefinitionArn: aws.String("arn:dry-run:" + *id)})
+}
+
+func (d *dryRunConnect) UpdateExtractionDefinition(_ context.Context, in *connect.UpdateExtractionDefinitionInput, _ ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error) {
+	return dryRun(d, "UpdateExtractionDefinition", in, &connect.UpdateExtractionDefinitionOutput{})
+}

@@ -93,3 +93,44 @@ func (f *fakeConnect) DescribeTestCase(_ context.Context, in *connect.DescribeTe
 	}
 	return nil, &types.ResourceNotFoundException{Message: aws.String("fake: no such test case")}
 }
+
+// testNewTestCaseID is the ID CreateTestCase gives the test case it makes
+const testNewTestCaseID = "00000000-0000-0000-0000-0000000001f9"
+
+func (f *fakeConnect) CreateTestCase(_ context.Context, in *connect.CreateTestCaseInput, _ ...func(*connect.Options)) (*connect.CreateTestCaseOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["CreateTestCase"]; err != nil {
+		return nil, err
+	}
+	if f.noNewerTypeInAnswer {
+		return &connect.CreateTestCaseOutput{}, nil
+	}
+	return &connect.CreateTestCaseOutput{TestCaseId: aws.String(testNewTestCaseID)}, nil
+}
+
+// UpdateTestCase records the call. errs can fail the one that saves content alone, as "UpdateTestCase SAVED".
+func (f *fakeConnect) UpdateTestCase(_ context.Context, in *connect.UpdateTestCaseInput, _ ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error) {
+	f.calls = append(f.calls, in)
+	if err := f.errs["UpdateTestCase "+string(in.Status)]; err != nil {
+		return nil, err
+	}
+	return &connect.UpdateTestCaseOutput{}, f.errs["UpdateTestCase"]
+}
+
+// The other instance's test cases (fakeTarget)
+
+func (f *fakeTarget) ListTestCases(context.Context, *connect.ListTestCasesInput, ...func(*connect.Options)) (*connect.ListTestCasesOutput, error) {
+	return &connect.ListTestCasesOutput{TestCaseSummaryList: summaries(f, TestCases, func(id, arn, name *string) types.TestCaseSummary {
+		return types.TestCaseSummary{Id: id, Arn: arn, Name: name}
+	})}, nil
+}
+
+func (f *fakeTarget) CreateTestCase(_ context.Context, in *connect.CreateTestCaseInput, _ ...func(*connect.Options)) (*connect.CreateTestCaseOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.CreateTestCaseOutput{TestCaseId: f.made()}, nil
+}
+
+func (f *fakeTarget) UpdateTestCase(_ context.Context, in *connect.UpdateTestCaseInput, _ ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateTestCaseOutput{}, nil
+}

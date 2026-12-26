@@ -666,6 +666,7 @@ var backupRefFields = map[ConnectElement]refFields{
 	UserHierarchyGroups:  {"", "Id", "Arn", "Name"},
 	TaskTemplates:        {"", "Id", "Arn", "Name"},
 	Views:                {"", "Id", "Arn", "Name"},
+	Workspaces:           {"", "Id", "Arn", "Name"},
 	Rules:                {"", "RuleId", "RuleArn", "Name"},
 	// Named for the flow or module they belong to
 	FlowVersions:       {"", "Id", "Arn", "Name"},
@@ -674,6 +675,10 @@ var backupRefFields = map[ConnectElement]refFields{
 	EvaluationForms: {"", "EvaluationFormId", "EvaluationFormArn", "Title"},
 	EmailAddresses:  {"", "EmailAddressId", "EmailAddressArn", "EmailAddress"},
 	Vocabularies:    {"", "Id", "Arn", "Name"},
+	Metrics:         {"", "Id", "Arn", "Name"},
+	TestCases:       {"", "Id", "Arn", "Name"},
+	// Extraction definitions have unique names; custom metrics and test cases may not, and two of one are refused
+	ExtractionDefinitions: {"", "ExtractionDefinitionId", "ExtractionDefinitionArn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -858,6 +863,14 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 				add(v.Id, v.Arn, v.Name)
 			}
 		})
+	case Workspaces:
+		err = eachPage(ctx, connect.NewListWorkspacesPaginator(m.svc, &connect.ListWorkspacesInput{
+			InstanceId: in, MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListWorkspacesOutput) {
+			for _, v := range o.WorkspaceSummaryList {
+				add(v.Id, v.Arn, v.Name)
+			}
+		})
 	case PhoneNumbers:
 		err = eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(m.svc, &connect.ListPhoneNumbersV2Input{InstanceId: in}),
 			func(o *connect.ListPhoneNumbersV2Output) {
@@ -897,6 +910,30 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 					}
 				}
 			})
+	case Metrics:
+		err = eachPage(ctx, connect.NewListMetricsPaginator(m.svc, &connect.ListMetricsInput{
+			InstanceId: in, Type: types.MetricTypeCustomerManaged, MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListMetricsOutput) {
+			for _, v := range o.MetricSummaryList {
+				add(v.Id, v.Arn, v.Name)
+			}
+		})
+	case TestCases:
+		err = eachPage(ctx, connect.NewListTestCasesPaginator(m.svc, &connect.ListTestCasesInput{
+			InstanceId: in, MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListTestCasesOutput) {
+			for _, v := range o.TestCaseSummaryList {
+				add(v.Id, v.Arn, v.Name)
+			}
+		})
+	case ExtractionDefinitions:
+		err = eachPage(ctx, connect.NewListExtractionDefinitionsPaginator(m.svc, &connect.ListExtractionDefinitionsInput{
+			InstanceId: in, MaxResults: aws.Int32(listPage),
+		}), func(o *connect.ListExtractionDefinitionsOutput) {
+			for _, v := range o.ExtractionDefinitionSummaryList {
+				add(v.ExtractionDefinitionId, v.ExtractionDefinitionArn, v.Name)
+			}
+		})
 	default:
 		return nil, fmt.Errorf("%s can't be matched by name", element)
 	}
@@ -974,6 +1011,10 @@ var arnTypes = map[string]ConnectElement{
 	"rule":                 Rules,
 	"evaluation-form":      EvaluationForms,
 	"email-address":        EmailAddresses,
+	// A custom metric's; Connect's own have names, not IDs, and are the same in every instance
+	"metric":                Metrics,
+	"test-case":             TestCases,
+	"extraction-definition": ExtractionDefinitions,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
 	"phone-number": PhoneNumbers,
 }

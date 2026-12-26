@@ -240,9 +240,26 @@ type ConnectAPI interface {
 	AssociateUserProficiencies(context.Context, *connect.AssociateUserProficienciesInput, ...func(*connect.Options)) (*connect.AssociateUserProficienciesOutput, error)
 	UpdateUserProficiencies(context.Context, *connect.UpdateUserProficienciesInput, ...func(*connect.Options)) (*connect.UpdateUserProficienciesOutput, error)
 	UpdateRoutingProfileAgentAvailabilityTimer(context.Context, *connect.UpdateRoutingProfileAgentAvailabilityTimerInput, ...func(*connect.Options)) (*connect.UpdateRoutingProfileAgentAvailabilityTimerOutput, error)
+	CreateWorkspace(context.Context, *connect.CreateWorkspaceInput, ...func(*connect.Options)) (*connect.CreateWorkspaceOutput, error)
+	UpdateWorkspaceMetadata(context.Context, *connect.UpdateWorkspaceMetadataInput, ...func(*connect.Options)) (*connect.UpdateWorkspaceMetadataOutput, error)
+	UpdateWorkspaceTheme(context.Context, *connect.UpdateWorkspaceThemeInput, ...func(*connect.Options)) (*connect.UpdateWorkspaceThemeOutput, error)
+	UpdateWorkspaceVisibility(context.Context, *connect.UpdateWorkspaceVisibilityInput, ...func(*connect.Options)) (*connect.UpdateWorkspaceVisibilityOutput, error)
+	CreateWorkspacePage(context.Context, *connect.CreateWorkspacePageInput, ...func(*connect.Options)) (*connect.CreateWorkspacePageOutput, error)
+	UpdateWorkspacePage(context.Context, *connect.UpdateWorkspacePageInput, ...func(*connect.Options)) (*connect.UpdateWorkspacePageOutput, error)
+	ImportWorkspaceMedia(context.Context, *connect.ImportWorkspaceMediaInput, ...func(*connect.Options)) (*connect.ImportWorkspaceMediaOutput, error)
+	AssociateWorkspace(context.Context, *connect.AssociateWorkspaceInput, ...func(*connect.Options)) (*connect.AssociateWorkspaceOutput, error)
+	DisassociateWorkspace(context.Context, *connect.DisassociateWorkspaceInput, ...func(*connect.Options)) (*connect.DisassociateWorkspaceOutput, error)
 	UpdateTrafficDistribution(context.Context, *connect.UpdateTrafficDistributionInput, ...func(*connect.Options)) (*connect.UpdateTrafficDistributionOutput, error)
 	AssociateTrafficDistributionGroupUser(context.Context, *connect.AssociateTrafficDistributionGroupUserInput, ...func(*connect.Options)) (*connect.AssociateTrafficDistributionGroupUserOutput, error)
 	DisassociateTrafficDistributionGroupUser(context.Context, *connect.DisassociateTrafficDistributionGroupUserInput, ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error)
+
+	CreateMetric(context.Context, *connect.CreateMetricInput, ...func(*connect.Options)) (*connect.CreateMetricOutput, error)
+	UpdateMetricContent(context.Context, *connect.UpdateMetricContentInput, ...func(*connect.Options)) (*connect.UpdateMetricContentOutput, error)
+	UpdateMetricMetadata(context.Context, *connect.UpdateMetricMetadataInput, ...func(*connect.Options)) (*connect.UpdateMetricMetadataOutput, error)
+	CreateTestCase(context.Context, *connect.CreateTestCaseInput, ...func(*connect.Options)) (*connect.CreateTestCaseOutput, error)
+	UpdateTestCase(context.Context, *connect.UpdateTestCaseInput, ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error)
+	CreateExtractionDefinition(context.Context, *connect.CreateExtractionDefinitionInput, ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error)
+	UpdateExtractionDefinition(context.Context, *connect.UpdateExtractionDefinitionInput, ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

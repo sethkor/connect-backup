@@ -69,7 +69,7 @@ func targetChildHours() []objectRef {
 var (
 	restorable = []ConnectElement{HoursOfOperation, UserHierarchyGroups, Flows, Queues, RoutingProfiles, Users,
 		QuickConnects, FlowModules, SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views,
-		EvaluationForms, Rules, Vocabularies, EmailAddresses}
+		EvaluationForms, Rules, Vocabularies, EmailAddresses, Metrics, ExtractionDefinitions, TestCases, Workspaces}
 	notRestorable = []ConnectElement{Prompts, PhoneNumbers}
 )
 
@@ -99,7 +99,9 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 		"UpdateSecurityProfile", "UpdateContactFlowContent", "UpdatePhoneNumberMetadata", "AssociatePhoneNumberContactFlow",
 		"UpdatePrompt", "UpdateAuthenticationProfile", "UpdateTaskTemplate", "UpdateViewMetadata", "UpdateViewContent",
 		"UpdateEvaluationForm", "ActivateEvaluationForm", "UpdateRule", "AssociateDefaultVocabulary", "UpdateEmailAddressMetadata",
-		"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig", "AssociateQueueEmailAddresses"} {
+		"AssociateEmailAddressAlias", "UpdateQueueOutboundEmailConfig", "AssociateQueueEmailAddresses",
+		"UpdateMetricContent", "UpdateMetricMetadata", "UpdateExtractionDefinition", "UpdateTestCase",
+		"UpdateWorkspaceMetadata", "ImportWorkspaceMedia", "UpdateWorkspacePage", "AssociateWorkspace", "UpdateWorkspaceVisibility"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s in %q", want, names)
 		}
@@ -185,8 +187,11 @@ func TestRestoreBackupIntoAnotherInstance(t *testing.T) {
 	if n := strings.Count(strings.Join(names, " "), "ActivateEvaluationForm"); n != 1 {
 		t.Errorf("%d evaluation forms activated, want 1: %q", n, names)
 	}
-	// Rules after the forms an automated evaluation can name, and after the flows a task starts
-	for _, pair := range [][2]string{{"UpdateEvaluationForm", "UpdateRule"}, {"UpdateContactFlowContent", "UpdateRule"}} {
+	// Rules after the forms an automated evaluation can name, the flows a task starts and the extraction definitions; test
+	// cases after the flows; custom metrics after the queues
+	for _, pair := range [][2]string{{"UpdateEvaluationForm", "UpdateRule"}, {"UpdateContactFlowContent", "UpdateRule"},
+		{"UpdateContactFlowContent", "UpdateTestCase"}, {"UpdateQueueName", "UpdateMetricContent"},
+		{"UpdateExtractionDefinition", "UpdateRule"}} {
 		if i, j := slices.Index(names, pair[0]), slices.Index(names, pair[1]); i > j {
 			t.Errorf("%s before %s: %q", pair[1], pair[0], names)
 		}
@@ -250,7 +255,10 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 		"CreateUser", "CreateQuickConnect", "CreateContactFlowModule", "CreateQuickConnect", "CreateQuickConnect",
 		"CreateContactFlowModuleVersion", "CreateContactFlowModuleAlias", "CreateContactFlowVersion",
 		"CreateContactFlowVersion", "CreateContactFlowAlias", "CreateContactFlowAlias",
-		"CreateEvaluationForm", "CreateEvaluationForm", "CreateRule", "CreateRule"}
+		"CreateEvaluationForm", "CreateEvaluationForm", "CreateMetric", "CreateMetric", "CreateMetric",
+		"CreateExtractionDefinition", "CreateExtractionDefinition", "CreateTestCase", "CreateTestCase", "CreateTestCase",
+		"CreateRule", "CreateRule",
+		"CreateWorkspace", "CreateWorkspace", "CreateWorkspacePage"} // its HOME page is there, so it's updated
 	if !slices.Equal(creates, want) {
 		t.Errorf("made %q, want %q", creates, want)
 	}
@@ -332,8 +340,23 @@ func TestRestoreBackupCreateMissing(t *testing.T) {
 					t.Errorf("rule made with flow and user %q, want the ones made, %q", got, want)
 				}
 			}
-		case *connect.UpdateRuleInput, *connect.UpdateEvaluationFormInput:
-			t.Errorf("%T: a rule or form this restore made was restored again", in)
+		case *connect.AssociateWorkspaceInput:
+			want := []string{targetInstanceArn + "/agent/" + made["CreateUserInput"],
+				targetInstanceArn + "/routing-profile/" + made["CreateRoutingProfileInput"]}
+			if !slices.Equal(in.ResourceArns, want) {
+				t.Errorf("workspace assigned to %q, want the user and routing profile made, %q", in.ResourceArns, want)
+			}
+		case *connect.CreateTestCaseInput:
+			if got := aws.ToString(in.EntryPoint.ChatEntryPointParameters.FlowId); got != made["CreateContactFlowInput"] {
+				t.Errorf("test case made to start at flow %s, want the one made, %s", got, made["CreateContactFlowInput"])
+			}
+		case *connect.UpdateMetricContentInput:
+			// The edited metric's saved definition alone: the others were made whole
+			if !strings.HasSuffix(aws.ToString(in.MetricId), metricSaved) {
+				t.Errorf("metric %s, which this restore made, was restored again", aws.ToString(in.MetricId))
+			}
+		case *connect.UpdateRuleInput, *connect.UpdateEvaluationFormInput, *connect.UpdateExtractionDefinitionInput:
+			t.Errorf("%T: a rule, form or extraction definition this restore made was restored again", in)
 		case *connect.ActivateEvaluationFormInput:
 			// The first form made, the active one (the backup's files are read in name order)
 			if in.EvaluationFormVersion != 1 {
@@ -462,7 +485,9 @@ func TestRestoreBackupDryRun(t *testing.T) {
 	}
 	for _, want := range []string{"would call CreateQueue ", "would call UpdateContactFlowContent ",
 		"would call CreateQuickConnect ", "would call CreateEvaluationForm ", "would call ActivateEvaluationForm ",
-		"would call CreateRule ", "would call CreateVocabulary ", "would call AssociateDefaultVocabulary ",
+		"would call CreateRule ", "would call CreateMetric ", "would call CreateExtractionDefinition ",
+		"would call CreateTestCase ", "would call CreateWorkspace ", "would call CreateWorkspacePage ",
+		"would call CreateVocabulary ", "would call AssociateDefaultVocabulary ",
 		"would call CreateEmailAddress ", "would call AssociateEmailAddressAlias ",
 		"would call UpdateQueueOutboundEmailConfig ", "email addresses with backup ID " + testEmailID + ": backup ", `quick connects "example-quick-connect": backup ` + testQuickID + " → made as " + dryRunIDPrefix} {
 		if !strings.Contains(out.String(), want) {

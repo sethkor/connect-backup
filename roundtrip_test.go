@@ -2,6 +2,7 @@ package connect_backup
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -576,6 +577,142 @@ var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, 
 			return calls
 		}
 		t.Fatalf("no view in the source for %s", file)
+		return nil
+	},
+	// The fresh instance's workspaces are the source's already, so in place nothing is written. A new one is hidden while
+	// its images, pages and assignments are put in, never with the theme's link to the source's image.
+	Workspaces: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		if newName == "" {
+			return nil
+		}
+		in, id := aws.String(testInstanceID), aws.String(testNewWorkspaceID)
+		for _, w := range testWorkspaces() {
+			if aws.ToString(w.Name)+jsonExtn != file {
+				continue
+			}
+			calls := []interface{}{&connect.CreateWorkspaceInput{InstanceId: in, Name: aws.String(newName),
+				Description: w.Description, Title: w.Title, Tags: restoredTags(w.Tags)},
+				&connect.UpdateWorkspaceVisibilityInput{InstanceId: in, WorkspaceId: id, Visibility: types.VisibilityNone}}
+			if aws.ToString(w.Id) != testWorkspaceID {
+				return calls
+			}
+			for _, i := range []struct {
+				kind types.MediaType
+				data string
+			}{{types.MediaTypeImageLogoLightHorizontal, testLogo}, {types.MediaTypeImageLogoLightFavicon, testFavicon}} {
+				calls = append(calls, &connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: i.kind,
+					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(i.data)))})
+			}
+			for _, p := range testWorkspacePages() {
+				calls = append(calls, &connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: p.Page,
+					ResourceArn: p.ResourceArn, InputData: p.InputData, Slug: p.Slug})
+			}
+			return append(calls, &connect.AssociateWorkspaceInput{InstanceId: in, WorkspaceId: id, ResourceArns: []string{
+				testInstanceArn + "/agent/" + testUserID, testInstanceArn + "/routing-profile/" + testProfileID}},
+				&connect.UpdateWorkspaceVisibilityInput{InstanceId: in, WorkspaceId: id, Visibility: w.Visibility})
+		}
+		t.Fatalf("no workspace in the source for %s", file)
+		return nil
+	},
+	// An edited metric's published definition is written first, and its saved one after it
+	Metrics: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, fm := range testMetrics() {
+			if aws.ToString(fm.saved.Id)+jsonExtn != file {
+				continue
+			}
+			contents := []*types.MetricDefinition{fm.saved}
+			if fm.published != nil {
+				contents = []*types.MetricDefinition{fm.published}
+				if !sameMetric(*fm.saved, *fm.published) {
+					contents = append(contents, fm.saved)
+				}
+			}
+			in := aws.String(testInstanceID)
+			var calls []interface{}
+			id := aws.ToString(fm.saved.Id)
+			if newName != "" {
+				d := contents[0]
+				calls = append(calls, &connect.CreateMetricInput{InstanceId: in, Name: aws.String(newName), Description: d.Description,
+					MetricCalculation: d.MetricCalculation, Unit: d.Unit, PositiveTrendIndicator: d.PositiveTrendIndicator,
+					Status: d.Status, Tags: d.Tags})
+				contents, id = contents[1:], testNewMetricID
+			}
+			for _, d := range contents {
+				name, metricID := d.Name, aws.String(id)
+				if newName != "" {
+					name = aws.String(newName)
+				}
+				if d.Status == types.MetricStatusSaved {
+					metricID = aws.String(id + ":$SAVED")
+				}
+				calls = append(calls, &connect.UpdateMetricContentInput{InstanceId: in, MetricId: metricID,
+					MetricCalculation: d.MetricCalculation, Unit: d.Unit, PositiveTrendIndicator: d.PositiveTrendIndicator},
+					&connect.UpdateMetricMetadataInput{InstanceId: in, MetricId: metricID, Name: name, Description: d.Description})
+			}
+			if newName == "" {
+				calls = append(calls, &connect.TagResourceInput{ResourceArn: aws.String(testInstanceArn + "/metric/" + id),
+					Tags: fm.saved.Tags})
+			}
+			return calls
+		}
+		t.Fatalf("no metric in the source for %s", file)
+		return nil
+	},
+	// An edited test case's published content is written first, and its saved one after it
+	TestCases: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, fc := range testTestCases() {
+			if aws.ToString(fc.saved.Id)+jsonExtn != file {
+				continue
+			}
+			contents := []*types.TestCase{fc.saved}
+			if fc.published != nil {
+				contents = []*types.TestCase{fc.published}
+				if !sameTestCase(*fc.saved, *fc.published) {
+					contents = append(contents, fc.saved)
+				}
+			}
+			in := aws.String(testInstanceID)
+			var calls []interface{}
+			id := fc.saved.Id
+			if newName != "" {
+				c := contents[0]
+				calls = append(calls, &connect.CreateTestCaseInput{InstanceId: in, Name: aws.String(newName),
+					Description: c.Description, Content: c.Content, EntryPoint: c.EntryPoint,
+					InitializationData: c.InitializationData, Status: c.Status, Tags: c.Tags})
+				contents, id = contents[1:], aws.String(testNewTestCaseID)
+			}
+			for _, c := range contents {
+				name := c.Name
+				if newName != "" {
+					name = aws.String(newName)
+				}
+				calls = append(calls, &connect.UpdateTestCaseInput{InstanceId: in, TestCaseId: id, Name: name,
+					Description: c.Description, Content: c.Content, EntryPoint: c.EntryPoint,
+					InitializationData: c.InitializationData, Status: c.Status})
+			}
+			if newName == "" {
+				calls = append(calls, &connect.TagResourceInput{ResourceArn: fc.saved.Arn, Tags: fc.saved.Tags})
+			}
+			return calls
+		}
+		t.Fatalf("no test case in the source for %s", file)
+		return nil
+	},
+	ExtractionDefinitions: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {
+		for _, d := range testExtractionDefinitions() {
+			if aws.ToString(d.Name)+jsonExtn != file {
+				continue
+			}
+			in := aws.String(testInstanceID)
+			if newName != "" {
+				return []interface{}{&connect.CreateExtractionDefinitionInput{InstanceId: in, Name: aws.String(newName),
+					Display: d.Display, ExtractionConfiguration: d.ExtractionConfiguration}}
+			}
+			return []interface{}{&connect.UpdateExtractionDefinitionInput{InstanceId: in,
+				ExtractionDefinitionId: d.ExtractionDefinitionId, Name: d.Name, Display: d.Display,
+				ExtractionConfiguration: d.ExtractionConfiguration}}
+		}
+		t.Fatalf("no extraction definition in the source for %s", file)
 		return nil
 	},
 	Rules: func(t *testing.T, _ *fakeConnect, newName, file string) []interface{} {

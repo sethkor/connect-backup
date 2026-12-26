@@ -113,8 +113,9 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Email addresses | Yes | Yes, but not the flow for their mail; making one needs its email domain set up |
 | Traffic distribution groups | Yes | Their distribution and agents, with `--type` only, not `--all`; never makes a group |
 | Cross-region routing | Yes | No |
-| Data tables, custom metrics, notifications | Yes | Not yet |
-| Workspaces, test cases, extraction definitions | Yes | Not yet |
+| Custom metrics, test cases, extraction definitions | Yes | Yes; never runs a test case, whose phone numbers must be the instance's |
+| Workspaces, with their pages, images and assignments | Yes | Yes |
+| Data tables, notifications | Yes | Not yet |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |
 
