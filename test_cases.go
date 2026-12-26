@@ -47,6 +47,9 @@ func (cb ConnectBackup) backupTestCase(ctx context.Context, c types.TestCaseSumm
 		if o.TestCase == nil || o.TestCase.Id == nil {
 			return nil, errors.New("no test case in the answer")
 		}
+		// Connect gives the saved content of one that has been published as PUBLISHED too (seen 2026-12-26), and a restore
+		// would then publish it
+		o.TestCase.Status = status
 		return o.TestCase, nil
 	}, c.Status == types.TestCaseStatusPublished, sameTestCase)
 	if err != nil {

@@ -251,9 +251,10 @@ the seeded view, user and routing profile, it's backed up, changed, restored in 
 deleted, as are any a stopped run left. That needs the `restore --type workspaces` actions with `--create`,
 `connect:DisassociateWorkspace` and `connect:DeleteWorkspace`: without them the check is skipped, saying so.
 Custom metrics, test cases and extraction definitions aren't seeded, but the restore checks make one of each in the source
-instance, change it, restore it and delete it. No test case is run; its restores in place are from a backup of the one
-made. Each needs its restore actions, `--create` ones included, and `connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one
-skips that check, saying so. The next run's check deletes one a stopped run left.
+instance, change it, restore it and delete it. No test case is run. The metric and the test case are backed up once
+made, and restored in place from that. Each needs its restore actions, `--create` ones included, and
+`connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one skips that
+check, saying so. The next run's check deletes one a stopped run left.
 Data tables and notifications aren't seeded either. Any you make of these six types in the source instance outside this
 repo have their backup checked (the role needs only `connect:Describe*`, `connect:List*` and `connect:Search*` for that);
 with none, only that the backup has none.

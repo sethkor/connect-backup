@@ -148,6 +148,26 @@ func (item newerItem) wait(t *testing.T, what string, ok func() (bool, error)) {
 	t.Fatalf("%s: waited a minute for %s", item.element, what)
 }
 
+// backedUpItem runs backup, one type's, into a folder of its own and reads the file it wrote for the item id into v
+func backedUpItem(t *testing.T, e *awsEnv, element ConnectElement, id string, v any, backup func(ConnectBackup) error) error {
+	t.Helper()
+	files := &FileWriter{BasePath: t.TempDir()}
+	if err := files.init(e.source); err != nil {
+		t.Fatal("the backup's folder can't be made")
+	}
+	if err := backup(ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: aws.String(e.source)}, TheWriter: files}); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(files.path, string(element), safeFileName(id)))
+	if err != nil {
+		t.Fatalf("the backup has no file for %s %s", element, id)
+	}
+	if err := decodeBackup(data, v); err != nil {
+		t.Fatalf("the backup of %s %s can't be read", element, id)
+	}
+	return nil
+}
+
 // whyRefused is an error's code, with the problems Connect names in a test case, whose content is this test's own
 func whyRefused(err error) string {
 	why := errorCode(err)
@@ -209,6 +229,21 @@ func newerTypesRestored(t *testing.T, e *awsEnv, flow string) {
 			file: func(id string) any {
 				published := metric(id, publishedSum, types.MetricStatusPublished)
 				return metricBackup{MetricDefinition: metric(id, savedSum, types.MetricStatusSaved), Published: &published}
+			},
+			backup: func(ctx context.Context, id string) (any, error) {
+				var b metricBackup
+				err := backedUpItem(t, e, Metrics, id, &b, func(cb ConnectBackup) error { return cb.backupMetrics(ctx) })
+				if err != nil {
+					return nil, err
+				}
+				if b.Status != types.MetricStatusSaved || b.MetricCalculation == nil || aws.ToString(b.MetricCalculation.Calculation) != savedSum {
+					t.Errorf("the backup's newest definition is %s, want the edited one, SAVED", b.Status)
+				}
+				if p := b.Published; p == nil || p.Status != types.MetricStatusPublished || p.MetricCalculation == nil ||
+					aws.ToString(p.MetricCalculation.Calculation) != publishedSum {
+					t.Errorf("the backup doesn't hold the published definition (any there: %t)", p != nil)
+				}
+				return b, nil
 			},
 			change: func(ctx context.Context, id string) error {
 				for _, qualifier := range []string{"", metricSaved} {
@@ -279,25 +314,17 @@ func newerTypesRestored(t *testing.T, e *awsEnv, flow string) {
 				return testCaseBackup{TestCase: testCase(id, "cbit saved", types.TestCaseStatusSaved), Published: &published}
 			},
 			backup: func(ctx context.Context, id string) (any, error) {
-				files := &FileWriter{BasePath: t.TempDir()}
-				if err := files.init(e.source); err != nil {
-					return nil, err
-				}
-				if err := (ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: in}, TheWriter: files}).backupTestCases(ctx); err != nil {
-					return nil, err
-				}
-				data, err := os.ReadFile(filepath.Join(files.path, string(TestCases), safeFileName(id)))
-				if err != nil {
-					t.Fatal("the backup has no file for the test case")
-				}
 				var b testCaseBackup
-				if err := decodeBackup(data, &b); err != nil {
-					t.Fatal("the test case's backup can't be read")
+				err := backedUpItem(t, e, TestCases, id, &b, func(cb ConnectBackup) error { return cb.backupTestCases(ctx) })
+				if err != nil {
+					return nil, err
 				}
-				if b.Status != types.TestCaseStatusSaved || !strings.Contains(aws.ToString(b.Content), `"cbit saved"`) ||
-					b.Published == nil || !strings.Contains(aws.ToString(b.Published.Content), `"cbit published"`) {
-					t.Errorf("the backup doesn't hold the saved and the published test case (newest %s, published there: %t)", b.Status,
-						b.Published != nil)
+				if b.Status != types.TestCaseStatusSaved || !strings.Contains(aws.ToString(b.Content), `"cbit saved"`) {
+					t.Errorf("the backup's newest content is %s, want the edited one, SAVED", b.Status)
+				}
+				if b.Published == nil || b.Published.Status != types.TestCaseStatusPublished ||
+					!strings.Contains(aws.ToString(b.Published.Content), `"cbit published"`) {
+					t.Errorf("the backup doesn't hold the published content (any there: %t)", b.Published != nil)
 				}
 				return b, nil
 			},

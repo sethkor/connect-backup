@@ -43,11 +43,15 @@ func (cb ConnectBackup) backupMetrics(ctx context.Context) error {
 func (cb ConnectBackup) backupMetric(ctx context.Context, m types.MetricSummary) error {
 	name := aws.ToString(m.Name)
 	both, err := describeBoth(func(saved bool) (*types.MetricDefinition, error) {
-		id := aws.ToString(m.Id)
+		id, status := aws.ToString(m.Id), types.MetricStatusPublished
 		if saved {
-			id += metricSaved
+			id, status = id+metricSaved, types.MetricStatusSaved
 		}
-		return cb.metric(ctx, id)
+		d, err := cb.metric(ctx, id)
+		if err == nil {
+			d.Status = status // the one asked for, as for a test case (backupTestCase)
+		}
+		return d, err
 	}, m.Status == types.MetricStatusPublished, sameMetric)
 	if err != nil {
 		return cb.describeFailed(Metrics, err, "describe metric %q", name)
