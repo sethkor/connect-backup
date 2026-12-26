@@ -50,7 +50,9 @@ and `--type extraction-definitions` put them back, and `restore --all` now inclu
 (https://github.com/sethkor/connect-backup/issues/257). Restore never runs a test case. A test case that names a phone
 number can't go into another instance that hasn't the number: `restore --all` passes over it, restores the rest and exits
 non-zero ([how](restoring.md#how-are-custom-metrics-test-cases-and-extraction-definitions-restored)). A rule that names
-extraction definitions can now go into another instance. The role that restores needs these types' actions in the
+extraction definitions can now go into another instance. So can anything else whose content names a custom metric, test
+case or extraction definition by ARN (a flow, module, view or task template, say): it's matched by name there, where it
+was refused before. The role that restores needs these types' actions in the
 [restore IAM table](iam-policy.md#for-a-restore-and-rename-flows). Without them, `restore --all` of a backup that holds
 any stops, or passes over the metrics and test cases it can't write. The backup's policy doesn't change.
 
