@@ -260,6 +260,14 @@ type ConnectAPI interface {
 	UpdateTestCase(context.Context, *connect.UpdateTestCaseInput, ...func(*connect.Options)) (*connect.UpdateTestCaseOutput, error)
 	CreateExtractionDefinition(context.Context, *connect.CreateExtractionDefinitionInput, ...func(*connect.Options)) (*connect.CreateExtractionDefinitionOutput, error)
 	UpdateExtractionDefinition(context.Context, *connect.UpdateExtractionDefinitionInput, ...func(*connect.Options)) (*connect.UpdateExtractionDefinitionOutput, error)
+	CreateDataTable(context.Context, *connect.CreateDataTableInput, ...func(*connect.Options)) (*connect.CreateDataTableOutput, error)
+	UpdateDataTableMetadata(context.Context, *connect.UpdateDataTableMetadataInput, ...func(*connect.Options)) (*connect.UpdateDataTableMetadataOutput, error)
+	CreateDataTableAttribute(context.Context, *connect.CreateDataTableAttributeInput, ...func(*connect.Options)) (*connect.CreateDataTableAttributeOutput, error)
+	UpdateDataTableAttribute(context.Context, *connect.UpdateDataTableAttributeInput, ...func(*connect.Options)) (*connect.UpdateDataTableAttributeOutput, error)
+	BatchCreateDataTableValue(context.Context, *connect.BatchCreateDataTableValueInput, ...func(*connect.Options)) (*connect.BatchCreateDataTableValueOutput, error)
+	BatchUpdateDataTableValue(context.Context, *connect.BatchUpdateDataTableValueInput, ...func(*connect.Options)) (*connect.BatchUpdateDataTableValueOutput, error)
+	CreateNotification(context.Context, *connect.CreateNotificationInput, ...func(*connect.Options)) (*connect.CreateNotificationOutput, error)
+	UpdateNotificationContent(context.Context, *connect.UpdateNotificationContentInput, ...func(*connect.Options)) (*connect.UpdateNotificationContentOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

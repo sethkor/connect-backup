@@ -679,6 +679,7 @@ var backupRefFields = map[ConnectElement]refFields{
 	TestCases:       {"", "Id", "Arn", "Name"},
 	// Extraction definitions have unique names; custom metrics and test cases may not, and two of one are refused
 	ExtractionDefinitions: {"", "ExtractionDefinitionId", "ExtractionDefinitionArn", "Name"},
+	DataTables:            {"", "Id", "Arn", "Name"},
 }
 
 // backedUpRef reads an object's ID, ARN and name from its backup file
@@ -934,6 +935,14 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 				add(v.ExtractionDefinitionId, v.ExtractionDefinitionArn, v.Name)
 			}
 		})
+	case DataTables:
+		err = eachPage(ctx, connect.NewListDataTablesPaginator(m.svc, &connect.ListDataTablesInput{InstanceId: in,
+			MaxResults: aws.Int32(listPage)}),
+			func(o *connect.ListDataTablesOutput) {
+				for _, v := range o.DataTableSummaryList {
+					add(v.Id, v.Arn, v.Name)
+				}
+			})
 	default:
 		return nil, fmt.Errorf("%s can't be matched by name", element)
 	}
@@ -1015,6 +1024,7 @@ var arnTypes = map[string]ConnectElement{
 	"metric":                Metrics,
 	"test-case":             TestCases,
 	"extraction-definition": ExtractionDefinitions,
+	"data-table":            DataTables,
 	// An instance-scoped form of a number's ARN: unconfirmed whether flow content holds it (issue 167), mapped if so
 	"phone-number": PhoneNumbers,
 }

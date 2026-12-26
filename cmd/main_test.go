@@ -879,7 +879,7 @@ func TestRunRestore(t *testing.T) {
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
 		"attached-files-configurations", "evaluation-forms", "rules", "vocabularies", "default-vocabularies",
 		"flow-versions", "flow-module-versions", "email-addresses", "traffic-distribution-groups", "metrics",
-		"test-cases", "extraction-definitions", "workspaces"}) {
+		"test-cases", "extraction-definitions", "workspaces", "data-tables", "notifications"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -1084,6 +1084,8 @@ func TestRunUsageErrors(t *testing.T) {
 			"--create-missing applies to a whole backup"},
 		{"restore of a queue with --republish-versions", []string{"restore", "--type", "queues", "--republish-versions", "backup.json"},
 			"--republish-versions applies to flow versions"},
+		{"restore of a queue with --data-table-values", []string{"restore", "--type", "queues", "--data-table-values", "backup.json"},
+			"--data-table-values applies to data tables"},
 		{"restore without a source", []string{"restore", "--type", "flows"}, "required argument 'json' not provided"},
 		{"restore of a type it can't restore", []string{"restore", "--type", "routing-profile-queues", "backup.json"}, "enum value must be one of"},
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},

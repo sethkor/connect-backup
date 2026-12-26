@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -60,6 +60,10 @@ You can restore AWS Connect elements you have previously backed up:
   restored?](#how-are-traffic-distribution-groups-restored))
 - [X] **Workspaces**, with their theme, images, pages, assignments (users and routing profiles) and visibility:
   `--type workspaces` ([How are workspaces restored?](#how-are-workspaces-restored))
+- [X] **Data tables**, their definition: `--type data-tables`; and their values, only with `--data-table-values` ([How are
+  data tables restored?](#how-are-data-tables-restored))
+- [X] **Notifications**, one that hasn't expired, or the content of one the instance still has: `--type notifications`,
+  never with `--all` ([How are notifications restored?](#how-are-notifications-restored))
 
 Associations the instance has and the backup doesn't (Lambda functions, Lex bots, approved origins, security keys,
 integration associations and their use cases, a traffic distribution group's agents, a workspace's assignments: added since the backup) are kept, and logged; `--remove-extras` removes
@@ -67,7 +71,7 @@ them, so the instance ends exactly as backed up.
 
 Flows, flow modules, queues, quick connects, routing profiles, users, hours of operation, user hierarchy groups,
 agent statuses, phone numbers, email addresses, security profiles, prompts, task templates, views, evaluation forms, rules,
-vocabularies, custom metrics, test cases, extraction definitions and workspaces get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
+vocabularies, custom metrics, test cases, extraction definitions, workspaces and data tables get their tags back. In place, they're put on with `TagResource`, once the rest of the object is restored. With `--create`, the
 new object is made with them (a task template is tagged once made, as Connect's create call for it takes no tags).
 Restore adds tags and changes their values to the backup's, but never removes one. A tag added since the backup, by a
 tag policy, a cost tool or by hand, is kept, and a backup that holds no tags (an untagged object) leaves the object's
@@ -130,14 +134,14 @@ restored into another instance unless the number has moved there. Email addresse
 instance has their email domain set up.
 
 `restore --all <backup folder>` restores every object of a whole backup (the folder or S3 prefix named for the instance
-it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, hours of operation, prompts, the user hierarchy
+it came from) in dependency order: agent statuses (the custom ones), predefined attributes, views, data tables (without their values), hours of operation, prompts, the user hierarchy
 (structure, then groups top level first), security profiles (made without their flow modules), the flows and then the task templates the target lacks (the
 templates made naming those flows, without their wrap-up flow modules), email addresses with their aliases, the queues the
 target lacks (made without their quick connects and email addresses), routing profiles, users, quick connects (but for those naming a flow the target has only saved), flow modules, flows, then
 those quick connects, every queue with its quick connects and email addresses, module and flow versions and aliases, the task templates whole (once the flows they name
 are published), evaluation forms, custom metrics, extraction definitions, test cases, rules (whose actions and
 conditions name flows, users, forms, extraction definitions, queues and task templates), workspaces (whose pages
-name views, and which are assigned to users and routing profiles), then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
+name views, and which are assigned to users and routing profiles), with `--data-table-values` the data tables' values, then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
 published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
 default. It first makes the email addresses the target lacks, then restores the instance's integration config in `common/` (a file the backup lacks is passed over), but
 for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
@@ -145,7 +149,8 @@ say which it came from: storage configs would point it at the backed-up instance
 keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
 `--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Nor traffic
-distribution groups, which it logs that it leaves alone ([why](#how-are-traffic-distribution-groups-restored)). Flows the target doesn't have are first made saved, not
+distribution groups or notifications, which it logs that it leaves alone ([why](#how-are-traffic-distribution-groups-restored), and
+[for notifications](#how-are-notifications-restored)). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. Connect
 refuses a quick connect naming a flow that's only saved, so one naming a flow the restore makes, or an earlier
@@ -163,8 +168,8 @@ a prompt whose audio can't be written (from a local folder, or with no audio fil
 in the backup), and an email address the instance can't make, or its alias, are skipped with a warning, the rest is
 restored, and the restore exits non-zero listing what it skipped ([How are prompts
 restored?](#how-are-prompts-restored), [How are email addresses restored?](#how-are-email-addresses-restored)). A vocabulary that can't be restored is skipped the same way
-([How are vocabularies restored?](#how-are-vocabularies-restored)), and so is a custom metric or test case, which
-nothing else names. Flow versions and aliases, restored once the flows
+([How are vocabularies restored?](#how-are-vocabularies-restored)), and so are a custom metric or test case, which
+nothing else names, and a data table's values. Flow versions and aliases, restored once the flows
 are published, are passed over the same way when they can't be; an object naming one that isn't there refuses the
 restore ([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
 
@@ -487,6 +492,10 @@ With `restore --all`, a custom metric or a test case that can't be restored is p
 restored, and the restore exits non-zero naming it. The exception is a name that two of them share, in the backup or in
 the other instance: which one is meant can't be told, so the restore stops before it changes anything.
 
+In another instance, content that names one of these three by its ARN is matched to the item of the same name. A flow,
+flow module or task template that does so needs the item to be there already: `--all --create-missing` makes these
+three after those, so it stops before it changes anything. Restore the item first, with `--type` and `--create`.
+
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
 copy; a file named otherwise, such as `lex-bots.json` given for `--type lex-v2-bots`, is refused before any call). The
@@ -667,6 +676,61 @@ fonts; its images; its pages; who it's assigned to; who can see it; then its tag
   kept, and logged; `--remove-extras` removes it.
 - **What the backup couldn't read** (its pages, assignments or images, left out of the file) is left as the workspace has
   it, with a warning. The workspace is then not shown to more people: check it, and set its visibility yourself.
+
+## How are data tables restored?
+A table's definition and its values are restored apart, because flows and people change the values while you work.
+
+**The definition** is the table's name, description, time zone and lock level, its attributes (its columns) and its tags.
+`--type data-tables` restores one table's file, in place or with `--create NAME` as a new table, and `restore --all`
+restores every table's, before the flows that can name them. Only what differs is written.
+- An attribute is matched by its ID, so one renamed since the backup gets its name back; in another instance, or a table
+  made again, by its name. One the table lacks is made. One added since the backup is kept, and the output names it.
+- Connect refuses to add or remove a primary attribute while the table holds values, and the restore then fails, saying
+  which. Changing an attribute's type back can hide values that don't fit it, as Connect gives the default instead.
+- **A numeric bound of 0 can't be restored.** The AWS SDK gives a rule that isn't set as 0, so the backup can't tell a
+  minimum or maximum of 0 from none. Restore takes 0 as not set, so it never makes a rule nobody set. Where a bound may
+  have been 0, it warns when it writes the attribute, naming it: set the bound again in Connect if there was one. An
+  attribute that matches the backup isn't written, so a bound of 0 there now stays. A maximum length or number of values
+  of 0 is taken as not set too, without a warning.
+
+**The values** are left as they are, and the output says so, unless you add `--data-table-values`, with `--type
+data-tables` or `--all`. **It overwrites live values, with no undo**: back up first, and try it with `--dry-run`, which
+gives how many values would be added and changed.
+- A value is matched by its attribute and its record's primary values. One the table lacks is added, one that differs is
+  changed, and one that's the same isn't written. One added since the backup is kept: restore deletes none. A table whose
+  primary attributes aren't the backup's is refused.
+- An attribute's default belongs to no record, and is restored like any other value. A record that holds only its primary
+  values has no value to make it with, so it isn't restored, and the output gives how many.
+- The values are written 25 to a call (AWS documents no limit) and each one's answer is checked. Each change carries the
+  lock version the value was read with, so if somebody has changed it since, Connect refuses it: it's reported as failed,
+  not tried again or overwritten. A table whose lock level is `NONE` has no such check, and a change made in the moment
+  between the read and the write is lost.
+- If any value fails, the rest are still restored, and the restore exits non-zero naming each by its record's ID and its
+  attribute. Restore again: it reads the values afresh and writes only what still differs. If it was a new table
+  (`--create`), delete that table and run the same command. Without `--create`, the restore writes to the table that was
+  backed up (in another instance, the one of its name), not to the new one.
+- In a value, or a record's primary value, an ARN of one of the backed-up instance's objects is mapped as in a
+  [flow's content](#restoring-to-another-connect-instance), and so is an ID in quotes that an expression gives `XLOOKUP`,
+  `ALOOKUP` or `HOOP`. One with no match, or a lookup in another instance that doesn't name its table or hours in quotes,
+  stops the restore before it changes anything. Any other ID on its own is left as it is, with a warning.
+- Values are never printed or logged, as they may be personal data. Nor is Connect's message when it refuses one, which
+  could quote it.
+
+## How are notifications restored?
+Making a notification shows it to people again, so `restore --all` leaves notifications alone, and says so. Restore one
+from its file in `notifications/` with `--type notifications`.
+
+- **The instance still has it:** its content is put back, if it differs. That's all Connect can change: its recipients,
+  priority and expiry stay as they are, and restore leaves its tags.
+- **It's gone, or you're restoring into another instance:** it's made again, with its content, recipients, priority,
+  expiry and tags, **and shown to its recipients**. It's refused if it has expired. It's refused too if the backup has no
+  expiry for it: Connect gives a notification made without one a week from then, so one that ended long ago would be
+  shown for another week. So is one with a priority Connect doesn't let anyone set (`URGENT`).
+- Its recipients, users or the whole instance, are mapped into another instance: users by username. One with no match stops
+  the restore before anything is made.
+- If the instance has one with the same content, recipients, priority and expiry already, no other is made, so restoring
+  the same file twice shows it once.
+- `--create` is refused, as a notification has no name.
 
 ## Why can't I restore a user's hierarchy group to none?
 The AWS API doesn't accept an empty or nil value for this currently

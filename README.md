@@ -115,7 +115,8 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Cross-region routing | Yes | No |
 | Custom metrics, test cases, extraction definitions | Yes | Yes; never runs a test case, whose phone numbers must be the instance's |
 | Workspaces, with their pages, images and assignments | Yes | Yes |
-| Data tables, notifications | Yes | Not yet |
+| Data tables | Yes | Their definitions; their values only with `--data-table-values` |
+| Notifications | Yes | With `--type` only, not `--all`; never one that has expired |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |
 

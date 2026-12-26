@@ -56,6 +56,7 @@ type cli struct {
 	intoAnother   *bool
 	dryRun        *bool
 	republish     *bool
+	tableValues   *bool
 	source        *string
 
 	renameFlows  *kingpin.CmdClause
@@ -98,6 +99,7 @@ func newCLI() *cli {
 	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
 	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
+	c.tableValues = c.restore.Flag("data-table-values", "Restore data tables' values too, with --type data-tables or --all: adds those the instance lacks and overwrites live ones that differ from the backup, with no undo. Without it only their definitions are restored").Default("false").Bool()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
 	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix, asking first unless --yes is given.  Defaults to just the AWS Demo flows")
@@ -193,7 +195,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 	}
 	if command == c.restore.FullCommand() {
-		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.republish); err != nil {
+		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.republish, *c.tableValues); err != nil {
 			c.app.Errorf("%s", err)
 			return 1
 		}
@@ -265,7 +267,8 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			RepublishVersions: *c.republish,
 			Reporter:          c.reporter(command, d),
 
-			IntoAnotherInstance: *c.intoAnother,
+			IntoAnotherInstance:    *c.intoAnother,
+			RestoreDataTableValues: *c.tableValues,
 		}
 		if *c.republish || *c.createMissing {
 			// Ctrl-C ends the restore once a flow with an old version's content has its current content back
@@ -394,8 +397,9 @@ func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl, ndjson b
 }
 
 // checkRestoreFlags takes either --type or --all, never both, and the flags that go with each: --create names one
-// object, --create-missing applies to a whole backup, --republish-versions to flow and module versions
-func checkRestoreFlags(typ string, all bool, create string, createMissing, republish bool) error {
+// object, --create-missing applies to a whole backup, --republish-versions to flow and module versions, --data-table-values to
+// data tables
+func checkRestoreFlags(typ string, all bool, create string, createMissing, republish, tableValues bool) error {
 	switch {
 	case typ == "" && !all:
 		return errors.New("required flag --type not provided: give --type, or --all for a whole backup")
@@ -407,6 +411,8 @@ func checkRestoreFlags(typ string, all bool, create string, createMissing, repub
 		return errors.New("--create-missing applies to a whole backup: use it with --all, or --create with --type")
 	case republish && !all && typ != string(connect_backup.FlowVersions) && typ != string(connect_backup.FlowModuleVersions):
 		return errors.New("--republish-versions applies to flow versions: use it with --all, or --type flow-versions or flow-module-versions")
+	case tableValues && !all && typ != string(connect_backup.DataTables):
+		return errors.New("--data-table-values applies to data tables: use it with --all or --type data-tables")
 	}
 	return nil
 }

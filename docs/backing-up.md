@@ -131,9 +131,8 @@
   backed up.
 - [X] **Extraction definitions**, what Connect is told to draw out of a contact: one file each in
   `extraction-definitions/`, as `DescribeExtractionDefinition` gives it.
-- **Backed up only:** data tables and notifications. Restore, `--all` included, doesn't put them back. Restore custom
-  metrics, test cases, extraction definitions and workspaces with `--type metrics`, `--type test-cases`, `--type
-  extraction-definitions` and `--type workspaces` ([Restoring](restoring.md)).
+- Restore puts back all of these six types, but data table values only with `--data-table-values`, and notifications only
+  with `--type notifications` ([Restoring](restoring.md)).
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`

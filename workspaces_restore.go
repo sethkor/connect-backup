@@ -648,7 +648,7 @@ func (m *mapper) mapWorkspaceARNs(ctx context.Context, s *string) (*string, erro
 }
 
 // workspaceInputRefs are the types an ID on its own in a page's InputData is looked for among, in the backup
-var workspaceInputRefs = append(slices.Clone(ruleFunctionRefs), Views, EmailAddresses, Metrics,
+var workspaceInputRefs = append(slices.Clone(ruleFunctionRefs), Views, EmailAddresses, DataTables, Metrics,
 	TestCases, ExtractionDefinitions)
 
 // mapPageInput maps what a page gives its view, a JSON string: its ARNs, and each ID on its own, as a rule's conditions

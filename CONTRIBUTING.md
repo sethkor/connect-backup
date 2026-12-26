@@ -257,6 +257,11 @@ skips that check, saying so. The next run's check deletes one a stopped run left
 Data tables and notifications aren't seeded either. Any you make of these six types in the source instance outside this
 repo have their backup checked (the role needs only `connect:Describe*`, `connect:List*` and `connect:Search*` for that);
 with none, only that the backup has none.
+A data table's restore is checked on a table the test makes in the source instance and deletes, which needs the
+`data-tables` actions of the [restore IAM table](docs/iam-policy.md#for-a-restore-and-rename-flows), `--create` and
+`--data-table-values` included, and `connect:ListDataTables`, `connect:ListDataTablePrimaryValues` and
+`connect:DeleteDataTable`; without them it's skipped, saying so. The next run deletes one a stopped run left. Restoring a notification is tested
+only with the fakes: Connect shows one to its recipients as soon as it's made.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:
@@ -270,7 +275,7 @@ check may need an action added to it. It needs:
   `connect:DescribePredefinedAttribute`, `connect:ListUserProficiencies` and
   `connect:ListRoutingProfileManualAssignmentQueues`;
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
-  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`,
+  `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteDataTable`, `connect:DeleteEmailAddress`,
   `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
   `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteWorkspace`,
   `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
