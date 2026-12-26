@@ -112,6 +112,9 @@ func (f *fakeConnect) DescribeMetric(_ context.Context, in *connect.DescribeMetr
 		if d == nil {
 			return nil, &types.InvalidRequestException{Message: aws.String("fake: the metric isn't published")}
 		}
+		if m.published != nil {
+			d.Status = types.MetricStatusPublished // the saved one's too, as Connect does for a test case (DescribeTestCase)
+		}
 		if f.metricMadeBy != nil {
 			d.CreatedUser, d.LastModifiedUser = f.metricMadeBy, f.metricMadeBy
 		}
