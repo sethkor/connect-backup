@@ -12,6 +12,7 @@ import (
 const (
 	testDefaultTDGID = "00000000-0000-0000-0000-0000000000d0"
 	testTDGID        = "00000000-0000-0000-0000-0000000000d1"
+	testTDGUserID    = "00000000-0000-0000-0000-0000000000d2"
 	testTDGArnPrefix = "arn:aws:connect:us-east-1:000000000000:traffic-distribution-group/"
 )
 
@@ -33,6 +34,35 @@ type fakeTraffic struct {
 	laterPageErr error
 	// noIsolatedRegions makes GetCrossRegionRouting answer with no Regions
 	noIsolatedRegions bool
+	// groups, when set, are the groups listed in place of testTrafficGroups, one to a page
+	groups []types.TrafficDistributionGroup
+	// distribution, when set, is every group's in place of the default, and users the non-default groups' agents, by ID
+	// or ARN
+	distribution *trafficDistribution
+	users        []string
+}
+
+// trafficWest is the replica's Region, in the fake's distribution and the golden backup's
+const trafficWest = "us-west-2"
+
+// testDistribution is a whole distribution between us-east-1, given its shares of the calls and agents and whether it
+// takes sign-ins and callbacks, and us-west-2, given the rest
+func testDistribution(calls, agents int32, signIn, channels bool) *trafficDistribution {
+	east, west := aws.String("us-east-1"), aws.String(trafficWest)
+	return &trafficDistribution{
+		AgentConfig:     &types.AgentConfig{Distributions: []types.Distribution{{Percentage: agents, Region: east}, {Percentage: 100 - agents, Region: west}}},
+		ChannelsConfig:  &types.ChannelsConfig{Distributions: []types.ChannelsDistribution{{Enabled: channels, Region: east}, {Enabled: !channels, Region: west}}},
+		SignInConfig:    &types.SignInConfig{Distributions: []types.SignInDistribution{{Enabled: signIn, Region: east}, {Enabled: !signIn, Region: west}}},
+		TelephonyConfig: &types.TelephonyConfig{Distributions: []types.Distribution{{Percentage: calls, Region: east}, {Percentage: 100 - calls, Region: west}}},
+	}
+}
+
+// trafficGroups are the groups the fake lists
+func (f *fakeConnect) trafficGroups() []types.TrafficDistributionGroup {
+	if f.traffic.groups != nil {
+		return f.traffic.groups
+	}
+	return testTrafficGroups()
 }
 
 // testTrafficGroups are the instance's groups: the default one its replication made, and one more
@@ -64,7 +94,7 @@ func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, in *conne
 		return nil, f.traffic.laterPageErr
 	}
 	var pages [][]types.TrafficDistributionGroupSummary
-	for _, g := range testTrafficGroups() {
+	for _, g := range f.trafficGroups() {
 		pages = append(pages, []types.TrafficDistributionGroupSummary{{Arn: g.Arn, Id: g.Id, InstanceArn: g.InstanceArn,
 			IsDefault: g.IsDefault, Name: g.Name, Status: g.Status}})
 	}
@@ -76,8 +106,8 @@ func (f *fakeConnect) ListTrafficDistributionGroups(_ context.Context, in *conne
 }
 
 // trafficGroup is the group whose ARN is id. An ID isn't found, as in the replica's Region.
-func trafficGroup(id *string) (types.TrafficDistributionGroup, error) {
-	for _, g := range testTrafficGroups() {
+func (f *fakeConnect) trafficGroup(id *string) (types.TrafficDistributionGroup, error) {
+	for _, g := range f.trafficGroups() {
 		if aws.ToString(g.Arn) == aws.ToString(id) {
 			return g, nil
 		}
@@ -93,7 +123,7 @@ func (f *fakeConnect) DescribeTrafficDistributionGroup(_ context.Context, in *co
 	if f.traffic.noGroupInAnswer {
 		return &connect.DescribeTrafficDistributionGroupOutput{}, nil
 	}
-	g, err := trafficGroup(in.TrafficDistributionGroupId)
+	g, err := f.trafficGroup(in.TrafficDistributionGroupId)
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +145,13 @@ func (f *fakeConnect) GetTrafficDistribution(_ context.Context, in *connect.GetT
 	if err := f.errs["GetTrafficDistribution"]; err != nil {
 		return nil, err
 	}
-	g, err := trafficGroup(in.Id)
+	g, err := f.trafficGroup(in.Id)
 	if err != nil {
 		return nil, err
+	}
+	if d := f.traffic.distribution; d != nil {
+		return &connect.GetTrafficDistributionOutput{AgentConfig: d.AgentConfig, Arn: g.Arn, ChannelsConfig: d.ChannelsConfig,
+			Id: g.Id, SignInConfig: d.SignInConfig, TelephonyConfig: d.TelephonyConfig}, nil
 	}
 	east, west := aws.String("us-east-1"), aws.String("us-west-2")
 	return &connect.GetTrafficDistributionOutput{
@@ -136,16 +170,22 @@ func (f *fakeConnect) ListTrafficDistributionGroupUsers(_ context.Context, in *c
 	if err := f.errs["ListTrafficDistributionGroupUsers"]; err != nil {
 		return nil, err
 	}
-	g, err := trafficGroup(in.TrafficDistributionGroupId)
+	g, err := f.trafficGroup(in.TrafficDistributionGroupId)
 	if err != nil {
 		return nil, err
 	}
 	if g.IsDefault {
 		return &connect.ListTrafficDistributionGroupUsersOutput{}, nil
 	}
-	page, next, err := pageOf([][]types.TrafficDistributionGroupUserSummary{
-		{{UserId: aws.String(testUserID)}}, {{UserId: aws.String("00000000-0000-0000-0000-0000000000d2")}},
-	}, in.NextToken)
+	users := f.traffic.users
+	if users == nil {
+		users = []string{testUserID, testTDGUserID}
+	}
+	var pages [][]types.TrafficDistributionGroupUserSummary
+	for _, u := range users {
+		pages = append(pages, []types.TrafficDistributionGroupUserSummary{{UserId: aws.String(u)}})
+	}
+	page, next, err := pageOf(pages, in.NextToken)
 	if err != nil {
 		return nil, err
 	}
@@ -163,4 +203,19 @@ func (f *fakeConnect) GetCrossRegionRouting(_ context.Context, in *connect.GetCr
 		return &connect.GetCrossRegionRoutingOutput{}, nil
 	}
 	return &connect.GetCrossRegionRoutingOutput{IsolatedRegions: []string{"us-west-2"}}, nil
+}
+
+func (f *fakeConnect) UpdateTrafficDistribution(_ context.Context, in *connect.UpdateTrafficDistributionInput, _ ...func(*connect.Options)) (*connect.UpdateTrafficDistributionOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.UpdateTrafficDistributionOutput{}, f.errs["UpdateTrafficDistribution"]
+}
+
+func (f *fakeConnect) AssociateTrafficDistributionGroupUser(_ context.Context, in *connect.AssociateTrafficDistributionGroupUserInput, _ ...func(*connect.Options)) (*connect.AssociateTrafficDistributionGroupUserOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.AssociateTrafficDistributionGroupUserOutput{}, f.errs["AssociateTrafficDistributionGroupUser"]
+}
+
+func (f *fakeConnect) DisassociateTrafficDistributionGroupUser(_ context.Context, in *connect.DisassociateTrafficDistributionGroupUserInput, _ ...func(*connect.Options)) (*connect.DisassociateTrafficDistributionGroupUserOutput, error) {
+	f.calls = append(f.calls, in)
+	return &connect.DisassociateTrafficDistributionGroupUserOutput{}, f.errs["DisassociateTrafficDistributionGroupUser"]
 }

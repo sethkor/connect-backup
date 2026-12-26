@@ -400,6 +400,22 @@ func wantPhoneNumber(t *testing.T, src *fakeConnect, _ string) []interface{} {
 // wantRestoreByFile is wantRestore for a type whose fixture has several items: each function is given the restored
 // file's name too, to pick the item
 var wantRestoreByFile = map[ConnectElement]func(t *testing.T, src *fakeConnect, newName, file string) []interface{}{
+	// The fresh instance's groups have another distribution, and the non-default one lacks an agent of the source's. Only
+	// the default group takes sign-ins and callbacks.
+	TrafficDistributionGroups: func(_ *testing.T, src *fakeConnect, _, file string) []interface{} {
+		d := src.traffic.distribution
+		if file == testDefaultTDGID+jsonExtn {
+			return []interface{}{&connect.UpdateTrafficDistributionInput{Id: aws.String(testTDGArnPrefix + testDefaultTDGID),
+				AgentConfig: d.AgentConfig, ChannelsConfig: d.ChannelsConfig, SignInConfig: d.SignInConfig,
+				TelephonyConfig: d.TelephonyConfig}}
+		}
+		id := aws.String(testTDGArnPrefix + testTDGID)
+		return []interface{}{
+			&connect.AssociateTrafficDistributionGroupUserInput{InstanceId: aws.String(testInstanceID),
+				TrafficDistributionGroupId: id, UserId: aws.String(src.traffic.users[1])},
+			&connect.UpdateTrafficDistributionInput{Id: id, AgentConfig: d.AgentConfig, TelephonyConfig: d.TelephonyConfig},
+		}
+	},
 	QuickConnects: func(t *testing.T, src *fakeConnect, newName, file string) []interface{} {
 		var q types.QuickConnect
 		for _, c := range src.quickConnectList() {
@@ -676,6 +692,8 @@ func roundTripSource() *fakeConnect {
 	}
 
 	return &fakeConnect{
+		traffic: fakeTraffic{distribution: testDistribution(10, 20, false, false),
+			users: []string{testUserID, "00000000-0000-0000-0000-0000000000d3"}},
 		flow:              &flow,
 		user:              &user,
 		queue:             queue,
@@ -750,7 +768,7 @@ func init() {
 // (a new prompt's audio has to be in S3: TestRestorePromptCreate) and email addresses (TestRestoreEmailAddressCreate)
 var noCreate = map[ConnectElement]bool{UserHierarchyStructure: true, Lambdas: true, LexBots: true, LexV2Bots: true,
 	Attributes: true, Prompts: true, PhoneNumbers: true, FlowVersions: true, FlowModuleVersions: true,
-	EmailAddresses: true}
+	EmailAddresses: true, TrafficDistributionGroups: true}
 
 // maskedPassword stands in for the random temporary password a new user gets
 const maskedPassword = "(generated)"

@@ -22,6 +22,13 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.15.0 (from v0.14.0)
+**Traffic distribution groups (Connect Global Resiliency).** `restore --type traffic-distribution-groups` puts back a
+group's distribution and agents, from any backup that holds them (v0.13.0 or later)
+(https://github.com/sethkor/connect-backup/issues/126). It moves live calls and agents, so `restore --all` still leaves
+the groups alone, and now says so. The role that runs it needs the type's actions in the
+[restore IAM table](iam-policy.md#for-a-restore-and-rename-flows); the backup's policy doesn't change.
+
 ## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)
