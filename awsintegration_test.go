@@ -47,10 +47,12 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -400,7 +402,29 @@ func errorCode(err error) string {
 	if errors.As(err, &apiErr) {
 		return apiErr.ErrorCode()
 	}
+	var unread *smithy.DeserializationError
+	if errors.As(err, &unread) {
+		return "Connect's answer couldn't be read: " + maskValues(fmt.Sprint(unread.Err))
+	}
 	return "not an API error"
+}
+
+// valueWord is a word that could be a value from an answer: one with a digit, or any of the marks an ARN or a time has
+var valueWord = regexp.MustCompile(`\S*[0-9:/@_][^\s]*`)
+
+// maskValues keeps the shape of each valueWord of text alone: 9 for a digit and x for a letter
+func maskValues(text string) string {
+	return valueWord.ReplaceAllStringFunc(text, func(word string) string {
+		return strings.Map(func(r rune) rune {
+			switch {
+			case unicode.IsDigit(r):
+				return '9'
+			case unicode.IsLetter(r):
+				return 'x'
+			}
+			return r
+		}, word)
+	})
 }
 
 // seedTablePrefix starts the name of a data table a test made
@@ -422,6 +446,22 @@ func deleteTestTables(ctx context.Context, e *awsEnv, prefix string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// recordShape is a record's primary values as Connect gives them, for the log
+func recordShape(primary []types.PrimaryValueResponse) string {
+	if primary == nil {
+		return "no primary values (null)"
+	}
+	parts := []string{fmt.Sprintf("%d primary values", len(primary))}
+	for _, p := range primary {
+		if p.Value == nil {
+			parts = append(parts, fmt.Sprintf("%q is null", aws.ToString(p.AttributeName)))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%q is %q", aws.ToString(p.AttributeName), *p.Value))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // checkDataTableRestore makes a data table by restoring it under a new name with its values, backs it up, changes its
@@ -480,6 +520,7 @@ func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
 	// The table as Connect has it, once ok says it shows what was last written
 	backedUp := func(what string, ok func(dataTableBackup) bool) dataTableBackup {
 		t.Helper()
+		var last dataTableBackup
 		for range 12 {
 			tables, err := allPages(ctx, connect.NewListDataTablesPaginator(e.connect, &connect.ListDataTablesInput{InstanceId: in,
 				MaxResults: aws.Int32(listPage)}), func(o *connect.ListDataTablesOutput) []types.DataTableSummary { return o.DataTableSummaryList })
@@ -509,10 +550,20 @@ func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
 				if ok(b) {
 					return b
 				}
+				last = b
 			}
 			time.Sleep(5 * time.Second)
 		}
-		t.Fatalf("the data table doesn't show %s after a minute", what)
+		// All of it is this test's own, but for the records' IDs
+		for _, r := range last.PrimaryValues {
+			t.Logf("record %q: %s", maskValues(aws.ToString(r.RecordId)), recordShape(r.PrimaryValues))
+		}
+		for _, v := range last.Values {
+			t.Logf("value of %q: %q (%s), record %q: %s", aws.ToString(v.AttributeName), aws.ToString(v.Value), v.ValueType,
+				maskValues(aws.ToString(v.RecordId)), recordShape(v.PrimaryValues))
+		}
+		t.Fatalf("the data table doesn't show %s after a minute: %d attributes, %d records and %d values", what,
+			len(last.Attributes), len(last.PrimaryValues), len(last.Values))
 		return dataTableBackup{}
 	}
 	defaultOf := func(b dataTableBackup) string {
@@ -1138,7 +1189,7 @@ func TestAWSIntegration(t *testing.T) {
 	})
 
 	t.Run("workspaces backed up", func(t *testing.T) {
-		workspaces, err := allPages(ctx, connect.NewListWorkspacesPaginator(e.connect, &connect.ListWorkspacesInput{
+		workspaces, err := allPages(ctx, connect.NewListWorkspacesPaginator(workspaceReader{e.connect}, &connect.ListWorkspacesInput{
 			InstanceId: aws.String(e.source), MaxResults: aws.Int32(listPage),
 		}), func(o *connect.ListWorkspacesOutput) []types.WorkspaceSummary { return o.WorkspaceSummaryList })
 		checkUnseeded(t, e, src, Workspaces, workspaces, err, func(s types.WorkspaceSummary) string { return aws.ToString(s.Name) },

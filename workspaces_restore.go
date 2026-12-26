@@ -130,7 +130,7 @@ func (cr *ConnectRestore) createWorkspace(ctx context.Context, svc ConnectAPI, m
 // workspaceNow reads the workspace id as the instance has it, but for what the backup b has nothing to compare with
 func (cr *ConnectRestore) workspaceNow(ctx context.Context, svc ConnectAPI, id *string, b workspaceBackup) (workspaceNow, error) {
 	now := workspaceNow{id: id}
-	o, err := svc.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: cr.ConnectInstanceId, WorkspaceId: id})
+	o, err := workspaceReader{svc}.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: cr.ConnectInstanceId, WorkspaceId: id})
 	if err != nil {
 		return now, fmt.Errorf("describe it: %w", err)
 	}

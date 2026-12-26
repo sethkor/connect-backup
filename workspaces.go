@@ -49,7 +49,7 @@ type workspaceMedia struct {
 func (cb ConnectBackup) backupWorkspaces(ctx context.Context) error {
 	associations := sync.OnceValues(func() (map[string][]workspaceAssociation, error) { return cb.workspaceAssociations(ctx) })
 	return backupListed(cb, Workspaces, "Workspaces", func() ([]types.WorkspaceSummary, error) {
-		return allPages(ctx, connect.NewListWorkspacesPaginator(cb.Svc, &connect.ListWorkspacesInput{
+		return allPages(ctx, connect.NewListWorkspacesPaginator(workspaceReader{cb.Svc}, &connect.ListWorkspacesInput{
 			InstanceId: cb.ConnectInstance.Id, MaxResults: aws.Int32(listPage),
 		}),
 			func(o *connect.ListWorkspacesOutput) []types.WorkspaceSummary { return o.WorkspaceSummaryList })
@@ -63,7 +63,7 @@ func (cb ConnectBackup) backupWorkspace(ctx context.Context, w types.WorkspaceSu
 	name := aws.ToString(w.Name)
 	instance := cb.ConnectInstance.Id
 	describe := &connect.DescribeWorkspaceInput{InstanceId: instance, WorkspaceId: w.Id}
-	o, err := cb.Svc.DescribeWorkspace(ctx, describe)
+	o, err := workspaceReader{cb.Svc}.DescribeWorkspace(ctx, describe)
 	if err != nil {
 		return cb.describeFailed(Workspaces, err, "describe workspace %q", name)
 	}
@@ -79,7 +79,7 @@ func (cb ConnectBackup) backupWorkspace(ctx context.Context, w types.WorkspaceSu
 		func(o *connect.ListWorkspacePagesOutput) []types.WorkspacePage { return o.WorkspacePageList })
 	media, mediaErr := cb.Svc.ListWorkspaceMedia(ctx, &connect.ListWorkspaceMediaInput{InstanceId: instance, WorkspaceId: w.Id})
 	if err := deletedSince(func() error {
-		_, err := cb.Svc.DescribeWorkspace(ctx, describe)
+		_, err := workspaceReader{cb.Svc}.DescribeWorkspace(ctx, describe)
 		return err
 	}, pagesErr, mediaErr); err != nil {
 		return cb.describeFailed(Workspaces, err, "describe workspace %q again", name)
