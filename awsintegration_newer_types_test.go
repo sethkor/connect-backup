@@ -4,7 +4,6 @@ package connect_backup
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -292,7 +291,7 @@ func newerTypesRestored(t *testing.T, e *awsEnv, flow string) {
 					t.Fatal("the backup has no file for the test case")
 				}
 				var b testCaseBackup
-				if err := json.Unmarshal(data, &b); err != nil {
+				if err := decodeBackup(data, &b); err != nil {
 					t.Fatal("the test case's backup can't be read")
 				}
 				if b.Status != types.TestCaseStatusSaved || !strings.Contains(aws.ToString(b.Content), `"cbit saved"`) ||

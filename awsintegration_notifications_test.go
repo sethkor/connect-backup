@@ -24,11 +24,12 @@ const (
 )
 
 // notificationGuard is Connect for the test's restores. It lets a notification be made only for recipient, whatever a
-// backup file says, and keeps the ID of each one made.
+// backup file says, and keeps the ID of each one made. unsure is set when a create failed, which may still have made one.
 type notificationGuard struct {
 	ConnectAPI
 	recipient string
 	made      []string
+	unsure    bool
 }
 
 func (g *notificationGuard) CreateNotification(ctx context.Context, in *connect.CreateNotificationInput, opts ...func(*connect.Options)) (*connect.CreateNotificationOutput, error) {
@@ -36,10 +37,12 @@ func (g *notificationGuard) CreateNotification(ctx context.Context, in *connect.
 		return nil, errors.New("the test makes a notification for the seeded user alone, so this one isn't made")
 	}
 	out, err := g.ConnectAPI.CreateNotification(ctx, in, opts...)
-	if err == nil {
-		g.made = append(g.made, aws.ToString(out.NotificationId))
+	if err != nil {
+		g.unsure = true
+		return nil, err
 	}
-	return out, err
+	g.made = append(g.made, aws.ToString(out.NotificationId))
+	return out, nil
 }
 
 // madeNotifications describes each notification of the instance the test made, a stopped run's too, by ID: those with
@@ -121,6 +124,9 @@ func testNotificationRestore(t *testing.T, e *awsEnv, s *seeded) {
 	must("deleting a stopped run's notifications", deleteMadeNotifications(ctx, e.connect, in, nil))
 	guard := &notificationGuard{ConnectAPI: e.connect, recipient: recipient}
 	t.Cleanup(func() {
+		if guard.unsure {
+			time.Sleep(20 * time.Second) // one a failed create made may take a while to be listed
+		}
 		if err := deleteMadeNotifications(context.Background(), e.connect, in, guard.made); err != nil {
 			t.Errorf("a test notification may be left in the instance, and the next run deletes it: %s", errorCode(err))
 		}

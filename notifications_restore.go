@@ -159,7 +159,7 @@ func (cr *ConnectRestore) sameNotification(ctx context.Context, svc ConnectAPI, 
 			}
 			return "", err
 		}
-		// Timestamps are to the second in a backup's file or Connect's answer
+		// Compared to the second: Connect may not keep the milliseconds of the time it was given
 		if maps.Equal(o.Content, n.Content) && o.Priority == n.Priority && o.ExpiresAt != nil &&
 			o.ExpiresAt.Unix() == n.ExpiresAt.Unix() && slices.Equal(slices.Sorted(slices.Values(o.Recipients)), want) {
 			return aws.ToString(s.Id), nil

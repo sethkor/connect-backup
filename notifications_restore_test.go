@@ -209,7 +209,13 @@ func TestRestoreNotificationErrors(t *testing.T) {
 			t.Errorf("%s failing: Restore() = %v with %d writes, want it returned and %d", call, err, len(f.writes), writes)
 		}
 	}
-	f := &fakeNotifications{id: testInstanceID}
+	f := &fakeNotifications{id: targetInstanceID, users: []objectRef{{id: targetID(testUserID), name: "example.user"}},
+		list: []types.Notification{{}}}
+	if _, err := restoreNotificationFile(t, f, testNotification(nil), nil); err == nil ||
+		!strings.Contains(err.Error(), "no notification in the answer") || len(f.writes) != 0 {
+		t.Errorf("one listed that Connect answers without: Restore() = %v with %d writes, want it to fail and make none", err, len(f.writes))
+	}
+	f = &fakeNotifications{id: testInstanceID}
 	if _, err := restoreNotificationFile(t, f, testNotification(nil), func(cr *ConnectRestore) { cr.NewName = "x" }); err == nil ||
 		!strings.Contains(err.Error(), "--create doesn't apply") {
 		t.Errorf("--create: Restore() = %v, want it refused", err)
