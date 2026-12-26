@@ -484,7 +484,8 @@ take one off.
 nothing else, but rules can name one, so `restore --all` restores them before the rules.
 
 With `restore --all`, a custom metric or a test case that can't be restored is passed over with a warning, the rest is
-restored, and the restore exits non-zero naming it.
+restored, and the restore exits non-zero naming it. The exception is a name that two of them share, in the backup or in
+the other instance: which one is meant can't be told, so the restore stops before it changes anything.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

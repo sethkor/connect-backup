@@ -143,7 +143,7 @@ func (cr *ConnectRestore) workspaceNow(ctx context.Context, svc ConnectAPI, id *
 			return now, err
 		}
 	}
-	if len(b.Associations) > 0 || b.Associations != nil && cr.RemoveExtras {
+	if b.Associations != nil { // even when it's empty: one added since is kept, and said to be
 		cb := ConnectBackup{Svc: svc, ConnectInstance: types.Instance{Id: cr.ConnectInstanceId}}
 		all, err := cb.workspaceAssociations(ctx)
 		if err != nil {
@@ -394,6 +394,8 @@ func (cr *ConnectRestore) restoreWorkspaceTheme(ctx context.Context, svc Connect
 				m.warn("workspace %q: its theme's link to its image %s can't be written back with the backup's colours: check "+
 					"the image is still there", name, kind)
 			}
+			// Imported again even if it's as backed up: the update may take the workspace's link to it away
+			delete(now.media, kind)
 			return nil
 		}
 		return &link
@@ -646,7 +648,8 @@ func (m *mapper) mapWorkspaceARNs(ctx context.Context, s *string) (*string, erro
 }
 
 // workspaceInputRefs are the types an ID on its own in a page's InputData is looked for among, in the backup
-var workspaceInputRefs = append(slices.Clone(ruleFunctionRefs), Views, EmailAddresses)
+var workspaceInputRefs = append(slices.Clone(ruleFunctionRefs), Views, EmailAddresses, Metrics,
+	TestCases, ExtractionDefinitions)
 
 // mapPageInput maps what a page gives its view, a JSON string: its ARNs, and each ID on its own, as a rule's conditions
 // are (mapRuleFunction). In another instance, an ID that's no backed-up object's can't be mapped: it may be a Cases

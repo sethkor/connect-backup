@@ -254,9 +254,9 @@ Custom metrics, test cases and extraction definitions aren't seeded, but the res
 instance, change it, restore it and delete it (no test case is run). Each needs its restore actions, `--create` ones
 included, and `connect:DeleteMetric`, `connect:DeleteTestCase` or `connect:DeleteExtractionDefinition`: a role denied one
 skips that check, saying so. The next run's check deletes one a stopped run left.
-Data tables and notifications aren't seeded either: the
-role may only read them (`connect:Describe*`, `connect:List*` and `connect:Search*`). Any you make of these six types in the source instance outside this repo are checked; with none, only that the backup has
-none.
+Data tables and notifications aren't seeded either. Any you make of these six types in the source instance outside this
+repo have their backup checked (the role needs only `connect:Describe*`, `connect:List*` and `connect:Search*` for that);
+with none, only that the backup has none.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:
@@ -272,7 +272,8 @@ check may need an action added to it. It needs:
 - what only the seeder and the tests call, not a backup or a restore: `connect:CreateViewVersion`,
   `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteEmailAddress`,
   `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
-  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
+  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteWorkspace`,
+  `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
   `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.

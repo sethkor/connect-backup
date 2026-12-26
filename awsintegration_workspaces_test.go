@@ -53,15 +53,18 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 		t.Helper()
 		if err != nil {
 			skipDenied(t, what, err)
-			t.Fatalf("%s: %v", what, err)
+			t.Fatalf("%s: %s", what, errorCode(err)) // the code alone: the logs are public, and a message can hold an ARN
 		}
 	}
+	// A role that may not delete one makes none
+	_, err := e.connect.DeleteWorkspace(ctx, &connect.DeleteWorkspaceInput{InstanceId: in, WorkspaceId: aws.String(notAnItem)})
+	skipDenied(t, "deleting a workspace", err)
 	must("deleting a stopped run's workspaces", deleteTestWorkspaces(ctx, e.connect, in))
 
 	name := seedWorkspace + e.run
 	t.Cleanup(func() {
 		if err := deleteTestWorkspaces(context.Background(), e.connect, in); err != nil {
-			t.Errorf("a test workspace may be left in the instance, and the next run deletes it: %v", err)
+			t.Errorf("a test workspace may be left in the instance, and the next run deletes it: %s", errorCode(err))
 		}
 	})
 	made, err := e.connect.CreateWorkspace(ctx, &connect.CreateWorkspaceInput{InstanceId: in, Name: aws.String(name),
