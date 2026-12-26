@@ -865,7 +865,7 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			}
 		})
 	case Workspaces:
-		err = eachPage(ctx, connect.NewListWorkspacesPaginator(m.svc, &connect.ListWorkspacesInput{
+		err = eachPage(ctx, connect.NewListWorkspacesPaginator(workspaceReader{m.svc}, &connect.ListWorkspacesInput{
 			InstanceId: in, MaxResults: aws.Int32(listPage),
 		}), func(o *connect.ListWorkspacesOutput) {
 			for _, v := range o.WorkspaceSummaryList {

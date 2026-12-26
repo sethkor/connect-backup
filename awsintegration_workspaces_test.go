@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/png"
 	"path/filepath"
@@ -24,7 +25,7 @@ const seedWorkspace = seedPrefix + "workspace "
 // deleteTestWorkspaces deletes every workspace of the instance the test made, a stopped run's too, with its pages and
 // assignments
 func deleteTestWorkspaces(ctx context.Context, svc *connect.Client, in *string) error {
-	all, err := allPages(ctx, connect.NewListWorkspacesPaginator(svc, &connect.ListWorkspacesInput{InstanceId: in,
+	all, err := allPages(ctx, connect.NewListWorkspacesPaginator(workspaceReader{svc}, &connect.ListWorkspacesInput{InstanceId: in,
 		MaxResults: aws.Int32(listPage)}), func(o *connect.ListWorkspacesOutput) []types.WorkspaceSummary { return o.WorkspaceSummaryList })
 	if err != nil {
 		return wrapf(err, "list workspaces")
@@ -38,6 +39,20 @@ func deleteTestWorkspaces(ctx context.Context, svc *connect.Client, in *string) 
 		}
 	}
 	return nil
+}
+
+// checkWorkspaceTimesStillNeeded describes a workspace as the SDK reads it, without workspaceReader, and logs how Connect
+// gives its time. Once that works workspaceReader isn't needed, and a notice in the run's summary says so.
+func checkWorkspaceTimesStillNeeded(ctx context.Context, t *testing.T, svc ConnectAPI, in, id *string) {
+	t.Helper()
+	if _, err := svc.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id}); err != nil {
+		t.Logf("the SDK alone doesn't read a workspace: %s", errorCode(err))
+		return
+	}
+	const done = "The SDK now reads Connect's workspace times itself: remove workspace_times.go (its TODO)"
+	t.Log(done)
+	// On a line of its own, where GitHub Actions looks for it
+	fmt.Println("\n::notice::" + done)
 }
 
 // testWorkspaceRestore makes a workspace (https://github.com/sethkor/connect-backup/issues/257) of the seeded view, user
@@ -78,8 +93,9 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 	}
 	visibility(types.VisibilityNone)
 
-	described, err := e.connect.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id})
+	described, err := workspaceReader{e.connect}.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id})
 	must("describing the workspace", err)
+	checkWorkspaceTimesStillNeeded(ctx, t, e.connect, in, id)
 	instance, _, _ := strings.Cut(aws.ToString(described.Workspace.Arn), "/workspace/")
 	const page = seedPrefix + "page"
 	_, err = e.connect.CreateWorkspacePage(ctx, &connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id,
@@ -149,7 +165,7 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 
 	check := func(what, wantName string, id *string) {
 		t.Helper()
-		got, err := e.connect.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id})
+		got, err := workspaceReader{e.connect}.DescribeWorkspace(ctx, &connect.DescribeWorkspaceInput{InstanceId: in, WorkspaceId: id})
 		must("describing the workspace", err)
 		w := got.Workspace
 		if aws.ToString(w.Name) != wantName || aws.ToString(w.Description) != seedDescription || aws.ToString(w.Title) != "cbit title" ||
@@ -180,7 +196,7 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 	check("restored in place", name, id)
 
 	restore(name + " copy")
-	all, err := allPages(ctx, connect.NewListWorkspacesPaginator(e.connect, &connect.ListWorkspacesInput{InstanceId: in,
+	all, err := allPages(ctx, connect.NewListWorkspacesPaginator(workspaceReader{e.connect}, &connect.ListWorkspacesInput{InstanceId: in,
 		MaxResults: aws.Int32(listPage)}), func(o *connect.ListWorkspacesOutput) []types.WorkspaceSummary { return o.WorkspaceSummaryList })
 	must("listing workspaces", err)
 	for _, w := range all {
