@@ -111,8 +111,9 @@
   one with a replica, or one that can't be described, a denied list is a failure.
 - [X] **Data tables**, with everything in them: one file each in `data-tables/`, the table as `DescribeDataTable` gives it,
   its columns under `Attributes`, the key of each record under `PrimaryValues` and every value under `Values` (each `[]`
-  for none; left out when it couldn't be listed, the table then counted as failed). A value for no record is its column's
-  default. Values are written as they're stored, so a table that holds personal data puts it in the backup.
+  for none; left out when it couldn't be listed, the table then counted as failed). The columns' defaults are a record
+  with an ID and no `PrimaryValues`. Values are written as they're stored, so a table that holds personal data puts it
+  in the backup.
 - [X] **Custom metrics:** one file each in `metrics/`, named for the metric's ID, as `DescribeMetric` gives it: the
   published definition (its `Status` is `PUBLISHED`), or, when it's only saved or was edited since it was published, the
   saved one (`SAVED`), with the definition last published, if there is one, under `Published`. Connect's own metrics, the same in
@@ -132,7 +133,8 @@
 - [X] **Extraction definitions**, what Connect is told to draw out of a contact: one file each in
   `extraction-definitions/`, as `DescribeExtractionDefinition` gives it.
 - Restore puts back all of these six types, but data table values only with `--data-table-values`, and notifications only
-  with `--type notifications` ([Restoring](restoring.md)).
+  with `--type notifications` ([Restoring](restoring.md)). Test cases and notifications haven't been tested against real
+  ones.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`

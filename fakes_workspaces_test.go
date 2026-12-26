@@ -16,8 +16,8 @@ const (
 	// The workspace's images: one Connect gives by a signed link (fakeAudioServer answers it), one as base64
 	testLogoPath     = "/logo.png"
 	testLogoURL      = "https://" + testAudioHost + testLogoPath + "?X-Amz-Signature=" + testSignature
-	testLogo         = "example logo"
-	testFavicon      = "example favicon"
+	testLogo         = "\x89PNG\r\n\x1a\nexample logo"
+	testFavicon      = "\x00\x00\x01\x00example favicon"
 	testAssignedUser = "assigned-username" // the name the search gives for a user, which no file or log may hold
 )
 

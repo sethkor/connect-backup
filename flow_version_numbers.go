@@ -1,14 +1,10 @@
 package connect_backup
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/service/connect"
-	"github.com/aws/smithy-go/middleware"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // Connect's ListContactFlowVersions gives each version's number as a string ("Version":"1"), where its API model, and
@@ -33,25 +29,6 @@ func (l versionLister) ListContactFlowModuleVersions(ctx context.Context, in *co
 var quotedVersion = regexp.MustCompile(`"Version"\s*:\s*"([0-9]+)"`)
 
 // readVersionNumbers is the request option that rewrites the response's quotedVersions as numbers
-func readVersionNumbers(o *connect.Options) {
-	o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
-		// After: nearest the response, so before the SDK's own reading of it
-		return stack.Deserialize.Add(middleware.DeserializeMiddlewareFunc("connectBackupVersionNumbers",
-			func(ctx context.Context, in middleware.DeserializeInput, next middleware.DeserializeHandler) (
-				middleware.DeserializeOutput, middleware.Metadata, error) {
-				out, metadata, err := next.HandleDeserialize(ctx, in)
-				resp, ok := out.RawResponse.(*smithyhttp.Response)
-				if err != nil || !ok || resp.Body == nil {
-					return out, metadata, err
-				}
-				body, err := io.ReadAll(resp.Body)
-				_ = resp.Body.Close()
-				if err != nil {
-					return out, metadata, err
-				}
-				body = quotedVersion.ReplaceAll(body, []byte(`"Version":$1`))
-				resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-				return out, metadata, nil
-			}), middleware.After)
-	})
-}
+var readVersionNumbers = rewriteAnswer("connectBackupVersionNumbers", func(body []byte) []byte {
+	return quotedVersion.ReplaceAll(body, []byte(`"Version":$1`))
+})

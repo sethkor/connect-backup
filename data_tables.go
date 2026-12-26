@@ -12,8 +12,8 @@ import (
 
 // dataTableBackup is one data table's backup file: the table as DescribeDataTable gives it, its members at the top of
 // the file, then its attributes (its columns), the primary values that identify each record, and every value, each list
-// "[]" when it has none and left out when it couldn't be listed. A value names its record by ID and by primary values; a
-// value for no record (an attribute's default) has no primary values.
+// "[]" when it has none and left out when it couldn't be listed. A value names its record by ID and by primary values. The
+// attributes' defaults are a record of their own, with no primary values.
 type dataTableBackup struct {
 	types.DataTable
 	Attributes    []types.DataTableAttribute

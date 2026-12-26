@@ -19,13 +19,13 @@ func TestBackupDataTablesReadBack(t *testing.T) {
 
 	var got dataTableBackup
 	readBackup(t, out, DataTables, "example-table", &got)
-	if aws.ToString(got.Id) != testDataTableID || len(got.Attributes) != 2 || len(got.PrimaryValues) != 2 || len(got.Values) != 3 {
+	if aws.ToString(got.Id) != testDataTableID || len(got.Attributes) != 2 || len(got.PrimaryValues) != 3 || len(got.Values) != 3 {
 		t.Fatalf("read back %+v", got)
 	}
 	if a := got.Attributes[0]; !a.Primary || got.Attributes[1].Validation == nil {
 		t.Errorf("columns read back as %+v", got.Attributes)
 	}
-	if v := got.Values[0]; aws.ToString(v.Value) != "no" || v.PrimaryValues == nil || len(v.PrimaryValues) != 0 {
+	if v := got.Values[0]; aws.ToString(v.Value) != "no" || len(v.PrimaryValues) != 0 {
 		t.Errorf("the default read back as %+v", v)
 	}
 	if v := got.Values[2]; len(v.PrimaryValues) != 1 || aws.ToString(v.PrimaryValues[0].Value) != "south" || aws.ToString(v.Value) != "no" {

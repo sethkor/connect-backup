@@ -114,10 +114,10 @@ func TestRestoreWorkspaceInPlace(t *testing.T) {
 						Palette: &types.WorkspaceThemePalette{Canvas: &types.PaletteCanvas{PageBackground: aws.String("#ffffff")}},
 						Images:  &types.WorkspaceThemeImages{Logo: &types.ImagesLogo{Default: aws.String("https://images.example/now.png")}}}}},
 				&connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: types.MediaTypeImageLogoLightHorizontal,
-					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(testLogo)))},
+					MediaSource: aws.String("data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(testLogo)))},
 				// As backed up already, but the theme was written without the workspace's own link to it
 				&connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id, MediaType: types.MediaTypeImageLogoLightFavicon,
-					MediaSource: aws.String(base64.StdEncoding.EncodeToString([]byte(testFavicon)))},
+					MediaSource: aws.String("data:image/x-icon;base64," + base64.StdEncoding.EncodeToString([]byte(testFavicon)))},
 				&connect.UpdateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: pages[0].Page,
 					ResourceArn: pages[0].ResourceArn, Slug: aws.String("")},
 				&connect.CreateWorkspacePageInput{InstanceId: in, WorkspaceId: id, Page: pages[1].Page,
@@ -454,7 +454,8 @@ func TestRestoreWorkspaceUnmapped(t *testing.T) {
 			p.InputData = aws.String(`{"a":"` + testExtraUserID + `"}`)
 		})},
 		"assigned to something else": {want: "neither a user nor a routing profile", edit: func(b *workspaceBackup) {
-			b.Associations[0].ResourceType = aws.String("QUEUE")
+			b.Associations[0] = workspaceAssociation{ResourceType: aws.String("QUEUE"), ResourceId: aws.String(testQueueID),
+				ResourceArn: aws.String(testInstanceArn + "/queue/" + testQueueID)}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -487,5 +488,41 @@ func TestRestoreWorkspaceThemeWarns(t *testing.T) {
 	logs, err := restoreWorkspaceFrom(target, source, nil)
 	if err != nil || len(target.writes) != 0 || !strings.Contains(logs, string(types.MediaTypeImageLogoLightFavicon)) {
 		t.Errorf("Restore() = %v, said %q, calls %q", err, logs, target.writeNames())
+	}
+}
+
+// TestImageURL checks an image is sent as the data: URL Connect takes, of its own kind
+func TestImageURL(t *testing.T) {
+	for data, kind := range map[string]string{
+		testLogo:               "image/png",
+		testFavicon:            "image/x-icon",
+		"\xff\xd8\xff\xe0jpeg": "image/jpeg",
+		"GIF89a example":       "image/gif",
+		`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>`: "image/svg+xml",
+		`<svg xmlns="http://www.w3.org/2000/svg"/>`:                      "image/svg+xml",
+		"example": "text/plain", // no image: Connect says so
+	} {
+		if got, want := imageURL([]byte(data)), "data:"+kind+";base64,"+base64.StdEncoding.EncodeToString([]byte(data)); got != want {
+			t.Errorf("imageURL(%q) = %s, want %s", data, got, want)
+		}
+	}
+}
+
+// TestWorkspaceMemberKind checks who a workspace is assigned to is told by its type, or else by its ARN, whatever type
+// Connect gives it
+func TestWorkspaceMemberKind(t *testing.T) {
+	user, profile := testInstanceArn+"/agent/"+testUserID, testInstanceArn+"/routing-profile/"+testProfileID
+	for _, tt := range []struct{ arn, id, kind, wantKind, wantID string }{
+		{"", testUserID, "USER", workspaceUser, testUserID},
+		{user, testUserID, "AGENT", workspaceUser, testUserID},
+		{user, "", "", workspaceUser, testUserID},
+		{profile, testProfileID, "a new type", workspaceProfile, testProfileID},
+		{testInstanceArn + "/queue/" + testQueueID, testQueueID, "QUEUE", "", ""},
+		{"", testUserID, "AGENT", "", ""},
+	} {
+		kind, id := workspaceAssociation{ResourceArn: aws.String(tt.arn), ResourceId: aws.String(tt.id), ResourceType: aws.String(tt.kind)}.member()
+		if kind != tt.wantKind || id != tt.wantID {
+			t.Errorf("%q of type %q: member() = %q, %q; want %q, %q", tt.arn, tt.kind, kind, id, tt.wantKind, tt.wantID)
+		}
 	}
 }

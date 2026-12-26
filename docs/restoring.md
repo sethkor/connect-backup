@@ -470,7 +470,8 @@ In another instance both versions get the newest name, the one the item is match
 other instance. One that's no backed-up object's can't be, and the metric is refused before anything changes. Connect's
 own metrics, which a custom metric is worked out from, are the same in every instance.
 
-**Test cases.** Restore never runs a test case. In another instance:
+**Test cases.** Restore never runs a test case. Backing one up and restoring it follow AWS's documentation, but haven't
+been tested against a real one: check the first you restore. In another instance:
 
 - The flow it starts at, and each object its content names by ID or ARN, becomes the one of the same name there. A Lambda
   function it names must be associated with that instance.
@@ -699,8 +700,8 @@ gives how many values would be added and changed.
 - A value is matched by its attribute and its record's primary values. One the table lacks is added, one that differs is
   changed, and one that's the same isn't written. One added since the backup is kept: restore deletes none. A table whose
   primary attributes aren't the backup's is refused.
-- An attribute's default belongs to no record, and is restored like any other value. A record that holds only its primary
-  values has no value to make it with, so it isn't restored, and the output gives how many.
+- An attribute's default belongs to the record with no primary values, and is restored like any other value. A record
+  that holds only its primary values has no value to make it with, so it isn't restored, and the output gives how many.
 - The values are written 25 to a call (AWS documents no limit) and each one's answer is checked. Each change carries the
   lock version the value was read with, so if somebody has changed it since, Connect refuses it: it's reported as failed,
   not tried again or overwritten. A table whose lock level is `NONE` has no such check, and a change made in the moment
@@ -718,7 +719,8 @@ gives how many values would be added and changed.
 
 ## How are notifications restored?
 Making a notification shows it to people again, so `restore --all` leaves notifications alone, and says so. Restore one
-from its file in `notifications/` with `--type notifications`.
+from its file in `notifications/` with `--type notifications`. Backing one up and restoring it follow AWS's
+documentation, but haven't been tested against a real one.
 
 - **The instance still has it:** its content is put back, if it differs. That's all Connect can change: its recipients,
   priority and expiry stay as they are, and restore leaves its tags.
