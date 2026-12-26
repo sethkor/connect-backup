@@ -699,8 +699,8 @@ gives how many values would be added and changed.
 - A value is matched by its attribute and its record's primary values. One the table lacks is added, one that differs is
   changed, and one that's the same isn't written. One added since the backup is kept: restore deletes none. A table whose
   primary attributes aren't the backup's is refused.
-- An attribute's default belongs to no record, and is restored like any other value. A record that holds only its primary
-  values has no value to make it with, so it isn't restored, and the output gives how many.
+- An attribute's default belongs to the record with no primary values, and is restored like any other value. A record
+  that holds only its primary values has no value to make it with, so it isn't restored, and the output gives how many.
 - The values are written 25 to a call (AWS documents no limit) and each one's answer is checked. Each change carries the
   lock version the value was read with, so if somebody has changed it since, Connect refuses it: it's reported as failed,
   not tried again or overwritten. A table whose lock level is `NONE` has no such check, and a change made in the moment

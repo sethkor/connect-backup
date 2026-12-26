@@ -638,7 +638,8 @@ func sameNames(a, b map[string]bool) bool {
 	return true
 }
 
-// bareRecords counts the backed-up records none of values is in: a record is made by writing a value in it
+// bareRecords counts the backed-up records none of values is in: a record is made by writing a value in it. The default
+// one, which Connect lists too, with no primary values, isn't counted: it's there without being made.
 func bareRecords(b dataTableBackup, values []tableValue) int {
 	with := map[string]bool{}
 	for _, v := range values {
@@ -646,7 +647,7 @@ func bareRecords(b dataTableBackup, values []tableValue) int {
 	}
 	n := 0
 	for _, r := range b.PrimaryValues {
-		if !with[aws.ToString(r.RecordId)] {
+		if len(r.PrimaryValues) > 0 && !with[aws.ToString(r.RecordId)] {
 			n++
 		}
 	}

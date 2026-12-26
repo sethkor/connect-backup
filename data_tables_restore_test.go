@@ -653,3 +653,15 @@ func TestRestoreBackupDataTables(t *testing.T) {
 	}
 	wantNames(t, f)
 }
+
+// TestBareRecords checks only a record with a key and no value is counted: the defaults' record has no key, and is there
+// without being made
+func TestBareRecords(t *testing.T) {
+	b := testTable(func(b *dataTableBackup) {
+		b.PrimaryValues = append(b.PrimaryValues, types.RecordPrimaryValue{PrimaryValues: testRecord("east"), RecordId: aws.String("record-3")})
+	})
+	values := []tableValue{{record: "record-1"}, {record: "record-2"}}
+	if got := bareRecords(b, values); got != 1 {
+		t.Errorf("bareRecords() = %d, want 1", got)
+	}
+}

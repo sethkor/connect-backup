@@ -54,23 +54,25 @@ func testRecord(site string) []types.PrimaryValueResponse {
 		Value: aws.String(site)}}
 }
 
-// testDataTablePrimaryValues are example-table's records, a page each
+// testDataTablePrimaryValues are example-table's records, a page each: as Connect does, the one of the columns' defaults
+// too, with no primary values
 func testDataTablePrimaryValues() [][]types.RecordPrimaryValue {
 	return [][]types.RecordPrimaryValue{
+		{{RecordId: aws.String("default")}},
 		{{PrimaryValues: testRecord("north"), RecordId: aws.String("record-1")}},
 		{{PrimaryValues: testRecord("south"), RecordId: aws.String("record-2")}},
 	}
 }
 
-// testDataTableValues are example-table's values, a page each: a column's default, then each record's
+// testDataTableValues are example-table's values, a page each: a column's default, then each record's. Connect gives no
+// value's type, though its API reference says it always does.
 func testDataTableValues() [][]types.DataTableValueSummary {
 	value := func(record, value string, primary []types.PrimaryValueResponse) []types.DataTableValueSummary {
 		return []types.DataTableValueSummary{{AttributeId: aws.String(testHoursAttributeID), AttributeName: aws.String("open"),
-			PrimaryValues: primary, RecordId: aws.String(record), Value: aws.String(value),
-			ValueType: types.DataTableAttributeValueTypeText}}
+			PrimaryValues: primary, RecordId: aws.String(record), Value: aws.String(value)}}
 	}
 	return [][]types.DataTableValueSummary{
-		value("default", "no", []types.PrimaryValueResponse{}),
+		value("default", "no", nil),
 		value("record-1", "yes", testRecord("north")),
 		value("record-2", "no", testRecord("south")),
 	}

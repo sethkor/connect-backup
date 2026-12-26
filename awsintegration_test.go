@@ -575,7 +575,11 @@ func checkDataTableRestore(ctx context.Context, t *testing.T, e *awsEnv) {
 		return ""
 	}
 	made := backedUp("its values, a default and two records' ones", func(b dataTableBackup) bool {
-		return defaultOf(b) == "no" && len(b.PrimaryValues) == 2
+		keys := 0 // the defaults' record has none
+		for _, r := range b.PrimaryValues {
+			keys += len(r.PrimaryValues)
+		}
+		return defaultOf(b) == "no" && keys == 2 && len(b.Values) == 3
 	})
 	backup := source // each look at the table writes its own file: this one is the backup
 

@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/smithy-go"
 )
 
 // seedWorkspace starts the name of each workspace the test makes; a run's ID ends it
@@ -53,6 +56,51 @@ func checkWorkspaceTimesStillNeeded(ctx context.Context, t *testing.T, svc Conne
 	t.Log(done)
 	// On a line of its own, where GitHub Actions looks for it
 	fmt.Println("\n::notice::" + done)
+}
+
+// identifier is a word of a message that could name something in the account: the rest is about the test's own image
+var identifier = regexp.MustCompile(`\S*(arn:|://|[0-9]{6}|[0-9a-f]{8}-)\S*`)
+
+// importTestImage gives the workspace an image, and returns how many it then has. AWS documents neither the sizes nor the
+// forms Connect takes, so it tries some, logs why each is refused, and stops at the first that's taken. Only the first
+// form, base64 alone, is what a restore sends (restoreWorkspace): a test in which another one is needed fails.
+func importTestImage(ctx context.Context, t *testing.T, svc *connect.Client, in, id *string) int {
+	t.Helper()
+	for _, form := range []string{"", "data:image/png;base64,"} {
+		for _, try := range []struct {
+			kind          types.MediaType
+			width, height int
+		}{
+			{types.MediaTypeImageLogoLightFavicon, 32, 32}, {types.MediaTypeImageLogoLightFavicon, 16, 16},
+			{types.MediaTypeImageLogoLightFavicon, 48, 48}, {types.MediaTypeImageLogoLightFavicon, 64, 64},
+			{types.MediaTypeImageLogoLightHorizontal, 220, 40}, {types.MediaTypeImageLogoLightHorizontal, 200, 50},
+		} {
+			what := fmt.Sprintf("a %dx%d PNG as %s, sent as %q and base64", try.width, try.height, try.kind, form)
+			var logo bytes.Buffer
+			if err := png.Encode(&logo, image.NewNRGBA(image.Rect(0, 0, try.width, try.height))); err != nil {
+				t.Fatal(err)
+			}
+			_, err := svc.ImportWorkspaceMedia(ctx, &connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id,
+				MediaType: try.kind, MediaSource: aws.String(form + base64.StdEncoding.EncodeToString(logo.Bytes()))})
+			skipDenied(t, "importing an image", err)
+			if err == nil {
+				t.Logf("Connect took %s", what)
+				if form != "" {
+					t.Error("Connect takes an image only in a form a restore doesn't send")
+				}
+				return 1
+			}
+			why := errorCode(err)
+			var refused smithy.APIError
+			if errors.As(err, &refused) {
+				why += ": " + identifier.ReplaceAllString(refused.ErrorMessage(), "…")
+			}
+			t.Logf("Connect refused %s: %s", what, why)
+			time.Sleep(time.Second)
+		}
+	}
+	t.Error("Connect took no image, so the restore of images isn't checked")
+	return 0
 }
 
 // testWorkspaceRestore makes a workspace (https://github.com/sethkor/connect-backup/issues/257) of the seeded view, user
@@ -107,13 +155,7 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 	if len(assigned.FailedList) > 0 || len(assigned.SuccessfulList) != len(members) {
 		t.Fatalf("assigning the workspace: %d done and %d failed of %d", len(assigned.SuccessfulList), len(assigned.FailedList), len(members))
 	}
-	var logo bytes.Buffer
-	if err := png.Encode(&logo, image.NewGray(image.Rect(0, 0, 64, 64))); err != nil {
-		t.Fatal(err)
-	}
-	_, err = e.connect.ImportWorkspaceMedia(ctx, &connect.ImportWorkspaceMediaInput{InstanceId: in, WorkspaceId: id,
-		MediaType: types.MediaTypeImageLogoLightFavicon, MediaSource: aws.String(base64.StdEncoding.EncodeToString(logo.Bytes()))})
-	must("importing an image", err)
+	images := importTestImage(ctx, t, e.connect, in, id)
 	visibility(types.VisibilityAssigned)
 
 	cb := ConnectBackup{Svc: e.connect, ConnectInstance: types.Instance{Id: in}}
@@ -181,8 +223,8 @@ func testWorkspaceRestore(t *testing.T, e *awsEnv, s *seeded) {
 		}
 		media, err := e.connect.ListWorkspaceMedia(ctx, &connect.ListWorkspaceMediaInput{InstanceId: in, WorkspaceId: id})
 		must("listing the images", err)
-		if len(media.Media) != 1 {
-			t.Errorf("%s: %d images, want 1", what, len(media.Media))
+		if len(media.Media) != images {
+			t.Errorf("%s: %d images, want %d", what, len(media.Media), images)
 		}
 		waitAssigned(id)
 	}
