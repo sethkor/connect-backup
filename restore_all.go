@@ -158,6 +158,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
 	}
+	if err := cr.leaveTraffic(ctx, m); err != nil {
+		return err
+	}
 	for _, step := range backupSteps {
 		if err := cr.backupStep(ctx, m, step); err != nil {
 			return err

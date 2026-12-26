@@ -772,6 +772,8 @@ func TestAWSIntegration(t *testing.T) {
 			t.Errorf("the flow's current logic: %v, want %v", got, want)
 		}
 
+		checkVersionNumbersStillNeeded(ctx, t, e.connect, e.source, b.Id)
+
 		// Every version, of this flow alone
 		dest := url.URL{Scheme: "s3", Host: e.bucket, Path: "/" + path.Join(e.run, "versions")}
 		cb := ConnectBackup{Svc: e.connect, TheWriter: &S3Writer{Destination: dest, Config: e.cfg, S3Client: e.s3},
@@ -3510,4 +3512,19 @@ func formWeights(items []types.EvaluationFormItem) []string {
 		}
 	}
 	return out
+}
+
+// checkVersionNumbersStillNeeded lists the flow's versions as the SDK reads them, without versionLister. Once that works
+// it says flow_version_numbers.go can go, in the log and as a notice on the run. It never fails the run: nothing's wrong.
+func checkVersionNumbersStillNeeded(ctx context.Context, t *testing.T, svc ConnectAPI, instance string, flow *string) {
+	t.Helper()
+	o, err := svc.ListContactFlowVersions(ctx, &connect.ListContactFlowVersionsInput{InstanceId: aws.String(instance),
+		ContactFlowId: flow})
+	if err != nil || len(o.ContactFlowVersionSummaryList) == 0 || aws.ToInt64(o.ContactFlowVersionSummaryList[0].Version) == 0 {
+		return
+	}
+	const done = "The SDK now reads Connect's flow version numbers itself: remove flow_version_numbers.go (its TODO)"
+	t.Log(done)
+	// On a line of its own, where GitHub Actions looks for it
+	fmt.Println("\n::notice::" + done)
 }
