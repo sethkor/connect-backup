@@ -1099,7 +1099,8 @@ func (m *mapper) mapContent(ctx context.Context, content *string) (*string, erro
 	}
 	if !m.sameInstance() {
 		// An ID connectARNPattern doesn't take leaves an ARN of the target's with the source's ID in it. One that's worked
-		// out as the flow runs ($.Attributes.queue) is right in either.
+		// out as the flow runs ($.Attributes.queue) is right in either, and so is one of Connect's own metrics, which have
+		// names, the same in every instance.
 		for _, at := range otherObjectPattern.FindAllStringIndex(*content, -1) {
 			g := otherObjectPattern.FindStringSubmatch((*content)[at[0]:at[1]])
 			// {{$.Attributes.queue}}, on its own or after what the pattern took for the ID (queue/agent/{{...}})
@@ -1107,7 +1108,7 @@ func (m *mapper) mapContent(ctx context.Context, content *string) (*string, erro
 				continue
 			}
 			if (g[4] == m.source.id || m.source.id == "" && g[4] == m.target.id) && !startsUUID.MatchString(g[6]) &&
-				!strings.ContainsAny(g[6], "$*") {
+				!strings.ContainsAny(g[6], "$*") && g[5] != "metric/" {
 				errs = append(errs, fmt.Errorf("%w: %s: its ID isn't one restore can match", ErrUnmapped, g[0]))
 			}
 		}

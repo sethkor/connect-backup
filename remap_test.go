@@ -671,7 +671,7 @@ func TestMapContentOtherIDs(t *testing.T) {
 		}
 	}
 	for _, rest := range []string{"/queue/$.Attributes.queue", "/queue/*", "/queue/{{$.Attributes.queue}}",
-		"/queue/agent/{{$.Attributes.agent}}", "/queue/basic-{{$.Attributes.queue}}", ""} {
+		"/queue/agent/{{$.Attributes.agent}}", "/queue/basic-{{$.Attributes.queue}}", "/metric/CONTACTS_HANDLED", ""} {
 		content := `{"Id":"` + testInstanceArn + rest + `"}`
 		got, err := m.mapContent(context.Background(), &content)
 		if want := `{"Id":"` + targetInstanceArn + rest + `"}`; err != nil || *got != want {
