@@ -372,8 +372,9 @@ func themeImages(t *types.WorkspaceTheme) map[types.MediaType]string {
 }
 
 // restoreWorkspaceTheme gives the workspace the backup's colours and fonts when they differ. An update may replace the
-// whole theme, so the links the workspace itself has to its images go with them, but for one that's signed or too long
-// to be written back: that would soon be dead, or be refused.
+// whole theme, so the links the workspace itself has to its images go with them. One that's signed or too long can't be
+// written back, as it would soon be dead, or be refused: that image is imported again after the update, from the backup, or
+// else as the workspace has it now. The theme is left alone when it can't be read.
 func (cr *ConnectRestore) restoreWorkspaceTheme(ctx context.Context, svc ConnectAPI, m *mapper, name string, b workspaceBackup, now workspaceNow) error {
 	have := themeImages(now.Theme)
 	if b.Media != nil {
@@ -394,6 +395,7 @@ func (cr *ConnectRestore) restoreWorkspaceTheme(ctx context.Context, svc Connect
 		m.warn("workspace %q: the backup has no colours or fonts for it, and it has some: they're left as they are", name)
 		return nil
 	}
+	var again []types.MediaType
 	keep := func(kind types.MediaType) *string {
 		link := have[kind]
 		if link == "" {
@@ -402,10 +404,9 @@ func (cr *ConnectRestore) restoreWorkspaceTheme(ctx context.Context, svc Connect
 		if strings.Contains(link, "?") || len(link) > maxThemeImage {
 			imported := slices.ContainsFunc(b.Media, func(i workspaceMedia) bool { return i.Type == kind && len(i.Data) > 0 })
 			if !imported {
-				m.warn("workspace %q: its theme's link to its image %s can't be written back with the backup's colours: check "+
-					"the image is still there", name, kind)
+				again = append(again, kind)
 			}
-			// Imported again even if it's as backed up: the update may take the workspace's link to it away
+			// Imported again even if it's as backed up (applyWorkspace): the update may take the workspace's link to it away
 			delete(now.media, kind)
 			return nil
 		}
@@ -423,10 +424,46 @@ func (cr *ConnectRestore) restoreWorkspaceTheme(ctx context.Context, svc Connect
 	}
 	images(&theme.Dark, types.MediaTypeImageLogoDarkHorizontal, types.MediaTypeImageLogoDarkFavicon)
 	images(&theme.Light, types.MediaTypeImageLogoLightHorizontal, types.MediaTypeImageLogoLightFavicon)
-	_, err := svc.UpdateWorkspaceTheme(ctx, &connect.UpdateWorkspaceThemeInput{
+	own, err := cr.workspaceImages(ctx, svc, now.id, again)
+	if err != nil {
+		return fmt.Errorf("its theme is left as it is, as changing it could lose an image: %w", err)
+	}
+	if _, err := svc.UpdateWorkspaceTheme(ctx, &connect.UpdateWorkspaceThemeInput{
 		InstanceId: cr.ConnectInstanceId, WorkspaceId: now.id, Theme: theme,
-	})
-	return wrapf(err, "could not update its theme")
+	}); err != nil {
+		return fmt.Errorf("could not update its theme: %w", err)
+	}
+	var errs []error
+	for _, i := range own {
+		_, err := svc.ImportWorkspaceMedia(ctx, &connect.ImportWorkspaceMediaInput{InstanceId: cr.ConnectInstanceId,
+			WorkspaceId: now.id, MediaType: i.Type, MediaSource: aws.String(imageURL(i.Data))})
+		errs = append(errs, wrapf(err, "its theme was updated, but its own image %s could not be put back: check it's still there", i.Type))
+	}
+	return errors.Join(errs...)
+}
+
+// workspaceImages reads the workspace's own images of the types kinds, all of them or an error
+func (cr *ConnectRestore) workspaceImages(ctx context.Context, svc ConnectAPI, id *string, kinds []types.MediaType) ([]workspaceMedia, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	out, err := svc.ListWorkspaceMedia(ctx, &connect.ListWorkspaceMediaInput{InstanceId: cr.ConnectInstanceId, WorkspaceId: id})
+	if err != nil {
+		return nil, fmt.Errorf("list its images: %w", err)
+	}
+	var images []workspaceMedia
+	for _, kind := range kinds {
+		at := slices.IndexFunc(out.Media, func(i types.MediaItem) bool { return i.Type == kind && aws.ToString(i.Source) != "" })
+		if at < 0 {
+			return nil, fmt.Errorf("its theme links to an image %s that Connect doesn't list", kind)
+		}
+		data, err := mediaBytes(ctx, *out.Media[at].Source)
+		if err != nil {
+			return nil, fmt.Errorf("read its image %s: %w", kind, err)
+		}
+		images = append(images, workspaceMedia{Type: kind, Data: data})
+	}
+	return images, nil
 }
 
 // restoreWorkspacePage updates the page when the workspace has it (a new workspace may have its system pages, HOME and
@@ -663,15 +700,15 @@ var workspaceInputRefs = append(slices.Clone(ruleFunctionRefs), Views, EmailAddr
 	TestCases, ExtractionDefinitions)
 
 // mapPageInput maps what a page gives its view, a JSON string: its ARNs, and each ID on its own, as a rule's conditions
-// are (mapRuleFunction). In another instance, an ID that's no backed-up object's can't be mapped: it may be a Cases
-// template's, say, which is another there.
+// are (mapRuleFunction). In another instance, an ID on its own that's no backed-up object's can't be mapped: it may be a
+// Cases template's, say, which is another there. Another service's ARN is left as it is, as in a flow (mapContent).
 func (m *mapper) mapPageInput(ctx context.Context, input *string) (*string, error) {
 	mapped, err := m.mapWorkspaceARNs(ctx, input)
 	if err != nil || mapped == nil {
 		return mapped, err
 	}
 	s := *mapped
-	arns := append(connectARNPattern.FindAllStringIndex(s, -1), phoneARNPattern.FindAllStringIndex(s, -1)...)
+	arns := anyARNPattern.FindAllStringIndex(s, -1)
 	var errs []error
 	var out strings.Builder
 	last := 0

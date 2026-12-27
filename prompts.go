@@ -364,6 +364,12 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 			newest = f
 		}
 	}
+	names := make([]string, len(found))
+	for i, f := range found {
+		names[i] = f.name
+	}
+	m.say("Prompt file %s: the backup doesn't say which of its audio files is current (%s): using %s, the one written last",
+		base, strings.Join(names, ", "), newest.name)
 	return joinSource(folder, newest.name), nil
 }
 

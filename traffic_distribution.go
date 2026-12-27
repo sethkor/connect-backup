@@ -238,7 +238,7 @@ func (cr *ConnectRestore) restoreTrafficDistributionGroup(ctx context.Context) e
 		m.warn("traffic distribution group %q: the backup doesn't have its agents (they couldn't be listed), so they're "+
 			"left as they are", name)
 	} else {
-		var backedUp, current []string
+		var backedUp []string
 		for _, u := range b.Users {
 			backedUp = append(backedUp, trafficUserID(u))
 		}
@@ -246,17 +246,17 @@ func (cr *ConnectRestore) restoreTrafficDistributionGroup(ctx context.Context) e
 			return fmt.Errorf("could not map the agents of traffic distribution group %q to instance %s: %w", name,
 				m.target.id, err)
 		}
-		err = eachPage(ctx, connect.NewListTrafficDistributionGroupUsersPaginator(svc,
-			&connect.ListTrafficDistributionGroupUsersInput{TrafficDistributionGroupId: id},
-		), func(o *connect.ListTrafficDistributionGroupUsersOutput) {
-			for _, u := range o.TrafficDistributionGroupUserSummaryList {
-				current = append(current, trafficUserID(u))
-			}
-		})
+		current, err := listTrafficUsers(ctx, svc, id)
 		if err != nil {
 			return fmt.Errorf("could not list the agents of traffic distribution group %q: %w", name, err)
 		}
-		errs = append(errs, cr.restoreTrafficUsers(ctx, svc, name, id, backedUp, current))
+		if err := cr.restoreTrafficUsers(ctx, svc, name, id, backedUp, current); errors.Is(err, errNotAdded) {
+			return fmt.Errorf("the distribution of traffic distribution group %q is left as it is, so no calls move before "+
+				"its agents are in it: %w", name, err)
+		} else if err != nil {
+			// No restore from here can put it right, and this may be the Region left to take the calls
+			errs = append(errs, err)
+		}
 	}
 
 	if update == nil {
@@ -328,6 +328,22 @@ func trafficUserID(u types.TrafficDistributionGroupUserSummary) string {
 	return id[strings.LastIndex(id, "/")+1:]
 }
 
+// listTrafficUsers lists the IDs of the group id's agents
+func listTrafficUsers(ctx context.Context, svc ConnectAPI, id *string) ([]string, error) {
+	var all []string
+	err := eachPage(ctx, connect.NewListTrafficDistributionGroupUsersPaginator(svc,
+		&connect.ListTrafficDistributionGroupUsersInput{TrafficDistributionGroupId: id},
+	), func(o *connect.ListTrafficDistributionGroupUsersOutput) {
+		for _, u := range o.TrafficDistributionGroupUserSummaryList {
+			all = append(all, trafficUserID(u))
+		}
+	})
+	return all, err
+}
+
+// errNotAdded is an agent who could be in the group, and who Connect didn't add: not one who's been deleted since
+var errNotAdded = errors.New("not added to the group")
+
 // restoreTrafficUsers gives the group id, named name, the agents backedUp, current being those it has. Connect changes a
 // group's agents only in the Region the group was made in: elsewhere, a restore that would change them fails, saying
 // which Region to run in.
@@ -344,15 +360,15 @@ func (cr *ConnectRestore) restoreTrafficUsers(ctx context.Context, svc ConnectAP
 		return err
 	}
 	return restoreAssociations(cr, fmt.Sprintf("agent of traffic distribution group %q", name), backedUp, current,
+		func() ([]string, error) { return listTrafficUsers(ctx, svc, id) },
 		func(u string) string { return u },
 		func(u string) error {
 			_, err := svc.AssociateTrafficDistributionGroupUser(ctx, &connect.AssociateTrafficDistributionGroupUserInput{
 				InstanceId: cr.ConnectInstanceId, TrafficDistributionGroupId: id, UserId: aws.String(u),
 			})
-			var conflict *types.ResourceConflictException
-			if errors.As(err, &conflict) {
-				// Not known to mean it's associated already, as restoreAssociations would take it: the group didn't list it
-				return errors.New(conflict.Error())
+			var gone *types.ResourceNotFoundException
+			if err != nil && !errors.As(err, &gone) {
+				return fmt.Errorf("%w: %w", errNotAdded, err)
 			}
 			return err
 		},

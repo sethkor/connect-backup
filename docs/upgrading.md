@@ -51,6 +51,20 @@ manifest needs no new permission.
   second had replaced the first. The first is now kept and the second counts as failed.
 - `--file` with `--s3`, where `--s3` was ignored. An `--s3` that isn't an S3 URL is now refused at once too.
 
+**Restores that now stop or say so (changed).**
+- `restore --all` into another instance leaves out the integration associations, as it does storage configs, approved
+  origins and security keys: they'd join it to the backed-up instance's Customer Profiles, Cases or Wisdom domain. Restore
+  them there with `--type integration-associations --into-another-instance`.
+- A Kinesis video stream config that differs and can't be restored makes the restore exit non-zero, with the rest restored.
+- A traffic distribution group's calls aren't moved if an agent couldn't be added to it, and with `--remove-extras`
+  no agent is taken out of it then. They still are if the agent was deleted, or the restore runs in the group's other
+  Region, where Connect can't add one.
+- Into another instance, a flow (or a module, rule or other object with ARNs in it) naming an object of the backed-up one
+  by an ID restore can't match is refused. It used to be sent with an ARN that names nothing.
+- A workspace's theme isn't changed where that could lose an image neither the backup nor the restore can read.
+- An association Connect answers with a conflict counts as there only if the instance then lists it.
+- A backup file over 256 MiB is refused.
+
 **Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
 a backup with v0.16.0 records. Until then, or with `--include-older-files`, it uses the one written last, which in S3 can be
 the wrong one. Before, it used the `.wav`, or refused if none was.

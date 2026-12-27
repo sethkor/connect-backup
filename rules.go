@@ -132,8 +132,8 @@ func (m *mapper) mapRuleFunction(ctx context.Context, function *string) (*string
 		return mapped, err
 	}
 	s := *mapped
-	// The ARNs mapContent mapped: the IDs in them are the target's already
-	arns := append(connectARNPattern.FindAllStringIndex(s, -1), phoneARNPattern.FindAllStringIndex(s, -1)...)
+	// The IDs in the ARNs mapContent mapped are the target's already, and those in another service's aren't Connect's
+	arns := anyARNPattern.FindAllStringIndex(s, -1)
 	var errs []error
 	var out []byte
 	last := 0

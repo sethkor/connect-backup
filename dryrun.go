@@ -131,6 +131,16 @@ func redactPhoneNumbers(configs []types.PhoneNumberConfig) []types.PhoneNumberCo
 	return shown
 }
 
+// redactQuickConnect is a quick connect's config with a phone number one's number redacted
+func redactQuickConnect(q *types.QuickConnectConfig) *types.QuickConnectConfig {
+	if q == nil || q.PhoneConfig == nil {
+		return q
+	}
+	shown := *q
+	shown.PhoneConfig = &types.PhoneNumberQuickConnectConfig{PhoneNumber: redactString(q.PhoneConfig.PhoneNumber)}
+	return &shown
+}
+
 func (d *dryRunConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
 	shown := *in
 	if shown.Password != nil {
@@ -253,8 +263,10 @@ func (d *dryRunConnect) AssociatePhoneNumberContactFlow(_ context.Context, in *c
 }
 
 func (d *dryRunConnect) CreateQuickConnect(_ context.Context, in *connect.CreateQuickConnectInput, _ ...func(*connect.Options)) (*connect.CreateQuickConnectOutput, error) {
+	shown := *in
+	shown.QuickConnectConfig = redactQuickConnect(in.QuickConnectConfig)
 	id := d.madeID()
-	return dryRun(d, "CreateQuickConnect", in, &connect.CreateQuickConnectOutput{QuickConnectId: id, QuickConnectARN: aws.String("arn:dry-run:" + *id)})
+	return dryRun(d, "CreateQuickConnect", &shown, &connect.CreateQuickConnectOutput{QuickConnectId: id, QuickConnectARN: aws.String("arn:dry-run:" + *id)})
 }
 
 func (d *dryRunConnect) UpdateQuickConnectName(_ context.Context, in *connect.UpdateQuickConnectNameInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectNameOutput, error) {
@@ -262,7 +274,9 @@ func (d *dryRunConnect) UpdateQuickConnectName(_ context.Context, in *connect.Up
 }
 
 func (d *dryRunConnect) UpdateQuickConnectConfig(_ context.Context, in *connect.UpdateQuickConnectConfigInput, _ ...func(*connect.Options)) (*connect.UpdateQuickConnectConfigOutput, error) {
-	return dryRun(d, "UpdateQuickConnectConfig", in, &connect.UpdateQuickConnectConfigOutput{})
+	shown := *in
+	shown.QuickConnectConfig = redactQuickConnect(in.QuickConnectConfig)
+	return dryRun(d, "UpdateQuickConnectConfig", &shown, &connect.UpdateQuickConnectConfigOutput{})
 }
 
 func (d *dryRunConnect) CreateHoursOfOperation(_ context.Context, in *connect.CreateHoursOfOperationInput, _ ...func(*connect.Options)) (*connect.CreateHoursOfOperationOutput, error) {
