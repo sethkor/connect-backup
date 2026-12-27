@@ -169,6 +169,7 @@ func TestBackupNoHierarchy(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(root, string(UserHierarchyGroups))); err != nil {
 				t.Fatal(err)
 			}
+			editManifest(t, root, func(m *manifest) { m.Types[UserHierarchyGroups].Objects = nil })
 			if err := cr.RestoreBackup(context.Background()); err != nil {
 				t.Fatalf("RestoreBackup() = %v, want the structure passed over", err)
 			}

@@ -124,9 +124,11 @@ func (cb ConnectBackup) backupEmailAddresses(ctx context.Context) error {
 	if err != nil {
 		return cb.done(EmailAddresses, err)
 	}
+	cb.seen.listed(EmailAddresses)
 	var errs []error
 	for _, v := range listed {
 		id := aws.ToString(v.EmailAddressId)
+		cb.saw(EmailAddresses, v.EmailAddressId)
 		d, err := cb.Svc.DescribeEmailAddress(ctx, &connect.DescribeEmailAddressInput{
 			InstanceId: cb.ConnectInstance.Id, EmailAddressId: v.EmailAddressId,
 		})

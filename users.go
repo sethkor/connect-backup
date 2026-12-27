@@ -30,6 +30,7 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 			// Users are named by ID: usernames stay out of the logs (writers.go)
 			id := aws.ToString(v.Id)
 
+			cb.saw(Users, v.Id)
 			result, err := cb.Svc.DescribeUser(ctx, &connect.DescribeUserInput{
 				InstanceId: cb.ConnectInstance.Id,
 				UserId:     v.Id,
@@ -57,11 +58,7 @@ func (cb ConnectBackup) backupUsers(ctx context.Context) error {
 				wrapf(withoutPath(cb.writeItem(b, listErr == nil)), "write user %s", id)), "user %s", id))
 		}
 	})
-
-	if err != nil {
-		errs = append(errs, cb.done(Users, wrapf(err, "list users")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Users, err, "list users"))...)
 }
 
 // userProficiencies lists the user's proficiencies, every page, into b. On a failure b gets none.

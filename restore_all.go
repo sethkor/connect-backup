@@ -172,6 +172,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 		return err
 	}
 
+	if err := cr.checkManifest(ctx, m); err != nil {
+		return err
+	}
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
 	}
@@ -335,6 +338,9 @@ func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, elemen
 		}
 		return nil
 	}
+	if !m.hasCommon(element) {
+		return nil
+	}
 	source := joinSource(m.root, "common", string(element)+jsonExtn)
 	if _, err := cr.readSource(ctx, source); err != nil {
 		if isNotFound(err) {
@@ -368,6 +374,9 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		return cr.integrationStep(ctx, m, step.element)
 	}
 	if step.element == UserHierarchyStructure {
+		if !m.hasCommon(step.element) {
+			return nil
+		}
 		source := joinSource(m.root, filepathOf(hierarchyStructureFile)...)
 		var s types.HierarchyStructure
 		if err := cr.readJSON(ctx, source, &s); err != nil {

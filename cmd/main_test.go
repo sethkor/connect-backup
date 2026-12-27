@@ -1082,6 +1082,8 @@ func TestRunUsageErrors(t *testing.T) {
 		{"restore --all with --create", []string{"restore", "--all", "--create", "x", "backup"}, "--create names one object"},
 		{"restore --type with --create-missing", []string{"restore", "--type", "flows", "--create-missing", "backup.json"},
 			"--create-missing applies to a whole backup"},
+		{"restore --type with --include-older-files", []string{"restore", "--type", "flows", "--include-older-files", "backup.json"},
+			"--include-older-files applies to a whole backup"},
 		{"restore of a queue with --republish-versions", []string{"restore", "--type", "queues", "--republish-versions", "backup.json"},
 			"--republish-versions applies to flow versions"},
 		{"restore of a queue with --data-table-values", []string{"restore", "--type", "queues", "--data-table-values", "backup.json"},

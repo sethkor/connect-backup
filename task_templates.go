@@ -43,15 +43,13 @@ func (cb ConnectBackup) backupTaskTemplates(ctx context.Context) error {
 			errs = append(errs, cb.backupTaskTemplate(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(TaskTemplates, wrapf(err, "list task templates")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(TaskTemplates, err, "list task templates"))...)
 }
 
 // backupTaskTemplate gets one listed task template and writes it
 func (cb ConnectBackup) backupTaskTemplate(ctx context.Context, v types.TaskTemplateMetadata) error {
 	name := aws.ToString(v.Name)
+	cb.saw(TaskTemplates, v.Id)
 	t, err := cb.Svc.GetTaskTemplate(ctx, &connect.GetTaskTemplateInput{
 		InstanceId:     cb.ConnectInstance.Id,
 		TaskTemplateId: v.Id,

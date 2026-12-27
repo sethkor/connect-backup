@@ -43,14 +43,12 @@ func (cb ConnectBackup) backupPredefinedAttributes(ctx context.Context) error {
 			errs = append(errs, cb.backupPredefinedAttribute(ctx, aws.ToString(v.Name)))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(PredefinedAttributes, wrapf(err, "list predefined attributes")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(PredefinedAttributes, err, "list predefined attributes"))...)
 }
 
 // backupPredefinedAttribute describes one listed predefined attribute and writes it
 func (cb ConnectBackup) backupPredefinedAttribute(ctx context.Context, name string) error {
+	cb.saw(PredefinedAttributes, aws.String(name))
 	result, err := cb.Svc.DescribePredefinedAttribute(ctx, &connect.DescribePredefinedAttributeInput{
 		InstanceId: cb.ConnectInstance.Id,
 		Name:       aws.String(name),

@@ -69,6 +69,10 @@ func backupListed[T any](cb ConnectBackup, kind ConnectElement, title string, li
 	cb.start(kind, title)
 	items, err := list()
 	if err != nil && len(items) == 0 && featureMissing(err) {
+		// Not listed in the manifest when Connect only refuses the request: files of an earlier backup may be current then
+		if !notAvailable(err) {
+			cb.seen.listed(kind)
+		}
 		cb.skipf(kind, "%s, which Connect doesn't offer this instance: %v", kind, err)
 		if notAvailable(err) {
 			cb.warnf("The backup has no %s: Connect refused to list them, which is taken as this instance not having the feature. If it has some, please report this.", kind)
@@ -79,10 +83,7 @@ func backupListed[T any](cb ConnectBackup, kind ConnectElement, title string, li
 	for _, item := range items {
 		errs = append(errs, one(item))
 	}
-	if err != nil {
-		errs = append(errs, cb.done(kind, wrapf(err, "list %s", kind)))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(kind, err, "list "+string(kind)))...)
 }
 
 // savedAndPublished is the two contents an item can have, as Connect holds them: the newest, saved or published, and

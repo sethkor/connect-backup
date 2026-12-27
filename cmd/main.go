@@ -52,6 +52,7 @@ type cli struct {
 	all           *bool
 	create        *string
 	createMissing *bool
+	olderFiles    *bool
 	removeExtras  *bool
 	intoAnother   *bool
 	dryRun        *bool
@@ -95,6 +96,7 @@ func newCLI() *cli {
 	c.all = c.restore.Flag("all", "Restore every object of the backup folder given, in dependency order, instead of one --type file").Default("false").Bool()
 	c.create = c.restore.Flag("create", "Restore the object as a new one with this name (an email address: with this address) instead of overwriting").String()
 	c.createMissing = c.restore.Flag("create-missing", "With --all, make each object the instance has none of the same name for, instead of refusing").Default("false").Bool()
+	c.olderFiles = c.restore.Flag("include-older-files", "With --all, restore every file in the folder, not only those of the last backup: with --create-missing this makes deleted objects again, users included").Default("false").Bool()
 	c.removeExtras = c.restore.Flag("remove-extras", "Remove the Lambda functions, Lex bots, approved origins, security keys, integration associations (and use cases), traffic distribution groups' agents and workspaces' assignments the instance has and the backup doesn't, instead of keeping them").Default("false").Bool()
 	c.intoAnother = c.restore.Flag("into-another-instance", "Allow a restore into another instance than the one the backup came from, where objects of the same name are overwritten").Default("false").Bool()
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
@@ -195,7 +197,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 	}
 	if command == c.restore.FullCommand() {
-		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.republish, *c.tableValues); err != nil {
+		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.olderFiles, *c.republish, *c.tableValues); err != nil {
 			c.app.Errorf("%s", err)
 			return 1
 		}
@@ -263,6 +265,7 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			S3Svc:             d.s3(cfg),
 			DryRun:            *c.dryRun,
 			CreateMissing:     *c.createMissing,
+			IncludeOlderFiles: *c.olderFiles,
 			RemoveExtras:      *c.removeExtras,
 			RepublishVersions: *c.republish,
 			Reporter:          c.reporter(command, d),
@@ -397,9 +400,9 @@ func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl, ndjson b
 }
 
 // checkRestoreFlags takes either --type or --all, never both, and the flags that go with each: --create names one
-// object, --create-missing applies to a whole backup, --republish-versions to flow and module versions, --data-table-values to
+// object, --create-missing and --include-older-files apply to a whole backup, --republish-versions to flow and module versions, --data-table-values to
 // data tables
-func checkRestoreFlags(typ string, all bool, create string, createMissing, republish, tableValues bool) error {
+func checkRestoreFlags(typ string, all bool, create string, createMissing, olderFiles, republish, tableValues bool) error {
 	switch {
 	case typ == "" && !all:
 		return errors.New("required flag --type not provided: give --type, or --all for a whole backup")
@@ -409,6 +412,8 @@ func checkRestoreFlags(typ string, all bool, create string, createMissing, repub
 		return errors.New("--create names one object: use it with --type, or --create-missing with --all")
 	case !all && createMissing:
 		return errors.New("--create-missing applies to a whole backup: use it with --all, or --create with --type")
+	case !all && olderFiles:
+		return errors.New("--include-older-files applies to a whole backup: use it with --all")
 	case republish && !all && typ != string(connect_backup.FlowVersions) && typ != string(connect_backup.FlowModuleVersions):
 		return errors.New("--republish-versions applies to flow versions: use it with --all, or --type flow-versions or flow-module-versions")
 	case tableValues && !all && typ != string(connect_backup.DataTables):

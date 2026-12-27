@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
@@ -59,6 +60,7 @@ func normalise(b []byte) []byte {
 //
 // and review the diff.
 func TestBackupGolden(t *testing.T) {
+	setNow(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	out := t.TempDir()
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
