@@ -354,9 +354,13 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...strin
 		t.Fatalf("the manifest of %s: %v", prefix, err)
 	}
 	for kind, in := range m.Types {
+		folder := string(kind)
+		if _, ok := backupRefFields[kind]; !ok {
+			folder = common
+		}
 		in.Objects = slices.DeleteFunc(in.Objects, func(o manifestObject) bool {
 			return o.File != "" && slices.ContainsFunc(without, func(w string) bool {
-				return strings.HasPrefix(string(kind)+"/"+o.File, w)
+				return strings.HasPrefix(folder+"/"+o.File, w)
 			})
 		})
 	}

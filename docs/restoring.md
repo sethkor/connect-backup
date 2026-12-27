@@ -628,8 +628,9 @@ backup to stdout, or one made before v0.6.0, holds no audio, so its prompts can'
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
 place: a level the backup doesn't hold is removed, which Connect refuses while the level has groups, and a backup with
 no levels (of an instance that had no hierarchy) is refused rather than remove the hierarchy; `restore --all` passes over
-one, leaving any hierarchy the instance has, but refuses the backup if it still holds groups from an earlier one: delete
-those files first. `--create` doesn't apply to it. `--type user-hierarchy-groups`
+one, leaving any hierarchy the instance has, and passes over groups left from an earlier backup as it does any [older
+file](#which-files-does-restore---all-use). Where it can't tell they're older (a backup made before v0.16.0, or with
+`--include-older-files`) it refuses the backup: delete those files first. `--create` doesn't apply to it. `--type user-hierarchy-groups`
 restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
 another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
 structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
