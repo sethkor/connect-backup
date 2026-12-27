@@ -12,11 +12,40 @@ Parameters:
   connectInstanceId:
     Type: String
     Default: ""
+    Description: The Connect instance to back up, by ID. Empty backs up every instance in the account and Region.
+  functionName:
+    Type: String
+    Default: ConnectBackup
+    Description: The function's name. Give another for a second stack in the same account and Region.
+  scheduleExpression:
+    Type: String
+    Default: rate(1 day)
+    # Longer than your backup takes (up to the function's Timeout): runs that overlap write the same objects and share
+    # Connect's request limits
+    Description: When to back up, as an EventBridge rate(...) or cron(...).
+  oldVersionDays:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >
+      Days to keep an object's version once a later backup has replaced it. 0 keeps every version, which is what an
+      earlier backup is restored from.
+  alarmTopicArn:
+    Type: String
+    Default: ""
+    Description: An SNS topic to tell when a backup fails. Empty makes no alarm.
+
+Conditions:
+  OneInstance: !Not [!Equals [!Ref connectInstanceId, ""]]
+  ExpireOldVersions: !Not [!Equals [!Ref oldVersionDays, 0]]
+  AlarmOnFailure: !Not [!Equals [!Ref alarmTopicArn, ""]]
 
 Resources:
   s3Bucket:
     Type: AWS::S3::Bucket
-    DeletionPolicy: Delete
+    # The backups outlive the stack: delete the bucket by hand once you don't want them
+    DeletionPolicy: RetainExceptOnCreate # not the empty one of a first deploy that failed, which the next couldn't make again
+    UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Ref bucketName
       BucketEncryption:
@@ -30,19 +59,24 @@ Resources:
         RestrictPublicBuckets: TRUE
       VersioningConfiguration:
         Status: Enabled
+      LifecycleConfiguration: !If
+        - ExpireOldVersions
+        - Rules:
+            - Id: old-versions
+              Status: Enabled
+              NoncurrentVersionExpiration:
+                NoncurrentDays: !Ref oldVersionDays
+        - !Ref AWS::NoValue
   periodicTrigger:
     Type: AWS::Events::Rule
     Properties:
         Description: "A Periodic trigger for backing up AWS Connect via Lambda"
-        Name: Aws-Connect-Backup
-        # Change this to your desired frequency, longer than your backup takes (up to the function's Timeout): runs that
-        # overlap write the same objects and share Connect's request limits
-        ScheduleExpression: "rate(20 minutes)"
+        ScheduleExpression: !Ref scheduleExpression
         State: ENABLED
         Targets:
           - Arn: !GetAtt ConnectBackupLambda.Arn
             Id: "AWS_Connect__Backup_Lambda"
-            Input: !Sub '{"ConnectInstanceId" : "${connectInstanceId}", "S3DestUrl" : "s3://${s3Bucket}","FlowsRaw": true}'
+            Input: !Sub '{"ConnectInstanceId" : "${connectInstanceId}", "S3DestURL" : "s3://${s3Bucket}","FlowsRaw": true}'
   permissionForEventsToInvokeLambda:
     Type: AWS::Lambda::Permission
     Properties:
@@ -50,6 +84,26 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt periodicTrigger.Arn
+  failureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: AlarmOnFailure
+    Properties:
+      AlarmDescription: A backup of Connect failed, or some of its items did. The function's log says which.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ConnectBackupLambda
+      Statistic: Sum
+      # Lambda times an error from the start of the run, so a run's whole Timeout must still be in view when it fails
+      Period: 300
+      EvaluationPeriods: 6
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching # nothing ran
+      AlarmActions:
+        - !Ref alarmTopicArn
 
   ConnectBackupLambda:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -64,15 +118,14 @@ Resources:
       EventInvokeConfig:
         MaximumRetryAttempts: 0
       Tracing: Active # https://docs.aws.amazon.com/lambda/latest/dg/lambda-x-ray.html
-      FunctionName: ConnectBackup
+      FunctionName: !Ref functionName
       Description: A Lambda that will trigger backup of AWS Connect data to S3.
       Environment: # You can optionally override the event sent to the lambda with env vars but it's better to send events.
         Variables:
           CONNECT_INSTANCE_ID: !Ref connectInstanceId #The AWS Connect Instance ID
           S3_DEST_URL: !Sub "s3://${s3Bucket}" #The S3 destination for the backup as a URL e.g. s3://your-backup-bucket/prefix
-      #if you are only backing up a single instance, the resource scope can be tightened as per the commented out examples
       # CloudWatch Logs only (AWSLambdaBasicExecutionRole); S3 access is the backup bucket's objects only, below. SAM adds
-      # the X-Ray write policy itself for Tracing: Active. docs/iam-policy.md shows these same statements.
+      # the X-Ray write policy itself for Tracing: Active. docs/iam-policy.md shows these same actions.
       Policies:
         - AWSLambdaBasicExecutionRole # Managed Policy
         - Version: '2012-10-17' # Policy Document
@@ -83,6 +136,10 @@ Resources:
                 - s3:GetObject # prompt audio that hasn't changed isn't put again
                 # Add s3:PutObjectAcl if you set BucketOwnerFullControl (BUCKET_OWNER_FULL_CONTROL)
               Resource: !Sub "${s3Bucket.Arn}/*"
+              # Never a bucket of this name in another account, should this one be deleted and its name taken
+              Condition:
+                StringEquals:
+                  s3:ResourceAccount: !Ref AWS::AccountId
             - Effect: Allow
               Action:
                 - ds:DescribeDirectories # Connect's ListInstances and DescribeInstance need it
@@ -137,62 +194,55 @@ Resources:
                 - connect:ListWorkspaces
                 - connect:SearchWorkspaceAssociations
                 - connect:ListExtractionDefinitions
-                # AWS's list of Connect's actions has neither of these, nor an ARN for a test case: instance/* covers one
+                # AWS's list of Connect's actions has neither of these, nor an ARN for a test case: instance/<ID>/* covers one
                 # beneath the instance
                 - connect:ListTestCases
                 - connect:DescribeTestCase
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
+              Resource:
+                - !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
+                - !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeAuthenticationProfile
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/authentication-profile/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/authentication-profile/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeContactFlow # a flow's versions too, as <flow ID>:<version>
                 - connect:ListContactFlowAliases
                 - connect:ListContactFlowVersions # only for a backup of every version (--versions)
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/contact-flow/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/contact-flow/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/contact-flow/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeContactFlowModule # a module's versions too
                 - connect:ListContactFlowModuleAliases
                 - connect:ListContactFlowModuleVersions # only for a backup of every version (--versions)
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/flow-module/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/flow-module/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/flow-module/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeUser
                 - connect:ListUserProficiencies
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/agent/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeRoutingProfile
                 - connect:ListRoutingProfileQueues
                 - connect:ListRoutingProfileManualAssignmentQueues
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/routing-profile/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/routing-profile/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/routing-profile/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeUserHierarchyGroup
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-group/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-group/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/agent-group/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeHoursOfOperation
                 - connect:ListHoursOfOperationOverrides
                 - connect:ListChildHoursOfOperations
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/operating-hours/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/operating-hours/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/operating-hours/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribePrompt
                 - connect:GetPromptFile
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/prompt/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/prompt/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/prompt/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeSecurityProfile
@@ -200,87 +250,72 @@ Resources:
                 - connect:ListSecurityProfileApplications
                 - connect:ListSecurityProfileFlowModules
                 - connect:ListSecurityProfileAIAgents
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/security-profile/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/security-profile/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/security-profile/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeQuickConnect
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/transfer-destination/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/transfer-destination/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/transfer-destination/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:ListQueueQuickConnects
                 - connect:ListQueueEmailAddresses
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/queue/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/queue/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/queue/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:ListAgentStatuses
                 - connect:DescribeAgentStatus
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/agent-state/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/agent-state/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/agent-state/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:GetTaskTemplate
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/task-template/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/task-template/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/task-template/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeView # a view's saved content too, as <view ID>:$SAVED
                 - connect:ListViewVersions
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/view/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/view/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/view/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeRule
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/rule/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/rule/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/rule/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeEvaluationForm
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/evaluation-form/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/evaluation-form/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/evaluation-form/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:SearchVocabularies # checked on the vocabularies, not the instance
                 - connect:DescribeVocabulary
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/vocabulary/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/vocabulary/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/vocabulary/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeEmailAddress
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/email-address/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/email-address/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/email-address/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeDataTable
                 - connect:ListDataTableAttributes
                 - connect:ListDataTablePrimaryValues
                 - connect:ListDataTableValues
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/data-table/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/data-table/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/data-table/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeMetric # a metric's saved definition too, as <metric ID>:$SAVED
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/metric/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/metric/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/metric/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeNotification
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/notification/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/notification/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/notification/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeWorkspace
                 - connect:ListWorkspacePages
                 - connect:ListWorkspaceMedia
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/workspace/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/workspace/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/workspace/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
                 - connect:DescribeExtractionDefinition
-              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/extraction-definition/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/extraction-definition/*"
+              Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/extraction-definition/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             # Phone numbers are the account's, not an instance's: their ARNs have no instance in them
             - Effect: Allow
               Action:
