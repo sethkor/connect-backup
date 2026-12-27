@@ -252,7 +252,7 @@ queues, associates those the backup holds that it doesn't have and updates the p
 added since the backup are left.
 
 ## How are flows restored?
-In place, by the flow's ID, restore puts back its content and tags, and publishes it. The flow keeps the name, description
+In place, by the flow's ID (in another instance, by its name), restore puts back its content and tags, and publishes it. The flow keeps the name, description
 and state (active or archived) it has now: change those in Connect, or use `--create` to make a new flow from the backup,
 archived if the backup's is. Connect refuses any change to an archived flow, so restore makes it active first, and archives it
 again once it's restored or if that fails: calls can reach it in between.
