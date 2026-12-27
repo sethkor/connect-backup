@@ -239,12 +239,15 @@ func TestRestoreGoldenFiles(t *testing.T) {
 		if err := cr.Restore(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		// The four updates, then the proficiencies, which the fake's user has, so their levels are updated
-		if len(fake.calls) != 5 {
-			t.Fatalf("calls = %d, want 5: %#v", len(fake.calls), fake.calls)
+		// The five updates, then the proficiencies, which the fake's user has, so their levels are updated
+		if len(fake.calls) != 6 {
+			t.Fatalf("calls = %d, want 6: %#v", len(fake.calls), fake.calls)
 		}
-		if _, ok := fake.calls[4].(*connect.UpdateUserProficienciesInput); !ok {
-			t.Errorf("call 4 = %#v, want UpdateUserProficiencies", fake.calls[4])
+		if _, ok := fake.calls[4].(*connect.UpdateUserHierarchyInput); !ok {
+			t.Errorf("call 4 = %#v, want UpdateUserHierarchy", fake.calls[4])
+		}
+		if _, ok := fake.calls[5].(*connect.UpdateUserProficienciesInput); !ok {
+			t.Errorf("call 5 = %#v, want UpdateUserProficiencies", fake.calls[5])
 		}
 		identity, ok := fake.calls[0].(*connect.UpdateUserIdentityInfoInput)
 		if !ok || aws.ToString(identity.UserId) != testUserID || aws.ToString(identity.IdentityInfo.LastName) != "User" {

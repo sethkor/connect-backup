@@ -88,6 +88,8 @@ func testUser() types.User {
 type fakeConnect struct {
 	ConnectAPI
 	calls []interface{}
+	// identity is DescribeInstance's IdentityManagementType: CONNECT_MANAGED when not set
+	identity types.DirectoryType
 	// listBotsErr, when set, is ListBots's answer (a role without connect:ListBots, say)
 	listBotsErr error
 	// routingProfile, flow and user, when set, are DescribeRoutingProfile's, DescribeContactFlow's and DescribeUser's

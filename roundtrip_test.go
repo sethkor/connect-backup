@@ -92,10 +92,7 @@ var wantRestore = map[ConnectElement]func(t *testing.T, src *fakeConnect, newNam
 			&connect.UpdateUserSecurityProfilesInput{InstanceId: id, UserId: u.Id, SecurityProfileIds: u.SecurityProfileIds},
 			&connect.UpdateUserPhoneConfigInput{InstanceId: id, UserId: u.Id, PhoneConfig: u.PhoneConfig},
 			&connect.UpdateUserRoutingProfileInput{InstanceId: id, UserId: u.Id, RoutingProfileId: u.RoutingProfileId},
-		}
-		if u.HierarchyGroupId != nil {
-			calls = append(calls, &connect.UpdateUserHierarchyInput{InstanceId: id, UserId: u.Id,
-				HierarchyGroupId: u.HierarchyGroupId})
+			&connect.UpdateUserHierarchyInput{InstanceId: id, UserId: u.Id, HierarchyGroupId: u.HierarchyGroupId},
 		}
 		// The fresh instance's user has every backed-up proficiency already: their levels are updated
 		calls = append(calls, &connect.UpdateUserProficienciesInput{InstanceId: id, UserId: u.Id,
