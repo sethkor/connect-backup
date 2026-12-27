@@ -91,7 +91,7 @@ func TestNDJSONGolden(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := slices.DeleteFunc(listFiles(t, goldenDir), func(f string) bool { return path.Ext(f) != jsonExtn })
+	want := slices.DeleteFunc(listFiles(t, goldenDir), func(f string) bool { return path.Ext(f) != jsonExtn || path.Base(f) == "manifest.json" })
 	if !slices.Equal(got, want) {
 		t.Errorf("lines for files\n%q, want\n%q", got, want)
 	}

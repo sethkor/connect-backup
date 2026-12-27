@@ -315,6 +315,10 @@ func TestRestoreSecurityProfileAWSManagedUnmapped(t *testing.T) {
 func TestRestoreBackupLeavesSystemObjects(t *testing.T) {
 	root := copyGoldenBackup(t)
 	writeManagedProfile(t, root)
+	editManifest(t, root, func(m *manifest) {
+		m.Types[SecurityProfiles].Objects = append(m.Types[SecurityProfiles].Objects,
+			manifestObject{Id: testNewSecProfileID, File: "example-managed-profile.json"})
+	})
 	for _, createMissing := range []bool{false, true} {
 		target := targetFrom(t, append(slices.Clone(restorable), notRestorable...)...)
 		target.objects[AgentStatuses] = slices.DeleteFunc(target.objects[AgentStatuses],

@@ -160,10 +160,10 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 			errs = append(errs, backupVersionsIn(ctx, cb, calls, &pass, v.Id, v.Arn, v.Name))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(FlowVersions, wrapf(err, "list flows for their versions")))
+	if err == nil && pass.denied {
+		return errors.Join(errs...) // not every one was tried
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(FlowVersions, err, "list flows for their versions"))...)
 }
 
 // backupFlowModuleVersions is backupFlowVersions for flow modules
@@ -181,10 +181,10 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 			errs = append(errs, backupVersionsIn(ctx, cb, calls, &pass, v.Id, v.Arn, v.Name))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(FlowModuleVersions, wrapf(err, "list flow modules for their versions")))
+	if err == nil && pass.denied {
+		return errors.Join(errs...) // not every one was tried
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(FlowModuleVersions, err, "list flow modules for their versions"))...)
 }
 
 // backupVersionsOf writes one flow's or module's aliases and versions. One with neither gets no file. A failed call
@@ -193,6 +193,7 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 // both counts are of flows.
 func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c versionCalls[A, V], id, arn, name *string) error {
 	label := fmt.Sprintf("%s %q", c.label, aws.ToString(name))
+	cb.saw(c.kind, id)
 	aliases, err := c.aliases(ctx, id)
 	if err != nil {
 		return cb.describeFailed(c.kind, err, "list %s's aliases", label)
@@ -236,6 +237,7 @@ func backupVersionsOf[A, V any](ctx context.Context, cb ConnectBackup, c version
 		cb.skipf(c.kind, "version %s of %s: %v", strings.Join(gone, ", "), label, goneErr)
 	}
 	if len(aliases) == 0 && len(versions) == 0 {
+		cb.seen.gone(c.kind)
 		return nil
 	}
 	return cb.wrote(c.kind, cb.TheWriter.write(c.backup(id, arn, name, aliases, versions)),

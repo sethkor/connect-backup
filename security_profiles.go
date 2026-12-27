@@ -36,6 +36,7 @@ func (cb ConnectBackup) backupSecurityProfiles(ctx context.Context) error {
 	}), func(output *connect.ListSecurityProfilesOutput) {
 		for _, v := range output.SecurityProfileSummaryList {
 			name := aws.ToString(v.Name)
+			cb.saw(SecurityProfiles, v.Id)
 			profile, err := cb.securityProfile(ctx, v.Id)
 			if err != nil {
 				errs = append(errs, cb.describeFailed(SecurityProfiles, err, "security profile %q", name))
@@ -45,10 +46,7 @@ func (cb ConnectBackup) backupSecurityProfiles(ctx context.Context) error {
 				cb.TheWriter.write(*profile), "security profile %q", name))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(SecurityProfiles, wrapf(err, "list security profiles")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(SecurityProfiles, err, "list security profiles"))...)
 }
 
 // securityProfile describes the profile id and lists what it allows

@@ -41,6 +41,8 @@ type ConnectBackup struct {
 	// emails is the instance's email addresses, searched for once in its backup (backupOneInstance). Nil searches each
 	// time.
 	emails *emailSearch
+	// seen records the instance's manifest (backupOneInstance). Nil records none.
+	seen *manifestRecorder
 }
 
 // tally counts the files a backup wrote, failed to write and skipped, per resource type. A flow or module whose
@@ -182,6 +184,9 @@ func expected(err error) bool {
 // returns nil; anything else is counted as failed and returned, wrapped with what failed
 func (cb ConnectBackup) describeFailed(kind ConnectElement, err error, format string, args ...interface{}) error {
 	what := fmt.Sprintf(format, args...)
+	if notFound(err) {
+		cb.seen.gone(kind)
+	}
 	if expected(err) {
 		cb.skipf(kind, "%s: %v", what, err)
 		return nil
@@ -319,14 +324,16 @@ func (cb ConnectBackup) result(errs []error) error {
 	return err
 }
 
-// backupOneInstance prepares the writer for instance id, then backs it up
+// backupOneInstance prepares the writer for instance id, then backs it up, its manifest last
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
 	cb.emails = &emailSearch{}
 	if err := cb.prepare(aws.ToString(id)); err != nil {
 		return wrapf(err, "instance %s: prepare the destination", aws.ToString(id))
 	}
-	return wrapf(cb.backupItems(ctx), "instance %s", aws.ToString(id))
+	cb.record()
+	err := cb.backupItems(ctx)
+	return wrapf(errors.Join(err, cb.writeManifest(ctx.Err() != nil)), "instance %s", aws.ToString(id))
 }
 
 // Backup backs up the instance whose ID ConnectInstance holds, or every instance in the account and region when the ID

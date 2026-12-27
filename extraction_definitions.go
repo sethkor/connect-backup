@@ -20,6 +20,7 @@ func (cb ConnectBackup) backupExtractionDefinitions(ctx context.Context) error {
 			})
 	}, func(s types.ExtractionDefinitionSummary) error {
 		name := aws.ToString(s.Name)
+		cb.saw(ExtractionDefinitions, s.ExtractionDefinitionId)
 		o, err := cb.Svc.DescribeExtractionDefinition(ctx, &connect.DescribeExtractionDefinitionInput{
 			InstanceId: cb.ConnectInstance.Id, ExtractionDefinitionId: s.ExtractionDefinitionId,
 		})

@@ -33,6 +33,9 @@ type ConnectRestore struct {
 	Out    io.Writer
 	// CreateMissing has RestoreBackup make each backed-up object the instance has no object of the same name for
 	CreateMissing bool
+	// IncludeOlderFiles has RestoreBackup restore every file in the backup's folder, not only those the last backup
+	// wrote, as its manifest lists them: the newest where several are of one object
+	IncludeOlderFiles bool
 	// RemoveExtras has an association restore (Lambda functions, Lex bots, approved origins, security keys,
 	// integration associations and their use cases, traffic distribution groups' agents, workspaces' assignments) remove
 	// what the instance has and the backup doesn't. Without it they're kept.

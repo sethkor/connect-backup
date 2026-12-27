@@ -22,6 +22,7 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 		for _, v := range output.RoutingProfileSummaryList {
 			name := aws.ToString(v.Name)
 
+			cb.saw(RoutingProfiles, v.Id)
 			result, err := cb.Svc.DescribeRoutingProfile(ctx, &connect.DescribeRoutingProfileInput{
 				InstanceId:       cb.ConnectInstance.Id,
 				RoutingProfileId: v.Id,
@@ -67,11 +68,7 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 				"routing profile %q's manual assignment queues", name))
 		}
 	})
-
-	if err != nil {
-		errs = append(errs, cb.done(RoutingProfiles, wrapf(err, "list routing profiles")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(RoutingProfiles, err, "list routing profiles"))...)
 }
 
 // routingProfileGone reports whether Connect no longer finds the routing profile id. It's asked when the list of manual

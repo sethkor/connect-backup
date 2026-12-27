@@ -31,7 +31,9 @@ Thanks for your interest in connect-backup.
   anything a user must change in `docs/upgrading.md`; the README stays short.
 - **A backup says what it's doing through its reporter** (`reporter.go`), never `log` or `fmt`. A new type calls
   `cb.start` first, then for each item one of `cb.wrote` (its write's result), `cb.describeFailed`, `cb.skipf` or
-  `cb.item`, or `cb.done` for a type with one file and for a failed list: they count it for the summary too. `cb.warnf`
+  `cb.item`, or `cb.done` for a type with one file: they count it for the summary too. For the backup's manifest, a type
+  with a file per item also calls `cb.saw` as each item starts, and `cb.listed` with its list's error, nil or not, at the
+  end: without that, `restore --all` refuses the type's files. `cb.warnf`
   is for what `--quiet` must still show. A restore's progress goes to `cr.progressf`, its warnings to `log` or the
   mapper's `warn`. All of it may end up in logs, so name users, phone numbers and email addresses by ID, and never print
   a prompt's URL.

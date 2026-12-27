@@ -38,6 +38,7 @@ func (cb ConnectBackup) backupDataTable(ctx context.Context, t types.DataTableSu
 	name := aws.ToString(t.Name)
 	instance := cb.ConnectInstance.Id
 	describe := &connect.DescribeDataTableInput{InstanceId: instance, DataTableId: t.Id}
+	cb.saw(DataTables, t.Id)
 	o, err := cb.Svc.DescribeDataTable(ctx, describe)
 	if err != nil {
 		return cb.describeFailed(DataTables, err, "describe data table %q", name)

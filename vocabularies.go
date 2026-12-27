@@ -29,15 +29,13 @@ func (cb ConnectBackup) backupVocabularies(ctx context.Context) error {
 			errs = append(errs, cb.backupVocabulary(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(Vocabularies, wrapf(err, "search vocabularies")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Vocabularies, err, "search vocabularies"))...)
 }
 
 // backupVocabulary describes one listed vocabulary and writes it, unless it isn't ACTIVE
 func (cb ConnectBackup) backupVocabulary(ctx context.Context, summary types.VocabularySummary) error {
 	name := aws.ToString(summary.Name)
+	cb.saw(Vocabularies, summary.Id)
 	if summary.State != types.VocabularyStateActive {
 		cb.skipVocabulary(name, summary.State, summary.FailureReason)
 		return nil
@@ -67,6 +65,9 @@ func (cb ConnectBackup) backupVocabulary(ctx context.Context, summary types.Voca
 
 // skipVocabulary logs and counts a vocabulary that isn't backed up because of its state
 func (cb ConnectBackup) skipVocabulary(name string, state types.VocabularyState, reason *string) {
+	if state == types.VocabularyStateDeleteInProgress {
+		cb.seen.gone(Vocabularies) // a restore mustn't make it again from an older file
+	}
 	why := ""
 	if r := aws.ToString(reason); r != "" {
 		why = ": " + r
