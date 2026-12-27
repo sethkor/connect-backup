@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/sethkor/connect-backup)](https://github.com/sethkor/connect-backup/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A tool to back-up and restore AWS Connect.  You can back-up to file, S3 or just to stdout.
+A tool to back up and restore Amazon Connect instances. A backup goes to a folder, to S3 or to stdout.
 
 **Upgrading?** A new version can need more IAM permissions, or change an option your scripts use: see
 [what to change for each version](docs/upgrading.md).
@@ -126,6 +126,14 @@ records (names, emails), so keep it somewhere private.
 A restore overwrites the object it finds: try it with `--dry-run` first. Restoring into another instance than the one
 the backup came from matches objects by name, and needs `--into-another-instance`
 ([how](docs/restoring.md#restoring-to-another-connect-instance)).
+
+## Tested with
+- **Every pull request:** the unit tests, against fakes, on Linux, macOS and Windows.
+- **Each merge that changes the code, before it can be released:** backups of real Amazon Connect instances to S3, and
+  restores of single objects in place, and of a flow and a whole backup into a second instance. Both use SAML for
+  their users ([what the tests cover](CONTRIBUTING.md#integration-tests-against-connect)).
+- **Not in those runs:** traffic distribution groups and the rest of Connect Global Resiliency, phone numbers most of the
+  time, and instances whose users are managed in Connect or an existing directory. Those rest on the unit tests.
 
 ## Lambda
 To back up on a schedule, deploy the Lambda in this repository with [AWS SAM](https://aws.amazon.com/serverless/sam/):
