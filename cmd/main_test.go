@@ -358,6 +358,10 @@ func (f *fakeConnect) UpdateUserRoutingProfile(_ context.Context, in *connect.Up
 	return &connect.UpdateUserRoutingProfileOutput{}, f.change("UpdateUserRoutingProfile", in)
 }
 
+func (f *fakeConnect) UpdateUserHierarchy(_ context.Context, in *connect.UpdateUserHierarchyInput, _ ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error) {
+	return &connect.UpdateUserHierarchyOutput{}, f.change("UpdateUserHierarchy", in)
+}
+
 func (f *fakeConnect) UpdateRoutingProfileName(_ context.Context, in *connect.UpdateRoutingProfileNameInput, _ ...func(*connect.Options)) (*connect.UpdateRoutingProfileNameOutput, error) {
 	return &connect.UpdateRoutingProfileNameOutput{}, f.change("UpdateRoutingProfileName", in)
 }
@@ -845,7 +849,7 @@ func TestRunRestore(t *testing.T) {
 		{"flows", "example-flow", "", []string{"UpdateContactFlowContent"}},
 		{"flows", "example-flow", "copy-of-flow", []string{"CreateContactFlow"}},
 		{"users", "example.user", "", []string{"UpdateUserIdentityInfo", "UpdateUserSecurityProfiles",
-			"UpdateUserPhoneConfig", "UpdateUserRoutingProfile"}},
+			"UpdateUserPhoneConfig", "UpdateUserRoutingProfile", "UpdateUserHierarchy"}},
 		{"routing-profiles", "example-routing-profile", "", []string{"ListRoutingProfileQueues", "UpdateRoutingProfileName",
 			"UpdateRoutingProfileConcurrency", "UpdateRoutingProfileDefaultOutboundQueue",
 			"UpdateRoutingProfileQueues"}},

@@ -38,6 +38,9 @@ func (f *fakeConnect) DescribeInstance(_ context.Context, _ *connect.DescribeIns
 		InboundCallsEnabled: aws.Bool(true),
 		InstanceAlias:       aws.String("example-instance"),
 	}}
+	if o.Instance.IdentityManagementType = f.identity; f.identity == "" {
+		o.Instance.IdentityManagementType = types.DirectoryTypeConnectManaged
+	}
 	if !f.traffic.notReplicated {
 		o.ReplicationConfiguration = &types.ReplicationConfiguration{SourceRegion: aws.String("us-east-1")}
 	}

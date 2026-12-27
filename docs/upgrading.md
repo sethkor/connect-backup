@@ -44,6 +44,17 @@ In Go, that's `ConnectRestore.IncludeOlderFiles`, and `RestoreBackup` returns `E
 The rest of the rules: [Which files does restore --all use?](restoring.md#which-files-does-restore---all-use). A backup
 needs no new permission.
 
+**Restoring users (changed).** A user's settings for each channel, which the backup already held, are now restored
+(https://github.com/sethkor/connect-backup/issues/265). Before, a restore in place set every channel's after contact work
+time to the voice one, so restore again any user it changed, from a backup made before that restore. A user the backup
+has in no hierarchy group is now taken out of the one it's in; before, it was left there. A new user is given a password
+only where Amazon Connect manages the instance's identity, and an email address only where users don't sign in with SAML:
+Connect refused either before (https://github.com/sethkor/connect-backup/issues/266). The backup doesn't change.
+
+**IAM.** The role that restores users needs `connect:UpdateUserConfig` and, whether or not the backup's users have a
+hierarchy group, `connect:UpdateUserHierarchy`. With `--create` it also needs `connect:DescribeInstance`
+(with `ds:DescribeDirectories`), which `restore --all` and a restore into another instance already did.
+
 ## To v0.15.0 (from v0.14.0)
 The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
 notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases

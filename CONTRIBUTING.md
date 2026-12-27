@@ -160,8 +160,9 @@ pull request, a maintainer reads the code first, since the run gives it the test
   without those files and the test skips their checks, saying so; the test account has no authentication profiles
   feature, so that file isn't required); restore a routing profile (a queue, its agent availability timer and its
   manual assignment queue), the odd-named queue (its settings and a quick connect), the queue quick connect (its
-  description and queue), the flow module, a user (its name and its proficiency's level), the predefined attribute (a
-  value added), the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
+  description and queue), the flow module, a user (its name, its proficiency's level, its settings for each channel
+  and its hierarchy group; a copy is also made with `--create` and deleted), the predefined attribute (a value added),
+  the seeded rule (published again after it's saved as a draft) and evaluation form (its description, put
   back as a newer active version; a scored draft with a weight of 0 is also made with `--create`, restored in place,
   activated and deleted, once with weights on its questions and once on its sections), each where it was seeded, the custom agent status (its description and state;
   Available and Offline are left alone), the seeded security profile (its description and permissions), the active
@@ -285,9 +286,11 @@ check may need an action added to it. It needs:
   `connect:DeleteContactFlow`, `connect:DeleteContactFlowModule`, `connect:DeleteDataTable`, `connect:DeleteEmailAddress`,
   `connect:DeleteExtractionDefinition`, `connect:DeleteMetric`, `connect:DeleteNotification`,
   `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
-  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteWorkspace`,
+  `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteUser`, `connect:DeleteWorkspace`,
   `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
-  `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
+  `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`. The tests delete one user only, the copy they
+  make, `cbit-agent-copy`, but `connect:DeleteUser` lets the role delete any user of the instances it may reach: give it
+  the test instances alone.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.
 

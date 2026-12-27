@@ -285,6 +285,8 @@ type mapper struct {
 	target instanceARN
 	// targetKnown is set once target's partition, Region and account are read (DescribeInstance)
 	targetKnown bool
+	// identity is how the target manages identity, once read (targetIdentity)
+	identity types.DirectoryType
 	// source is the instance the backup came from, its id "" while it isn't known (a file with no ARN): then the
 	// restore is taken to be into the same instance, as before
 	source instanceARN
@@ -992,6 +994,23 @@ func (m *mapper) targetInstance(ctx context.Context) (instanceARN, error) {
 	}
 	m.target, m.targetKnown = i, true
 	return i, nil
+}
+
+// targetIdentity reads how the target manages its users' identity: in Connect, through SAML or in a directory
+func (m *mapper) targetIdentity(ctx context.Context) (types.DirectoryType, error) {
+	if m.identity != "" {
+		return m.identity, nil
+	}
+	out, err := m.svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: aws.String(m.target.id)})
+	if err != nil {
+		return "", fmt.Errorf("could not describe instance %s, to tell how it manages identity: %w", m.target.id, err)
+	}
+	if out.Instance == nil || out.Instance.IdentityManagementType == "" {
+		return "", fmt.Errorf("instance %s's description doesn't say how it manages identity, so what its users "+
+			"need isn't known", m.target.id)
+	}
+	m.identity = out.Instance.IdentityManagementType
+	return m.identity, nil
 }
 
 // arnTypes is the element each object type in a Connect ARN (instance/<id>/<type>/<object id>) is mapped as

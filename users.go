@@ -77,9 +77,9 @@ func (cb ConnectBackup) userProficiencies(ctx context.Context, userID *string, b
 }
 
 // restoreUser restores a user in place, by the user's ID (in another instance, the user of the username there), or with
-// --create as a new user of that username. The user's routing profile, hierarchy group and security profiles are
-// mapped to the instance restored into (remap.go). Its proficiencies, when the file has them, are restored last
-// (restoreUserProficiencies).
+// --create as a new user of that username, with a generated password only where Connect manages the instance's
+// identity. The user's routing profile, hierarchy group and security profiles are mapped to the instance restored into
+// (remap.go). Its proficiencies, when the file has them, are restored last (restoreUserProficiencies).
 func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 	var b userBackup
 
@@ -116,20 +116,38 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			HierarchyGroupId:   theUser.HierarchyGroupId,
 			IdentityInfo:       theUser.IdentityInfo,
 			InstanceId:         cr.ConnectInstanceId,
-			PhoneConfig:        theUser.PhoneConfig,
 			RoutingProfileId:   theUser.RoutingProfileId,
 			SecurityProfileIds: theUser.SecurityProfileIds,
 			Tags:               restoredTags(theUser.Tags),
 			Username:           aws.String(cr.NewName),
 		}
 
-		res, err := password.Generate(64, 10, 10, false, false)
-		if err != nil {
-			return fmt.Errorf("could not generate new temporary password: %w", err)
+		// Connect refuses the per-channel settings together with PhoneConfig, which gives the voice ones again
+		if hasChannelSettings(theUser) {
+			newProfile.AfterContactWorkConfigs = theUser.AfterContactWorkConfigs
+			newProfile.AutoAcceptConfigs = theUser.AutoAcceptConfigs
+			newProfile.PersistentConnectionConfigs = theUser.PersistentConnectionConfigs
+			newProfile.PhoneNumberConfigs = theUser.PhoneNumberConfigs
+			newProfile.VoiceEnhancementConfigs = voiceEnhancement(theUser)
+		} else {
+			newProfile.PhoneConfig = theUser.PhoneConfig
 		}
-		newProfile.Password = aws.String(res)
 
-		out, err := connectSvc.CreateUser(ctx, &newProfile)
+		// Connect wants a password where it manages identity itself, and refuses one anywhere else
+		identity, err := m.targetIdentity(ctx)
+		if err != nil {
+			return err
+		}
+		if identity == types.DirectoryTypeConnectManaged {
+			res, err := password.Generate(64, 10, 10, false, false)
+			if err != nil {
+				return fmt.Errorf("could not generate new temporary password: %w", err)
+			}
+			newProfile.Password = aws.String(res)
+		}
+		newProfile.IdentityInfo = identityFor(identity, theUser.IdentityInfo)
+
+		out, err := connectSvc.CreateUser(ctx, &newProfile, sendZeroTimes)
 
 		if err != nil {
 			return fmt.Errorf("could not create user: %w", err)
@@ -151,6 +169,15 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 		var has proficiencyKeys
 		if has, err = cr.userProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies); err != nil {
 			return err
+		}
+
+		// The backup of a SAML instance has no email addresses, so only another instance needs asking
+		if i := theUser.IdentityInfo; i != nil && i.Email != nil && !m.sameInstance() {
+			identity, err := m.targetIdentity(ctx)
+			if err != nil {
+				return err
+			}
+			theUser.IdentityInfo = identityFor(identity, i)
 		}
 
 		//First update the profile name and description
@@ -175,14 +202,29 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			return fmt.Errorf("could not update user security profile: %w", err)
 		}
 
-		_, err = connectSvc.UpdateUserPhoneConfig(ctx, &connect.UpdateUserPhoneConfigInput{
-			InstanceId:  cr.ConnectInstanceId,
-			UserId:      theUser.Id,
-			PhoneConfig: theUser.PhoneConfig,
-		})
-
-		if err != nil {
-			return fmt.Errorf("could not update user phone config: %w", err)
+		// Not both: UpdateUserPhoneConfig would set every channel's after contact work time to the voice one
+		if hasChannelSettings(theUser) {
+			_, err = connectSvc.UpdateUserConfig(ctx, &connect.UpdateUserConfigInput{
+				InstanceId:                  cr.ConnectInstanceId,
+				UserId:                      theUser.Id,
+				AfterContactWorkConfigs:     theUser.AfterContactWorkConfigs,
+				AutoAcceptConfigs:           theUser.AutoAcceptConfigs,
+				PersistentConnectionConfigs: theUser.PersistentConnectionConfigs,
+				PhoneNumberConfigs:          theUser.PhoneNumberConfigs,
+				VoiceEnhancementConfigs:     voiceEnhancement(theUser),
+			}, sendZeroTimes)
+			if err != nil {
+				return fmt.Errorf("could not update the user's per-channel settings: %w", err)
+			}
+		} else {
+			_, err = connectSvc.UpdateUserPhoneConfig(ctx, &connect.UpdateUserPhoneConfigInput{
+				InstanceId:  cr.ConnectInstanceId,
+				UserId:      theUser.Id,
+				PhoneConfig: theUser.PhoneConfig,
+			})
+			if err != nil {
+				return fmt.Errorf("could not update user phone config: %w", err)
+			}
 		}
 
 		_, err = connectSvc.UpdateUserRoutingProfile(ctx, &connect.UpdateUserRoutingProfileInput{
@@ -195,16 +237,14 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 			return fmt.Errorf("could not update user routing profile: %w", err)
 		}
 
-		if theUser.HierarchyGroupId != nil {
-			_, err = connectSvc.UpdateUserHierarchy(ctx, &connect.UpdateUserHierarchyInput{
-				InstanceId:       cr.ConnectInstanceId,
-				UserId:           theUser.Id,
-				HierarchyGroupId: theUser.HierarchyGroupId,
-			})
-			if err != nil {
-				return fmt.Errorf("could not update user hierarchy: %w", err)
-			}
-
+		// With no group in the backup, this takes the user out of the one it's in
+		_, err = connectSvc.UpdateUserHierarchy(ctx, &connect.UpdateUserHierarchyInput{
+			InstanceId:       cr.ConnectInstanceId,
+			UserId:           theUser.Id,
+			HierarchyGroupId: theUser.HierarchyGroupId,
+		})
+		if err != nil {
+			return fmt.Errorf("could not update user hierarchy: %w", err)
 		}
 		if err := cr.restoreUserProficiencies(ctx, connectSvc, theUser.Id, b.Proficiencies, has); err != nil {
 			return err
@@ -215,6 +255,56 @@ func (cr *ConnectRestore) restoreUser(ctx context.Context) error {
 
 	}
 	return err
+}
+
+// identityFor is a user's details as an instance that manages identity that way takes them: Connect refuses an email
+// address where users sign in with SAML. The secondary email address is kept.
+func identityFor(identity types.DirectoryType, i *types.UserIdentityInfo) *types.UserIdentityInfo {
+	if identity != types.DirectoryTypeSaml || i == nil {
+		return i
+	}
+	without := *i
+	without.Email = nil
+	return &without
+}
+
+// hasChannelSettings says whether the backup holds the user's per-channel settings, as Connect gives them for every
+// user. A backup made before Connect had them holds PhoneConfig alone.
+func hasChannelSettings(u types.User) bool {
+	return len(u.AfterContactWorkConfigs)+len(u.AutoAcceptConfigs)+len(u.PersistentConnectionConfigs)+
+		len(u.PhoneNumberConfigs)+len(u.VoiceEnhancementConfigs) > 0
+}
+
+// voiceEnhancement is the user's voice enhancement settings as Connect takes them: it gives a user with none an empty
+// mode, which it doesn't take back, for NONE
+func voiceEnhancement(u types.User) []types.VoiceEnhancementConfig {
+	configs := slices.Clone(u.VoiceEnhancementConfigs)
+	for i := range configs {
+		if configs[i].VoiceEnhancementMode == "" {
+			configs[i].VoiceEnhancementMode = types.VoiceEnhancementModeNone
+		}
+	}
+	return configs
+}
+
+// sendZeroTimes is a request option for CreateUser and UpdateUserConfig: it puts back each channel's after contact work
+// time of 0 (no limit), which the SDK leaves out and Connect then takes as no change
+func sendZeroTimes(o *connect.Options) { editBody(o, "connectBackupZeroTimes", addZeroTimes) }
+
+// addZeroTimes adds "AfterContactWorkTimeLimit": 0 to each after contact work setting in body, a request's JSON, that
+// has no time
+func addZeroTimes(body []byte) ([]byte, error) {
+	return editJSON(body, func(request map[string]any) {
+		channels, _ := request["AfterContactWorkConfigs"].([]any)
+		for _, c := range channels {
+			channel, _ := c.(map[string]any)
+			for _, k := range []string{"AfterContactWorkConfig", "AgentFirstCallbackAfterContactWorkConfig"} {
+				if config, ok := channel[k].(map[string]any); ok && config["AfterContactWorkTimeLimit"] == nil {
+					config["AfterContactWorkTimeLimit"] = 0
+				}
+			}
+		}
+	})
 }
 
 // maxUserProficiencies is the most proficiencies AssociateUserProficiencies and UpdateUserProficiencies take in one

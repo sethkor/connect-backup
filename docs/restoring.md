@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -16,8 +16,9 @@ You can restore AWS Connect elements you have previously backed up:
   `--type quick-connects`
 - [X] **Routing Profiles** including Routing Profile Queues, the agent availability timer and the manual assignment queues
   (associated where the profile lacks them; none removed): `--type routing-profiles`
-- [X] **User Data** (except Passwords), with the user's proficiencies (missing ones associated, the rest given the backup's
-  level; none removed): `--type users`
+- [X] **User Data** (except Passwords), with the user's settings for each channel (after contact work time, auto-accept,
+  persistent connection, phone and voice enhancement), hierarchy group and proficiencies (missing ones associated, the
+  rest given the backup's level; none removed): `--type users`
 - [X] **Predefined Attributes**, their values, purposes and configuration, matched by name in any instance (read-only ones
   left alone): `--type predefined-attributes`
 - [X] **Task Templates**, with their fields, defaults, constraints, status and the flows they name: `--type task-templates`
@@ -92,9 +93,18 @@ You can use the restore function for a user to update the users first/last name 
 do this via the AWS Connect Console at all.
 
 If you use the `--create` flag when restoring a user a new user will be created with the user id passed with the `--create`
-flag.  The password will be set to a very random long string (64chars, Caps and Upper case, Symbols and Numbers included)
-Which won't be returned.  You will have to instruct the user to go through the password reset process to reset it.  If the
-user already exists the user will not be recreated or updated.
+flag.  If the user already exists the user will not be recreated or updated.  What it signs in with depends on how the
+instance manages identity, which restore reads first:
+
+- **In Amazon Connect:** the password will be set to a very random long string (64chars, Caps and Upper case, Symbols and
+  Numbers included) which won't be returned.  You will have to instruct the user to go through the password reset process
+  to reset it.
+- **SAML 2.0:** no password or email address is sent, as Connect refuses both (a restore of an existing user in another
+  instance leaves the email address out too; the secondary one is sent). The user signs in through your identity
+  provider, so the user name must be the one it sends.
+- **An existing directory:** no password is sent, and Connect finds the user in the directory by its name and details. The
+  backup's `DirectoryUserId` isn't sent either, so a directory Connect can't reach refuses the user. This hasn't been
+  tested against a directory.
 
 ## Restoring to another connect instance
 Restore writes into `--instance`, the instance the backup came from or any other, in this account or another, in this
@@ -765,6 +775,3 @@ from its file in `notifications/` with `--type notifications`.
 - If the instance has one with the same content, recipients, priority and expiry already, no other is made, so restoring
   the same file twice shows it once.
 - `--create` is refused, as a notification has no name.
-
-## Why can't I restore a user's hierarchy group to none?
-The AWS API doesn't accept an empty or nil value for this currently
