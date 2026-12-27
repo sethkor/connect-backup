@@ -50,8 +50,7 @@ Every new instance you create comes with a bunch of example contact flows.  This
 create and work with every day with the examples making things annoyingly hard to find.  Now you can use the `rename-flows` command,
 which will add a prefix to the default set of AWS demo contact flows that are created when your AWS Connect Instance is first created
 which can help you with sorting and put all the example flows at the bottom of  your contact flow list.  If you
-wish to rename **all** contact flows pass the `--all-flows` flag. The default prefix is `~` (you can supply a different one 
-to use) which will mean it will sort the renamed flows at the bottom.  You can run this when you first create a connect
+wish to rename **all** contact flows pass the `--all-flows` flag. The default prefix is `~` (give another with `--prefix`) which will mean it will sort the renamed flows at the bottom.  You can run this when you first create a connect
 instance or any time after.  As the Name is really only metadata, renaming flows won't impact any references or live call flows.
 
 It prints each flow's name and new name, then asks before renaming anything, as a bulk rename can't easily be undone.

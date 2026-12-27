@@ -114,6 +114,21 @@ takes.
 - Restoring authentication profiles leaves out a backed-up allowed IP range within a wider one the instance now blocks,
   not only the same one.
 
+## To v0.14.0 (from v0.13.0)
+No new permissions, and backup files are unchanged.
+
+**Items only partly read (changed).** When part of an item can't be read (a user's proficiencies, say), a backup now keeps
+the file the last one wrote for it and counts the item as failed. Before, it wrote the item without that part over the
+good file. So if your backups report such a failure, usually a permission your role lacks, grant it: until then those
+files aren't updated ([When something fails](backing-up.md#when-something-fails)).
+
+**Restoring a whole backup (fixed).**
+- A quick connect naming a flow the restore has just made is restored after the flow is published. Before,
+  `restore --all --create-missing` stopped there (https://github.com/sethkor/connect-backup/issues/175). If the target
+  lacks that quick connect and a flow names it in turn, the restore is refused before anything changes.
+- Of two user hierarchy groups with one path, left by a parent that was renamed or deleted, the current one is chosen by
+  their parents first ([How is the user hierarchy restored?](restoring.md#how-is-the-user-hierarchy-restored)).
+
 ## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with
 its distribution and agents, and the instance's cross-region routing (`common/cross-region-routing.json`)
