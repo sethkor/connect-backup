@@ -13,7 +13,7 @@
 # draft is published, after which immutable releases keep it as it is, and only then is the Homebrew cask GoReleaser
 # wrote pushed to sethkor/homebrew-tap as Casks/connect-backup.rb (and the old Formula/connect-backup.rb deleted,
 # once the tap's tap_migrations.json moves its installs to the cask), then the Scoop manifest as
-# bucket/connect-backup.json in the same repository, and last the winget manifest, pushed to a fork of
+# bucket/connect-backup.json in the same repository; another job pushes the winget manifest to a fork of
 # microsoft/winget-pkgs with a pull request to microsoft/winget-pkgs.
 #
 # Needs two secrets of the `release` environment, which only master may deploy to, so no workflow on any other branch
@@ -46,6 +46,7 @@ jobs:
     permissions:
       contents: read       # check out; compare commits
       actions: read        # the zizmor, CodeQL and Integration (AWS) runs
+      security-events: read # CodeQL's open alerts
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
@@ -134,6 +135,7 @@ jobs:
       id-token: write      # sign the provenance attestation
       attestations: write
     outputs:
+      tap-files: ${{ steps.tap.outputs.files }}
       winget-manifests: ${{ steps.winget.outputs.manifests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,9 +206,66 @@ jobs:
           cp "$BUNDLE" connect-backup.sigstore.json
           gh release upload "$TAG" connect-backup.sigstore.json --repo "$GITHUB_REPOSITORY"
           gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+      - name: Hand the cask and the Scoop manifest to the tap job
+        # Outputs, as for winget below: re-running the tap job alone gets this run's files. One JSON object, file name to
+        # text. A missing one is a warning here, since the release is out by now; the tap job then fails on it.
+        id: tap
+        run: |
+          for f in homebrew/Casks/connect-backup.rb scoop/bucket/connect-backup.json; do
+            if [ ! -s "dist/$f" ]; then
+              echo "::warning::GoReleaser wrote no dist/$f" >&2
+              continue
+            fi
+            jq -n --arg name "${f##*/}" --rawfile text "dist/$f" '{($name): $text}'
+          done | jq -sc 'add // {}' >"$RUNNER_TEMP/tap.json"
+          echo "files=$(cat "$RUNNER_TEMP/tap.json")" >>"$GITHUB_OUTPUT"
+      - name: Hand the winget manifests to the winget job
+        # An output, not an artifact: the winget job then needs no action to fetch it, and re-running that job alone
+        # gets this run's files. One JSON object, file name to text. A missing one is a warning here, since the release
+        # is out by now and this job can't be re-run (the tag has a release); the winget job then fails on it.
+        id: winget
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          dir=dist/winget/manifests/s/sethkor/connect-backup/${TAG#v}
+          files=(sethkor.connect-backup.yaml sethkor.connect-backup.installer.yaml sethkor.connect-backup.locale.en-US.yaml)
+          for f in "${files[@]}"; do
+            if [ ! -s "$dir/$f" ]; then
+              echo "::warning::GoReleaser wrote no $dir/$f" >&2
+              continue
+            fi
+            jq -n --arg name "$f" --rawfile text "$dir/$f" '{($name): $text}'
+          done | jq -sc 'add // {}' >"$RUNNER_TEMP/winget.json"
+          echo "manifests=$(cat "$RUNNER_TEMP/winget.json")" >>"$GITHUB_OUTPUT"
+
+  # A job of its own, so nothing the release job ran (GoReleaser and the modules it builds, the actions) is on the
+  # machine that holds the tap's token, which could change what every Homebrew and Scoop install gets. It checks nothing
+  # out, uses no action, and GITHUB_TOKEN has no permission in it. If it fails, re-run it alone: the release is out.
+  tap:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    steps:
+      - name: This is the latest release
+        # Re-running this job alone skips the version job's checks, and an older version's re-run would put its cask and
+        # Scoop manifest over the newer ones
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}   # only to read the public release
+          TAG: ${{ needs.version.outputs.tag }}
+          ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$ACTOR" = "$OWNER" ] || fail "only $OWNER releases (this run is $ACTOR's)"
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name) || fail "couldn't read the latest release"
+          [ "$latest" = "$TAG" ] || fail "$TAG isn't the latest release ($latest is): its cask and manifest stay"
       - name: Update the Homebrew cask
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          FILES: ${{ needs.release.outputs.tap-files }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
@@ -219,10 +278,19 @@ jobs:
             elif ! grep -q 'HTTP 404' <<<"$out"; then echo "reading $1 from the tap: $out" >&2; return 1
             fi
           }
-          f=dist/homebrew/Casks/connect-backup.rb
-          [ -s "$f" ] || fail "GoReleaser wrote no cask at $f"
+          f=connect-backup.rb
+          jq -ej --arg name "$f" '.[$name] // empty' <<<"$FILES" >"$f" || fail "the release job passed on no $f"
           # In the log, so a failed push can be finished by hand (CONTRIBUTING.md, Releases).
           echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          # The files come from the release job. This catches one that's for another version or downloads from elsewhere,
+          # not one that was tampered with: a cask is Ruby.
+          grep -qxF "  version \"${TAG#v}\"" "$f" || fail "$f isn't ${TAG#v}'s"
+          urls=$(sed -n 's/^ *url *//p' "$f" | tr -d '"')
+          [ -n "$urls" ] || fail "$f names no download"
+          while read -r url; do
+            [[ $url == "https://github.com/sethkor/connect-backup/releases/download/v#{version}/"* ]] ||
+              fail "$f has a download that isn't one of $TAG's"
+          done <<<"$urls"
           sha=$(sha_of Casks/connect-backup.rb)
           gh api -X PUT "$tap/Casks/connect-backup.rb" -f branch=master -f message="connect-backup $TAG" \
             -f content="$(base64 -w0 "$f")" ${sha:+-f sha="$sha"} --jq '.commit.html_url'
@@ -248,19 +316,24 @@ jobs:
           gh api -X DELETE "$tap/Formula/connect-backup.rb" -f branch=master -f sha="$old" \
             -f message="connect-backup $TAG: the cask replaces the formula" --jq '.commit.html_url'
       - name: Update the Scoop manifest
-        # Even when the Homebrew step failed: the release is out, and this job can't be re-run to finish it.
-        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        # Even when the Homebrew step failed: neither needs the other
+        if: ${{ !cancelled() && steps.latest.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          FILES: ${{ needs.release.outputs.tap-files }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
-          f=dist/scoop/bucket/connect-backup.json
-          [ -s "$f" ] || fail "GoReleaser wrote no Scoop manifest at $f"
+          f=connect-backup.json
+          jq -ej --arg name "$f" '.[$name] // empty' <<<"$FILES" >"$f" || fail "the release job passed on no $f"
           # In the log before any check, so a failed step can be finished by hand (CONTRIBUTING.md, Releases).
           echo "::group::$f"; cat "$f"; echo "::endgroup::"
           jq -e '.architecture | has("64bit") and has("32bit") and has("arm64")' "$f" >/dev/null ||
             fail "$f lacks the amd64, 386 or arm64 build"
+          # As for the cask
+          jq -e --arg v "${TAG#v}" --arg at "https://github.com/sethkor/connect-backup/releases/download/$TAG/" \
+            '.version == $v and ([.architecture[].url] | all(startswith($at)))' "$f" >/dev/null ||
+            fail "$f isn't $TAG's, or has a download that isn't one of its"
           path=repos/sethkor/homebrew-tap/contents/bucket/connect-backup.json
           # The blob sha, empty only if the file isn't there yet (the first release with a manifest); any other error
           # fails the step.
@@ -270,24 +343,6 @@ jobs:
           fi
           gh api -X PUT "$path" -f branch=master -f message="connect-backup $TAG (Scoop)" \
             -f content="$(base64 -w0 "$f")" ${sha:+-f sha="$sha"} --jq '.commit.html_url'
-      - name: Hand the winget manifests to the winget job
-        # An output, not an artifact: the winget job then needs no action to fetch it, and re-running that job alone
-        # gets this run's files. One JSON object, file name to text. A missing one is a warning here, since the release
-        # is out by now and this job can't be re-run (the tag has a release); the winget job then fails on it.
-        id: winget
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-        run: |
-          dir=dist/winget/manifests/s/sethkor/connect-backup/${TAG#v}
-          files=(sethkor.connect-backup.yaml sethkor.connect-backup.installer.yaml sethkor.connect-backup.locale.en-US.yaml)
-          for f in "${files[@]}"; do
-            if [ ! -s "$dir/$f" ]; then
-              echo "::warning::GoReleaser wrote no $dir/$f" >&2
-              continue
-            fi
-            jq -n --arg name "$f" --rawfile text "$dir/$f" '{($name): $text}'
-          done | jq -sc 'add // {}' >"$RUNNER_TEMP/winget.json"
-          echo "manifests=$(cat "$RUNNER_TEMP/winget.json")" >>"$GITHUB_OUTPUT"
 
   # A job of its own, so nothing the release job ran (GoReleaser, the actions) is on the machine that holds the winget
   # token, which could push here (CONTRIBUTING.md, Releases). It checks nothing out, uses no action, and
