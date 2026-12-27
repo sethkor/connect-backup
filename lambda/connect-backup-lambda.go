@@ -90,8 +90,8 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 	}
 
 	s3Url, err := url.Parse(s3destination)
-	if err == nil && s3Url.Scheme != "s3" {
-		err = fmt.Errorf("the S3 URL %q is not an s3:// URL", s3destination)
+	if err == nil && (s3Url.Scheme != "s3" || s3Url.Host == "") {
+		err = fmt.Errorf("the S3 URL %q is not s3://<bucket> or s3://<bucket>/<prefix>", s3destination)
 	}
 	if err != nil {
 		logger.Error("There was an error parsing the S3 URL", "error", err)

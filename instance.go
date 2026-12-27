@@ -78,6 +78,9 @@ func (cb ConnectBackup) backupInstance(ctx context.Context) error {
 		InstanceId: cb.ConnectInstance.Id,
 	})
 
+	if err == nil && result.Instance == nil {
+		err = errors.New("no instance in the answer")
+	}
 	if err != nil {
 		return cb.done(Instance, wrapf(err, "describe instance"))
 	}

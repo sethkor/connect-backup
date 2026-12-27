@@ -63,9 +63,13 @@ func searchEmailAddresses(ctx context.Context, svc ConnectAPI, in *string) ([]ty
 			return nil, wrapf(err, "search email addresses")
 		}
 		all = append(all, o.EmailAddresses...)
-		if next = o.NextToken; aws.ToString(next) == "" {
+		if aws.ToString(o.NextToken) == "" {
 			return all, nil
 		}
+		if aws.ToString(o.NextToken) == aws.ToString(next) {
+			return nil, errors.New("search email addresses: Connect gave the same page token twice")
+		}
+		next = o.NextToken
 	}
 }
 
@@ -80,9 +84,13 @@ func listQueueEmailAddresses(ctx context.Context, svc ConnectAPI, in, id *string
 			return nil, wrapf(err, "list email addresses")
 		}
 		all = append(all, o.EmailAddressMetadataList...)
-		if next = o.NextToken; aws.ToString(next) == "" {
+		if aws.ToString(o.NextToken) == "" {
 			return all, nil
 		}
+		if aws.ToString(o.NextToken) == aws.ToString(next) {
+			return nil, errors.New("list email addresses: Connect gave the same page token twice")
+		}
+		next = o.NextToken
 	}
 }
 

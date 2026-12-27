@@ -196,8 +196,10 @@ objects it saw, and `restore --all` uses only the files it lists:
 - **An object the backup saw but couldn't write** is restored from the newest older file that has it. If there's none,
   the restore names it by its ID and goes on.
 - **A type the backup couldn't list whole** (a denied call, say) is refused, before anything changes, if the backup has
-  files of it: which are current isn't known. So is a listed file that's missing, or that has another object in it now.
-  Back up again, or use `--include-older-files`.
+  files of it: which are current isn't known. A type kept in one file in `common/` counts as not listed whole if any part
+  of it failed, one authentication profile say, as its file isn't written then. So is a listed file that's missing, or that has another object in it now.
+  Back up again, or use `--include-older-files`. If every backup says Connect refuses to list the type, as it does where
+  the instance no longer has the feature, delete the type's old files instead.
 - **A flow made since the last whole backup** and backed up with `--flow-name` is passed over until the next one: restore
   it with `--type flows`. So is a renamed flow's new file, and `restore --all` puts back the flow as it was before. If it took the name, and so the file, of a flow the last backup saw, `restore --all` is refused
   until you back up again.
@@ -612,7 +614,9 @@ A prompt's file in `prompts/` is restored with its audio, the file beside it of 
 extension Connect stored it with). In place, restore reads the prompt and downloads its audio first, and `UpdatePrompt`
 sends only what differs: the name, the description and the audio, compared byte for byte. A prompt that matches the
 backup isn't written at all. With `--create` a new prompt is made, with the backup's audio. Into another instance the
-prompt restored over is the one of its name there.
+prompt restored over is the one of its name there. If a prompt's audio has changed its extension between backups, both
+files are there: restore uses the one the manifest gives, or, without a manifest, the one written last (of two of the same
+time, the `.wav`). Copying a folder can lose those times.
 
 Connect takes a prompt's audio only from S3. The `CreatePrompt` API reference describes `S3Uri` as "The URI for the
 S3 bucket where the prompt is stored. You can provide S3 pre-signed URLs returned by the GetPromptFile API instead of

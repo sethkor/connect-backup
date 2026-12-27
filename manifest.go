@@ -43,6 +43,8 @@ type manifestType struct {
 type manifestObject struct {
 	Id   string `json:",omitempty"`
 	File string `json:",omitempty"`
+	// Audio is the name of a prompt's audio file, beside File: an earlier one, with another extension, may be there too
+	Audio string `json:",omitempty"`
 }
 
 // manifestRecorder gathers an instance's manifest while it's backed up, one item after another. A nil one records
@@ -51,8 +53,6 @@ type manifestRecorder struct {
 	types map[ConnectElement]*manifestType
 	// current is the object of each type being backed up, for gone
 	current map[ConnectElement]string
-	// sameFile, when set, reports whether two files of the backup, by folder and name, are one on the disk
-	sameFile func(a, b string) bool
 }
 
 func newManifestRecorder() *manifestRecorder {
@@ -119,8 +119,7 @@ func (r *manifestRecorder) wrote(prefix, separator string, data []byte) {
 	}
 	t := r.of(kind)
 	for i, o := range t.Objects {
-		if o.File == file || o.Id != ref.id && strings.EqualFold(o.File, file) && r.sameFile != nil &&
-			r.sameFile(folder+separator+o.File, folder+separator+file) {
+		if o.File == file {
 			t.Objects[i].File = "" // written over
 		}
 	}
@@ -130,6 +129,19 @@ func (r *manifestRecorder) wrote(prefix, separator string, data []byte) {
 		i = len(t.Objects) - 1
 	}
 	t.Objects[i].File = file
+}
+
+// audio records the audio file of the prompt being backed up, written or there already
+func (r *manifestRecorder) audio(file string) {
+	if r == nil {
+		return
+	}
+	t := r.of(Prompts)
+	for i, o := range t.Objects {
+		if o.Id == r.current[Prompts] {
+			t.Objects[i].Audio = file
+		}
+	}
 }
 
 // kept records that a file was left as it was (errKept). In common/ it's the last backup's file of the same thing; in a

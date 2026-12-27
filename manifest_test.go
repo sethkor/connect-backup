@@ -401,25 +401,6 @@ func TestManifestS3(t *testing.T) {
 	}
 }
 
-// TestManifestNamesOneFile checks that of two objects whose names are one file on the disk, only the last written keeps it
-func TestManifestNamesOneFile(t *testing.T) {
-	for _, one := range []bool{true, false} {
-		r := newManifestRecorder()
-		r.sameFile = func(a, b string) bool { return one }
-		r.saw(Queues, "a")
-		r.saw(Queues, "b")
-		r.wrote("queues/Sales.json", "/", []byte(`{"Queue":{"QueueId":"a","Name":"Sales"}}`))
-		r.wrote("queues/sales.json", "/", []byte(`{"Queue":{"QueueId":"b","Name":"sales"}}`))
-		want := []manifestObject{{Id: "a", File: "Sales.json"}, {Id: "b", File: "sales.json"}}
-		if one {
-			want[0].File = ""
-		}
-		if got := r.manifest().Types[Queues].Objects; !slices.Equal(got, want) {
-			t.Errorf("one file %v: %+v, want %+v", one, got, want)
-		}
-	}
-}
-
 // TestManifestRefusedList checks a type Connect refuses to list, with an answer it could give for another reason too, isn't
 // recorded as listed, so an earlier backup's files of it aren't passed over
 func TestManifestRefusedList(t *testing.T) {

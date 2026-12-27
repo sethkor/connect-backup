@@ -237,6 +237,30 @@ func TestFileWriterNamesOneFile(t *testing.T) {
 	}
 }
 
+// TestFileWriterClaim checks which names are claimed as one: where the file system takes them so, whatever it is here
+func TestFileWriterClaim(t *testing.T) {
+	fw := &FileWriter{BasePath: t.TempDir()}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	a, b := string(Flows)+fw.separator+"A.json", string(Flows)+fw.separator+"a.json"
+	if err := fw.put(a, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A hard link is one file by two names, as a case-insensitive file system has
+	if _, err := os.Stat(fw.path + b); err != nil {
+		if err := os.Link(fw.path+a, fw.path+b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fw.claim(b); err == nil || !strings.Contains(err.Error(), "differs only in case") {
+		t.Errorf("claim(%s) after %s = %v, want it refused", b, a, err)
+	}
+	if err := fw.claim(a); err != nil {
+		t.Errorf("claim(%s) again = %v", a, err)
+	}
+}
+
 // TestWriteNewCutShort checks an incomplete item's first file is written whole or not at all: a write that fails part-way
 // leaves nothing under its name while it's being written, for a killed backup to leave there
 func TestWriteNewCutShort(t *testing.T) {

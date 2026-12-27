@@ -386,15 +386,21 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 	return cb.ApplyRenameFlows(ctx, renames)
 }
 
-// checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3, and no --file, which takes
-// precedence): no ACL applies to a file or to stdout, so the flag would be silently ignored. --ndjson is refused with
-// either: it's how a backup to stdout is written.
+// checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3): no ACL applies to a file or to stdout, so the flag would be silently ignored. --ndjson is refused with
+// either: it's how a backup to stdout is written. --file and --s3 are refused together, and an --s3 that names no bucket
+// here, before the instance is read rather than at the first object put.
 func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl, ndjson bool) error {
 	if ndjson && (s3 != nil || file != "") {
 		return errors.New("--ndjson applies only to a backup to stdout: use it without --file and --s3")
 	}
 	if bucketOwnerFullControl && (s3 == nil || file != "") {
 		return errors.New("--bucket-owner-full-control applies only to a backup to S3: use it with --s3 and without --file")
+	}
+	if s3 != nil && file != "" {
+		return errors.New("--file and --s3 can't be used together: back up to one, then the other")
+	}
+	if s3 != nil && (s3.Scheme != "s3" || s3.Host == "") {
+		return fmt.Errorf("--s3 %q isn't an S3 URL: give s3://<bucket>, or s3://<bucket>/<prefix>", s3)
 	}
 	return nil
 }

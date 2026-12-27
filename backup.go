@@ -370,6 +370,8 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 		errs = append(errs, wrapf(err, "list instances"))
 	} else if err == nil && want != "" && !found {
 		errs = append(errs, fmt.Errorf("instance ID %s was not found in this account and region", want))
+	} else if err == nil && !found {
+		errs = append(errs, errors.New("this account has no Connect instance in this region, so nothing was backed up"))
 	}
 	return cb.result(errs)
 }

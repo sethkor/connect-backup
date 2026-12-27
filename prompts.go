@@ -312,8 +312,8 @@ func (cr *ConnectRestore) restorePrompt(ctx context.Context) error {
 	return cr.restoreTags(ctx, svc, p.PromptARN, id, p.Tags)
 }
 
-// promptAudioSource finds the prompt's audio beside cr.Source: the one file in its folder named as the JSON is, with
-// an audio extension (audioExtn) in place of ".json"
+// promptAudioSource finds the prompt's audio beside cr.Source: the file in its folder named as the JSON is, with an
+// audio extension (audioExtn) in place of ".json", and of several the last backup's
 func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error) {
 	var folder, base string
 	if bucket, key, ok := s3Object(cr.Source); ok {
@@ -330,32 +330,47 @@ func (cr *ConnectRestore) promptAudioSource(ctx context.Context) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("could not list %s for the prompt's audio: %w", folder, err)
 	}
-	var found []string
+	var found []folderFile
 	for _, f := range files {
-		rest, ok := strings.CutPrefix(f, stem)
+		rest, ok := strings.CutPrefix(f.name, stem)
 		if ok && rest != jsonExtn && audioExtn.MatchString(rest) {
 			found = append(found, f)
 		}
 	}
-	// Audio saved once with another extension (an unknown content type's) stays beside the .wav: the .wav is the one
-	if len(found) > 1 && slices.Contains(found, stem+".wav") {
-		found = []string{stem + ".wav"}
-	}
-	switch len(found) {
-	case 1:
-		return joinSource(folder, found[0]), nil
-	case 0:
+	if len(found) == 0 {
 		return "", fmt.Errorf("%w: %s (%s.wav): a backup to stdout, or by a version before v0.6.0, holds none, and "+
 			"one whose audio download failed holds the prompt's file alone", errNoPromptAudio, cr.Source, stem)
-	default:
-		return "", fmt.Errorf("more than one audio file beside %s: %q; delete the ones that aren't the prompt's", cr.Source, found)
 	}
+	if len(found) == 1 {
+		return joinSource(folder, found[0].name), nil
+	}
+	// Audio backed up once with another extension stays beside the current one's. The manifest says which is the prompt's.
+	m := cr.mapper(nil)
+	if err := m.readManifestOnce(ctx); err != nil {
+		return "", err
+	}
+	if m.manifest != nil && m.manifest.Types[Prompts] != nil {
+		for _, o := range m.manifest.Types[Prompts].Objects {
+			if o.File == base && slices.ContainsFunc(found, func(f folderFile) bool { return f.name == o.Audio }) {
+				return joinSource(folder, o.Audio), nil
+			}
+		}
+	}
+	// Without it, the one written last, and of two written at once the .wav, which Connect keeps prompts as. It's a guess:
+	// a copy may have lost the times, and a backup to S3 doesn't put audio again that's there already.
+	newest := found[0]
+	for _, f := range found[1:] {
+		if f.modified.After(newest.modified) || f.modified.Equal(newest.modified) && f.name == stem+".wav" {
+			newest = f
+		}
+	}
+	return joinSource(folder, newest.name), nil
 }
 
-// listFiles lists the names of the files in a backup folder (or s3:// prefix) that start with start, without the
+// listFiles lists the files, by name, in a backup folder (or s3:// prefix) that start with start, without the
 // folder. S3 is asked for those alone, so restoring many prompts doesn't list the whole folder for each.
-func (cr *ConnectRestore) listFiles(ctx context.Context, folder, start string) ([]string, error) {
-	var names []string
+func (cr *ConnectRestore) listFiles(ctx context.Context, folder, start string) ([]folderFile, error) {
+	var files []folderFile
 	if bucket, key, ok := s3Object(folder); ok {
 		prefix, _ := cleanS3Key(key + "/")
 		p := s3.NewListObjectsV2Paginator(cr.s3API(), &s3.ListObjectsV2Input{
@@ -367,21 +382,26 @@ func (cr *ConnectRestore) listFiles(ctx context.Context, folder, start string) (
 				return nil, err
 			}
 			for _, o := range page.Contents {
-				names = append(names, strings.TrimPrefix(aws.ToString(o.Key), prefix))
+				files = append(files, folderFile{strings.TrimPrefix(aws.ToString(o.Key), prefix), aws.ToTime(o.LastModified)})
 			}
 		}
-		return names, nil
+		return files, nil
 	}
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return nil, err
 	}
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), start) {
-			names = append(names, e.Name())
+		if e.IsDir() || !strings.HasPrefix(e.Name(), start) {
+			continue
 		}
+		info, err := e.Info()
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, folderFile{e.Name(), info.ModTime()})
 	}
-	return names, nil
+	return files, nil
 }
 
 // samePromptAudio reports whether the prompt id's audio in the instance is the backup's, byte for byte. A prompt with
