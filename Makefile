@@ -1,15 +1,9 @@
 # Your own settings for the SAM targets: copy env.mk.example to env-local.mk (gitignored) and fill it in.
 -include env-local.mk
-.PHONY: mac linux clean snapshot lambda check-env sam-package sam-deploy sam-remove
+.PHONY: clean snapshot lambda check-env sam-package sam-deploy sam-remove
 
-mac:
-	env GOOS=darwin GOARCH=amd64 go build -o connect-backup cmd/main.go
-
-linux:
-	env GOOS=linux GOARCH=amd64 go build -o connect-backup.linux cmd/main.go
-	zip -qu9 lexbelt.linux.zip ./lexbelt.linux
-
-# connect-backup-lambda is the binary the old make lambda built, before bootstrap
+# connect-backup-lambda is the binary the old make lambda built, before bootstrap, and connect-backup.linux the old make
+# linux's
 clean:
 	rm -f connect-backup.linux connect-backup.linux.gz connect-backup bootstrap connect-backup-lambda.zip connect-backup-lambda
 	rm -rf dist/
