@@ -60,6 +60,7 @@ const (
 	seedPredefined     = "cbit-language"                       // a predefined attribute, which users' proficiencies name
 	seedTransferFlow   = seedPrefix + "transfer flow"          // a queue transfer flow
 	seedTransferQC     = seedPrefix + "transfer quick connect" // a queue quick connect, to seedQueue with seedTransferFlow
+	seedUserCopy       = "cbit-agent-copy"                     // made by a check, which deletes it
 	seedUser           = "cbit-agent"                          // usernames take no spaces
 	seedUserFirstName  = "Integration"
 	seedDescription    = "Seeded by connect-backup's integration tests"
@@ -651,8 +652,9 @@ func (s *seeded) seedHierarchy(ctx context.Context, svc *connect.Client, in *str
 	return nil
 }
 
-// seedUser makes the agent, or sets back its first name, which the tests change. The instances use SAML with no
-// identity provider, so the user has no password and can't sign in.
+// seedUser makes the agent, or sets back what the tests change: its first name, its settings for each channel (chat's
+// after contact work time not voice's) and its hierarchy group. It deletes a copy a stopped run left. The
+// instances use SAML with no identity provider, so the user has no password and can't sign in.
 func (s *seeded) seedUser(ctx context.Context, svc *connect.Client, in *string) error {
 	var agentProfile string
 	err := eachPage(ctx, connect.NewListSecurityProfilesPaginator(svc, &connect.ListSecurityProfilesInput{InstanceId: in}),
@@ -669,36 +671,66 @@ func (s *seeded) seedUser(ctx context.Context, svc *connect.Client, in *string) 
 	if agentProfile == "" {
 		return errors.New(`no "Agent" security profile`)
 	}
+	var left *string
 	err = eachPage(ctx, connect.NewListUsersPaginator(svc, &connect.ListUsersInput{InstanceId: in}),
 		func(o *connect.ListUsersOutput) {
 			for _, u := range o.UserSummaryList {
-				if aws.ToString(u.Username) == seedUser {
+				switch aws.ToString(u.Username) {
+				case seedUser:
 					s.userID = aws.ToString(u.Id)
+				case seedUserCopy:
+					left = u.Id
 				}
 			}
 		})
 	if err != nil {
 		return err
 	}
+	if left != nil {
+		if _, err := svc.DeleteUser(ctx, &connect.DeleteUserInput{InstanceId: in, UserId: left}); err != nil {
+			return err
+		}
+	}
+	group := aws.String(s.groupIDs[len(s.groupIDs)-1])
 	identity := &types.UserIdentityInfo{FirstName: aws.String(seedUserFirstName), LastName: aws.String("Agent")}
-	if s.userID != "" {
-		_, err = svc.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
-			InstanceId: in, UserId: aws.String(s.userID), IdentityInfo: identity,
+	if s.userID == "" {
+		out, err := svc.CreateUser(ctx, &connect.CreateUserInput{
+			InstanceId: in, Username: aws.String(seedUser), IdentityInfo: identity,
+			PhoneConfig:        &types.UserPhoneConfig{PhoneType: types.PhoneTypeSoftPhone},
+			RoutingProfileId:   aws.String(s.routingProfileID),
+			SecurityProfileIds: []string{agentProfile},
+			HierarchyGroupId:   group,
 		})
+		if err != nil {
+			return err
+		}
+		s.userID = aws.ToString(out.UserId)
+	}
+	user := aws.String(s.userID)
+	if _, err := svc.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
+		InstanceId: in, UserId: user, IdentityInfo: identity,
+	}); err != nil {
 		return err
 	}
-	out, err := svc.CreateUser(ctx, &connect.CreateUserInput{
-		InstanceId: in, Username: aws.String(seedUser), IdentityInfo: identity,
-		PhoneConfig:        &types.UserPhoneConfig{PhoneType: types.PhoneTypeSoftPhone},
-		RoutingProfileId:   aws.String(s.routingProfileID),
-		SecurityProfileIds: []string{agentProfile},
-		HierarchyGroupId:   aws.String(s.groupIDs[len(s.groupIDs)-1]),
-	})
-	if err != nil {
+	acw := func(channel types.Channel, seconds int32) types.AfterContactWorkConfigPerChannel {
+		return types.AfterContactWorkConfigPerChannel{Channel: channel,
+			AfterContactWorkConfig: &types.AfterContactWorkConfig{AfterContactWorkTimeLimit: seconds}}
+	}
+	voice := acw(types.ChannelVoice, 30)
+	voice.AgentFirstCallbackAfterContactWorkConfig = &types.AfterContactWorkConfig{AfterContactWorkTimeLimit: 40}
+	if _, err := svc.UpdateUserConfig(ctx, &connect.UpdateUserConfigInput{
+		InstanceId: in, UserId: user,
+		AfterContactWorkConfigs: []types.AfterContactWorkConfigPerChannel{voice, acw(types.ChannelChat, 60), acw(types.ChannelTask, 0)},
+		AutoAcceptConfigs:       []types.AutoAcceptConfig{{Channel: types.ChannelTask, AutoAccept: false}},
+		PersistentConnectionConfigs: []types.PersistentConnectionConfig{{Channel: types.ChannelVoice,
+			PersistentConnection: aws.Bool(true)}},
+		VoiceEnhancementConfigs: []types.VoiceEnhancementConfig{{Channel: types.ChannelVoice,
+			VoiceEnhancementMode: types.VoiceEnhancementModeNone}},
+	}, sendZeroTimes); err != nil {
 		return err
 	}
-	s.userID = aws.ToString(out.UserId)
-	return nil
+	_, err = svc.UpdateUserHierarchy(ctx, &connect.UpdateUserHierarchyInput{InstanceId: in, UserId: user, HierarchyGroupId: group})
+	return err
 }
 
 // seedFlows makes the three flows, or sets their content back to the seeded content
