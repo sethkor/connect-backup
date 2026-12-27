@@ -370,6 +370,8 @@ func TestHandleErrors(t *testing.T) {
 		{name: "no destination", wantAnswer: "No S3DestURL", noConnect: true},
 		{name: "a malformed destination", req: Request{S3DestURL: "s3://bad host/"},
 			wantAnswer: "was malformed", noConnect: true},
+		{name: "a destination with no bucket", req: Request{S3DestURL: "s3:///prefix"},
+			wantAnswer: "was malformed", noConnect: true},
 		{name: "a destination that isn't S3", req: Request{S3DestURL: "https://" + testBucket + "/prefix"},
 			wantAnswer: "was malformed", noConnect: true},
 		{name: "the backup fails", req: Request{S3DestURL: "s3://" + testBucket},

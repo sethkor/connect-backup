@@ -3,6 +3,7 @@ package connect_backup
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,11 @@ func (noDescribed) DescribeRoutingProfile(context.Context, *connect.DescribeRout
 
 // TestBackupEmptyDescribes checks a describe that answers with nothing is that item's failure, not a crash
 func TestBackupEmptyDescribes(t *testing.T) {
+	defer func() { // a panic here would hide the results of the tests after it
+		if r := recover(); r != nil {
+			t.Errorf("Backup() panicked: %v", r)
+		}
+	}()
 	cb := ConnectBackup{Svc: noDescribed{&fakeConnect{}}, TheWriter: &FileWriter{BasePath: t.TempDir()},
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
 	err := cb.Backup(context.Background())
@@ -143,36 +149,91 @@ func TestPromptAudioNewest(t *testing.T) {
 	}
 }
 
-// TestFileWriterNamesOneFile checks two names that differ only in case are both written where they're two files, and the
-// second is refused, with the first left whole, where the file system takes them as one
-func TestFileWriterNamesOneFile(t *testing.T) {
-	fw := &FileWriter{BasePath: t.TempDir()}
-	if err := fw.init(testInstanceID); err != nil {
+// TestPromptAudioFromManifest checks the audio the manifest gives is the prompt's, whatever the files' times: in S3, where a
+// backup leaves audio that's there already, the older object may be the current one
+func TestPromptAudioFromManifest(t *testing.T) {
+	s3Fake := newFakeS3()
+	cb := ConnectBackup{Svc: &fakeConnect{}, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
+		TheWriter: &S3Writer{Destination: url.URL{Scheme: "s3", Host: testBucket, Path: "/prefix"}, S3Client: s3Fake}}
+	if err := cb.Backup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	stem := "prefix/" + testInstanceID + "/prompts/example-prompt"
+	s3Fake.objects[testBucket+"\x00"+stem+".bin"] = []byte("other audio")
+	now := time.Now()
+	s3Fake.modified = map[string]time.Time{stem + ".wav": now.Add(-time.Hour), stem + ".bin": now}
+	for older, want := range map[bool]string{false: ".wav", true: ".bin"} {
+		cr := ConnectRestore{Source: "s3://" + testBucket + "/" + stem + ".json", S3Svc: s3Fake, ConnectSvc: &fakeConnect{},
+			ConnectInstanceId: aws.String(testInstanceID), IncludeOlderFiles: older}
+		if got, err := cr.promptAudioSource(context.Background()); err != nil || got != "s3://"+testBucket+"/"+stem+want {
+			t.Errorf("IncludeOlderFiles %v: %q, %v, want the %s", older, got, err, want)
+		}
+	}
+	// Backed up again it's not put again, and still the manifest's
+	puts := len(s3Fake.puts)
+	if err := cb.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range s3Fake.puts[puts:] {
+		if strings.HasSuffix(aws.ToString(p.Key), ".wav") {
+			t.Error("the audio was put again")
+		}
+	}
+	if m := string(s3Fake.objects[testBucket+"\x00prefix/"+testInstanceID+"/"+manifestFile]); !strings.Contains(m, `"example-prompt.wav"`) {
+		t.Errorf("manifest: %s, want the prompt's audio in it", m)
+	}
+}
+
+// TestFileWriterNamesOneFile checks two names that differ only in case are both written where they're two files, and the
+// second is refused, with the first left whole, where the file system takes them as one: also when the first's file is an
+// earlier backup's, kept. The manifest has a file for the second only when it was written.
+func TestFileWriterNamesOneFile(t *testing.T) {
 	flow := func(name string) types.ContactFlow {
 		return types.ContactFlow{Id: aws.String(name), Name: aws.String(name)}
 	}
-	if err := fw.write(flow("Sales")); err != nil {
-		t.Fatal(err)
-	}
-	folder := filepath.Join(fw.path, string(Flows))
-	_, statErr := os.Stat(filepath.Join(folder, "sales.json"))
-	oneFile := statErr == nil
-	err := fw.write(flow("sales"))
-	if refused := err != nil && strings.Contains(err.Error(), "differs only in case"); refused != oneFile || !oneFile && err != nil {
-		t.Errorf("write() = %v, want it refused %v", err, oneFile)
-	}
-	data, err := os.ReadFile(filepath.Join(folder, "Sales.json"))
-	if err != nil || !strings.Contains(string(data), `"Sales"`) {
-		t.Errorf("Sales.json holds %s, %v, want the flow Sales", data, err)
-	}
-	// The next backup writes them again
-	if err := fw.init(testInstanceID); err != nil {
-		t.Fatal(err)
-	}
-	if err := fw.write(flow("sales")); err != nil {
-		t.Errorf("in the next backup, write() = %v", err)
+	for _, kept := range []bool{false, true} {
+		fw := &FileWriter{BasePath: t.TempDir()}
+		if err := fw.init(testInstanceID); err != nil {
+			t.Fatal(err)
+		}
+		if err := fw.write(flow("Sales")); err != nil {
+			t.Fatal(err)
+		}
+		folder := filepath.Join(fw.path, string(Flows))
+		_, statErr := os.Stat(filepath.Join(folder, "sales.json"))
+		oneFile := statErr == nil
+		seen := newManifestRecorder()
+		fw.setManifest(seen)
+		if err := fw.init(testInstanceID); err != nil { // the next backup
+			t.Fatal(err)
+		}
+		seen.saw(Flows, "Sales")
+		if kept {
+			if err := fw.writeNew(flow("Sales")); !errors.Is(err, errKept) {
+				t.Fatalf("writeNew() = %v, want errKept", err)
+			}
+		} else if err := fw.write(flow("Sales")); err != nil {
+			t.Fatal(err)
+		}
+		seen.saw(Flows, "sales")
+		err := fw.write(flow("sales"))
+		if refused := err != nil && strings.Contains(err.Error(), "differs only in case"); refused != oneFile || !oneFile && err != nil {
+			t.Errorf("kept %v: write() = %v, want it refused %v", kept, err, oneFile)
+		}
+		data, err := os.ReadFile(filepath.Join(folder, "Sales.json"))
+		if err != nil || !strings.Contains(string(data), `"Sales"`) {
+			t.Errorf("kept %v: Sales.json holds %s, %v, want the flow Sales", kept, data, err)
+		}
+		want := []manifestObject{{Id: "Sales", File: "Sales.json"}, {Id: "sales", File: "sales.json"}}
+		if kept {
+			want[0].File = ""
+		}
+		if oneFile {
+			want[1].File = ""
+		}
+		if got := seen.manifest().Types[Flows].Objects; !slices.Equal(got, want) {
+			t.Errorf("kept %v: manifest %+v, want %+v", kept, got, want)
+		}
 	}
 }
 
@@ -201,5 +262,13 @@ func TestWriteNewCutShort(t *testing.T) {
 	}
 	if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a cut-short file is left: %v", err)
+	}
+}
+
+// TestUnlistedErrorAdvice checks the refusal says what to do when backing up again can't help
+func TestUnlistedErrorAdvice(t *testing.T) {
+	err := unlistedError([]ConnectElement{Workspaces})
+	if !errors.Is(err, ErrOlderFiles) || !strings.Contains(err.Error(), "delete those files") {
+		t.Errorf("unlistedError() = %v, want it to say the files can be deleted", err)
 	}
 }
