@@ -69,9 +69,11 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 	if instanceId == "" {
 		instanceId = os.Getenv("CONNECT_INSTANCE_ID")
 		if instanceId == "" {
-			logger.Warn("No Connect instance ID passed in either the event or as an environment variable CONNECT_INSTANCE_ID")
+			logger.Warn("No Connect instance ID passed in either the event or as an environment variable CONNECT_INSTANCE_ID: " +
+				"backing up every instance")
+		} else {
+			logger.Info("The ConnectInstanceId in the event was blank, using the environment var CONNECT_INSTANCE_ID")
 		}
-		logger.Info("The ConnectInstanceId in the event was blank, using the environment var CONNECT_INSTANCE_ID")
 	}
 	if instanceId != "" {
 		logger.Info("Connect Instance", "instance", instanceId)

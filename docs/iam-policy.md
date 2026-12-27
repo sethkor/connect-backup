@@ -2,10 +2,10 @@
 [← README](../README.md)
 
 ## For a backup
-A backup needs the following IAM access at a minimum: these are the statements `lambda/template.yaml` gives the Lambda,
+A backup needs the following IAM access at a minimum: these are the actions `lambda/template.yaml` gives the Lambda,
 which also gets CloudWatch Logs access (`AWSLambdaBasicExecutionRole`).  The resource scope is left as `*` to cover the
 use case of backing up all connect instances, but the scope can be limited to a particular instance only (as per the
-comments in it).  Outside the template, replace `${s3Bucket.Arn}` with your bucket's ARN.
+comments in it): the template does that when its `connectInstanceId` isn't empty, and always limits the bucket to its own account.  Outside the template, replace `${s3Bucket.Arn}` with your bucket's ARN.
 
 `s3:GetObject` lets a backup to S3 leave a prompt's audio alone when the object already holds the same bytes (checked
 with `HeadObject` and the object's SHA-256), so a scheduled backup into a versioned bucket doesn't keep another copy
@@ -80,7 +80,9 @@ Lambda): the template leaves it out, since its own bucket is in the same account
                 - connect:ListTestCases
                 - connect:DescribeTestCase
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*"
-#              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
+#              Resource: # both: the second for the test cases
+#                - !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}"
+#                - !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/*"
             - Effect: Allow
               Action:
                 - connect:DescribeAuthenticationProfile

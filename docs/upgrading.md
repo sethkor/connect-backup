@@ -63,6 +63,21 @@ Connect refused either before (https://github.com/sethkor/connect-backup/issues/
 hierarchy group, `connect:UpdateUserHierarchy`. With `--create` it also needs `connect:DescribeInstance`
 (with `ds:DescribeDirectories`), which `restore --all` and a restore into another instance already did.
 
+**Lambda.** The template has new [settings](lambda.md#settings), and some defaults changed. When you deploy it:
+
+- It backs up once a day in place of every 20 minutes. To keep that, or a schedule you set by editing the template, set
+  `scheduleExpression`.
+- With `connectInstanceId` set, the role can read only that instance. If you added rules for others, leave it empty and
+  name the instance in each rule. Emptying `CONNECT-INSTANCE-ID` in `env-local.mk` did nothing to a stack that had one: now
+  it does.
+- The role can write only to a bucket in the stack's own account. If you added another account's bucket to its S3
+  statement, move that to a statement of its own.
+- The bucket is kept when the stack is deleted.
+- The schedule's rule gets a name CloudFormation makes, in place of `Aws-Connect-Backup`.
+
+New, and off until you set them: `oldVersionDays` deletes old versions of the backup's objects, and `alarmTopicArn` tells
+an SNS topic when a backup fails.
+
 ## To v0.15.0 (from v0.14.0)
 The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
 notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases
@@ -142,6 +157,21 @@ takes.
   counts as failed, and isn't written.
 - Restoring authentication profiles leaves out a backed-up allowed IP range within a wider one the instance now blocks,
   not only the same one.
+
+## To v0.14.0 (from v0.13.0)
+No new permissions, and backup files are unchanged.
+
+**Items only partly read (changed).** When part of an item can't be read (a user's proficiencies, say), a backup now keeps
+the file the last one wrote for it and counts the item as failed. Before, it wrote the item without that part over the
+good file. So if your backups report such a failure, usually a permission your role lacks, grant it: until then those
+files aren't updated ([When something fails](backing-up.md#when-something-fails)).
+
+**Restoring a whole backup (fixed).**
+- A quick connect naming a flow the restore has just made is restored after the flow is published. Before,
+  `restore --all --create-missing` stopped there (https://github.com/sethkor/connect-backup/issues/175). If the target
+  lacks that quick connect and a flow names it in turn, the restore is refused before anything changes.
+- Of two user hierarchy groups with one path, left by a parent that was renamed or deleted, the current one is chosen by
+  their parents first ([How is the user hierarchy restored?](restoring.md#how-is-the-user-hierarchy-restored)).
 
 ## To v0.13.0 (from v0.12.0)
 The backup now holds Connect Global Resiliency's traffic distribution groups (`traffic-distribution-groups/`), each with

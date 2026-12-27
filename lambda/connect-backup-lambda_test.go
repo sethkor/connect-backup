@@ -525,3 +525,23 @@ func TestBoolSetting(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleNoInstanceLog checks an invocation with no instance ID anywhere says it backs up every instance, and not that it
+// uses the environment's
+func TestHandleNoInstanceLog(t *testing.T) {
+	old := logger
+	t.Cleanup(func() { logger = old })
+	const every, env = "backing up every instance", "using the environment var CONNECT_INSTANCE_ID"
+	for _, id := range []string{"", testInstanceID} {
+		clearEnv(t)
+		t.Setenv("CONNECT_INSTANCE_ID", id)
+		var out bytes.Buffer
+		logger = slog.New(slog.NewJSONHandler(&out, nil))
+		if _, err := newTestHandler().handle(Request{S3DestURL: "s3://" + testBucket}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), every) != (id == "") || strings.Contains(out.String(), env) != (id != "") {
+			t.Errorf("with CONNECT_INSTANCE_ID %q, logged:\n%s", id, out.String())
+		}
+	}
+}

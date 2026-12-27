@@ -18,6 +18,26 @@ make lambda
 make sam-deploy
 ```
 
+### Settings
+The template's parameters. `make sam-deploy` gives the first two from `CONNECT-INSTANCE-ID` and `BACKUP-BUCKET`; put any
+others in `EXTRA-PARAMETERS` in `env-local.mk`, as `env.mk.example` shows, with both kinds of quotes round each value.
+A setting you take out again keeps the value the stack has: to undo one, set it to its default (`'""'` for an empty one).
+
+| Parameter | Default | What it does |
+|---|---|---|
+| `connectInstanceId` | empty | The instance to back up, and the only one whose objects the role can read (phone numbers and traffic distribution groups are the account's). Empty: every instance |
+| `bucketName` | none | The bucket the stack makes for the backups |
+| `scheduleExpression` | `rate(1 day)` | When to back up. Keep it longer than a backup takes: runs that overlap write the same objects |
+| `oldVersionDays` | `0` | Days to keep an object's version once a later backup has replaced it. `0` keeps them all |
+| `alarmTopicArn` | empty | An SNS topic to tell when a backup fails. Empty: no alarm |
+| `functionName` | `ConnectBackup` | The function's name. A second stack in one account and Region needs another |
+
+- **Old versions.** The bucket is versioned, and each backup puts every JSON file again, changed or not, so versions add up
+  with each run. They're what you restore an earlier state from, so set `oldVersionDays` to how far back you may need to
+  go. S3 then deletes older ones for good.
+- **Alarm.** It's a CloudWatch alarm on the function's errors, which CloudWatch bills for. A backup fails when any item
+  does, so it covers those too. It can't tell when no backup starts at all, so check now and then that new files arrive.
+
 `make lambda` builds the function for the `provided.al2023` runtime on arm64 (Graviton): a Linux arm64 binary named
 `bootstrap`, zipped into `connect-backup-lambda.zip`, which the template deploys.
 
@@ -25,13 +45,14 @@ You can either set environment variables for the lambda or trigger the lambda wi
 ```
 {
   "ConnectInstanceId": "your-AWS-connect-instance-id",
-  "S3DestURL": "s3://your-backup-bucket/whatever-prefix-you want-like-the-instance-id"
+  "S3DestURL": "s3://your-backup-bucket/whatever-prefix-you want-like-the-instance-id",
   "FlowsRaw": true
 }
 ```
 
 `FlowsRaw`, which is  boolean and doesn't need quotes, follows the same logic as `--flows-raw` on the command line (see [Backing up](backing-up.md)) where the contact flow is also written 
-to it's own file in S3 with pretty print json.  If the value is omitted it is treated as false.
+to it's own file in S3 with pretty print json.  If it's omitted, the environment variable `FLOWS_RAW` is used, and if that
+isn't set either it's false.
 
 `Versions`, also a boolean, follows `--versions` on the command line: every published version of each flow and flow
 module is saved, not only those an alias points at.  If it's omitted, the environment variable `VERSIONS` is used, and
@@ -47,8 +68,9 @@ instances (IAM policy permitting).
 The sam template in `lambda/template.yaml` contains a single sample `AWS::Events::Rule` with an Input that constructs 
 this JSON.  You can add additional `AWS::Events::Rule` to back up other connect instances (or the same one to different 
 destinations).  The template's role can write only to the template's own bucket (`${s3Bucket.Arn}/*` in its S3
-statement): for a rule or `S3DestURL` that points at another bucket, add that bucket's `arn:aws:s3:::<bucket>/*` to the
-statement, or the backup fails with AccessDenied.  If you are using the same backup bucket to backup multiple connect instances, try adding the connect
+statement), and only in its own account: for a rule or `S3DestURL` that points at another bucket, add a statement for that
+bucket's `arn:aws:s3:::<bucket>/*`, or the backup fails with AccessDenied.  With `connectInstanceId` set, the role can read
+only that instance: to add rules for others, leave it empty and give each rule its own `ConnectInstanceId`.  If you are using the same backup bucket to backup multiple connect instances, try adding the connect
 instance id as a prefix in the `S3DestURL` value of the json.
 
 You can also specify the connect instance is and s3 destination URL as environment vars and leave the event blank.  This
@@ -58,8 +80,8 @@ If you want to undeploy you can run:
 ```
 make sam-remove
 ```
-but remember to make sure your bucket is empty first (including all object versions) otherwise you won't be able to drop
-the stack.
+The bucket stays, with the backups in it: once you don't want them, empty it (all object versions too) and delete it. Until
+then a new stack can't use its name.
 
 ## Logs
 The Lambda logs a JSON line for each thing it says, so CloudWatch Logs Insights can query them: `level` is `ERROR` for

@@ -3,14 +3,15 @@
 # inside release.yml are green for the commit it's about to release:
 #   - zizmor and CodeQL: their own run on master (push or Run workflow) for that exact commit; both run on every push
 #     to master, with no path filters.
+#   - CodeQL has no open alert on master either: its run passes whatever it finds.
 #   - Integration (AWS): its newest finished run on master (push or Run workflow) for that commit, or for an earlier
 #     master commit from which only *.md files changed (docs can't change its result). A newer run of the same code
 #     that's still queued or running is passed over, so a docs-only merge doesn't hold up a release of code that has
 #     passed. One that finished any other way than success is never passed over, whatever passed before it: the same
 #     code has failed since, so re-run it. Nor is an unfinished re-run, whose earlier attempt's result it hides.
 # Otherwise a run still queued or running fails the gate too: release once it passes.
-# release.yml runs it in its version job with the job's token; it only reads, so it can also be run by hand with any
-# gh login that can read the repository: .github/scripts/release-gate.sh sethkor/connect-backup "$(git rev-parse HEAD)"
+# release.yml runs it in its version job with the job's token; it only reads, so it can also be run by hand with a
+# gh login that can read the repository and its code scanning alerts: .github/scripts/release-gate.sh sethkor/connect-backup "$(git rev-parse HEAD)"
 set -euo pipefail
 
 repo=${1:?usage: release-gate.sh OWNER/REPO SHA}
@@ -53,6 +54,18 @@ for wf in zizmor.yml:zizmor codeql.yml:CodeQL; do
   IFS=$'\t' read -r _ status conclusion url _ <<<"$run"
   verdict "$name" "$status" "$conclusion" "$url" "$sha"
 done
+
+# CodeQL's open alerts on master. The run above has finished, so they're this commit's or a newer one's.
+if ! alerts=$(gh api "repos/$repo/code-scanning/alerts?ref=refs/heads/master&state=open&tool_name=CodeQL&per_page=100" \
+  --jq '.[] | [.rule.id, .html_url] | @tsv'); then
+  fail "couldn't list CodeQL's open alerts"
+elif [ -n "$alerts" ]; then
+  while IFS=$'\t' read -r rule url; do
+    fail "CodeQL's alert $rule is open on master ($url); fix it, or dismiss it saying why, then release"
+  done <<<"$alerts"
+else
+  echo "CodeQL: no open alerts on master"
+fi
 
 # Integration (AWS): the newest finished run whose commit is this one, or an ancestor with only *.md changed since.
 # docs_only_since BASE: 0 if BASE is SHA or an ancestor of it with only *.md files changed between them (a rename
