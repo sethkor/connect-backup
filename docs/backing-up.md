@@ -306,9 +306,10 @@ its replacement is written to a temporary file beside it, then renamed over it, 
 folder, and S3 stores only whole objects. A killed run can leave its temporary file (`.connect-backup-*.tmp`), which
 restore never reads and you can delete.
 
-**A file that's replaced** is a new one: it belongs to whoever runs the backup and only they can read it. It doesn't take on
-the old one's group, access control lists (ACLs) or extended attributes. On Windows a read-only file isn't replaced: it
-stays, and the item counts as failed.
+**A file that's replaced** is a new one, which belongs to whoever runs the backup. It doesn't take on the old one's group,
+access control lists (ACLs) or extended attributes. On Linux and macOS only its owner can read it. On Windows it gets the
+permissions its folder passes on, so keep others out of the folder; and a read-only file isn't replaced there: it stays,
+and the item counts as failed.
 
 ## Writing to another account's bucket
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
