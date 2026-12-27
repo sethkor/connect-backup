@@ -295,6 +295,7 @@ Resources:
                 - connect:DescribeTrafficDistributionGroup
                 - connect:GetTrafficDistribution
                 - connect:ListTrafficDistributionGroupUsers
+                - connect:ListPhoneNumbersV2 # the numbers claimed to a group
               Resource: !Sub "arn:aws:connect:*:${AWS::AccountId}:traffic-distribution-group/*"
 
 # If you are using S3 endpoints and need your lambda to use a local IP use the commented items below.  Just replace the

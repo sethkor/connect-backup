@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -28,35 +29,108 @@ type phoneNumberFlow struct {
 	FlowName *string
 }
 
-// backupPhoneNumbers writes each phone number claimed to the instance, with the flow it's routed to, to one file named
-// for the number. The flow associations are listed once for the instance and joined to the numbers. If they can't be
-// listed, no number is written: a number without its flow would restore as one routed nowhere. If only the flows'
-// names can't be listed, that failure is returned, counted against no number, and a number whose flow has no name for it
-// is written with the flow's ID alone where it has no file yet (writeItem); one that has a file keeps it and is counted
-// as failed. Errors name a number by its ID, not the number.
+// claimedNumbers lists the phone numbers claimed to what in names, an instance or a traffic distribution group
+func claimedNumbers(ctx context.Context, svc ConnectAPI, in *connect.ListPhoneNumbersV2Input) ([]types.ListPhoneNumbersSummary, error) {
+	var numbers []types.ListPhoneNumbersSummary
+	err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(svc, in), func(o *connect.ListPhoneNumbersV2Output) {
+		numbers = append(numbers, o.ListPhoneNumbersSummaryList...)
+	})
+	return numbers, err
+}
+
+// groupNumbers lists the phone numbers claimed to each of the instance's traffic distribution groups, which Connect's
+// API reference says it leaves out of the instance's own list. An instance Connect doesn't offer the groups to has none,
+// and nor does a group deleted since it was listed. With an error, it gives those listed before it.
+//
+// This is from the API reference alone: it has never run against a real group, which needs an instance with a replica
+// (https://github.com/sethkor/connect-backup/issues/268).
+func groupNumbers(ctx context.Context, svc ConnectAPI, instance *string) ([]types.ListPhoneNumbersSummary, error) {
+	var groups []types.TrafficDistributionGroupSummary
+	err := eachPage(ctx, connect.NewListTrafficDistributionGroupsPaginator(svc, &connect.ListTrafficDistributionGroupsInput{
+		InstanceId: instance,
+	}), func(o *connect.ListTrafficDistributionGroupsOutput) {
+		groups = append(groups, o.TrafficDistributionGroupSummaryList...)
+	})
+	if err != nil && notAvailable(err) && len(groups) == 0 {
+		return nil, nil
+	}
+	errs := []error{err}
+	var numbers []types.ListPhoneNumbersSummary
+	for _, g := range groups {
+		if g.Arn == nil {
+			continue
+		}
+		claimed, err := claimedNumbers(ctx, svc, &connect.ListPhoneNumbersV2Input{TargetArn: g.Arn})
+		for i := range claimed {
+			claimed[i].TargetArn = g.Arn
+		}
+		numbers = append(numbers, claimed...)
+		if err != nil && !notFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	return numbers, errors.Join(errs...)
+}
+
+// numberRef is how a call names the phone number n: by its ID, or by its ARN if it's claimed to a traffic distribution
+// group, as in the group's other Region Connect answers an ID as if there were no such number
+func numberRef(n types.ListPhoneNumbersSummary) *string {
+	if strings.Contains(aws.ToString(n.TargetArn), ":traffic-distribution-group/") && n.PhoneNumberArn != nil {
+		return n.PhoneNumberArn
+	}
+	return n.PhoneNumberId
+}
+
+// onlyDenied reports whether err is Connect denying a call, and, where it's several errors, nothing else
+func onlyDenied(err error) bool {
+	if several, ok := err.(interface{ Unwrap() []error }); ok {
+		return !slices.ContainsFunc(several.Unwrap(), func(e error) bool { return !onlyDenied(e) })
+	}
+	return isAccessDenied(err)
+}
+
+// withNumbers is numbers and those of more it hasn't, by ID
+func withNumbers(numbers, more []types.ListPhoneNumbersSummary) []types.ListPhoneNumbersSummary {
+	for _, n := range more {
+		if !slices.ContainsFunc(numbers, func(o types.ListPhoneNumbersSummary) bool {
+			return aws.ToString(o.PhoneNumberId) == aws.ToString(n.PhoneNumberId)
+		}) {
+			numbers = append(numbers, n)
+		}
+	}
+	return numbers
+}
+
+// backupPhoneNumbers writes each phone number claimed to the instance or to one of its traffic distribution groups,
+// with the flow it's routed to, to one file named for the number. The flow associations are listed once for the
+// instance and joined to the numbers. If they can't be listed, no number is written: a number without its flow would
+// restore as one routed nowhere. If only the flows' names can't be listed, that failure is returned, counted against
+// no number, and a number whose flow has no name for it is written with the flow's ID alone where it has no file yet
+// (writeItem); one that has a file keeps it and is counted as failed. Errors name a number by its ID, not the number.
 func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	cb.start(PhoneNumbers, "Phone Numbers")
-	var numbers []types.ListPhoneNumbersSummary
-	err := eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(cb.Svc, &connect.ListPhoneNumbersV2Input{
-		InstanceId: cb.ConnectInstance.Id,
-	}), func(output *connect.ListPhoneNumbersV2Output) {
-		numbers = append(numbers, output.ListPhoneNumbersSummaryList...)
-	})
+	numbers, err := claimedNumbers(ctx, cb.Svc, &connect.ListPhoneNumbersV2Input{InstanceId: cb.ConnectInstance.Id})
 	if err != nil {
 		return cb.done(PhoneNumbers, wrapf(err, "list phone numbers"))
 	}
-	cb.seen.listed(PhoneNumbers)
+	var errs []error
+	inGroups, err := groupNumbers(ctx, cb.Svc, cb.ConnectInstance.Id)
+	if err != nil && !(onlyDenied(err) && notReplicated(ctx, cb.Svc, cb.ConnectInstance.Id)) {
+		errs = append(errs, cb.done(PhoneNumbers, wrapf(err, "list phone numbers claimed to traffic distribution groups")))
+	} else {
+		cb.seen.listed(PhoneNumbers)
+	}
+	numbers = withNumbers(numbers, inGroups)
 	for _, v := range numbers {
 		cb.saw(PhoneNumbers, v.PhoneNumberId)
 	}
 	if len(numbers) == 0 {
-		return nil
+		return errors.Join(errs...)
 	}
 
-	var errs []error
 	flows, namesErr := cb.phoneNumberFlows(ctx)
 	if flows == nil {
-		return cb.done(PhoneNumbers, namesErr)
+		return errors.Join(append(errs, cb.done(PhoneNumbers, namesErr))...)
 	}
 	if namesErr != nil {
 		errs = append(errs, namesErr)
@@ -64,7 +138,7 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	for _, v := range numbers {
 		id := aws.ToString(v.PhoneNumberId)
 		cb.saw(PhoneNumbers, v.PhoneNumberId)
-		described, err := cb.Svc.DescribePhoneNumber(ctx, &connect.DescribePhoneNumberInput{PhoneNumberId: v.PhoneNumberId})
+		described, err := cb.Svc.DescribePhoneNumber(ctx, &connect.DescribePhoneNumberInput{PhoneNumberId: numberRef(v)})
 		if err == nil && (described.ClaimedPhoneNumberSummary == nil || described.ClaimedPhoneNumberSummary.PhoneNumber == nil) {
 			err = errors.New("no phone number in the answer")
 		}
@@ -152,8 +226,19 @@ func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
 	if n == nil || n.PhoneNumberId == nil || n.PhoneNumber == nil {
 		return fmt.Errorf("no PhoneNumber with a PhoneNumberId and PhoneNumber in the phone number file")
 	}
-	// A number's ARN isn't under its instance: TargetArn, the instance it's claimed to, names the backup's instance
+	// A number's ARN isn't under its instance: TargetArn, the instance it's claimed to, names the backup's instance. For
+	// one claimed to a traffic distribution group that's the group, so its flow does, or else the backup's instance file.
 	m := cr.mapper(n.TargetArn)
+	if b.FlowAssociation != nil {
+		m = cr.mapper(b.FlowAssociation.FlowArn)
+	}
+	if m.source.id == "" {
+		source, err := cr.sourceInstance(ctx)
+		if err != nil {
+			return err
+		}
+		m.source.id = source
+	}
 	// Every reference is mapped before anything changes, and every one that can't be is reported
 	var errs []error
 	var id *string
@@ -186,16 +271,20 @@ func (cr *ConnectRestore) restorePhoneNumber(ctx context.Context) error {
 	}
 
 	svc := cr.connectAPI()
+	ref := id
+	if a := m.groupNumbers[aws.ToString(id)]; a != nil {
+		ref = a
+	}
 	if n.PhoneNumberDescription != nil {
 		if _, err := svc.UpdatePhoneNumberMetadata(ctx, &connect.UpdatePhoneNumberMetadataInput{
-			PhoneNumberId: id, PhoneNumberDescription: n.PhoneNumberDescription,
+			PhoneNumberId: ref, PhoneNumberDescription: n.PhoneNumberDescription,
 		}); err != nil {
 			return fmt.Errorf("could not update phone number description: %w", err)
 		}
 	}
 	if flow != nil {
 		if _, err := svc.AssociatePhoneNumberContactFlow(ctx, &connect.AssociatePhoneNumberContactFlowInput{
-			InstanceId: cr.ConnectInstanceId, PhoneNumberId: id, ContactFlowId: flow,
+			InstanceId: cr.ConnectInstanceId, PhoneNumberId: ref, ContactFlowId: flow,
 		}); err != nil {
 			return fmt.Errorf("could not route phone number to its flow: %w", err)
 		}

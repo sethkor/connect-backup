@@ -310,7 +310,10 @@ type mapper struct {
 	// skipped names each object a whole-backup restore passed over and went on without (a prompt whose audio it
 	// couldn't write, a vocabulary that differs), for its error at the end
 	skipped []string
-	lambdas []string // the Lambda functions associated with the target, once listed
+	// groupNumbers is the ARN of each of the target's phone numbers claimed to a traffic distribution group, by ID: how
+	// calls name those (numberRef)
+	groupNumbers map[string]*string
+	lambdas      []string // the Lambda functions associated with the target, once listed
 
 	// flowVersions are the backed-up flows' and modules' versions and aliases, by flow ID, nil for one with none
 	// (flow_versions_restore.go). versioned is set for a whole-backup restore, which restores them and until then
@@ -345,13 +348,14 @@ type mapper struct {
 func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 	if cr.m == nil {
 		cr.m = &mapper{
-			svc:     cr.connectAPI(),
-			target:  instanceARN{id: aws.ToString(cr.ConnectInstanceId)},
-			root:    cr.backupRoot(),
-			targets: map[ConnectElement]*objectIndex{},
-			sources: map[ConnectElement]*objectIndex{},
-			created: map[ConnectElement]map[string]string{},
-			waiting: map[string]bool{}, restored: map[string]bool{},
+			svc:          cr.connectAPI(),
+			target:       instanceARN{id: aws.ToString(cr.ConnectInstanceId)},
+			root:         cr.backupRoot(),
+			targets:      map[ConnectElement]*objectIndex{},
+			sources:      map[ConnectElement]*objectIndex{},
+			created:      map[ConnectElement]map[string]string{},
+			groupNumbers: map[string]*string{},
+			waiting:      map[string]bool{}, restored: map[string]bool{},
 			read:  cr.readSource,
 			files: cr.listBackup,
 			older: map[ConnectElement][]folderFile{}, unwritten: map[ConnectElement][]string{},
@@ -868,12 +872,25 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 			}
 		})
 	case PhoneNumbers:
-		err = eachPage(ctx, connect.NewListPhoneNumbersV2Paginator(m.svc, &connect.ListPhoneNumbersV2Input{InstanceId: in}),
-			func(o *connect.ListPhoneNumbersV2Output) {
-				for _, v := range o.ListPhoneNumbersSummaryList {
-					add(v.PhoneNumberId, v.PhoneNumberArn, v.PhoneNumber)
-				}
-			})
+		var numbers, inGroups []types.ListPhoneNumbersSummary
+		if numbers, err = claimedNumbers(ctx, m.svc, &connect.ListPhoneNumbersV2Input{InstanceId: in}); err != nil {
+			break
+		}
+		inGroups, err = groupNumbers(ctx, m.svc, in)
+		if err != nil && onlyDenied(err) {
+			// Not a reason to stop: few instances have a group, and a number not found is refused or skipped by itself
+			if !notReplicated(ctx, m.svc, in) {
+				m.say("The role can't list the phone numbers claimed to the instance's traffic distribution groups, if it has any, so " +
+					"they're taken as not the instance's (connect:ListTrafficDistributionGroups, and connect:ListPhoneNumbersV2 on them)")
+			}
+			err = nil
+		}
+		for _, v := range withNumbers(numbers, inGroups) {
+			add(v.PhoneNumberId, v.PhoneNumberArn, v.PhoneNumber)
+			if ref := numberRef(v); ref != v.PhoneNumberId {
+				m.groupNumbers[aws.ToString(v.PhoneNumberId)] = ref
+			}
+		}
 	case EmailAddresses:
 		var all []types.EmailAddressMetadata
 		all, err = searchEmailAddresses(ctx, m.svc, in)

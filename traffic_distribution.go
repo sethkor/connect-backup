@@ -61,7 +61,7 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 	}), func(o *connect.ListTrafficDistributionGroupsOutput) {
 		groups = append(groups, o.TrafficDistributionGroupSummaryList...)
 	})
-	if err != nil && len(groups) == 0 && (notAvailable(err) || isAccessDenied(err) && cb.notReplicated(ctx)) {
+	if err != nil && len(groups) == 0 && (notAvailable(err) || isAccessDenied(err) && notReplicated(ctx, cb.Svc, cb.ConnectInstance.Id)) {
 		if isAccessDenied(err) {
 			err = withoutPath(err) // the code alone: an IAM denial's message names the account and role
 		}
@@ -84,8 +84,8 @@ func (cb ConnectBackup) backupTrafficDistribution(ctx context.Context) error {
 
 // notReplicated reports whether Connect says the instance has no replica in another Region, and isn't one: it describes
 // a replicated instance with its replication. An instance it can't describe isn't taken for one without.
-func (cb ConnectBackup) notReplicated(ctx context.Context) bool {
-	o, err := cb.Svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: cb.ConnectInstance.Id})
+func notReplicated(ctx context.Context, svc ConnectAPI, instance *string) bool {
+	o, err := svc.DescribeInstance(ctx, &connect.DescribeInstanceInput{InstanceId: instance})
 	if err != nil || o.Instance == nil {
 		return false
 	}
