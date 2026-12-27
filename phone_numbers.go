@@ -115,7 +115,7 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	}
 	var errs []error
 	inGroups, err := groupNumbers(ctx, cb.Svc, cb.ConnectInstance.Id)
-	if err != nil && !(onlyDenied(err) && notReplicated(ctx, cb.Svc, cb.ConnectInstance.Id)) {
+	if err != nil && (!onlyDenied(err) || !notReplicated(ctx, cb.Svc, cb.ConnectInstance.Id)) {
 		errs = append(errs, cb.done(PhoneNumbers, wrapf(err, "list phone numbers claimed to traffic distribution groups")))
 	} else {
 		cb.seen.listed(PhoneNumbers)
