@@ -369,11 +369,27 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 	}
 	if step.element == UserHierarchyStructure {
 		source := joinSource(m.root, filepathOf(hierarchyStructureFile)...)
-		if _, err := cr.readSource(ctx, source); err != nil {
+		var s types.HierarchyStructure
+		if err := cr.readJSON(ctx, source, &s); err != nil {
 			if isNotFound(err) {
 				return nil // no hierarchy in the backup
 			}
 			return err
+		}
+		if s == (types.HierarchyStructure{}) {
+			// The instance had no hierarchy: Connect gives it a structure with no levels. One the target has is left as it is.
+			// Group files are then an earlier backup's, of groups since deleted, and Connect can't make a group without its
+			// level: that's refused here, in the check pass, rather than partway.
+			groups, err := m.sourceIndex(ctx, UserHierarchyGroups)
+			if err != nil {
+				return err
+			}
+			if n := len(groups.list); n > 0 {
+				return fmt.Errorf("the backup's hierarchy structure %s has no levels, so its %d files in %s/ are from an earlier "+
+					"backup: delete them, then restore again", source, n, UserHierarchyGroups)
+			}
+			m.say("%s: not restored, as the backed-up instance had no hierarchy", step.element)
+			return nil
 		}
 		return cr.restoreOne(ctx, m, step.element, source, "", false)
 	}
