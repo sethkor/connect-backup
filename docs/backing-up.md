@@ -73,12 +73,14 @@
 - [X] **Phone Numbers:** one file each in `phone-numbers/`, named for the number (as `+10000000000.json`), with the
   claimed number as `DescribePhoneNumber` gives it and the flow it's routed to (`FlowAssociation`: the flow's ID, ARN
   and name, the ARN and name left out for a flow that isn't listed, or when the flows can't be; left out when the
-  number isn't routed to a flow).
+  number isn't routed to a flow). Numbers claimed to one of the instance's traffic distribution groups are included. That
+  follows AWS's documentation and has never been run against a real group, so check your backup has them.
   Restore puts back its description, the flow it's routed to and its tags, never claiming a number (`--type
   phone-numbers`, [Restoring](restoring.md)). Upgrading with your own IAM policy? Add
   `connect:ListPhoneNumbersV2` and `connect:DescribePhoneNumber` on `phone-number/*`, and `connect:ListFlowAssociations`
   on the instance ([IAM policy](iam-policy.md)): without them the backup reports the failures. An instance with no claimed numbers needs only
-  `connect:ListPhoneNumbersV2`.
+  `connect:ListPhoneNumbersV2`. Numbers claimed to a traffic distribution group need it on `traffic-distribution-group/*`
+  too, with `connect:ListTrafficDistributionGroups`.
 - [X] **Agent Statuses:** one file each in `agent-statuses/`, as `DescribeAgentStatus` gives it, the instance's own
   Available and Offline included: their `Type` (`ROUTABLE`, `OFFLINE`; custom ones are `CUSTOM`) tells a restore which
   it can't create. Restore the custom ones with `restore --type agent-statuses` ([Restoring](restoring.md)). Upgrading with

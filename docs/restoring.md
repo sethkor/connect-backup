@@ -302,11 +302,13 @@ in one flow (or one that names itself, or an alias pointing at it) or between tw
 other's, where the instance doesn't have them; and one that Connect refuses to make once the restore is under way.
 
 ## How are phone numbers restored?
-In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed:
+In place only, from a phone number file (`{PhoneNumber, FlowAssociation}`), to the number the instance has claimed, or one
+of its traffic distribution groups has (as AWS documents it: this has never been run against a real group):
 in the instance the backup came from, by its ID, or else by the number itself (released and claimed again since, it
 has a new ID); in another, by the number. Restore puts back its
 description and the flow it's routed to (that flow must exist in the instance: by ID, or by name in another), and adds
-its tags. It never claims or releases a number, so a number the instance hasn't claimed (released, or moved to another
+its tags. A number claimed to a traffic distribution group is named by its ARN, so it can be restored from either of the
+group's Regions. It never claims or releases a number, so a number the instance hasn't claimed (released, or moved to another
 instance, since the backup) is refused before any change (skipped, by `--all`), and so is `--create`. Messages name a
 number by its backed-up ID, not the number, and leave the number out of its file's name. A backup with no description, or routed to no flow, leaves the number's description, or
 flow, as it is.

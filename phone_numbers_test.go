@@ -441,3 +441,152 @@ func TestPhoneNumberFileErrorsHideTheNumber(t *testing.T) {
 		}
 	}
 }
+
+// TestBackupGroupPhoneNumbers backs up a number claimed to a traffic distribution group, which Connect doesn't list for the
+// instance (https://github.com/sethkor/connect-backup/issues/268), and one it lists for both once
+func TestBackupGroupPhoneNumbers(t *testing.T) {
+	group := testTDGArnPrefix + testTDGID
+	own, _ := (&fakeConnect{}).ListPhoneNumbersV2(context.Background(), &connect.ListPhoneNumbersV2Input{})
+	src := &fakeConnect{groupNumbers: map[string][]types.ListPhoneNumbersSummary{
+		group: {groupNumber(group), own.ListPhoneNumbersSummaryList[0]}}}
+	base := t.TempDir()
+	cb := ConnectBackup{Svc: src, TheWriter: &FileWriter{BasePath: base}, tally: newTally(),
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	if err := cb.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{testPhoneNumber + jsonExtn, testGroupPhoneNumber + jsonExtn}
+	slices.Sort(want)
+	if got := listFiles(t, filepath.Join(base, testInstanceID, string(PhoneNumbers))); !slices.Equal(got, want) {
+		t.Errorf("phone number files %q, want %q", got, want)
+	}
+	if n := cb.tally.written[PhoneNumbers]; n != 2 {
+		t.Errorf("%d numbers counted, want 2, the one in both lists once", n)
+	}
+	if want := []string{testTDGArnPrefix + testDefaultTDGID, group}; !slices.Equal(src.numberTargets, want) {
+		t.Errorf("listed the numbers of %q, want of each group once: %q", src.numberTargets, want)
+	}
+}
+
+// TestBackupGroupPhoneNumbersFail checks the instance's own numbers are backed up when the groups' can't be listed, with the
+// failure reported and the list not taken as whole; and that an instance with no replica that Connect refuses the groups to has none
+func TestBackupGroupPhoneNumbersFail(t *testing.T) {
+	denied := &types.AccessDeniedException{}
+	for name, tt := range map[string]struct {
+		src  *fakeConnect
+		want error // nil for none
+	}{
+		"numbers":             {&fakeConnect{groupNumbersErr: errBoom}, errBoom},
+		"groups":              {failing("ListTrafficDistributionGroups", errBoom), errBoom},
+		"groups denied":       {failing("ListTrafficDistributionGroups", denied), denied},
+		"no replica, denied":  {&fakeConnect{traffic: fakeTraffic{notReplicated: true}, errs: map[string]error{"ListTrafficDistributionGroups": denied}}, nil},
+		"group deleted since": {&fakeConnect{groupNumbersErr: &types.ResourceNotFoundException{}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, err := backupInto(t, t.TempDir(), tt.src)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("Backup() = %v, want %v", err, tt.want)
+			}
+			if tt.want != nil && !strings.Contains(err.Error(), "claimed to traffic distribution groups") {
+				t.Errorf("Backup() = %v, want it to say which numbers", err)
+			}
+			if got := listFiles(t, filepath.Join(root, string(PhoneNumbers))); len(got) != 1 {
+				t.Errorf("%d phone number files, want the instance's own", len(got))
+			}
+			if got := readTestManifest(t, root).Types[PhoneNumbers].Listed; got != (tt.want == nil) {
+				t.Errorf("manifest: listed %v, want %v", got, tt.want == nil)
+			}
+		})
+	}
+}
+
+// replicatedTarget is a target that has a replica in another Region
+type replicatedTarget struct{ *fakeTarget }
+
+func (replicatedTarget) DescribeInstance(ctx context.Context, in *connect.DescribeInstanceInput, _ ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
+	return (&fakeConnect{}).DescribeInstance(ctx, in)
+}
+
+// TestTargetGroupPhoneNumbers matches a number claimed to one of the target's traffic distribution groups, and when the role
+// may not list the groups, goes on with the instance's own, saying so if it could have any
+func TestTargetGroupPhoneNumbers(t *testing.T) {
+	denied := &types.AccessDeniedException{}
+	for name, tt := range map[string]struct {
+		groupsErr  error
+		replicated bool
+		numbers    int
+		warned     bool
+	}{
+		"listed":             {nil, true, 2, false},
+		"denied":             {denied, true, 1, true},
+		"denied, no replica": {denied, false, 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := &fakeTarget{objects: map[ConnectElement][]objectRef{PhoneNumbers: {{id: testPhoneID, own: testPhoneNumber}}},
+				groupNumbers: []types.ListPhoneNumbersSummary{groupNumber(testTDGArnPrefix + testTDGID)}, groupsErr: tt.groupsErr}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: target}
+			if tt.replicated {
+				cr.ConnectSvc = replicatedTarget{target}
+			}
+			logged := captureLog(t)
+			x, err := cr.mapper(aws.String(testInstanceArn)).targetIndex(context.Background(), PhoneNumbers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(x.byID) != tt.numbers {
+				t.Errorf("%d numbers, want %d", len(x.byID), tt.numbers)
+			}
+			if got := strings.Contains(logged.String(), "traffic distribution groups"); got != tt.warned {
+				t.Errorf("logged %q, want a warning %v", logged.String(), tt.warned)
+			}
+		})
+	}
+}
+
+// TestRestoreGroupPhoneNumberIntoAnotherInstance restores a number claimed to a traffic distribution group, whose file
+// doesn't name an instance as its target, into another instance: it's named by its ARN, and routed to that instance's flow of
+// the same name, whether the file gives the flow's ARN or only its ID
+func TestRestoreGroupPhoneNumberIntoAnotherInstance(t *testing.T) {
+	for name, flowArn := range map[string]*string{"with the flow's ARN": aws.String(testInstanceArn + "/contact-flow/" + testFlowID),
+		"without it": nil} {
+		t.Run(name, func(t *testing.T) {
+			root := goldenEdited(t, nil)
+			data, err := encodeBackup(phoneNumberBackup{
+				PhoneNumber: &types.ClaimedPhoneNumberSummary{PhoneNumber: aws.String(testGroupPhoneNumber), PhoneNumberId: aws.String(testPhoneID),
+					PhoneNumberDescription: aws.String("example"), TargetArn: aws.String(testTDGArnPrefix + testTDGID)},
+				FlowAssociation: &phoneNumberFlow{FlowId: aws.String(testFlowID), FlowArn: flowArn}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(root, string(PhoneNumbers), testGroupPhoneNumber+jsonExtn)
+			if err := os.WriteFile(source, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			target := targetFrom(t, Flows)
+			number := groupNumber(testTDGArnPrefix + testTDGID)
+			target.groupNumbers = []types.ListPhoneNumbersSummary{number}
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: source,
+				Element: PhoneNumbers, ConnectSvc: target}
+			if err := cr.Restore(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			want := []any{
+				&connect.UpdatePhoneNumberMetadataInput{PhoneNumberId: number.PhoneNumberArn, PhoneNumberDescription: aws.String("example")},
+				&connect.AssociatePhoneNumberContactFlowInput{InstanceId: aws.String(targetInstanceID), PhoneNumberId: number.PhoneNumberArn,
+					ContactFlowId: aws.String(targetID(testFlowID))},
+			}
+			if !reflect.DeepEqual(target.writes, want) {
+				t.Errorf("calls %s, want %s", describeCalls(target.writes), describeCalls(want))
+			}
+		})
+	}
+}
+
+// TestTargetGroupPhoneNumbersPartlyDenied checks a failure beside a denied call isn't taken for the denial alone
+func TestTargetGroupPhoneNumbersPartlyDenied(t *testing.T) {
+	target := &fakeTarget{groupsErr: errors.Join(&types.AccessDeniedException{}, errBoom)}
+	cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), ConnectSvc: target}
+	if _, err := cr.mapper(nil).targetIndex(context.Background(), PhoneNumbers); !errors.Is(err, errBoom) {
+		t.Errorf("targetIndex() = %v, want %v", err, errBoom)
+	}
+}

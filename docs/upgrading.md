@@ -41,8 +41,16 @@ renamed or deleted. Before, an object with an old file and a new one was restore
 
 In Go, that's `ConnectRestore.IncludeOlderFiles`, and `RestoreBackup` returns `ErrOlderFiles`, wrapped, where it's needed.
 
-The rest of the rules: [Which files does restore --all use?](restoring.md#which-files-does-restore---all-use). A backup
-needs no new permission.
+The rest of the rules: [Which files does restore --all use?](restoring.md#which-files-does-restore---all-use). The
+manifest needs no new permission.
+
+**Phone numbers of traffic distribution groups (fixed).** With Connect Global Resiliency, a number claimed to a traffic
+distribution group wasn't backed up, and nothing said so. It is now, and `restore` finds it
+(https://github.com/sethkor/connect-backup/issues/268). This follows AWS's documentation and has never been run against a
+real group: if you have one, check your backup has its numbers, and please report it if not. Deploy the new
+`lambda/template.yaml`, or add `connect:ListPhoneNumbersV2` on `traffic-distribution-group/*` to your own policy, and to a
+restore's role too ([restore IAM table](iam-policy.md#for-a-restore-and-rename-flows)). Without it, a backup of an instance that has a group fails for those numbers and still writes the rest. An instance without one
+needs nothing new.
 
 **Restoring users (changed).** A user's settings for each channel, which the backup already held, are now restored
 (https://github.com/sethkor/connect-backup/issues/265). Before, a restore in place set every channel's after contact work
