@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,43 +19,78 @@ import (
 // to one but making it active, though its API reference says neither (seen in the integration tests).
 
 // chainedPages is several lists of the same thing, one after the other
-type chainedPages[O any] []paginator[O]
+type chainedPages[O any] struct {
+	lists []paginator[O]
+	// page is given each page before it's returned
+	page func(O)
+}
 
 func (p *chainedPages[O]) HasMorePages() bool {
-	for len(*p) > 0 && !(*p)[0].HasMorePages() {
-		*p = (*p)[1:]
+	for len(p.lists) > 0 && !p.lists[0].HasMorePages() {
+		p.lists = p.lists[1:]
 	}
-	return len(*p) > 0
+	return len(p.lists) > 0
 }
 
 func (p *chainedPages[O]) NextPage(ctx context.Context, opts ...func(*connect.Options)) (O, error) {
+	var none O
 	if !p.HasMorePages() {
-		var none O
 		return none, errors.New("no more pages")
 	}
-	return (*p)[0].NextPage(ctx, opts...)
+	page, err := p.lists[0].NextPage(ctx, opts...)
+	if err != nil {
+		return none, err
+	}
+	p.page(page)
+	return page, nil
+}
+
+// notListed drops the archived items whose ID an active one had: one whose state changed since, or that a search still
+// has as it was. It returns what's left of a page.
+func notListed[T any](seen map[string]bool, page []T, archived func(T) bool, id func(T) *string) []T {
+	return slices.DeleteFunc(page, func(v T) bool {
+		if !archived(v) {
+			seen[aws.ToString(id(v))] = true
+			return false
+		}
+		return seen[aws.ToString(id(v))]
+	})
 }
 
 // listModules lists an instance's flow modules, the active ones and then the archived
 func listModules(svc connect.ListContactFlowModulesAPIClient, instance *string) paginator[*connect.ListContactFlowModulesOutput] {
-	p := &chainedPages[*connect.ListContactFlowModulesOutput]{}
+	seen := map[string]bool{}
+	p := &chainedPages[*connect.ListContactFlowModulesOutput]{page: func(o *connect.ListContactFlowModulesOutput) {
+		o.ContactFlowModulesSummaryList = notListed(seen, o.ContactFlowModulesSummaryList,
+			func(v types.ContactFlowModuleSummary) bool { return stateArchived(v.State) },
+			func(v types.ContactFlowModuleSummary) *string { return v.Id })
+	}}
 	for _, state := range []types.ContactFlowModuleState{types.ContactFlowModuleStateActive, types.ContactFlowModuleStateArchived} {
-		*p = append(*p, connect.NewListContactFlowModulesPaginator(svc,
+		p.lists = append(p.lists, connect.NewListContactFlowModulesPaginator(svc,
 			&connect.ListContactFlowModulesInput{InstanceId: instance, ContactFlowModuleState: state}))
 	}
 	return p
 }
 
-// listFlows lists an instance's flows, the active ones and then the archived, which only a search finds. When it's the
-// search that fails the error is errArchivedFlows, and every active flow has been listed.
+// listFlows lists an instance's flows, the active ones and then the archived, which only a search finds. A search may miss
+// one archived moments ago. When it's the search that fails the error is errArchivedFlows, and every active flow has been
+// listed.
 func listFlows(svc interface {
 	connect.ListContactFlowsAPIClient
 	connect.SearchContactFlowsAPIClient
 }, instance *string) paginator[*connect.ListContactFlowsOutput] {
+	seen := map[string]bool{}
 	return &chainedPages[*connect.ListContactFlowsOutput]{
-		connect.NewListContactFlowsPaginator(svc, &connect.ListContactFlowsInput{InstanceId: instance}),
-		archivedFlows{connect.NewSearchContactFlowsPaginator(svc, &connect.SearchContactFlowsInput{InstanceId: instance,
-			SearchCriteria: &types.ContactFlowSearchCriteria{StateCondition: types.ContactFlowStateArchived}})},
+		page: func(o *connect.ListContactFlowsOutput) {
+			o.ContactFlowSummaryList = notListed(seen, o.ContactFlowSummaryList,
+				func(v types.ContactFlowSummary) bool { return stateArchived(v.ContactFlowState) },
+				func(v types.ContactFlowSummary) *string { return v.Id })
+		},
+		lists: []paginator[*connect.ListContactFlowsOutput]{
+			connect.NewListContactFlowsPaginator(svc, &connect.ListContactFlowsInput{InstanceId: instance}),
+			archivedFlows{connect.NewSearchContactFlowsPaginator(svc, &connect.SearchContactFlowsInput{InstanceId: instance,
+				SearchCriteria: &types.ContactFlowSearchCriteria{StateCondition: types.ContactFlowStateArchived}})},
+		},
 	}
 }
 
@@ -73,7 +110,7 @@ func (p archivedFlows) NextPage(ctx context.Context, opts ...func(*connect.Optio
 	out := &connect.ListContactFlowsOutput{}
 	for _, f := range page.ContactFlows {
 		out.ContactFlowSummaryList = append(out.ContactFlowSummaryList, types.ContactFlowSummary{Id: f.Id, Arn: f.Arn, Name: f.Name,
-			ContactFlowState: f.State, ContactFlowStatus: f.Status, ContactFlowType: f.Type})
+			ContactFlowState: types.ContactFlowStateArchived, ContactFlowStatus: f.Status, ContactFlowType: f.Type})
 	}
 	return out, nil
 }
@@ -95,73 +132,119 @@ func refusedArchived(err error) bool {
 		strings.Contains(apiErr.ErrorMessage(), "archived")
 }
 
-// setArchived archives the target flow or module id, or makes it active, and changes nothing else of it. One that's
-// archived already is left so.
-func (m *mapper) setArchived(ctx context.Context, element ConnectElement, id *string, archived bool) error {
+// isArchived reads whether the target flow or module id is archived
+func (m *mapper) isArchived(ctx context.Context, element ConnectElement, id *string) (bool, error) {
 	in := aws.String(m.target.id)
-	var err error
+	if element == FlowModules {
+		o, err := m.svc.DescribeContactFlowModule(ctx, &connect.DescribeContactFlowModuleInput{InstanceId: in, ContactFlowModuleId: id})
+		if err != nil || o.ContactFlowModule == nil {
+			return false, err
+		}
+		return stateArchived(o.ContactFlowModule.State), nil
+	}
+	o, err := m.svc.DescribeContactFlow(ctx, &connect.DescribeContactFlowInput{InstanceId: in, ContactFlowId: id})
+	if err != nil || o.ContactFlow == nil {
+		return false, err
+	}
+	return stateArchived(o.ContactFlow.State), nil
+}
+
+// setState archives the target flow or module id, or makes it active, and changes nothing else of it
+func (m *mapper) setState(ctx context.Context, element ConnectElement, id *string, archived bool) error {
+	in := aws.String(m.target.id)
 	if element == FlowModules {
 		state := types.ContactFlowModuleStateActive
 		if archived {
 			state = types.ContactFlowModuleStateArchived
 		}
-		_, err = m.svc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+		_, err := m.svc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
 			InstanceId: in, ContactFlowModuleId: id, State: state})
-	} else {
-		state := types.ContactFlowStateActive
-		if archived {
-			state = types.ContactFlowStateArchived
-		}
-		_, err = m.svc.UpdateContactFlowMetadata(ctx, &connect.UpdateContactFlowMetadataInput{
-			InstanceId: in, ContactFlowId: id, ContactFlowState: state})
+		return err
 	}
+	state := types.ContactFlowStateActive
 	if archived {
-		if refusedArchived(err) {
-			return nil
-		}
-		return wrapf(err, "archive it")
+		state = types.ContactFlowStateArchived
 	}
-	return wrapf(err, "make it active, as it's archived")
+	_, err := m.svc.UpdateContactFlowMetadata(ctx, &connect.UpdateContactFlowMetadataInput{
+		InstanceId: in, ContactFlowId: id, ContactFlowState: state})
+	return err
 }
 
-// whileActive makes a change to the target flow or module id. If Connect refuses it as that's archived, it's made active
-// and the change is made again from its start. It reports whether it did that. A change that then fails leaves it archived
-// again, as it was.
-func (m *mapper) whileActive(ctx context.Context, element ConnectElement, id *string, change func() error) (activated bool, err error) {
-	if err = change(); !refusedArchived(err) {
-		return false, err
+// archive archives the target flow or module id, even once ctx has ended, so none is left active. One that's archived
+// already is left so.
+func (m *mapper) archive(ctx context.Context, element ConnectElement, id *string) error {
+	ctx = context.WithoutCancel(ctx)
+	if err := m.setState(ctx, element, id, true); err != nil {
+		if archived, readErr := m.isArchived(ctx, element, id); readErr != nil || !archived {
+			return fmt.Errorf("%s %s couldn't be archived, and is left active: %w", elementLabel(element), aws.ToString(id), err)
+		}
 	}
-	if err = m.setArchived(ctx, element, id, false); err != nil {
-		return false, err
+	delete(m.woken, aws.ToString(id))
+	return nil
+}
+
+// whileActive makes a change to the target flow or module id. If Connect refuses it and that's archived, it's made active
+// and the change is made again from its start: woken has its ID until it's archived again. A change that then fails has it
+// archived again here; after one that doesn't, that's the caller's to do.
+func (m *mapper) whileActive(ctx context.Context, element ConnectElement, id *string, change func() error) error {
+	m.sayIfArchived(ctx, element, id)
+	err := change()
+	if refusedArchived(err) && !m.woken[aws.ToString(id)] {
+		// The refusal may be of something else archived, which the change names
+		archived, readErr := m.isArchived(ctx, element, id)
+		if readErr != nil {
+			return errors.Join(err, wrapf(readErr, "read whether it's archived"))
+		}
+		if !archived {
+			return err
+		}
+		if m.woken == nil {
+			m.woken = map[string]bool{}
+		}
+		m.woken[aws.ToString(id)] = true
+		if err = wrapf(m.setState(ctx, element, id, false), "make it active, as it's archived"); err == nil {
+			err = m.untilActive(ctx, change)
+		}
 	}
-	// It may take Connect a moment to see it's active
+	if err != nil && m.woken[aws.ToString(id)] {
+		err = errors.Join(err, m.archive(ctx, element, id))
+	}
+	return err
+}
+
+// untilActive makes the change, and again while Connect takes a moment to see that what it's to is active
+func (m *mapper) untilActive(ctx context.Context, change func() error) error {
 	for try := 0; ; try++ {
-		if err = change(); !refusedArchived(err) || try == archivedTries {
-			break
+		err := change()
+		if !refusedArchived(err) || try == archivedTries {
+			return err
 		}
 		if waitErr := sleepContext(ctx, archivedPoll); waitErr != nil {
-			err = errors.Join(err, waitErr)
-			break
+			return errors.Join(err, waitErr)
 		}
 	}
-	if err != nil {
-		err = errors.Join(err, m.archiveAgain(ctx, element, id))
-	}
-	return true, err
 }
 
-// archiveAgain archives one that whileActive made active, even once ctx has ended
-func (m *mapper) archiveAgain(ctx context.Context, element ConnectElement, id *string) error {
-	return wrapf(m.setArchived(context.WithoutCancel(ctx), element, id, true), "it was archived, and is left active")
+// sayIfArchived has a dry run, which nothing refuses, say that an archived flow or module would be active for a while. The
+// silent check of a whole-backup restore reads nothing for it.
+func (m *mapper) sayIfArchived(ctx context.Context, element ConnectElement, id *string) {
+	if m.out == nil || m.out == io.Discard || isDryRunID(id) {
+		return
+	}
+	if archived, err := m.isArchived(ctx, element, id); err == nil && archived {
+		m.logf("%s %s is archived: it would be made active while it's restored", elementLabel(element), aws.ToString(id))
+	}
 }
 
 // keepArchived is whileActive for a change that leaves the flow or module archived if it was
 func (m *mapper) keepArchived(ctx context.Context, element ConnectElement, id *string, change func() error) error {
-	activated, err := m.whileActive(ctx, element, id, change)
-	if activated && err == nil {
-		err = m.archiveAgain(ctx, element, id)
+	if err := m.whileActive(ctx, element, id, change); err != nil {
+		return err
 	}
-	return err
+	if m.woken[aws.ToString(id)] {
+		return m.archive(ctx, element, id)
+	}
+	return nil
 }
 
 const archivedTries = 5

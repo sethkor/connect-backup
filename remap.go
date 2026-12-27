@@ -300,6 +300,8 @@ type mapper struct {
 	// in-place pass needn't put back what's in that file again. Another file of the same object (from before it was
 	// renamed, or since) is still restored.
 	madeFrom map[string]string
+	// woken has the IDs of the target's archived flows and modules this restore has made active, until they're archived again
+	woken map[string]bool
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool

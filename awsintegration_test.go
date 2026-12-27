@@ -2250,6 +2250,9 @@ func TestAWSIntegration(t *testing.T) {
 		}
 		remove := func(ctx context.Context, id string) error {
 			_, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{InstanceId: in, ContactFlowId: aws.String(id)})
+			if notFound(err) { // a search may still have a deleted one
+				return nil
+			}
 			return err
 		}
 		// A run that was stopped may have left one, archived or not

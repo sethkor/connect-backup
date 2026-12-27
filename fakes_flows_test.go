@@ -63,6 +63,9 @@ func (f *fakeConnect) DescribeContactFlow(_ context.Context, in *connect.Describ
 	}
 	flow := testFlow()
 	flow.Tags = testTags()
+	if f.flowArchived {
+		flow.State = types.ContactFlowStateArchived
+	}
 	return &connect.DescribeContactFlowOutput{ContactFlow: &flow}, nil
 }
 
@@ -89,11 +92,15 @@ func (f *fakeConnect) DescribeContactFlowModule(_ context.Context, in *connect.D
 	if f.flowModule != nil {
 		return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: f.flowModule}, nil
 	}
+	state := types.ContactFlowModuleStateActive
+	if f.moduleArchived {
+		state = "archived" // as Connect gives it
+	}
 	return &connect.DescribeContactFlowModuleOutput{ContactFlowModule: &types.ContactFlowModule{
 		Content: aws.String(testPlainContent),
 		Id:      aws.String(testModuleID),
 		Name:    aws.String("example-module"),
-		State:   types.ContactFlowModuleStateActive,
+		State:   state,
 	}}, nil
 }
 

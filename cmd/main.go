@@ -273,12 +273,10 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			IntoAnotherInstance:    *c.intoAnother,
 			RestoreDataTableValues: *c.tableValues,
 		}
-		if *c.republish || *c.createMissing {
-			// Ctrl-C ends the restore once a flow with an old version's content has its current content back
-			var stop context.CancelFunc
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-			defer stop()
-		}
+		// Ctrl-C ends the restore once a flow with an old version's content has its current content back, and an archived
+		// flow or module that was made active to be restored is archived again
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		if *c.all {
 			return cr.RestoreBackup(ctx)
 		}

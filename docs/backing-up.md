@@ -2,7 +2,8 @@
 [← README](../README.md)
 
 ## What is included in the backup
-- [X] **Call flows:** one file each in `flows/`, as `DescribeContactFlow` gives it. Published ones only: the AWS API can't
+- [X] **Call flows:** one file each in `flows/`, as `DescribeContactFlow` gives it, archived ones included (one
+  archived moments before may be missed: Connect finds them by a search). Published ones only: the AWS API can't
   describe a flow that was never published.
 - [X] **Raw call flows** (with `--flows-raw`): each flow's and module's content alone in `flows-raw/`, as readable JSON
   without Connect's own metadata ([What is the Raw Flow?](#what-is-the-raw-flow)).

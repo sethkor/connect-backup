@@ -254,8 +254,7 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 		m.made(Flows, objectRef{id: aws.ToString(theFlow.Id), name: cr.NewName, own: cr.NewName}, out.ContactFlowId)
 		// A new flow is active
 		if stateArchived(theFlow.State) && !cr.stub {
-			return wrapf(m.setArchived(ctx, Flows, out.ContactFlowId, true), "made flow %q (ID %s) but left it active", cr.NewName,
-				aws.ToString(out.ContactFlowId))
+			return wrapf(m.archive(ctx, Flows, out.ContactFlowId), "made flow %q", cr.NewName)
 		}
 		return nil
 	}
@@ -264,7 +263,7 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	activated, err := m.whileActive(ctx, Flows, id, func() error {
+	err = m.whileActive(ctx, Flows, id, func() error {
 		_, err := connectSvc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
 			ContactFlowId: id,
 			Content:       content,
@@ -276,11 +275,18 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 		m.publish(id, versionContent{content: content})
 		return wrapf(cr.restoreTags(ctx, connectSvc, theFlow.Arn, id, theFlow.Tags), "flow %q", aws.ToString(theFlow.Name))
 	})
-	// It keeps the state it had, unless this restore made it (stub)
-	if err == nil && (activated || m.madeNow[Flows][aws.ToString(id)] && stateArchived(theFlow.State)) {
-		return wrapf(m.setArchived(ctx, Flows, id, true), "flow %q is restored but left active", aws.ToString(theFlow.Name))
+	if err != nil {
+		return err
 	}
-	return err
+	// It keeps the state it had, unless this restore made it (stub), or one before it that stopped did, and left it saved
+	made := m.madeNow[Flows][aws.ToString(id)]
+	if x := m.targets[Flows]; x != nil && cr.CreateMissing {
+		made = made || x.byID[aws.ToString(id)].saved
+	}
+	if m.woken[aws.ToString(id)] || made && stateArchived(theFlow.State) {
+		return wrapf(m.archive(ctx, Flows, id), "flow %q is restored", aws.ToString(theFlow.Name))
+	}
+	return nil
 }
 
 // errNotFlowModule is returned, wrapped, for a source that isn't a backed-up flow module
@@ -347,7 +353,7 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		mp.made(FlowModules, objectRef{id: aws.ToString(m.Id), name: cr.NewName, own: cr.NewName}, out.Id)
 		// A new module is active
 		if stateArchived(m.State) {
-			if err := mp.setArchived(ctx, FlowModules, out.Id, true); err != nil {
+			if err := mp.archive(ctx, FlowModules, out.Id); err != nil {
 				return fmt.Errorf("made flow module %q (ID %s) but could not archive it: archive it, or delete it before "+
 					"restoring again: %w", cr.NewName, aws.ToString(out.Id), err)
 			}
@@ -377,7 +383,7 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		_, err := connectSvc.UpdateContactFlowModuleMetadata(ctx, &in)
 		return wrapf(err, "could not restore flow module %q's name, description and state", aws.ToString(m.Name))
 	}
-	_, err = mp.whileActive(ctx, FlowModules, moduleID, func() error {
+	err = mp.whileActive(ctx, FlowModules, moduleID, func() error {
 		for _, step := range []func() error{updateMetadata, updateContent} {
 			if err := step(); err != nil {
 				return err
@@ -386,8 +392,12 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		mp.publish(moduleID, versionContent{content: content, settings: m.Settings})
 		return wrapf(cr.restoreTags(ctx, connectSvc, m.Arn, moduleID, m.Tags), "flow module %q", aws.ToString(m.Name))
 	})
-	if err == nil && archived {
-		return wrapf(mp.setArchived(ctx, FlowModules, moduleID, true), "flow module %q is restored but left active", aws.ToString(m.Name))
+	if err != nil {
+		return err
 	}
-	return err
+	if archived {
+		return wrapf(mp.archive(ctx, FlowModules, moduleID), "flow module %q is restored", aws.ToString(m.Name))
+	}
+	delete(mp.woken, aws.ToString(moduleID)) // the backup's is active
+	return nil
 }

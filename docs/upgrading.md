@@ -70,9 +70,10 @@ manifest needs no new permission.
 ones. They're now backed up, with their versions and aliases, so the next backup may write more files. Finding archived
 flows needs `connect:SearchContactFlows`: deploy the new `lambda/template.yaml`, or add it to your own policy
 ([IAM policy](iam-policy.md)). Without it a backup fails for the archived flows and still writes the rest.
-A restore over an archived flow or module failed, for a module with its content changed; it's now made active, restored and
-archived again. A restore that does that to a flow, or makes an archived one with `--create` or `--create-missing`, needs
-`connect:UpdateContactFlowMetadata`. In Go, `ConnectAPI` has `SearchContactFlows` and `UpdateContactFlowMetadata` too.
+A restore over an archived flow or module failed; it's now made active and restored, and archived again (a module, if the
+backup's is archived). For a flow that needs `connect:DescribeContactFlow` and `connect:UpdateContactFlowMetadata`, for a
+module `connect:DescribeContactFlowModule` too, and `--create` or `--create-missing` of an archived flow needs the second.
+Ctrl-C now stops any restore once such a flow or module is archived again. In Go, `ConnectAPI` has `SearchContactFlows` and `UpdateContactFlowMetadata` too.
 
 **Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
 a backup with v0.16.0 records. Until then, or with `--include-older-files`, it uses the one written last, which in S3 can be
