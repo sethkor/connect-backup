@@ -289,7 +289,7 @@ list only for an instance with no replica), or its data tables, custom metrics, 
 or extraction definitions (a denied list of these is a failure), are logged, skipped and counted as skipped. When Connect
 refuses one of these last lists only as an invalid request, there's a warning too, `--quiet` or not: if the instance does
 have some, please report it. Any failure, a partial one included, makes the CLI exit non-zero and the Lambda invocation fail, so a scheduler or alarm sees it (the template's scheduled Lambda isn't retried after a failure:
-the next scheduled run is the retry). An `--instance` ID that isn't found, a `--flow-name` that matches no
+the next scheduled run is the retry). An `--instance` ID that isn't found, no instance at all in the account and Region, a `--flow-name` that matches no
 flow or names one that can't be backed up (an unpublished one included) and a flow `rename-flows` couldn't rename
 are failures too, and so is a `rename-flows` that wasn't confirmed. `restore` stops at its first failure and exits
 non-zero.
@@ -306,6 +306,10 @@ association's use cases as the instance has them, and a number without its flow'
 in another instance refused unless the backup has the flow's own file, to take the name from. A later backup that can't
 read it either keeps that file. So act on these failures: until a missing permission is granted, the file stays as it
 was when they began. In S3 this needs no more than `s3:PutObject`.
+
+**Two names that differ only in case** (`Sales` and `sales`) are one file on macOS and Windows by default. The first is
+written, or the last backup's file of it kept, and the second counts as failed: rename one of them, or back up to S3 or a
+case-sensitive disk. If the first can't be read at all, the second is written over its file.
 
 **A write that fails part-way** (a full disk, a run that's killed) leaves the last backup's file as it was: in a folder
 its replacement is written to a temporary file beside it, then renamed over it, which needs write permission on the

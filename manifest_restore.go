@@ -283,7 +283,8 @@ func kindNames(kinds []ConnectElement) string {
 
 func unlistedError(kinds []ConnectElement) error {
 	return fmt.Errorf("%w: the last backup couldn't read the whole of %s, so the files there may be of objects deleted since: "+
-		"back up again (%s)", ErrOlderFiles, kindNames(kinds), olderFilesFlag)
+		"back up again, or if every backup says Connect refuses to list them, delete those files, as the instance may no "+
+		"longer have the feature (%s)", ErrOlderFiles, kindNames(kinds), olderFilesFlag)
 }
 
 // checkManifest reads the manifest of a whole backup, refuses one that doesn't say enough to go by before anything

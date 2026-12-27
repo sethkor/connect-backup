@@ -28,7 +28,7 @@ Parameters:
     Default: 0
     MinValue: 0
     Description: >
-      Days to keep an object's version once a later backup has replaced it. 0 keeps every version, which is what an
+      Whole days to keep an object's version once a later backup has replaced it. 0 keeps every version, which is what an
       earlier backup is restored from.
   alarmTopicArn:
     Type: String

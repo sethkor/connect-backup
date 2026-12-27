@@ -14,6 +14,7 @@ import (
 
 func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 	cb.start(RoutingProfiles, "Routing Profiles")
+	cb.start(RoutingProfileQueues, "Routing Profile Queues")
 	var errs []error
 	err := eachPage(ctx, connect.NewListRoutingProfilesPaginator(cb.Svc, &connect.ListRoutingProfilesInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -28,6 +29,9 @@ func (cb ConnectBackup) backupRoutingProfile(ctx context.Context) error {
 				RoutingProfileId: v.Id,
 			})
 
+			if err == nil && result.RoutingProfile == nil {
+				err = errors.New("no routing profile in the answer")
+			}
 			if err != nil {
 				errs = append(errs, cb.describeFailed(RoutingProfiles, err, "describe routing profile %q", name))
 				if expected(err) {
@@ -90,7 +94,6 @@ type backupRoutingProfileQueueSummary struct {
 // routingProfileQueues lists a routing profile's queues, every page of them, which go to one file named for the
 // profile's ID
 func (cb ConnectBackup) routingProfileQueues(ctx context.Context, routingProfileId string) ([]types.RoutingProfileQueueConfigSummary, error) {
-	cb.start(RoutingProfileQueues, "Routing Profile Queues")
 	var all []types.RoutingProfileQueueConfigSummary
 	err := eachPage(ctx, connect.NewListRoutingProfileQueuesPaginator(cb.Svc, &connect.ListRoutingProfileQueuesInput{
 		InstanceId:       cb.ConnectInstance.Id,

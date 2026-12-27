@@ -32,8 +32,9 @@ renamed or deleted. Before, an object with an old file and a new one was restore
 - To restore every file as before, add `--include-older-files`. It uses the newest file of each object.
 - A backup made before v0.16.0 has no manifest: `restore --all` uses every file and says so, but `--create-missing` is
   refused without `--include-older-files`. Back up again with v0.16.0 and it isn't needed.
-- If a backup reports that it couldn't list a type, `restore --all` refuses that type's files until one can: act on the
-  failure, or use the flag.
+- If a backup reports that it couldn't list a type, and the folder has files of it, `restore --all` is refused, before
+  anything changes, until a backup can: act on the failure, or use the flag. If the
+  instance no longer has the feature, delete that type's old files.
 - Upgrade everything that backs up into one folder or prefix, the Lambda included: a version before v0.16.0 writes files but
   leaves the manifest as it was, so `restore --all` passes over what's new in them, with a warning.
 - If you copy a backup's files elsewhere, copy `common/manifest.json` too. If you delete some of the files, restore the
@@ -43,6 +44,16 @@ In Go, that's `ConnectRestore.IncludeOlderFiles`, and `RestoreBackup` returns `E
 
 The rest of the rules: [Which files does restore --all use?](restoring.md#which-files-does-restore---all-use). The
 manifest needs no new permission.
+
+**Backups that now fail (changed).** Each of these used to exit 0, having left something out:
+- One of every instance, in an account and Region with none, a scheduled Lambda's included.
+- One to a folder on macOS or Windows with two items whose names differ only in case: they're one file there, so the
+  second had replaced the first. The first is now kept and the second counts as failed.
+- `--file` with `--s3`, where `--s3` was ignored. An `--s3` that isn't an S3 URL is now refused at once too.
+
+**Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
+a backup with v0.16.0 records. Until then, or with `--include-older-files`, it uses the one written last, which in S3 can be
+the wrong one. Before, it used the `.wav`, or refused if none was.
 
 **Phone numbers of traffic distribution groups (fixed).** With Connect Global Resiliency, a number claimed to a traffic
 distribution group wasn't backed up, and nothing said so. It is now, and `restore` finds it

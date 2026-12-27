@@ -66,6 +66,9 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 				HierarchyGroupId: v.Id,
 			})
 
+			if err == nil && result.HierarchyGroup == nil {
+				err = errors.New("no hierarchy group in the answer")
+			}
 			if err != nil {
 				errs = append(errs, cb.describeFailed(UserHierarchyGroups, err, "describe user hierarchy group %q", name))
 				continue

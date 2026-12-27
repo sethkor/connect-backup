@@ -41,6 +41,8 @@ type FileWriter struct {
 	BasePath string
 	//	path      string
 	BaseWriter
+	// claimed is the files of the items this backup of an instance has come to, by folder and name in lower case
+	claimed map[string]string
 }
 
 type S3Writer struct {
@@ -131,16 +133,41 @@ const (
 func (w *BaseWriter) setReporter(r Reporter) { w.reporter = r }
 
 // setManifest has the writer record what it writes in r. A writer to a stream has none: no restore reads it from there.
-func (fw *FileWriter) setManifest(r *manifestRecorder) {
-	fw.manifest = r
-	if r != nil {
-		r.sameFile = fw.sameFile
-	}
-}
-func (s3w *S3Writer) setManifest(r *manifestRecorder) { s3w.manifest = r }
+func (fw *FileWriter) setManifest(r *manifestRecorder) { fw.manifest = r }
+func (s3w *S3Writer) setManifest(r *manifestRecorder)  { s3w.manifest = r }
 
-// sameFile reports whether two names in the backup are one file, as names that differ only in case are on macOS and
-// Windows by default
+// errSameFile is a FileWriter's answer when a file's name is, but for its case, that of one the same backup has written
+var errSameFile = errors.New("its file's name differs only in case from another's in this backup, and this file system takes " +
+	"them as one: rename one of the two, or back up to S3")
+
+// claim keeps a file's folder and name for the item being backed up, written or not. It refuses one that's the file of
+// another name claimed in this backup, as a name that differs only in case is on macOS and Windows by default. Two items of
+// one name aren't told apart here (a flow and a module, in flows-raw/).
+func (fw *FileWriter) claim(name string) error {
+	// Upper case first, for the letters with two lower-case forms
+	key := strings.ToLower(strings.ToUpper(name))
+	earlier, ok := fw.claimed[key]
+	if ok && earlier != name && fw.sameFile(earlier, name) {
+		return errSameFile
+	}
+	if fw.claimed == nil {
+		fw.claimed = map[string]string{}
+	}
+	if !ok {
+		fw.claimed[key] = name
+	}
+	return nil
+}
+
+// put writes a file of the backup, whole or not at all, by its folder and name, once it's claimed
+func (fw *FileWriter) put(name string, data []byte) error {
+	if err := fw.claim(name); err != nil {
+		return err
+	}
+	return writeFile(fw.path+name, data)
+}
+
+// sameFile reports whether two names in the backup are one file
 func (fw *FileWriter) sameFile(a, b string) bool {
 	x, err := os.Stat(fw.path + a)
 	if err != nil {
@@ -282,6 +309,7 @@ func (fw *FileWriter) init(instance string) error {
 	//ensure the needed child dirs are present
 	fw.separator = string(os.PathSeparator)
 	fw.path = fw.BasePath + fw.separator + instance + fw.separator
+	fw.claimed = nil
 	dirs := []string{
 		"", string(Flows), string(FlowModules), string(FlowsRaw), string(RoutingProfiles), string(RoutingProfileQueues),
 		string(Users), string(UserHierarchyGroups), string(Prompts), string(HoursOfOperation), string(QuickConnects),
@@ -367,7 +395,7 @@ func (fw *FileWriter) writeRawFile(filePrefix string, result interface{}) error 
 		return err
 	}
 
-	if err := writeFile(fw.path+filePrefix, json); err != nil {
+	if err := fw.put(filePrefix, json); err != nil {
 		return err
 	}
 	fw.manifest.wrote(filePrefix, fw.separator, json)
@@ -407,18 +435,17 @@ func (fw *FileWriter) writeNew(result interface{}) error {
 	if err != nil {
 		return err
 	}
-	fileName := fw.path + filePrefix
-	f, err := os.OpenFile(fileName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, backupFileMode)
-	if errors.Is(err, fs.ErrExist) {
-		fw.manifest.kept(filePrefix, fw.separator)
-		return errKept
-	}
-	if err != nil {
+	if err := fw.claim(filePrefix); err != nil {
 		return err
 	}
-	_, err = f.Write(json)
-	if err = errors.Join(err, f.Close()); err != nil {
-		_ = os.Remove(fileName) // cut short: the next backup mustn't keep it
+	switch _, err := os.Lstat(fw.path + filePrefix); {
+	case err == nil:
+		fw.manifest.kept(filePrefix, fw.separator)
+		return errKept
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	if err := fw.put(filePrefix, json); err != nil {
 		return err
 	}
 	fw.manifest.wrote(filePrefix, fw.separator, json)
@@ -427,7 +454,12 @@ func (fw *FileWriter) writeNew(result interface{}) error {
 
 // writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
 func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
-	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data)
+	file := safeName(name, audio.extn)
+	if err := fw.put(string(Prompts)+fw.separator+file, audio.data); err != nil {
+		return err
+	}
+	fw.manifest.audio(file)
+	return nil
 }
 
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
@@ -440,7 +472,7 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 		return err
 	}
 
-	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes())
+	return fw.put(filePrefix, prettyString.Bytes())
 }
 
 // s3API returns the S3 client to write with: S3Client when set, otherwise one made from Config
@@ -539,7 +571,8 @@ func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
 	}
 	svc := s3w.s3API()
 	bucket := aws.String(s3w.Destination.Host)
-	key := aws.String(path.Join(s3w.path, string(Prompts), safeName(name, audio.extn)))
+	file := safeName(name, audio.extn)
+	key := aws.String(path.Join(s3w.path, string(Prompts), file))
 	sum := sha256.Sum256(audio.data)
 	checksum := base64.StdEncoding.EncodeToString(sum[:])
 
@@ -547,6 +580,7 @@ func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
 		Bucket: bucket, Key: key, ChecksumMode: s3types.ChecksumModeEnabled,
 	})
 	if err == nil && aws.ToString(head.ChecksumSHA256) == checksum {
+		s3w.manifest.audio(file)
 		return nil
 	}
 
@@ -558,6 +592,9 @@ func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
 		ContentType:    aws.String(audio.contentType),
 		Key:            key,
 	})
+	if err == nil {
+		s3w.manifest.audio(file)
+	}
 	return err
 }
 

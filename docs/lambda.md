@@ -28,7 +28,7 @@ A setting you take out again keeps the value the stack has: to undo one, set it 
 | `connectInstanceId` | empty | The instance to back up, and the only one whose objects the role can read (phone numbers and traffic distribution groups are the account's). Empty: every instance |
 | `bucketName` | none | The bucket the stack makes for the backups |
 | `scheduleExpression` | `rate(1 day)` | When to back up. Keep it longer than a backup takes: runs that overlap write the same objects |
-| `oldVersionDays` | `0` | Days to keep an object's version once a later backup has replaced it. `0` keeps them all |
+| `oldVersionDays` | `0` | Whole days to keep an object's version once a later backup has replaced it. `0` keeps them all |
 | `alarmTopicArn` | empty | An SNS topic to tell when a backup fails. Empty: no alarm |
 | `functionName` | `ConnectBackup` | The function's name. A second stack in one account and Region needs another |
 

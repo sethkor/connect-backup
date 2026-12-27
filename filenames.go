@@ -34,8 +34,8 @@ const longNameMark = "%7E"
 // An escaped name too long for one path element is cut, at a character or escape boundary, and ends with
 // longNameMark and the first 128 bits of the SHA-256 of the whole name, which keeps long names apart from each other.
 //
-// Case isn't changed, so names differing only in case still share a file on a case-insensitive file system (macOS
-// and Windows by default), as they did before.
+// Case isn't changed, so names differing only in case share a file on a case-insensitive file system (macOS and Windows
+// by default): a backup to one refuses the second (FileWriter.claim).
 func safeFileName(name string) string {
 	return safeName(name, jsonExtn)
 }

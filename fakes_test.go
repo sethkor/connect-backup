@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -218,6 +219,8 @@ type fakeS3 struct {
 	gets    []string // the keys GetObject was asked for, in order
 	// checksums holds the ChecksumSHA256 each object was put with, which HeadObject gives back
 	checksums map[string]string
+	// modified is when each object was put, as ListObjectsV2 gives it, by key: none for one not in it
+	modified map[string]time.Time
 }
 
 func newFakeS3() *fakeS3 {
@@ -270,7 +273,11 @@ func (f *fakeS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ .
 		if bucket != aws.ToString(in.Bucket) || !ok || strings.Contains(rest, "/") {
 			continue
 		}
-		out = append(out, s3types.Object{Key: aws.String(key)})
+		o := s3types.Object{Key: aws.String(key)}
+		if at, ok := f.modified[key]; ok {
+			o.LastModified = aws.Time(at)
+		}
+		out = append(out, o)
 	}
 	return &s3.ListObjectsV2Output{Contents: out}, nil
 }
