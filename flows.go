@@ -21,6 +21,7 @@ func (cb ConnectBackup) backupFlowModules(ctx context.Context) error {
 		for _, v := range output.ContactFlowModulesSummaryList {
 			name := aws.ToString(v.Name)
 
+			cb.saw(FlowModules, v.Id)
 			result, err := cb.Svc.DescribeContactFlowModule(ctx, &connect.DescribeContactFlowModuleInput{
 				InstanceId:          cb.ConnectInstance.Id,
 				ContactFlowModuleId: v.Id,
@@ -42,17 +43,14 @@ func (cb ConnectBackup) backupFlowModules(ctx context.Context) error {
 
 		}
 	})
-
-	if err != nil {
-		errs = append(errs, cb.done(FlowModules, wrapf(err, "list flow modules")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(FlowModules, err, "list flow modules"))...)
 }
 
 // backupFlow describes and writes one flow (and its raw form with RawFlow). A flow that can't be described because
 // it's in an expected state (never published, deleted since it was listed) is skipped.
 func (cb ConnectBackup) backupFlow(ctx context.Context, v types.ContactFlowSummary) error {
 	name := aws.ToString(v.Name)
+	cb.saw(Flows, v.Id)
 	result, err := cb.describeFlow(ctx, v)
 	if err != nil {
 		return cb.describeFailed(Flows, err, "describe flow %q", name)
@@ -89,11 +87,7 @@ func (cb ConnectBackup) backupFlows(ctx context.Context) error {
 			errs = append(errs, cb.backupFlow(ctx, v))
 		}
 	})
-
-	if err != nil {
-		errs = append(errs, cb.done(Flows, wrapf(err, "list flows")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Flows, err, "list flows"))...)
 }
 
 // BackupFlowByName backs up the flows named name, from the instance whose ID ConnectInstance holds, under the same

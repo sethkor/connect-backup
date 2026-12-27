@@ -31,7 +31,9 @@ type fakeTarget struct {
 	parents map[string]string
 	lambdas []string
 	writes  []any
-	n       int
+	// identity is DescribeInstance's IdentityManagementType: CONNECT_MANAGED when not set
+	identity types.DirectoryType
+	n        int
 	// flows is each flow's and module's content, versions and aliases, by ID (fakes_flow_versions_test.go)
 	flows map[string]*fakeVersions
 	// versionErr, when set, is asked for each call that publishes a flow or module or makes a version of one
@@ -95,7 +97,12 @@ func summaries[T any](f *fakeTarget, element ConnectElement, mk func(id, arn, na
 }
 
 func (f *fakeTarget) DescribeInstance(context.Context, *connect.DescribeInstanceInput, ...func(*connect.Options)) (*connect.DescribeInstanceOutput, error) {
-	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(targetInstanceID), Arn: aws.String(targetInstanceArn)}}, nil
+	identity := f.identity
+	if identity == "" {
+		identity = types.DirectoryTypeConnectManaged
+	}
+	return &connect.DescribeInstanceOutput{Instance: &types.Instance{Id: aws.String(targetInstanceID), Arn: aws.String(targetInstanceArn),
+		IdentityManagementType: identity}}, nil
 }
 
 func (f *fakeTarget) ListLambdaFunctions(context.Context, *connect.ListLambdaFunctionsInput, ...func(*connect.Options)) (*connect.ListLambdaFunctionsOutput, error) {

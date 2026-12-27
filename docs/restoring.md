@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored) · [removing a user from the hierarchy](#why-cant-i-restore-a-users-hierarchy-group-to-none)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -16,8 +16,9 @@ You can restore AWS Connect elements you have previously backed up:
   `--type quick-connects`
 - [X] **Routing Profiles** including Routing Profile Queues, the agent availability timer and the manual assignment queues
   (associated where the profile lacks them; none removed): `--type routing-profiles`
-- [X] **User Data** (except Passwords), with the user's proficiencies (missing ones associated, the rest given the backup's
-  level; none removed): `--type users`
+- [X] **User Data** (except Passwords), with the user's settings for each channel (after contact work time, auto-accept,
+  persistent connection, phone and voice enhancement), hierarchy group and proficiencies (missing ones associated, the
+  rest given the backup's level; none removed): `--type users`
 - [X] **Predefined Attributes**, their values, purposes and configuration, matched by name in any instance (read-only ones
   left alone): `--type predefined-attributes`
 - [X] **Task Templates**, with their fields, defaults, constraints, status and the flows they name: `--type task-templates`
@@ -92,9 +93,18 @@ You can use the restore function for a user to update the users first/last name 
 do this via the AWS Connect Console at all.
 
 If you use the `--create` flag when restoring a user a new user will be created with the user id passed with the `--create`
-flag.  The password will be set to a very random long string (64chars, Caps and Upper case, Symbols and Numbers included)
-Which won't be returned.  You will have to instruct the user to go through the password reset process to reset it.  If the
-user already exists the user will not be recreated or updated.
+flag.  If the user already exists the user will not be recreated or updated.  What it signs in with depends on how the
+instance manages identity, which restore reads first:
+
+- **In Amazon Connect:** the password will be set to a very random long string (64chars, Caps and Upper case, Symbols and
+  Numbers included) which won't be returned.  You will have to instruct the user to go through the password reset process
+  to reset it.
+- **SAML 2.0:** no password or email address is sent, as Connect refuses both (a restore of an existing user in another
+  instance leaves the email address out too; the secondary one is sent). The user signs in through your identity
+  provider, so the user name must be the one it sends.
+- **An existing directory:** no password is sent, and Connect finds the user in the directory by its name and details. The
+  backup's `DirectoryUserId` isn't sent either, so a directory Connect can't reach refuses the user. This hasn't been
+  tested against a directory.
 
 ## Restoring to another connect instance
 Restore writes into `--instance`, the instance the backup came from or any other, in this account or another, in this
@@ -172,6 +182,36 @@ restored?](#how-are-prompts-restored), [How are email addresses restored?](#how-
 nothing else names, and a data table's values. Flow versions and aliases, restored once the flows
 are published, are passed over the same way when they can't be; an object naming one that isn't there refuses the
 restore ([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
+
+### Which files does restore --all use?
+A backup writes over the files of the objects that still exist and deletes none, so a folder or prefix backed up into
+again keeps the files of objects renamed or deleted since. Each backup writes a manifest, `common/manifest.json`, of the
+objects it saw, and `restore --all` uses only the files it lists:
+
+- **An older file**, of an object renamed or deleted since, is passed over, and not matched against either. A dry run
+  names each one (users', phone numbers' and email addresses' are only counted); a restore says how many there were, and
+  when the last backup finished.
+- **A file newer than the manifest** is passed over too, with a warning: a backup was stopped before it finished, one flow
+  was backed up alone, a version before v0.16.0 backed up into the folder, or the files were copied. Back up again.
+- **An object the backup saw but couldn't write** is restored from the newest older file that has it. If there's none,
+  the restore names it by its ID and goes on.
+- **A type the backup couldn't list whole** (a denied call, say) is refused, before anything changes, if the backup has
+  files of it: which are current isn't known. So is a listed file that's missing, or that has another object in it now.
+  Back up again, or use `--include-older-files`.
+- **A flow made since the last whole backup** and backed up with `--flow-name` is passed over until the next one: restore
+  it with `--type flows`. So is a renamed flow's new file, and `restore --all` puts back the flow as it was before. If it took the name, and so the file, of a flow the last backup saw, `restore --all` is refused
+  until you back up again.
+
+`--include-older-files` restores every file in the folder: the newest where several are of one object, by the time the
+object says it was last changed, else the file's. With `--create-missing` it makes deleted objects again, users included,
+so look at a `--dry-run` first.
+
+A backup made before v0.16.0 has no manifest. `restore --all` then uses every file, the newest of each object, and says
+so; with `--create-missing`, which could make deleted objects again, it's refused without `--include-older-files`.
+
+`restore --type` restores the file you name, whether or not the manifest lists it. What that file refers to is matched by
+the files the manifest lists, then by older ones for an object only they have. If the manifest can't be read, it says so
+and matches by every file.
 
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
@@ -598,8 +638,9 @@ backup to stdout, or one made before v0.6.0, holds no audio, so its prompts can'
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
 place: a level the backup doesn't hold is removed, which Connect refuses while the level has groups, and a backup with
 no levels (of an instance that had no hierarchy) is refused rather than remove the hierarchy; `restore --all` passes over
-one, leaving any hierarchy the instance has, but refuses the backup if it still holds groups from an earlier one: delete
-those files first. `--create` doesn't apply to it. `--type user-hierarchy-groups`
+one, leaving any hierarchy the instance has, and passes over groups left from an earlier backup as it does any [older
+file](#which-files-does-restore---all-use). Where it can't tell they're older (a backup made before v0.16.0, or with
+`--include-older-files`) it refuses the backup: delete those files first. `--create` doesn't apply to it. `--type user-hierarchy-groups`
 restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
 another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
 structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
@@ -608,7 +649,8 @@ ID in the instance the backup came from and by its path of names in another. A u
 
 Groups of one name under different parents have a file each, `Team.json` and `Team~<id>.json`: each file's
 `HierarchyPath` says which group it holds. A folder backed up into again can also hold files that are out of date, and
-a restore that reads the whole folder (`--all`, or into another instance) passes them over:
+a restore that reads the whole folder passes them over. With a manifest it goes by that
+([above](#which-files-does-restore---all-use)). Without one, or with `--include-older-files`:
 - **Two files of one group** (it was renamed, or shared its name once): the one with the later `LastModifiedTime` is
   used. Where the times don't settle it, `Team.json` is used before `Team~<id>.json`; two files with different names for
   the group are both restored, so delete the one that's out of date.
@@ -733,6 +775,3 @@ from its file in `notifications/` with `--type notifications`.
 - If the instance has one with the same content, recipients, priority and expiry already, no other is made, so restoring
   the same file twice shows it once.
 - `--create` is refused, as a notification has no name.
-
-## Why can't I restore a user's hierarchy group to none?
-The AWS API doesn't accept an empty or nil value for this currently

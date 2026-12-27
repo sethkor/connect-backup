@@ -23,15 +23,13 @@ func (cb ConnectBackup) backupQuickConnects(ctx context.Context) error {
 			errs = append(errs, cb.backupQuickConnect(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(QuickConnects, wrapf(err, "list quick connects")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(QuickConnects, err, "list quick connects"))...)
 }
 
 // backupQuickConnect describes one listed quick connect and writes it.
 func (cb ConnectBackup) backupQuickConnect(ctx context.Context, v types.QuickConnectSummary) error {
 	name := aws.ToString(v.Name)
+	cb.saw(QuickConnects, v.Id)
 	result, err := cb.Svc.DescribeQuickConnect(ctx, &connect.DescribeQuickConnectInput{
 		InstanceId:     cb.ConnectInstance.Id,
 		QuickConnectId: v.Id,

@@ -26,15 +26,13 @@ func (cb ConnectBackup) backupRules(ctx context.Context) error {
 			errs = append(errs, cb.backupRule(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(Rules, wrapf(err, "list rules")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Rules, err, "list rules"))...)
 }
 
 // backupRule describes one listed rule and writes it
 func (cb ConnectBackup) backupRule(ctx context.Context, v types.RuleSummary) error {
 	name := aws.ToString(v.Name)
+	cb.saw(Rules, v.RuleId)
 	result, err := cb.Svc.DescribeRule(ctx, &connect.DescribeRuleInput{
 		InstanceId: cb.ConnectInstance.Id,
 		RuleId:     v.RuleId,

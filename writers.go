@@ -117,6 +117,8 @@ type BaseWriter struct {
 	separator string
 	// reporter takes the writer's warnings: the backup's, set before init
 	reporter Reporter
+	// manifest takes each file written, for the backup's manifest; nil records nothing
+	manifest *manifestRecorder
 }
 
 const (
@@ -127,6 +129,26 @@ const (
 )
 
 func (w *BaseWriter) setReporter(r Reporter) { w.reporter = r }
+
+// setManifest has the writer record what it writes in r. A writer to a stream has none: no restore reads it from there.
+func (fw *FileWriter) setManifest(r *manifestRecorder) {
+	fw.manifest = r
+	if r != nil {
+		r.sameFile = fw.sameFile
+	}
+}
+func (s3w *S3Writer) setManifest(r *manifestRecorder) { s3w.manifest = r }
+
+// sameFile reports whether two names in the backup are one file, as names that differ only in case are on macOS and
+// Windows by default
+func (fw *FileWriter) sameFile(a, b string) bool {
+	x, err := os.Stat(fw.path + a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(fw.path + b)
+	return err == nil && os.SameFile(x, y)
+}
 
 func buildPrefix(separator string, result interface{}) (string, error) {
 
@@ -197,6 +219,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = string(TestCases) + separator + safeFileName(*r.Id)
 	case types.ExtractionDefinition:
 		objectPrefix = string(ExtractionDefinitions) + separator + safeFileName(*r.Name)
+	case manifest:
+		objectPrefix = common + separator + string(Manifest) + jsonExtn
 	case types.Instance:
 		objectPrefix = common + separator + string(Instance) + jsonExtn
 	case []types.Attribute:
@@ -335,7 +359,7 @@ func (fw *StdoutWriter) init(instance string) error {
 
 //As some AWS connect elements are listed and don't have unique ids, we need to sometimes pass a name around
 
-func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
+func (fw *FileWriter) writeRawFile(filePrefix string, result interface{}) error {
 
 	json, err := encodeBackup(result)
 
@@ -343,7 +367,11 @@ func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
 		return err
 	}
 
-	return writeFile(fileName, json)
+	if err := writeFile(fw.path+filePrefix, json); err != nil {
+		return err
+	}
+	fw.manifest.wrote(filePrefix, fw.separator, json)
+	return nil
 }
 
 func (fw *FileWriter) writeList(name string, result interface{}) error {
@@ -355,7 +383,7 @@ func (fw *FileWriter) writeList(name string, result interface{}) error {
 		return err
 	}
 
-	return fw.writeRawFile(fw.path+filePrefix, result)
+	return fw.writeRawFile(filePrefix, result)
 }
 
 func (fw *FileWriter) write(result interface{}) error {
@@ -367,7 +395,7 @@ func (fw *FileWriter) write(result interface{}) error {
 		return err
 	}
 
-	return fw.writeRawFile(fw.path+filePrefix, result)
+	return fw.writeRawFile(filePrefix, result)
 }
 
 func (fw *FileWriter) writeNew(result interface{}) error {
@@ -382,6 +410,7 @@ func (fw *FileWriter) writeNew(result interface{}) error {
 	fileName := fw.path + filePrefix
 	f, err := os.OpenFile(fileName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, backupFileMode)
 	if errors.Is(err, fs.ErrExist) {
+		fw.manifest.kept(filePrefix, fw.separator)
 		return errKept
 	}
 	if err != nil {
@@ -390,8 +419,10 @@ func (fw *FileWriter) writeNew(result interface{}) error {
 	_, err = f.Write(json)
 	if err = errors.Join(err, f.Close()); err != nil {
 		_ = os.Remove(fileName) // cut short: the next backup mustn't keep it
+		return err
 	}
-	return err
+	fw.manifest.wrote(filePrefix, fw.separator, json)
+	return nil
 }
 
 // writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
@@ -456,8 +487,11 @@ func (s3w *S3Writer) putJSON(objectPrefix string, result interface{}, ifNoneMatc
 
 		IfNoneMatch: ifNoneMatch,
 	})
-
-	return err
+	if err != nil {
+		return err
+	}
+	s3w.manifest.wrote(objectPrefix, s3w.separator, json)
+	return nil
 }
 
 func (s3w *S3Writer) write(result interface{}) error {
@@ -479,6 +513,7 @@ func (s3w *S3Writer) writeNew(result interface{}) error {
 	err = s3w.putJSON(objectPrefix, result, aws.String("*"))
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "PreconditionFailed" {
+		s3w.manifest.kept(objectPrefix, s3w.separator)
 		return errKept
 	}
 	return err

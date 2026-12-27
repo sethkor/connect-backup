@@ -23,15 +23,13 @@ func (cb ConnectBackup) backupAgentStatuses(ctx context.Context) error {
 			errs = append(errs, cb.backupAgentStatus(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(AgentStatuses, wrapf(err, "list agent statuses")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(AgentStatuses, err, "list agent statuses"))...)
 }
 
 // backupAgentStatus describes one listed agent status and writes it
 func (cb ConnectBackup) backupAgentStatus(ctx context.Context, v types.AgentStatusSummary) error {
 	name := aws.ToString(v.Name)
+	cb.saw(AgentStatuses, v.Id)
 	result, err := cb.Svc.DescribeAgentStatus(ctx, &connect.DescribeAgentStatusInput{
 		InstanceId:    cb.ConnectInstance.Id,
 		AgentStatusId: v.Id,

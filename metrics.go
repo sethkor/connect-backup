@@ -42,6 +42,7 @@ func (cb ConnectBackup) backupMetrics(ctx context.Context) error {
 // counted as failed, and written without it only where it has no file yet (writeItem).
 func (cb ConnectBackup) backupMetric(ctx context.Context, m types.MetricSummary) error {
 	name := aws.ToString(m.Name)
+	cb.saw(Metrics, m.Id)
 	both, err := describeBoth(func(saved bool) (*types.MetricDefinition, error) {
 		id, status := aws.ToString(m.Id), types.MetricStatusPublished
 		if saved {
