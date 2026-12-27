@@ -197,7 +197,8 @@ func (cb ConnectBackup) backupCrossRegionRouting(ctx context.Context) error {
 // distribution, so agents are in the group before calls move. The group must be in the instance (trafficGroup): making
 // one is a decision for the account, so restore never does. Everything is read and mapped before anything changes.
 // Extras (agents added since the backup) are kept, unless RemoveExtras. An agent that fails is logged and the rest
-// still go ahead, the distribution too; every failure is returned. Name, description and tags are left alone.
+// still go ahead, but the distribution is left as it is and no extra is taken out, unless the agent was deleted or this is
+// the group's other Region (see errNotAdded). Every failure is returned. Name, description and tags are left alone.
 func (cr *ConnectRestore) restoreTrafficDistributionGroup(ctx context.Context) error {
 	if cr.NewName != "" {
 		return fmt.Errorf("--create doesn't apply to %s: restore never makes a group, only gives one the instance has its "+

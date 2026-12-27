@@ -62,7 +62,8 @@ manifest needs no new permission.
 - Into another instance, a flow (or a module, rule or other object with ARNs in it) naming an object of the backed-up one
   by an ID restore can't match is refused. It used to be sent with an ARN that names nothing.
 - A workspace's theme isn't changed where that could lose an image neither the backup nor the restore can read.
-- An association Connect answers with a conflict counts as there only if the instance then lists it.
+- A Lambda function, Lex bot, approved origin, security key, use case or traffic distribution group's agent that Connect
+  answers with a conflict counts as there only if the instance then lists it.
 - A backup file over 256 MiB is refused.
 
 **Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
