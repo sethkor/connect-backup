@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -386,97 +384,80 @@ func TestS3KeysMatchOldLayout(t *testing.T) {
 	}
 }
 
-// TestWriteFileTightensBeforeWriting checks a file an older version wrote 0644 is 0600 before its new content goes
-// in, so the new content is never readable by others (https://github.com/sethkor/connect-backup/issues/81)
-func TestWriteFileTightensBeforeWriting(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no Unix permission bits")
-	}
-	name := filepath.Join(t.TempDir(), "example.user.json")
-	if err := os.WriteFile(name, []byte("old"), 0600); err != nil {
+// TestFailedRewriteKeepsLastFile checks a write that stops part-way (a full disk) leaves the last backup's file as it
+// was, for each kind of file FileWriter rewrites, and nothing else in the folder
+// (https://github.com/sethkor/connect-backup/issues/263)
+func TestFailedRewriteKeepsLastFile(t *testing.T) {
+	fw := &FileWriter{BasePath: t.TempDir()}
+	if err := fw.init(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(name, 0644); err != nil { // WriteFile's mode is subject to the umask, Chmod's isn't
-		t.Fatal(err)
-	}
+	for _, tt := range []struct {
+		file  string
+		write func() error
+	}{
+		{"flows/example-flow.json", func() error { return fw.write(testFlow()) }},
+		{"flows-raw/example-flow.json", func() error { return fw.writeFlowString("example-flow", testFlowContent) }},
+		{"prompts/example-prompt.wav", func() error { return fw.writePromptAudio("example-prompt", testAudio) }},
+	} {
+		t.Run(tt.file, func(t *testing.T) {
+			name := filepath.Join(fw.path, filepath.FromSlash(tt.file))
+			if err := tt.write(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	var contentAtChmod []string
-	t.Cleanup(func() { chmod = os.Chmod })
-	chmod = func(n string, mode os.FileMode) error {
-		b, err := os.ReadFile(n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		contentAtChmod = append(contentAtChmod, string(b))
-		return os.Chmod(n, mode)
-	}
+			t.Cleanup(func() { writeTo = (*os.File).Write })
+			writeTo = func(f *os.File, b []byte) (int, error) {
+				n, err := f.Write(b[:len(b)/2])
+				return n, errors.Join(err, &fs.PathError{Op: "write", Path: f.Name(), Err: errBoom})
+			}
+			if err := tt.write(); !errors.Is(err, errBoom) {
+				t.Errorf("the failed write gave %v, want it to wrap %v", err, errBoom)
+			}
 
-	if err := writeFile(name, []byte("new"), nil); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"old"}; !reflect.DeepEqual(contentAtChmod, want) {
-		t.Errorf("content when chmod ran = %q, want %q: set the mode before writing", contentAtChmod, want)
-	}
-	fi, err := os.Stat(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fi.Mode().Perm(); got != backupFileMode {
-		t.Errorf("mode = %v, want %v", got, backupFileMode)
-	}
-	if b, _ := os.ReadFile(name); string(b) != "new" {
-		t.Errorf("content = %q, want new", b)
+			after, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(after, before) {
+				t.Errorf("the last backup's file holds %q, want it left as %q", after, before)
+			}
+			entries, err := os.ReadDir(filepath.Dir(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 {
+				t.Errorf("the folder holds %v, want only the last backup's file", entries)
+			}
+		})
 	}
 }
 
-// TestWriteFileChmodFailureLoggedOnce checks a backup onto a drive that takes no modes logs one line, naming the
-// folder but no file, since file names hold usernames (https://github.com/sethkor/connect-backup/issues/81)
-func TestWriteFileChmodFailureLoggedOnce(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no Unix permission bits")
-	}
+// TestWriteFileFailedRename checks a file that can't be put in place gives an error whose name withoutPath takes out,
+// since file names hold usernames, and leaves no temporary file
+func TestWriteFileFailedRename(t *testing.T) {
 	dir := t.TempDir()
-	var names []string
-	for _, n := range []string{"first.user.json", "second.user.json"} {
-		name := filepath.Join(dir, n)
-		if err := os.WriteFile(name, []byte("old"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(name, 0644); err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, name)
+	name := filepath.Join(dir, "example.user.json")
+	if err := os.Mkdir(name, 0700); err != nil { // a file can't replace a folder
+		t.Fatal(err)
 	}
-
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	fileModeFailureLogged.Store(false)
-	t.Cleanup(func() {
-		log.SetOutput(os.Stderr)
-		chmod = os.Chmod
-		fileModeFailureLogged.Store(false)
-	})
-	chmod = func(n string, _ os.FileMode) error {
-		return &fs.PathError{Op: "chmod", Path: n, Err: syscall.EPERM}
+	err := writeFile(name, []byte("new"))
+	if err == nil {
+		t.Fatal("writeFile over a folder gave no error")
 	}
-
-	for _, name := range names {
-		if err := writeFile(name, []byte("new"), nil); err != nil {
-			t.Fatalf("writeFile(%q) = %v, want the backup to go on", name, err)
-		}
-		if b, _ := os.ReadFile(name); string(b) != "new" {
-			t.Errorf("%s content = %q, want new", name, b)
-		}
+	if got := withoutPath(err).Error(); strings.Contains(got, "example.user") || strings.Contains(got, dir) {
+		t.Errorf("withoutPath(%v) = %q, want it without the file's name", err, got)
 	}
-	out := logged.String()
-	if got := strings.Count(out, "\n"); got != 1 {
-		t.Errorf("logged %d lines, want 1:\n%s", got, out)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, dir) {
-		t.Errorf("log %q doesn't name the folder %q", out, dir)
-	}
-	if strings.Contains(out, ".user") {
-		t.Errorf("log %q names a file", out)
+	if len(entries) != 1 {
+		t.Errorf("the folder holds %v, want only what was there", entries)
 	}
 }
 

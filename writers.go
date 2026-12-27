@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
@@ -284,38 +283,41 @@ func (fw *FileWriter) init(instance string) error {
 	return nil
 }
 
-// chmod is os.Chmod; tests replace it to see when it's called and to make it fail
-var chmod = os.Chmod
-
-// fileModeFailureLogged is set once a backup file's mode couldn't be set and that's been logged: a drive that takes no
-// modes then gives one line per process (a CLI run), not one per file, and no file's name (users/<username>.json)
-// reaches the logs
-var fileModeFailureLogged atomic.Bool
-
-// tighten sets a backup folder's or file's mode when it's looser. Best effort: the caller logs a failure (a FAT or
-// exFAT drive, a folder someone else owns) and the backup goes on, as it did before modes were tightened.
+// tighten sets a backup folder's mode when it's looser. Best effort: the caller logs a failure (a FAT or exFAT drive, a
+// folder someone else owns) and the backup goes on, as it did before modes were tightened.
 func tighten(name string, mode os.FileMode) error {
 	fi, err := os.Stat(name)
 	if err != nil || fi.Mode().Perm()&^mode == 0 {
 		return nil
 	}
-	return chmod(name, mode)
+	return os.Chmod(name, mode)
 }
 
-// writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so a file an older version
-// wrote 0644 is tightened before its new content goes in. A failure is reported to r once per process with the folder,
-// not the file: file names hold usernames.
-func writeFile(fileName string, data []byte, r Reporter) error {
-	if err := tighten(fileName, backupFileMode); err != nil && fileModeFailureLogged.CompareAndSwap(false, true) {
-		reason := err
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			reason = pathErr.Err // its Path is the file's
-		}
-		reporterOr(r).message(slog.LevelWarn, "Could not set mode "+backupFileMode.String()+" on backup files in "+
-			filepath.Dir(fileName)+" (logged once, the backup goes on): "+reason.Error())
+// writeTo is a backup file's write; tests replace it to make one fail part-way
+var writeTo = (*os.File).Write
+
+// writeFile writes a backup file, owner-only, to a temporary file beside it that's renamed over it once it's whole, so
+// a write that fails or is killed part-way leaves the last backup's file as it was. A killed one can leave its temporary
+// file, whose name isn't a backup file's, so restore never reads it. The file isn't synced first: this doesn't cover a
+// power cut. CreateTemp makes it 0600, so a file an older version wrote 0644 is replaced by one that isn't.
+func writeFile(fileName string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(fileName), ".connect-backup-*.tmp")
+	if err != nil {
+		return err
 	}
-	return os.WriteFile(fileName, data, backupFileMode)
+	_, err = writeTo(f, data)
+	if err = errors.Join(err, f.Close()); err == nil {
+		err = os.Rename(f.Name(), fileName)
+		var linkErr *os.LinkError
+		if errors.As(err, &linkErr) {
+			// withoutPath takes the file's name, which can hold a username, out of a PathError only
+			err = &fs.PathError{Op: linkErr.Op, Path: fileName, Err: linkErr.Err}
+		}
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+	}
+	return err
 }
 
 func (s3w *S3Writer) init(instance string) error {
@@ -341,7 +343,7 @@ func (fw *FileWriter) writeRawFile(fileName string, result interface{}) error {
 		return err
 	}
 
-	return writeFile(fileName, json, fw.reporter)
+	return writeFile(fileName, json)
 }
 
 func (fw *FileWriter) writeList(name string, result interface{}) error {
@@ -394,7 +396,7 @@ func (fw *FileWriter) writeNew(result interface{}) error {
 
 // writePromptAudio writes a prompt's audio next to its JSON: prompts/<name><extn>
 func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
-	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data, fw.reporter)
+	return writeFile(fw.path+string(Prompts)+fw.separator+safeName(name, audio.extn), audio.data)
 }
 
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
@@ -407,7 +409,7 @@ func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 		return err
 	}
 
-	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes(), fw.reporter)
+	return writeFile(fw.path+fw.separator+filePrefix, prettyString.Bytes())
 }
 
 // s3API returns the S3 client to write with: S3Client when set, otherwise one made from Config

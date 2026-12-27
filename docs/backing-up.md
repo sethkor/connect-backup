@@ -301,6 +301,11 @@ in another instance refused unless the backup has the flow's own file, to take t
 read it either keeps that file. So act on these failures: until a missing permission is granted, the file stays as it
 was when they began. In S3 this needs no more than `s3:PutObject`.
 
+**A write that fails part-way** (a full disk, a run that's killed) leaves the last backup's file as it was: in a folder
+its replacement is written to a temporary file beside it, then renamed over it, which needs write permission on the
+folder, and S3 stores only whole objects. A killed run can leave its temporary file (`.connect-backup-*.tmp`), which
+restore never reads and you can delete.
+
 ## Writing to another account's bucket
 By default objects are written with no ACL, so they belong to the bucket's owner on any bucket with ACLs disabled
 (Object Ownership "Bucket owner enforced", the S3 default since April 2023).  If you back up into a bucket in another
