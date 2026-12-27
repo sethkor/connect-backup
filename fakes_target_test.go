@@ -27,6 +27,10 @@ func targetID(id string) string { return "11111111" + id[8:] }
 type fakeTarget struct {
 	ConnectAPI
 	objects map[ConnectElement][]objectRef
+	// groupNumbers are the numbers claimed to the instance's one traffic distribution group: it has none without them
+	groupNumbers []types.ListPhoneNumbersSummary
+	// groupsErr, when set, is ListTrafficDistributionGroups's answer
+	groupsErr error
 	// parents is each hierarchy group's parent group, by ID
 	parents map[string]string
 	lambdas []string
@@ -173,7 +177,21 @@ func (f *fakeTarget) ListAgentStatuses(context.Context, *connect.ListAgentStatus
 	})}, nil
 }
 
-func (f *fakeTarget) ListPhoneNumbersV2(context.Context, *connect.ListPhoneNumbersV2Input, ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
+func (f *fakeTarget) ListTrafficDistributionGroups(context.Context, *connect.ListTrafficDistributionGroupsInput, ...func(*connect.Options)) (*connect.ListTrafficDistributionGroupsOutput, error) {
+	if f.groupsErr != nil {
+		return nil, f.groupsErr
+	}
+	var groups []types.TrafficDistributionGroupSummary
+	if f.groupNumbers != nil {
+		groups = append(groups, types.TrafficDistributionGroupSummary{Id: aws.String(testTDGID), Arn: aws.String(testTDGArnPrefix + testTDGID)})
+	}
+	return &connect.ListTrafficDistributionGroupsOutput{TrafficDistributionGroupSummaryList: groups}, nil
+}
+
+func (f *fakeTarget) ListPhoneNumbersV2(_ context.Context, in *connect.ListPhoneNumbersV2Input, _ ...func(*connect.Options)) (*connect.ListPhoneNumbersV2Output, error) {
+	if in.TargetArn != nil {
+		return &connect.ListPhoneNumbersV2Output{ListPhoneNumbersSummaryList: f.groupNumbers}, nil
+	}
 	var out []types.ListPhoneNumbersSummary
 	for _, r := range f.objects[PhoneNumbers] {
 		out = append(out, types.ListPhoneNumbersSummary{PhoneNumberId: aws.String(r.id), PhoneNumber: aws.String(r.own),

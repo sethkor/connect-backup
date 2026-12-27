@@ -158,6 +158,11 @@ type fakeConnect struct {
 	describedFormVersions    []int32
 	// noPhoneNumbers makes ListPhoneNumbersV2 answer with none, and noFlowAssociations ListFlowAssociations
 	noPhoneNumbers, noFlowAssociations bool
+	// groupNumbers is the numbers claimed to each traffic distribution group, by its ARN, and groupNumbersErr the error of
+	// listing them; numberTargets records the groups asked for
+	groupNumbers    map[string][]types.ListPhoneNumbersSummary
+	groupNumbersErr error
+	numberTargets   []string
 	// noPhoneNumberInAnswer makes DescribePhoneNumber answer without a number
 	noPhoneNumberInAnswer bool
 	// flowAssociationPages, when set, replaces testFlowAssociationPages as ListFlowAssociations's answer
