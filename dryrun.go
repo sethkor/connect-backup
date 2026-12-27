@@ -68,6 +68,10 @@ func (d *dryRunConnect) UpdateContactFlowContent(_ context.Context, in *connect.
 	return dryRun(d, "UpdateContactFlowContent", in, &connect.UpdateContactFlowContentOutput{})
 }
 
+func (d *dryRunConnect) UpdateContactFlowMetadata(_ context.Context, in *connect.UpdateContactFlowMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowMetadataOutput, error) {
+	return dryRun(d, "UpdateContactFlowMetadata", in, &connect.UpdateContactFlowMetadataOutput{})
+}
+
 func (d *dryRunConnect) CreateContactFlow(_ context.Context, in *connect.CreateContactFlowInput, _ ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error) {
 	id := d.madeID()
 	d.published(id, versionContent{content: in.Content})

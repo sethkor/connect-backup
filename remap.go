@@ -784,13 +784,17 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 				}
 			})
 	case Flows:
-		err = eachPage(ctx, connect.NewListContactFlowsPaginator(m.svc, &connect.ListContactFlowsInput{InstanceId: in}),
+		err = eachPage(ctx, listFlows(m.svc, in),
 			func(o *connect.ListContactFlowsOutput) {
 				for _, v := range o.ContactFlowSummaryList {
 					x.add(objectRef{id: aws.ToString(v.Id), arn: aws.ToString(v.Arn), name: aws.ToString(v.Name),
 						own: aws.ToString(v.Name), saved: v.ContactFlowStatus == types.ContactFlowStatusSaved})
 				}
 			})
+		if onlyArchivedDenied(err) {
+			m.say("Archived flows in the instance aren't looked for, so one of them is taken as missing: %v", err)
+			err = nil
+		}
 	case FlowModules:
 		err = eachPage(ctx, listModules(m.svc, in),
 			func(o *connect.ListContactFlowModulesOutput) {

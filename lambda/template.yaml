@@ -154,6 +154,7 @@ Resources:
                 - connect:ListInstanceAttributes
                 - connect:GetCrossRegionRouting
                 - connect:ListContactFlows
+                - connect:SearchContactFlows # finds the archived flows, which the list leaves out
                 - connect:ListContactFlowModules
                 - connect:ListQuickConnects
                 - connect:ListRoutingProfiles

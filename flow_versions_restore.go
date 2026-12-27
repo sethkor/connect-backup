@@ -111,7 +111,35 @@ func versionKind(element ConnectElement) ConnectElement {
 	return FlowVersions
 }
 
+// versionAPI is the calls for the versions and aliases of flows, or of modules, whose changes make an archived one active
+// for as long as they take
 func (m *mapper) versionAPI(element ConnectElement) versionAPI {
+	api := m.versionCalls(element)
+	publish, makeVersion, makeAlias, updateAlias := api.publish, api.makeVersion, api.makeAlias, api.updateAlias
+	api.publish = func(ctx context.Context, id string, c versionContent) error {
+		return m.keepArchived(ctx, element, &id, func() error { return publish(ctx, id, c) })
+	}
+	api.makeVersion = func(ctx context.Context, id string, sha, description *string) (n *int64, err error) {
+		err = m.keepArchived(ctx, element, &id, func() (err error) {
+			n, err = makeVersion(ctx, id, sha, description)
+			return err
+		})
+		return n, err
+	}
+	api.makeAlias = func(ctx context.Context, id string, a flowAlias) (alias *string, err error) {
+		err = m.keepArchived(ctx, element, &id, func() (err error) {
+			alias, err = makeAlias(ctx, id, a)
+			return err
+		})
+		return alias, err
+	}
+	api.updateAlias = func(ctx context.Context, id string, a flowAlias) error {
+		return m.keepArchived(ctx, element, &id, func() error { return updateAlias(ctx, id, a) })
+	}
+	return api
+}
+
+func (m *mapper) versionCalls(element ConnectElement) versionAPI {
 	in := aws.String(m.target.id)
 	lists := ConnectBackup{Svc: m.svc, ConnectInstance: types.Instance{Id: in}}
 	if element == FlowModules {

@@ -10,37 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
-	"github.com/aws/smithy-go"
 )
-
-// modulePages lists an instance's flow modules, the active ones and then the archived: asked for no state, Connect lists
-// only the active ones, though its API reference doesn't say so
-type modulePages struct {
-	states []paginator[*connect.ListContactFlowModulesOutput]
-}
-
-func listModules(svc connect.ListContactFlowModulesAPIClient, instance *string) *modulePages {
-	p := &modulePages{}
-	for _, state := range []types.ContactFlowModuleState{types.ContactFlowModuleStateActive, types.ContactFlowModuleStateArchived} {
-		p.states = append(p.states, connect.NewListContactFlowModulesPaginator(svc,
-			&connect.ListContactFlowModulesInput{InstanceId: instance, ContactFlowModuleState: state}))
-	}
-	return p
-}
-
-func (p *modulePages) HasMorePages() bool {
-	for len(p.states) > 0 && !p.states[0].HasMorePages() {
-		p.states = p.states[1:]
-	}
-	return len(p.states) > 0
-}
-
-func (p *modulePages) NextPage(ctx context.Context, opts ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
-	if !p.HasMorePages() {
-		return nil, errors.New("no more pages of flow modules")
-	}
-	return p.states[0].NextPage(ctx, opts...)
-}
 
 func (cb ConnectBackup) backupFlowModules(ctx context.Context) error {
 	cb.start(FlowModules, "Flow Modules")
@@ -108,13 +78,16 @@ func (cb ConnectBackup) writeFlow(flow *types.ContactFlow, name string) error {
 func (cb ConnectBackup) backupFlows(ctx context.Context) error {
 	cb.start(Flows, "Flows")
 	var errs []error
-	err := eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{
-		InstanceId: cb.ConnectInstance.Id,
-	}), func(output *connect.ListContactFlowsOutput) {
+	err := eachPage(ctx, listFlows(cb.Svc, cb.ConnectInstance.Id), func(output *connect.ListContactFlowsOutput) {
 		for _, v := range output.ContactFlowSummaryList {
 			errs = append(errs, cb.backupFlow(ctx, v))
 		}
 	})
+	if onlyArchivedDenied(err) {
+		// A role from before v0.16.0: the active flows are all here, so the backup's can be restored without any flag
+		cb.seen.listed(Flows)
+		return errors.Join(append(errs, cb.done(Flows, err))...)
+	}
 	return errors.Join(append(errs, cb.listed(Flows, err, "list flows"))...)
 }
 
@@ -142,9 +115,7 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 	cb.infof("Backing up Flow %s", name)
 	foundFlow := false
 	var errs []error
-	err := eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{
-		InstanceId: cb.ConnectInstance.Id,
-	}), func(output *connect.ListContactFlowsOutput) {
+	err := eachPage(ctx, listFlows(cb.Svc, cb.ConnectInstance.Id), func(output *connect.ListContactFlowsOutput) {
 		for _, v := range output.ContactFlowSummaryList {
 
 			if aws.ToString(v.Name) != name {
@@ -164,7 +135,7 @@ func (cb ConnectBackup) BackupFlowByName(ctx context.Context, name string) error
 			errs = append(errs, backupVersionsOf(ctx, cb, cb.flowVersionCalls(), v.Id, v.Arn, v.Name))
 		}
 	})
-	if err != nil {
+	if err != nil && (!foundFlow || !onlyArchivedDenied(err)) {
 		errs = append(errs, cb.done(Flows, wrapf(err, "list flows")))
 	} else if !foundFlow {
 		errs = append(errs, fmt.Errorf("did not find a contact flow named %q", name))
@@ -281,6 +252,11 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 			return fmt.Errorf("could not restore contact flow: %w", err)
 		}
 		m.made(Flows, objectRef{id: aws.ToString(theFlow.Id), name: cr.NewName, own: cr.NewName}, out.ContactFlowId)
+		// A new flow is active
+		if stateArchived(theFlow.State) && !cr.stub {
+			return wrapf(m.setArchived(ctx, Flows, out.ContactFlowId, true), "made flow %q (ID %s) but left it active", cr.NewName,
+				aws.ToString(out.ContactFlowId))
+		}
 		return nil
 	}
 
@@ -288,16 +264,23 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = connectSvc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
-		ContactFlowId: id,
-		Content:       content,
-		InstanceId:    cr.ConnectInstanceId,
+	activated, err := m.whileActive(ctx, Flows, id, func() error {
+		_, err := connectSvc.UpdateContactFlowContent(ctx, &connect.UpdateContactFlowContentInput{
+			ContactFlowId: id,
+			Content:       content,
+			InstanceId:    cr.ConnectInstanceId,
+		})
+		if err != nil {
+			return fmt.Errorf("could not restore contact flow: %w", err)
+		}
+		m.publish(id, versionContent{content: content})
+		return wrapf(cr.restoreTags(ctx, connectSvc, theFlow.Arn, id, theFlow.Tags), "flow %q", aws.ToString(theFlow.Name))
 	})
-	if err != nil {
-		return fmt.Errorf("could not restore contact flow: %w", err)
+	// It keeps the state it had, unless this restore made it (stub)
+	if err == nil && (activated || m.madeNow[Flows][aws.ToString(id)] && stateArchived(theFlow.State)) {
+		return wrapf(m.setArchived(ctx, Flows, id, true), "flow %q is restored but left active", aws.ToString(theFlow.Name))
 	}
-	m.publish(id, versionContent{content: content})
-	return wrapf(cr.restoreTags(ctx, connectSvc, theFlow.Arn, id, theFlow.Tags), "flow %q", aws.ToString(theFlow.Name))
+	return err
 }
 
 // errNotFlowModule is returned, wrapped, for a source that isn't a backed-up flow module
@@ -326,19 +309,10 @@ func checkFlowModule(m types.ContactFlowModule) error {
 	return nil
 }
 
-// isArchived reports whether Connect refused a change to a flow module because it's archived. It has no code of its own.
-func isArchived(err error) bool {
-	var apiErr smithy.APIError
-	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "InvalidRequestException" &&
-		strings.Contains(apiErr.ErrorMessage(), "is archived")
-}
-
 // restoreFlowModule puts a backed-up flow module back over the module with its ID, or with NewName makes a new module
 // from it. Its content and settings are put back with UpdateContactFlowModuleContent, its name, description and state
-// with UpdateContactFlowModuleMetadata: the metadata first, unless the backup is archived, when the content goes first,
-// while the module may still be active. Connect takes an archived module's content, but refuses its name, description and
-// state together until it's active, so one that's refused is made active, alone, and asked again. If that fails too it's
-// archived again, as it was.
+// with UpdateContactFlowModuleMetadata. One that's archived is made active for that (whileActive), and it's archived last
+// if the backup's is.
 func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 	var m types.ContactFlowModule
 	if err := cr.readJSON(ctx, cr.Source, &m); err != nil {
@@ -372,11 +346,8 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 		}
 		mp.made(FlowModules, objectRef{id: aws.ToString(m.Id), name: cr.NewName, own: cr.NewName}, out.Id)
 		// A new module is active
-		if m.State == types.ContactFlowModuleStateArchived {
-			_, err = connectSvc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
-				ContactFlowModuleId: out.Id, InstanceId: cr.ConnectInstanceId, State: m.State,
-			})
-			if err != nil {
+		if stateArchived(m.State) {
+			if err := mp.setArchived(ctx, FlowModules, out.Id, true); err != nil {
 				return fmt.Errorf("made flow module %q (ID %s) but could not archive it: archive it, or delete it before "+
 					"restoring again: %w", cr.NewName, aws.ToString(out.Id), err)
 			}
@@ -389,39 +360,34 @@ func (cr *ConnectRestore) restoreFlowModule(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	archived := stateArchived(m.State)
 	updateContent := func() error {
 		_, err := connectSvc.UpdateContactFlowModuleContent(ctx, &connect.UpdateContactFlowModuleContentInput{
 			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Content: content, Settings: m.Settings,
 		})
 		return wrapf(err, "could not restore flow module %q's content", aws.ToString(m.Name))
 	}
-	update := func(name, description *string, state types.ContactFlowModuleState) error {
-		_, err := connectSvc.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
-			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Name: name, Description: description, State: state,
-		})
-		return err
-	}
 	updateMetadata := func() error {
-		err := update(m.Name, m.Description, m.State)
-		if isArchived(err) {
-			if err = update(nil, nil, types.ContactFlowModuleStateActive); err == nil {
-				if err = update(m.Name, m.Description, m.State); err != nil {
-					err = errors.Join(err, wrapf(update(nil, nil, types.ContactFlowModuleStateArchived),
-						"it was archived, was made active to be changed, and couldn't be archived again"))
-				}
-			}
+		in := connect.UpdateContactFlowModuleMetadataInput{
+			ContactFlowModuleId: moduleID, InstanceId: cr.ConnectInstanceId, Name: m.Name, Description: m.Description,
 		}
+		if !archived { // else it's archived last
+			in.State = m.State
+		}
+		_, err := connectSvc.UpdateContactFlowModuleMetadata(ctx, &in)
 		return wrapf(err, "could not restore flow module %q's name, description and state", aws.ToString(m.Name))
 	}
-	steps := []func() error{updateMetadata, updateContent}
-	if m.State == types.ContactFlowModuleStateArchived {
-		steps = []func() error{updateContent, updateMetadata}
-	}
-	for _, step := range steps {
-		if err := step(); err != nil {
-			return err
+	_, err = mp.whileActive(ctx, FlowModules, moduleID, func() error {
+		for _, step := range []func() error{updateMetadata, updateContent} {
+			if err := step(); err != nil {
+				return err
+			}
 		}
+		mp.publish(moduleID, versionContent{content: content, settings: m.Settings})
+		return wrapf(cr.restoreTags(ctx, connectSvc, m.Arn, moduleID, m.Tags), "flow module %q", aws.ToString(m.Name))
+	})
+	if err == nil && archived {
+		return wrapf(mp.setArchived(ctx, FlowModules, moduleID, true), "flow module %q is restored but left active", aws.ToString(m.Name))
 	}
-	mp.publish(moduleID, versionContent{content: content, settings: m.Settings})
-	return wrapf(cr.restoreTags(ctx, connectSvc, m.Arn, moduleID, m.Tags), "flow module %q", aws.ToString(m.Name))
+	return err
 }

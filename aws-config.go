@@ -60,6 +60,7 @@ type ConnectAPI interface {
 	ListQuickConnects(context.Context, *connect.ListQuickConnectsInput, ...func(*connect.Options)) (*connect.ListQuickConnectsOutput, error)
 	DescribeQuickConnect(context.Context, *connect.DescribeQuickConnectInput, ...func(*connect.Options)) (*connect.DescribeQuickConnectOutput, error)
 	ListContactFlows(context.Context, *connect.ListContactFlowsInput, ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error)
+	SearchContactFlows(context.Context, *connect.SearchContactFlowsInput, ...func(*connect.Options)) (*connect.SearchContactFlowsOutput, error)
 	DescribeContactFlow(context.Context, *connect.DescribeContactFlowInput, ...func(*connect.Options)) (*connect.DescribeContactFlowOutput, error)
 	ListContactFlowAliases(context.Context, *connect.ListContactFlowAliasesInput, ...func(*connect.Options)) (*connect.ListContactFlowAliasesOutput, error)
 	ListContactFlowVersions(context.Context, *connect.ListContactFlowVersionsInput, ...func(*connect.Options)) (*connect.ListContactFlowVersionsOutput, error)
@@ -165,6 +166,7 @@ type ConnectAPI interface {
 	// Restore
 	TagResource(context.Context, *connect.TagResourceInput, ...func(*connect.Options)) (*connect.TagResourceOutput, error)
 	UpdateContactFlowContent(context.Context, *connect.UpdateContactFlowContentInput, ...func(*connect.Options)) (*connect.UpdateContactFlowContentOutput, error)
+	UpdateContactFlowMetadata(context.Context, *connect.UpdateContactFlowMetadataInput, ...func(*connect.Options)) (*connect.UpdateContactFlowMetadataOutput, error)
 	CreateContactFlow(context.Context, *connect.CreateContactFlowInput, ...func(*connect.Options)) (*connect.CreateContactFlowOutput, error)
 	CreateContactFlowVersion(context.Context, *connect.CreateContactFlowVersionInput, ...func(*connect.Options)) (*connect.CreateContactFlowVersionOutput, error)
 	CreateContactFlowAlias(context.Context, *connect.CreateContactFlowAliasInput, ...func(*connect.Options)) (*connect.CreateContactFlowAliasOutput, error)

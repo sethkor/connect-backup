@@ -66,10 +66,13 @@ manifest needs no new permission.
   answers with a conflict counts as there only if the instance then lists it.
 - A backup file over 256 MiB is refused.
 
-**Archived flow modules (fixed).** A backup left them out, and said nothing: Connect lists only active modules unless it's
-asked for archived ones. They're now backed up, with their versions and aliases, so the first backup may write more files.
-Restoring over an archived module changed its content and then failed; it now puts back the rest too. No new permission is
-needed.
+**Archived flows and flow modules (fixed).** A backup left them out, and said nothing: Connect's lists give only the active
+ones. They're now backed up, with their versions and aliases, so the next backup may write more files. Finding archived
+flows needs `connect:SearchContactFlows`: deploy the new `lambda/template.yaml`, or add it to your own policy
+([IAM policy](iam-policy.md)). Without it a backup fails for the archived flows and still writes the rest.
+A restore over an archived flow or module failed, for a module with its content changed; it's now made active, restored and
+archived again. A restore that does that to a flow, or makes an archived one with `--create` or `--create-missing`, needs
+`connect:UpdateContactFlowMetadata`. In Go, `ConnectAPI` has `SearchContactFlows` and `UpdateContactFlowMetadata` too.
 
 **Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
 a backup with v0.16.0 records. Until then, or with `--include-older-files`, it uses the one written last, which in S3 can be
