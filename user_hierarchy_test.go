@@ -122,6 +122,68 @@ func TestRestoreUserHierarchyStructureLevels(t *testing.T) {
 	}
 }
 
+// noHierarchy is an instance whose DescribeUserHierarchyStructure gives structure
+type noHierarchy struct {
+	*fakeConnect
+	structure *types.HierarchyStructure
+}
+
+func (f noHierarchy) DescribeUserHierarchyStructure(context.Context, *connect.DescribeUserHierarchyStructureInput, ...func(*connect.Options)) (*connect.DescribeUserHierarchyStructureOutput, error) {
+	return &connect.DescribeUserHierarchyStructureOutput{HierarchyStructure: f.structure}, nil
+}
+
+// TestBackupNoHierarchy checks an instance with no agent hierarchy backs up, replacing the levels of an earlier backup,
+// whether Connect gives a structure with no levels, as it does, or none, and that restore --all passes over the
+// structure and restores the rest (https://github.com/sethkor/connect-backup/issues/267)
+func TestBackupNoHierarchy(t *testing.T) {
+	for name, structure := range map[string]*types.HierarchyStructure{"no levels": {}, "no structure": nil} {
+		t.Run(name, func(t *testing.T) {
+			root := goldenEdited(t, nil)
+			cb := ConnectBackup{Svc: noHierarchy{&fakeConnect{}, structure}, TheWriter: &FileWriter{BasePath: filepath.Dir(root)},
+				ConnectInstance: types.Instance{Id: aws.String(filepath.Base(root))}, tally: newTally()}
+			if err := cb.prepare(filepath.Base(root)); err != nil {
+				t.Fatal(err)
+			}
+			if err := cb.backupUserHierarchyStructure(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(hierarchyStructureFile)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), "example-level") {
+				t.Errorf("the backup still has the last one's level: %s", b)
+			}
+
+			target := targetFrom(t, notRestorable...)
+			target.objects[HoursOfOperation] = targetChildHours()
+			cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: root,
+				ConnectSvc: target, CreateMissing: true}
+			// The golden backup's group is now one an earlier backup left
+			if err := cr.RestoreBackup(context.Background()); err == nil || !strings.Contains(err.Error(), "from an earlier backup") {
+				t.Errorf("with a group left: RestoreBackup() = %v, want it refused", err)
+			}
+			if len(target.writes) != 0 {
+				t.Errorf("with a group left: %d writes before it was refused", len(target.writes))
+			}
+			if err := os.RemoveAll(filepath.Join(root, string(UserHierarchyGroups))); err != nil {
+				t.Fatal(err)
+			}
+			if err := cr.RestoreBackup(context.Background()); err != nil {
+				t.Fatalf("RestoreBackup() = %v, want the structure passed over", err)
+			}
+			if len(target.writes) == 0 {
+				t.Error("nothing was restored")
+			}
+			for _, w := range target.writes {
+				if in, ok := w.(*connect.UpdateUserHierarchyStructureInput); ok {
+					t.Errorf("the hierarchy was changed: %+v", in.HierarchyStructure)
+				}
+			}
+		})
+	}
+}
+
 // TestBackupHierarchyGroupsOfOneName backs up two groups of one name under different parents: each gets a file, the one
 // with the lower ID the name's own, whatever the order they're listed in, and restore reads both, by their paths. A
 // second file of a group, left from when its name was shared, is passed over.

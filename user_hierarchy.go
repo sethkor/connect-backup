@@ -96,8 +96,14 @@ func (cb ConnectBackup) backupUserHierarchyStructure(ctx context.Context) error 
 	if err != nil {
 		return cb.done(UserHierarchyStructure, wrapf(err, "describe user hierarchy structure"))
 	}
+	// An instance with no hierarchy has a structure with no levels. None at all is written the same way, so the last
+	// backup's levels don't stay.
+	var structure types.HierarchyStructure
+	if result.HierarchyStructure != nil {
+		structure = *result.HierarchyStructure
+	}
 	return cb.done(UserHierarchyStructure,
-		wrapf(cb.TheWriter.write(*result.HierarchyStructure), "write user hierarchy structure"))
+		wrapf(cb.TheWriter.write(structure), "write user hierarchy structure"))
 
 }
 
