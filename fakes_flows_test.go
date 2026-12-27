@@ -35,9 +35,12 @@ func (f *fakeConnect) DescribeContactFlow(_ context.Context, in *connect.Describ
 	return &connect.DescribeContactFlowOutput{ContactFlow: &flow}, nil
 }
 
-func (f *fakeConnect) ListContactFlowModules(_ context.Context, _ *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+func (f *fakeConnect) ListContactFlowModules(_ context.Context, in *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
 	if err := f.errs["ListContactFlowModules"]; err != nil {
 		return nil, err
+	}
+	if (in.ContactFlowModuleState == types.ContactFlowModuleStateArchived) != f.moduleArchived {
+		return &connect.ListContactFlowModulesOutput{}, nil
 	}
 	return &connect.ListContactFlowModulesOutput{ContactFlowModulesSummaryList: []types.ContactFlowModuleSummary{{
 		Id:   aws.String(testModuleID),
@@ -103,6 +106,13 @@ func (f *fakeConnect) UpdateContactFlowModuleContent(_ context.Context, in *conn
 func (f *fakeConnect) UpdateContactFlowModuleMetadata(_ context.Context, in *connect.UpdateContactFlowModuleMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowModuleMetadataOutput, error) {
 	if err := f.errs["UpdateContactFlowModuleMetadata"]; err != nil {
 		return nil, err
+	}
+	if f.moduleArchived && (in.State != types.ContactFlowModuleStateActive || in.Name != nil || in.Description != nil) {
+		return nil, &types.InvalidRequestException{Message: aws.String("Contact flow module " +
+			aws.ToString(in.ContactFlowModuleId) + " is archived, update invalid")}
+	}
+	if in.State != "" {
+		f.moduleArchived = in.State == types.ContactFlowModuleStateArchived
 	}
 	f.calls = append(f.calls, in)
 	return &connect.UpdateContactFlowModuleMetadataOutput{}, nil

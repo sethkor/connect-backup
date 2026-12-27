@@ -135,7 +135,10 @@ func (f *fakeTarget) ListContactFlows(context.Context, *connect.ListContactFlows
 	})}, nil
 }
 
-func (f *fakeTarget) ListContactFlowModules(context.Context, *connect.ListContactFlowModulesInput, ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+func (f *fakeTarget) ListContactFlowModules(_ context.Context, in *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
+	if in.ContactFlowModuleState == types.ContactFlowModuleStateArchived {
+		return &connect.ListContactFlowModulesOutput{}, nil
+	}
 	return &connect.ListContactFlowModulesOutput{ContactFlowModulesSummaryList: summaries(f, FlowModules, func(id, arn, name *string) types.ContactFlowModuleSummary {
 		return types.ContactFlowModuleSummary{Id: id, Arn: arn, Name: name}
 	})}, nil
