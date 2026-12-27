@@ -615,8 +615,10 @@ extension Connect stored it with). In place, restore reads the prompt and downlo
 sends only what differs: the name, the description and the audio, compared byte for byte. A prompt that matches the
 backup isn't written at all. With `--create` a new prompt is made, with the backup's audio. Into another instance the
 prompt restored over is the one of its name there. If a prompt's audio has changed its extension between backups, both
-files are there: restore uses the one the manifest gives, or, without a manifest, the one written last (of two of the same
-time, the `.wav`). Copying a folder can lose those times.
+files are there: restore uses the one the manifest gives. Where the manifest doesn't name it (the last backup couldn't
+download the audio), where there's no manifest, or with `--include-older-files`, it uses the one written last, and of two of
+the same time the `.wav`. That's a guess: copying a folder can lose the times, and a backup to S3 doesn't write audio again
+that's already there. Backing up again with v0.16.0 or later records which it is.
 
 Connect takes a prompt's audio only from S3. The `CreatePrompt` API reference describes `S3Uri` as "The URI for the
 S3 bucket where the prompt is stored. You can provide S3 pre-signed URLs returned by the GetPromptFile API instead of

@@ -51,8 +51,9 @@ manifest needs no new permission.
   second had replaced the first. The first is now kept and the second counts as failed.
 - `--file` with `--s3`, where `--s3` was ignored. An `--s3` that isn't an S3 URL is now refused at once too.
 
-**Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the last backup's, or without a
-manifest the one written last. Before, it used the `.wav`, or refused if none was.
+**Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
+a backup with v0.16.0 records. Until then, or with `--include-older-files`, it uses the one written last, which in S3 can be
+the wrong one. Before, it used the `.wav`, or refused if none was.
 
 **Phone numbers of traffic distribution groups (fixed).** With Connect Global Resiliency, a number claimed to a traffic
 distribution group wasn't backed up, and nothing said so. It is now, and `restore` finds it
