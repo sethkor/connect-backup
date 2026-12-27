@@ -50,10 +50,7 @@ func (cb ConnectBackup) backupEvaluationForms(ctx context.Context) error {
 			errs = append(errs, cb.backupEvaluationForm(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(EvaluationForms, wrapf(err, "list evaluation forms")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(EvaluationForms, err, "list evaluation forms"))...)
 }
 
 // backupEvaluationForm describes one listed evaluation form, at its active version (or its latest, if none is active),
@@ -64,6 +61,7 @@ func (cb ConnectBackup) backupEvaluationForm(ctx context.Context, v types.Evalua
 	if version == nil && v.LatestVersion > 0 {
 		version = aws.Int32(v.LatestVersion)
 	}
+	cb.saw(EvaluationForms, v.EvaluationFormId)
 	result, err := cb.Svc.DescribeEvaluationForm(ctx, &connect.DescribeEvaluationFormInput{
 		InstanceId:            cb.ConnectInstance.Id,
 		EvaluationFormId:      v.EvaluationFormId,

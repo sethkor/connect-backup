@@ -348,6 +348,30 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...strin
 			t.Fatalf("copy %s to %s: %v", k, dest, err)
 		}
 	}
+	// The copy's manifest lists only what's in it, or a restore of the copy is refused for the files it lacks
+	var m manifest
+	if err := json.Unmarshal(e.get(t, prefix+manifestFile), &m); err != nil {
+		t.Fatalf("the manifest of %s: %v", prefix, err)
+	}
+	for kind, in := range m.Types {
+		folder := string(kind)
+		if _, ok := backupRefFields[kind]; !ok {
+			folder = common
+		}
+		in.Objects = slices.DeleteFunc(in.Objects, func(o manifestObject) bool {
+			return o.File != "" && slices.ContainsFunc(without, func(w string) bool {
+				return strings.HasPrefix(folder+"/"+o.File, w)
+			})
+		})
+	}
+	data, err := encodeBackup(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{Bucket: aws.String(e.bucket),
+		Key: aws.String(dest + manifestFile), Body: bytes.NewReader(data), ContentType: aws.String("application/json")}); err != nil {
+		t.Fatalf("put the copy's manifest: %v", err)
+	}
 	return dest
 }
 
@@ -2125,10 +2149,99 @@ func TestAWSIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// Per-channel settings and the hierarchy group (https://github.com/sethkor/connect-backup/issues/265)
+		userConfig := func() types.User {
+			got, err := e.connect.DescribeUser(ctx, &connect.DescribeUserInput{InstanceId: in, UserId: user})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return *got.User
+		}
+		before := userConfig()
+		if _, err := e.connect.UpdateUserConfig(ctx, &connect.UpdateUserConfigInput{InstanceId: in, UserId: user,
+			// Tasks have no limit, a time of 0, in the backup
+			AfterContactWorkConfigs: []types.AfterContactWorkConfigPerChannel{
+				{Channel: types.ChannelChat, AfterContactWorkConfig: &types.AfterContactWorkConfig{AfterContactWorkTimeLimit: 50}},
+				{Channel: types.ChannelTask, AfterContactWorkConfig: &types.AfterContactWorkConfig{AfterContactWorkTimeLimit: 20}},
+			},
+			AutoAcceptConfigs: []types.AutoAcceptConfig{{Channel: types.ChannelTask, AutoAccept: true}},
+			PersistentConnectionConfigs: []types.PersistentConnectionConfig{{Channel: types.ChannelVoice,
+				PersistentConnection: aws.Bool(false)}},
+			VoiceEnhancementConfigs: []types.VoiceEnhancementConfig{{Channel: types.ChannelVoice,
+				VoiceEnhancementMode: types.VoiceEnhancementModeNoiseSuppression}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.connect.UpdateUserHierarchy(ctx, &connect.UpdateUserHierarchyInput{InstanceId: in, UserId: user}); err != nil {
+			t.Fatal(err)
+		}
+
 		e.restore(t, e.source, Users, src+"users/"+safeFileName(seedUser), "")
 
+		// By channel, as Connect promises no order
+		channelSettings := func(u types.User) map[string]any {
+			m := map[string]any{}
+			for _, c := range u.AfterContactWorkConfigs {
+				m["after contact work, "+string(c.Channel)] = c
+			}
+			for _, c := range u.AutoAcceptConfigs {
+				m["auto-accept, "+string(c.Channel)] = c
+			}
+			for _, c := range u.PersistentConnectionConfigs {
+				m["persistent connection, "+string(c.Channel)] = c
+			}
+			for _, c := range u.PhoneNumberConfigs {
+				m["phone, "+string(c.Channel)] = c
+			}
+			for _, c := range voiceEnhancement(u) {
+				m["voice enhancement, "+string(c.Channel)] = c
+			}
+			return m
+		}
+		sameSettings := func(what string, got types.User) {
+			t.Helper()
+			if !reflect.DeepEqual(channelSettings(got), channelSettings(before)) {
+				t.Errorf("%s has not the backup's per-channel settings", what)
+			}
+			if aws.ToString(got.HierarchyGroupId) != aws.ToString(before.HierarchyGroupId) {
+				t.Errorf("%s isn't in the backup's hierarchy group", what)
+			}
+		}
+		sameSettings("the restored user", userConfig())
+
+		// A copy, which Connect makes only without a password, as the instance's identity is SAML
+		// (https://github.com/sethkor/connect-backup/issues/266). The seeder deletes one a stopped run left.
+		findCopy := func() string {
+			id := ""
+			err := eachPage(ctx, connect.NewListUsersPaginator(e.connect, &connect.ListUsersInput{InstanceId: in}),
+				func(o *connect.ListUsersOutput) {
+					for _, u := range o.UserSummaryList {
+						if aws.ToString(u.Username) == seedUserCopy {
+							id = aws.ToString(u.Id)
+						}
+					}
+				})
+			if err != nil {
+				t.Error(err)
+			}
+			return id
+		}
+		defer func() { // whatever the restore came to
+			if id := findCopy(); id != "" {
+				if _, err := e.connect.DeleteUser(ctx, &connect.DeleteUserInput{InstanceId: in, UserId: aws.String(id)}); err != nil {
+					t.Errorf("delete the user's copy: %v", err)
+				}
+			}
+		}()
+		e.restore(t, e.source, Users, src+"users/"+safeFileName(seedUser), seedUserCopy)
+		made, err := e.connect.DescribeUser(ctx, &connect.DescribeUserInput{InstanceId: in, UserId: aws.String(findCopy())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameSettings("the user's copy", *made.User)
+
 		var level float32
-		err := eachPage(ctx, connect.NewListUserProficienciesPaginator(e.connect, &connect.ListUserProficienciesInput{
+		err = eachPage(ctx, connect.NewListUserProficienciesPaginator(e.connect, &connect.ListUserProficienciesInput{
 			InstanceId: in, UserId: user,
 		}), func(o *connect.ListUserProficienciesOutput) {
 			for _, p := range o.UserProficiencyList {

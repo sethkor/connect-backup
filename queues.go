@@ -49,6 +49,7 @@ func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 		for _, v := range output.QueueSummaryList {
 			if v.QueueType != types.QueueTypeAgent {
 				name := aws.ToString(v.Name)
+				cb.saw(Queues, v.Id)
 				queue, err := cb.queue(ctx, v.Id, addresses)
 				// Not found is a queue deleted since it was listed, whichever call says so: skipped
 				if queue == nil || expected(err) {
@@ -60,10 +61,7 @@ func (cb ConnectBackup) backupQueues(ctx context.Context) error {
 			}
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(Queues, wrapf(err, "list queues")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Queues, err, "list queues"))...)
 }
 
 // queue describes the queue id and lists its quick connects and email addresses. When a list fails, it returns the queue

@@ -622,6 +622,7 @@ func TestCheckMissingListsOnlyBackedUpTypes(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(root, string(Vocabularies))); err != nil {
 		t.Fatal(err)
 	}
+	editManifest(t, root, func(m *manifest) { m.Types[Vocabularies].Objects = nil })
 	if err := check(); err != nil {
 		t.Errorf("a backup with none: %v, want nil", err)
 	}

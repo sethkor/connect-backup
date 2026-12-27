@@ -178,6 +178,7 @@ type ConnectAPI interface {
 	CreateUser(context.Context, *connect.CreateUserInput, ...func(*connect.Options)) (*connect.CreateUserOutput, error)
 	UpdateUserIdentityInfo(context.Context, *connect.UpdateUserIdentityInfoInput, ...func(*connect.Options)) (*connect.UpdateUserIdentityInfoOutput, error)
 	UpdateUserSecurityProfiles(context.Context, *connect.UpdateUserSecurityProfilesInput, ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error)
+	UpdateUserConfig(context.Context, *connect.UpdateUserConfigInput, ...func(*connect.Options)) (*connect.UpdateUserConfigOutput, error)
 	UpdateUserPhoneConfig(context.Context, *connect.UpdateUserPhoneConfigInput, ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error)
 	UpdateUserRoutingProfile(context.Context, *connect.UpdateUserRoutingProfileInput, ...func(*connect.Options)) (*connect.UpdateUserRoutingProfileOutput, error)
 	UpdateUserHierarchy(context.Context, *connect.UpdateUserHierarchyInput, ...func(*connect.Options)) (*connect.UpdateUserHierarchyOutput, error)

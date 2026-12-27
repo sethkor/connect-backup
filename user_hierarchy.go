@@ -60,6 +60,7 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 			name := aws.ToString(v.Name)
 			listed[aws.ToString(v.Id)] = name
 
+			cb.saw(UserHierarchyGroups, v.Id)
 			result, err := cb.Svc.DescribeUserHierarchyGroup(ctx, &connect.DescribeUserHierarchyGroupInput{
 				InstanceId:       cb.ConnectInstance.Id,
 				HierarchyGroupId: v.Id,
@@ -79,6 +80,7 @@ func (cb ConnectBackup) backupUserHierarchyGroups(ctx context.Context) error {
 		return errors.Join(append(errs, cb.done(UserHierarchyGroups,
 			wrapf(err, "list user hierarchy groups, so none is backed up")))...)
 	}
+	cb.seen.listed(UserHierarchyGroups)
 	for i, file := range hierarchyGroupFiles(groups, listed) {
 		errs = append(errs, cb.wrote(UserHierarchyGroups,
 			cb.TheWriter.write(file), "user hierarchy group %q", aws.ToString(groups[i].Name)))

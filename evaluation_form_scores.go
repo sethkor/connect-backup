@@ -1,16 +1,8 @@
 package connect_backup
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
-	"github.com/aws/smithy-go/middleware"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 // A scored evaluation form's answer options each need a score, and Connect refuses the form ("Answer options must
@@ -35,52 +27,13 @@ func scoresOptions(s *types.EvaluationFormScoringStrategy) bool {
 // sendZeroScores is a request option for CreateEvaluationForm and UpdateEvaluationForm: it adds "Score": 0 to every
 // answer option the request's body has no score for, and "Weight": 0 to every item that needs one. Use it only for a
 // form scoresOptions is true for.
-func sendZeroScores(o *connect.Options) {
-	o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
-		return stack.Build.Add(middleware.BuildMiddlewareFunc("connectBackupZeroScores",
-			func(ctx context.Context, in middleware.BuildInput, next middleware.BuildHandler) (
-				middleware.BuildOutput, middleware.Metadata, error) {
-				req, ok := in.Request.(*smithyhttp.Request)
-				if !ok || req.GetStream() == nil {
-					return next.HandleBuild(ctx, in)
-				}
-				body, err := io.ReadAll(req.GetStream())
-				if err != nil {
-					return middleware.BuildOutput{}, middleware.Metadata{}, err
-				}
-				if body, err = addZeroScores(body); err != nil {
-					return middleware.BuildOutput{}, middleware.Metadata{}, err
-				}
-				r, err := req.SetStream(bytes.NewReader(body))
-				if err != nil {
-					return middleware.BuildOutput{}, middleware.Metadata{}, err
-				}
-				r.ContentLength = int64(len(body))
-				in.Request = r
-				return next.HandleBuild(ctx, in)
-			}), middleware.Before)
-	})
-}
+func sendZeroScores(o *connect.Options) { editBody(o, "connectBackupZeroScores", addZeroScores) }
 
 // addZeroScores adds "Score": 0 to each answer option in body, an evaluation form request's JSON, that has no
 // score or points: the options of every single-select, multi-select and numeric question in its items, sections
 // included; and "Weight": 0 to each section and question with none whose siblings have one (addItemWeights)
 func addZeroScores(body []byte) ([]byte, error) {
-	// Numbers pass through as they were written, and text isn't HTML-escaped
-	var form map[string]any
-	d := json.NewDecoder(bytes.NewReader(body))
-	d.UseNumber()
-	if err := d.Decode(&form); err != nil {
-		return nil, fmt.Errorf("evaluation form request: %w", err)
-	}
-	addItemScores(form["Items"])
-	var out bytes.Buffer
-	e := json.NewEncoder(&out)
-	e.SetEscapeHTML(false)
-	if err := e.Encode(form); err != nil {
-		return nil, fmt.Errorf("evaluation form request: %w", err)
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+	return editJSON(body, func(form map[string]any) { addItemScores(form["Items"]) })
 }
 
 // addItemScores is addZeroScores for items, a form's or a section's items
