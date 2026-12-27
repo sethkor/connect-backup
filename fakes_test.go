@@ -100,9 +100,9 @@ type fakeConnect struct {
 	user           *types.User
 	// flowModule, when set, is DescribeContactFlowModule's answer in place of the default
 	flowModule *types.ContactFlowModule
-	// moduleArchived makes the module an archived one, as Connect treats it: a list leaves it out unless asked for that
-	// state, and its name, description and state can't be changed but to make it active
-	moduleArchived bool
+	// flowArchived and moduleArchived make the flow and the module archived ones, as Connect treats them: a list leaves
+	// them out unless asked for that state, and nothing of them can be changed but to make them active
+	flowArchived, moduleArchived bool
 	// noFlowAliases leaves the flow and the module without aliases, and aliasLists counts the ListContactFlowAliases
 	// calls (fakes_flow_versions_test.go)
 	noFlowAliases bool

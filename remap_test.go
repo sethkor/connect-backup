@@ -757,8 +757,8 @@ var connectReads = []string{
 	"ListSecurityProfileFlowModules", "ListSecurityProfilePermissions", "ListSecurityProfiles",
 	"ListTaskTemplates", "ListTestCases", "ListTrafficDistributionGroupUsers", "ListTrafficDistributionGroups",
 	"ListUseCases", "ListUserHierarchyGroups", "ListUserProficiencies", "ListUsers", "ListViewVersions",
-	"ListViews", "ListWorkspaceMedia", "ListWorkspacePages", "ListWorkspaces", "SearchEmailAddresses",
-	"SearchVocabularies", "SearchWorkspaceAssociations",
+	"ListViews", "ListWorkspaceMedia", "ListWorkspacePages", "ListWorkspaces", "SearchContactFlows",
+	"SearchEmailAddresses", "SearchVocabularies", "SearchWorkspaceAssociations",
 }
 
 // TestDryRunMakesNoChange checks the dry run's client catches every Connect call that isn't a read (connectReads): one it

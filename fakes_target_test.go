@@ -26,7 +26,8 @@ func targetID(id string) string { return "11111111" + id[8:] }
 // call panics.
 type fakeTarget struct {
 	ConnectAPI
-	objects map[ConnectElement][]objectRef
+	searchFlowsErr error // the search for archived flows
+	objects        map[ConnectElement][]objectRef
 	// groupNumbers are the numbers claimed to the instance's one traffic distribution group: it has none without them
 	groupNumbers []types.ListPhoneNumbersSummary
 	// groupsErr, when set, is ListTrafficDistributionGroups's answer
@@ -133,6 +134,15 @@ func (f *fakeTarget) ListContactFlows(context.Context, *connect.ListContactFlows
 		}
 		return types.ContactFlowSummary{Id: id, Arn: arn, Name: name, ContactFlowStatus: status}
 	})}, nil
+}
+
+func (f *fakeTarget) SearchContactFlows(context.Context, *connect.SearchContactFlowsInput, ...func(*connect.Options)) (*connect.SearchContactFlowsOutput, error) {
+	return &connect.SearchContactFlowsOutput{}, f.searchFlowsErr
+}
+
+func (f *fakeTarget) UpdateContactFlowMetadata(_ context.Context, in *connect.UpdateContactFlowMetadataInput, _ ...func(*connect.Options)) (*connect.UpdateContactFlowMetadataOutput, error) {
+	f.writes = append(f.writes, in)
+	return &connect.UpdateContactFlowMetadataOutput{}, nil
 }
 
 func (f *fakeTarget) ListContactFlowModules(_ context.Context, in *connect.ListContactFlowModulesInput, _ ...func(*connect.Options)) (*connect.ListContactFlowModulesOutput, error) {
