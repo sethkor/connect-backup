@@ -1210,6 +1210,10 @@ func TestCheckBackupFlags(t *testing.T) {
 		{"stdout as NDJSON", "", nil, false, true, false},
 		{"file as NDJSON", "backup", nil, false, true, true},
 		{"s3 as NDJSON", "", dest, false, true, true},
+		{"file and s3", "backup", dest, false, false, true},
+		{"s3 without its scheme", "", &url.URL{Path: "example-bucket/prefix"}, false, false, true},
+		{"s3 of another scheme", "", &url.URL{Scheme: "https", Host: "example-bucket"}, false, false, true},
+		{"s3 with no bucket", "", &url.URL{Scheme: "s3", Path: "/prefix"}, false, false, true},
 	}
 	for _, tt := range tests {
 		if err := checkBackupFlags(tt.file, tt.s3, tt.owner, tt.ndjson); (err != nil) != tt.wantErr {
