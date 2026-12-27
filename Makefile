@@ -40,10 +40,11 @@ sam-package: check-env
 	sam package --profile $(BUILD-PROFILE) --region $(REGION) --template-file lambda/template.yaml --s3-bucket $(SAM-BUCKET) \
 	--output-template-file packaged.yaml
 
+# Quoted twice: the shell takes the ' and SAM the ". SAM drops an empty value without them, and the stack keeps its old one
 sam-deploy: sam-package
 	sam deploy --profile $(DEPLOY-PROFILE) --region $(REGION) --template-file packaged.yaml --stack-name $(STACK-NAME) --capabilities CAPABILITY_IAM \
-	--parameter-overrides ParameterKey=connectInstanceId,ParameterValue=$(CONNECT-INSTANCE-ID) \
-	ParameterKey=bucketName,ParameterValue=$(BACKUP-BUCKET)
+	--parameter-overrides ParameterKey=connectInstanceId,ParameterValue='"$(CONNECT-INSTANCE-ID)"' \
+	ParameterKey=bucketName,ParameterValue='"$(BACKUP-BUCKET)"' $(EXTRA-PARAMETERS)
 
 sam-remove: check-env
 	aws --profile $(DEPLOY-PROFILE) --region $(REGION) cloudformation delete-stack  --stack-name $(STACK-NAME)

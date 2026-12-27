@@ -22,6 +22,22 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.16.0 (from v0.15.0)
+**Lambda.** The template has new [settings](lambda.md#settings), and some defaults changed. When you deploy it:
+
+- It backs up once a day in place of every 20 minutes. To keep that, or a schedule you set by editing the template, set
+  `scheduleExpression`.
+- With `connectInstanceId` set, the role can read only that instance. If you added rules for others, leave it empty and
+  name the instance in each rule. Emptying `CONNECT-INSTANCE-ID` in `env-local.mk` did nothing to a stack that had one: now
+  it does.
+- The role can write only to a bucket in the stack's own account. If you added another account's bucket to its S3
+  statement, move that to a statement of its own.
+- The bucket is kept when the stack is deleted.
+- The schedule's rule gets a name CloudFormation makes, in place of `Aws-Connect-Backup`.
+
+New, and off until you set them: `oldVersionDays` deletes old versions of the backup's objects, and `alarmTopicArn` tells
+an SNS topic when a backup fails.
+
 ## To v0.15.0 (from v0.14.0)
 The backup now holds data tables, with their columns and values (`data-tables/`), custom metrics (`metrics/`),
 notifications (`notifications/`), workspaces, with their pages, assignments and images (`workspaces/`), test cases
