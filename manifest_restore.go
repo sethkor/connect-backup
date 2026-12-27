@@ -237,9 +237,7 @@ func (m *mapper) chooseFiles(ctx context.Context, element ConnectElement) (refs,
 		refs = append(refs, r[0])
 	}
 	if len(fileless) == 0 && m.all {
-		for _, f := range others {
-			m.older[element] = append(m.older[element], f)
-		}
+		m.older[element] = append(m.older[element], others...)
 		return refs, nil, nil
 	}
 	older, err := m.readRefs(ctx, element, others)
