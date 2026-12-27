@@ -1220,4 +1220,8 @@ func TestCheckBackupFlags(t *testing.T) {
 			t.Errorf("%s: checkBackupFlags() = %v, want error %v", tt.name, err, tt.wantErr)
 		}
 	}
+	// The pair is what's wrong, whatever else is given
+	if err := checkBackupFlags("backup", dest, true, false); err == nil || !strings.Contains(err.Error(), "--file and --s3 can't be used together") {
+		t.Errorf("file and s3 with the ACL: checkBackupFlags() = %v, want the pair refused", err)
+	}
 }
