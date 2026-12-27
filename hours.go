@@ -39,6 +39,7 @@ func (cb ConnectBackup) backupHours(ctx context.Context) error {
 
 		for _, v := range output.HoursOfOperationSummaryList {
 			name := aws.ToString(v.Name)
+			cb.saw(HoursOfOperation, v.Id)
 			hours, err := cb.hours(ctx, v.Id)
 			if err != nil {
 				errs = append(errs, cb.describeFailed(HoursOfOperation, err, "hours of operation %q", name))
@@ -49,10 +50,7 @@ func (cb ConnectBackup) backupHours(ctx context.Context) error {
 				cb.TheWriter.write(*hours), "hours of operation %q", name))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(HoursOfOperation, wrapf(err, "list hours of operation")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(HoursOfOperation, err, "list hours of operation"))...)
 }
 
 // hours describes the hours of operation id and lists their overrides and child hours

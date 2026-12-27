@@ -33,6 +33,7 @@ func (cb ConnectBackup) backupTestCases(ctx context.Context) error {
 // counted as failed, and written without it only where it has no file yet (writeItem).
 func (cb ConnectBackup) backupTestCase(ctx context.Context, c types.TestCaseSummary) error {
 	name := aws.ToString(c.Name)
+	cb.saw(TestCases, c.Id)
 	both, err := describeBoth(func(saved bool) (*types.TestCase, error) {
 		status := types.TestCaseStatusPublished
 		if saved {

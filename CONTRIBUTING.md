@@ -31,7 +31,9 @@ Thanks for your interest in connect-backup.
   anything a user must change in `docs/upgrading.md`; the README stays short.
 - **A backup says what it's doing through its reporter** (`reporter.go`), never `log` or `fmt`. A new type calls
   `cb.start` first, then for each item one of `cb.wrote` (its write's result), `cb.describeFailed`, `cb.skipf` or
-  `cb.item`, or `cb.done` for a type with one file and for a failed list: they count it for the summary too. `cb.warnf`
+  `cb.item`, or `cb.done` for a type with one file: they count it for the summary too. For the backup's manifest, a type
+  with a file per item also calls `cb.saw` as each item starts, and `cb.listed` with its list's error, nil or not, at the
+  end: without that, `restore --all` refuses the type's files. `cb.warnf`
   is for what `--quiet` must still show. A restore's progress goes to `cr.progressf`, its warnings to `log` or the
   mapper's `warn`. All of it may end up in logs, so name users, phone numbers and email addresses by ID, and never print
   a prompt's URL.
@@ -308,7 +310,7 @@ Releases come only from `master`, and only the repository owner makes one: **Act
 `master` with a version such as `v0.3.0`. A tag push on its own releases nothing, and the workflow refuses anyone
 else, any other branch, or a version that isn't above the last `vX.Y.Z` tag (the 2020 tag `v.0.0.18` doesn't count).
 It also refuses a commit whose zizmor, CodeQL and
-Integration (AWS) runs on `master` haven't all finished successfully (for Integration (AWS), the newest finished
+Integration (AWS) runs on `master` haven't all finished successfully, or while CodeQL has an open alert there (for Integration (AWS), the newest finished
 run of that commit or of a `master` commit it differs from only in `*.md` files, since docs can't change its result); one
 still running fails it too, so release once it passes. An Integration (AWS) run still going for a docs-only commit doesn't
 hold up a release if that code's last finished run passed. One that failed does, whatever passed before it: re-run it.
@@ -318,13 +320,13 @@ GoReleaser builds the binaries, archives and `checksums.txt`, and writes the rel
 requests' titles (grouped by `.github/release.yml`). The linux amd64 binary is run with `--version`, which must name
 the version and the commit, and `--help`, while the release is still a draft. A signed build provenance attestation is
 attached as `connect-backup.sigstore.json` (README.md, "Verifying a download", says how to check it), the release is
-published, and only then is the Homebrew cask (`Casks/connect-backup.rb` in sethkor/homebrew-tap) updated. While the
-tap still has the old `Formula/connect-backup.rb`, that step then adds `"connect-backup": "connect-backup"` to the
+published, and only then does a job of its own update the Homebrew cask (`Casks/connect-backup.rb` in
+sethkor/homebrew-tap). While the tap still has the old `Formula/connect-backup.rb`, that step then adds `"connect-backup": "connect-backup"` to the
 tap's `tap_migrations.json` (which moves formula installs to the cask on their next `brew update`, where the user
 trusts the cask) and deletes the formula, once. Then the Scoop manifest goes to the same repository as
 `bucket/connect-backup.json`.
 
-Last, a job of its own publishes to winget. It pushes the manifest GoReleaser wrote (three files) as one commit, on
+Another job, which doesn't wait for that one, publishes to winget. It pushes the manifest GoReleaser wrote (three files) as one commit, on
 microsoft's `master`, to a branch `connect-backup-<version>` of the fork of microsoft/winget-pkgs that the account
 named in the `release` environment's variable `WINGET_FORK_OWNER` owns, and opens a pull request to
 microsoft/winget-pkgs ("New package" the first time, then "New version"). `winget install sethkor.connect-backup` gets
@@ -336,9 +338,9 @@ set, the job does nothing but say so in a notice.
 
 A run that fails after tagging leaves the tag. If it has no release yet, not even a draft, and no higher version has
 been tagged since, the owner's "Re-run failed jobs" goes on from there. If it has a draft, delete it and release again
-with the next version. If only the Homebrew step failed (the release is out), copy the cask from that step's log into
-`Casks/connect-backup.rb` in sethkor/homebrew-tap; a migration or formula delete that didn't happen is done by the
-next release. The Scoop step runs even then. If it failed, copy the manifest from its log into
+with the next version. If only the tap job failed (the release is out), re-run that job alone ("Re-run failed jobs",
+within GitHub's 30 days, while this is still the latest release). If it can't be made to work, copy the cask from its log
+into `Casks/connect-backup.rb` in sethkor/homebrew-tap, and the Scoop manifest into
 `bucket/connect-backup.json` there; if it failed because the manifest lacks the amd64, 386 or arm64 build, add that
 build to it first. If GoReleaser wrote no manifest (the step says so), there's none in the log. Then the tap keeps the
 previous version's manifest, if it has one, and the next release replaces it (or write it by hand, with this version,
@@ -349,7 +351,8 @@ before it, leave it: the next release's pull request brings winget up to date.
 
 So give a pull request a title that reads well as a line of release notes. Fix a mistake with a new version, not by
 editing the release: with immutable releases on, a published release can't be changed. The Homebrew token (it
-writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. The Lambda
+writes the Scoop manifest too) is a secret of the `release` environment, which only `master` can deploy to. Only the
+`tap` job gets it, on its own machine, so nothing the build ran can reach it. The Lambda
 isn't part of a release: it's built and deployed with the Makefile's SAM targets (`docs/lambda.md`).
 
 The version tag is pushed with `RELEASE_TAG_KEY`, a secret of the same environment: the private half of a deploy key

@@ -183,6 +183,36 @@ nothing else names, and a data table's values. Flow versions and aliases, restor
 are published, are passed over the same way when they can't be; an object naming one that isn't there refuses the
 restore ([How are flow versions and aliases restored?](#how-are-flow-versions-and-aliases-restored)).
 
+### Which files does restore --all use?
+A backup writes over the files of the objects that still exist and deletes none, so a folder or prefix backed up into
+again keeps the files of objects renamed or deleted since. Each backup writes a manifest, `common/manifest.json`, of the
+objects it saw, and `restore --all` uses only the files it lists:
+
+- **An older file**, of an object renamed or deleted since, is passed over, and not matched against either. A dry run
+  names each one (users', phone numbers' and email addresses' are only counted); a restore says how many there were, and
+  when the last backup finished.
+- **A file newer than the manifest** is passed over too, with a warning: a backup was stopped before it finished, one flow
+  was backed up alone, a version before v0.16.0 backed up into the folder, or the files were copied. Back up again.
+- **An object the backup saw but couldn't write** is restored from the newest older file that has it. If there's none,
+  the restore names it by its ID and goes on.
+- **A type the backup couldn't list whole** (a denied call, say) is refused, before anything changes, if the backup has
+  files of it: which are current isn't known. So is a listed file that's missing, or that has another object in it now.
+  Back up again, or use `--include-older-files`.
+- **A flow made since the last whole backup** and backed up with `--flow-name` is passed over until the next one: restore
+  it with `--type flows`. So is a renamed flow's new file, and `restore --all` puts back the flow as it was before. If it took the name, and so the file, of a flow the last backup saw, `restore --all` is refused
+  until you back up again.
+
+`--include-older-files` restores every file in the folder: the newest where several are of one object, by the time the
+object says it was last changed, else the file's. With `--create-missing` it makes deleted objects again, users included,
+so look at a `--dry-run` first.
+
+A backup made before v0.16.0 has no manifest. `restore --all` then uses every file, the newest of each object, and says
+so; with `--create-missing`, which could make deleted objects again, it's refused without `--include-older-files`.
+
+`restore --type` restores the file you name, whether or not the manifest lists it. What that file refers to is matched by
+the files the manifest lists, then by older ones for an object only they have. If the manifest can't be read, it says so
+and matches by every file.
+
 `--dry-run` (with `--type` or `--all`) reads the backup and the target and prints each match
 (`queues "Sales": backup <id> → target <id>`) and each call that would change the target, without making it.
 It can't tell that Connect would refuse a call, such as making an email address whose domain isn't set up there.
@@ -608,8 +638,9 @@ backup to stdout, or one made before v0.6.0, holds no audio, so its prompts can'
 In two parts. `--type user-hierarchy-structures` restores `common/user-hierarchy-structures.json`, the level names, in
 place: a level the backup doesn't hold is removed, which Connect refuses while the level has groups, and a backup with
 no levels (of an instance that had no hierarchy) is refused rather than remove the hierarchy; `restore --all` passes over
-one, leaving any hierarchy the instance has, but refuses the backup if it still holds groups from an earlier one: delete
-those files first. `--create` doesn't apply to it. `--type user-hierarchy-groups`
+one, leaving any hierarchy the instance has, and passes over groups left from an earlier backup as it does any [older
+file](#which-files-does-restore---all-use). Where it can't tell they're older (a backup made before v0.16.0, or with
+`--include-older-files`) it refuses the backup: delete those files first. `--create` doesn't apply to it. `--type user-hierarchy-groups`
 restores one group file: in place, by the group's ID, it puts back the group's name (Connect can't move a group to
 another parent); with `--create` it makes a new group of that name under the backup's parent group. Restore the
 structure first, and a parent group before its children, or the whole backup with `restore --all`, which does (and
@@ -618,7 +649,8 @@ ID in the instance the backup came from and by its path of names in another. A u
 
 Groups of one name under different parents have a file each, `Team.json` and `Team~<id>.json`: each file's
 `HierarchyPath` says which group it holds. A folder backed up into again can also hold files that are out of date, and
-a restore that reads the whole folder (`--all`, or into another instance) passes them over:
+a restore that reads the whole folder passes them over. With a manifest it goes by that
+([above](#which-files-does-restore---all-use)). Without one, or with `--include-older-files`:
 - **Two files of one group** (it was renamed, or shared its name once): the one with the later `LastModifiedTime` is
   used. Where the times don't settle it, `Team.json` is used before `Team~<id>.json`; two files with different names for
   the group are both restored, so delete the one that's out of date.

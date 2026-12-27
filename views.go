@@ -42,10 +42,7 @@ func (cb ConnectBackup) backupViews(ctx context.Context) error {
 			errs = append(errs, cb.backupView(ctx, v))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(Views, wrapf(err, "list views")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Views, err, "list views"))...)
 }
 
 // backupView describes one listed view's newest content and its published content, keeping the latter alone when they
@@ -54,6 +51,7 @@ func (cb ConnectBackup) backupViews(ctx context.Context) error {
 // no file yet (writeItem); one deleted since it was listed is skipped.
 func (cb ConnectBackup) backupView(ctx context.Context, v types.ViewSummary) error {
 	name := aws.ToString(v.Name)
+	cb.saw(Views, v.Id)
 	result, err := cb.Svc.DescribeView(ctx, &connect.DescribeViewInput{
 		InstanceId: cb.ConnectInstance.Id,
 		ViewId:     aws.String(aws.ToString(v.Id) + viewSaved),

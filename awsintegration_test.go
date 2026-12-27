@@ -348,6 +348,30 @@ func (e *awsEnv) copyWithout(t *testing.T, prefix, dest string, without ...strin
 			t.Fatalf("copy %s to %s: %v", k, dest, err)
 		}
 	}
+	// The copy's manifest lists only what's in it, or a restore of the copy is refused for the files it lacks
+	var m manifest
+	if err := json.Unmarshal(e.get(t, prefix+manifestFile), &m); err != nil {
+		t.Fatalf("the manifest of %s: %v", prefix, err)
+	}
+	for kind, in := range m.Types {
+		folder := string(kind)
+		if _, ok := backupRefFields[kind]; !ok {
+			folder = common
+		}
+		in.Objects = slices.DeleteFunc(in.Objects, func(o manifestObject) bool {
+			return o.File != "" && slices.ContainsFunc(without, func(w string) bool {
+				return strings.HasPrefix(folder+"/"+o.File, w)
+			})
+		})
+	}
+	data, err := encodeBackup(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s3.PutObject(t.Context(), &s3.PutObjectInput{Bucket: aws.String(e.bucket),
+		Key: aws.String(dest + manifestFile), Body: bytes.NewReader(data), ContentType: aws.String("application/json")}); err != nil {
+		t.Fatalf("put the copy's manifest: %v", err)
+	}
 	return dest
 }
 

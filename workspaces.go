@@ -63,6 +63,7 @@ func (cb ConnectBackup) backupWorkspace(ctx context.Context, w types.WorkspaceSu
 	name := aws.ToString(w.Name)
 	instance := cb.ConnectInstance.Id
 	describe := &connect.DescribeWorkspaceInput{InstanceId: instance, WorkspaceId: w.Id}
+	cb.saw(Workspaces, w.Id)
 	o, err := workspaceReader{cb.Svc}.DescribeWorkspace(ctx, describe)
 	if err != nil {
 		return cb.describeFailed(Workspaces, err, "describe workspace %q", name)

@@ -70,15 +70,13 @@ func (cb ConnectBackup) backupPrompts(ctx context.Context) error {
 			errs = append(errs, cb.backupPrompt(ctx, v, aw))
 		}
 	})
-	if err != nil {
-		errs = append(errs, cb.done(Prompts, wrapf(err, "list prompts")))
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, cb.listed(Prompts, err, "list prompts"))...)
 }
 
 // backupPrompt writes one prompt's description, then its audio when aw isn't nil
 func (cb ConnectBackup) backupPrompt(ctx context.Context, v types.PromptSummary, aw audioWriter) error {
 	name := aws.ToString(v.Name)
+	cb.saw(Prompts, v.Id)
 	result, err := cb.Svc.DescribePrompt(ctx, &connect.DescribePromptInput{
 		InstanceId: cb.ConnectInstance.Id,
 		PromptId:   v.Id,

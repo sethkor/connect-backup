@@ -45,6 +45,10 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	if err != nil {
 		return cb.done(PhoneNumbers, wrapf(err, "list phone numbers"))
 	}
+	cb.seen.listed(PhoneNumbers)
+	for _, v := range numbers {
+		cb.saw(PhoneNumbers, v.PhoneNumberId)
+	}
 	if len(numbers) == 0 {
 		return nil
 	}
@@ -59,6 +63,7 @@ func (cb ConnectBackup) backupPhoneNumbers(ctx context.Context) error {
 	}
 	for _, v := range numbers {
 		id := aws.ToString(v.PhoneNumberId)
+		cb.saw(PhoneNumbers, v.PhoneNumberId)
 		described, err := cb.Svc.DescribePhoneNumber(ctx, &connect.DescribePhoneNumberInput{PhoneNumberId: v.PhoneNumberId})
 		if err == nil && (described.ClaimedPhoneNumberSummary == nil || described.ClaimedPhoneNumberSummary.PhoneNumber == nil) {
 			err = errors.New("no phone number in the answer")

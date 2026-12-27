@@ -134,6 +134,10 @@
   `extraction-definitions/`, as `DescribeExtractionDefinition` gives it.
 - Restore puts back all of these six types, but data table values only with `--data-table-values`, and notifications only
   with `--type notifications` ([Restoring](restoring.md)).
+- [X] **A manifest**, `common/manifest.json`: when the backup finished, and for each type the objects it saw, by ID, with
+  each one's file name ([Which files does restore --all use?](restoring.md#which-files-does-restore---all-use)). It's
+  written last. File names can hold usernames, phone numbers and email addresses, so treat it as you do the rest of the
+  backup. A backup to stdout has none, and one with `--flow-name` leaves it as it was.
 - [X] **Instance:** its ID, ARN, alias and settings, as `DescribeInstance` gives them: `common/instance.json`. A restore
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
@@ -247,7 +251,7 @@ Go callers choose with `ConnectBackup.Reporter` and `ConnectRestore.Reporter` (`
 ## A backup to stdout
 Without `--file` or `--s3`, `backup` prints each item's JSON one after another, with nothing to say which is which. For a
 script, add `--ndjson`: it prints one JSON object on each line ([NDJSON](https://github.com/ndjson/ndjson-spec)), one for
-each file `--file` would write except prompt audio, with
+each file `--file` would write except prompt audio and the manifest, with
 
 - `instance`: the instance's ID (without `--instance`, one backup holds every instance)
 - `type`: the item's folder (`flows`, `queues`, `flows-raw`), or for a file in `common/` its name without `.json`
@@ -303,7 +307,8 @@ was when they began. In S3 this needs no more than `s3:PutObject`.
 
 **A write that fails part-way** (a full disk, a run that's killed) leaves the last backup's file as it was: in a folder
 its replacement is written to a temporary file beside it, then renamed over it, which needs write permission on the
-folder, and S3 stores only whole objects. A killed run can leave its temporary file (`.connect-backup-*.tmp`), which
+folder, and S3 stores only whole objects. A run that's killed also leaves the last manifest, so `restore --all` goes on
+using the files that one lists. A killed run can leave its temporary file (`.connect-backup-*.tmp`), which
 restore never reads and you can delete.
 
 **A file that's replaced** is a new one, which belongs to whoever runs the backup. It doesn't take on the old one's group,

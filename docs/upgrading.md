@@ -23,6 +23,27 @@ A Lambda you don't upgrade goes on as before, without what the new version adds.
 your role is made some other way, add the entry's actions to that role instead.
 
 ## To v0.16.0 (from v0.15.0)
+**`restore --all` uses only the last backup's files (changed).** Each backup now writes a manifest of what it saw,
+`common/manifest.json`, and `restore --all` passes over any file it doesn't list: one left from before an object was
+renamed or deleted. Before, an object with an old file and a new one was restored from both, so the old one could win, and
+`--create-missing` made deleted objects again
+(https://github.com/sethkor/connect-backup/issues/264, https://github.com/sethkor/connect-backup/issues/269).
+
+- To restore every file as before, add `--include-older-files`. It uses the newest file of each object.
+- A backup made before v0.16.0 has no manifest: `restore --all` uses every file and says so, but `--create-missing` is
+  refused without `--include-older-files`. Back up again with v0.16.0 and it isn't needed.
+- If a backup reports that it couldn't list a type, `restore --all` refuses that type's files until one can: act on the
+  failure, or use the flag.
+- Upgrade everything that backs up into one folder or prefix, the Lambda included: a version before v0.16.0 writes files but
+  leaves the manifest as it was, so `restore --all` passes over what's new in them, with a warning.
+- If you copy a backup's files elsewhere, copy `common/manifest.json` too. If you delete some of the files, restore the
+  rest with `--include-older-files`.
+
+In Go, that's `ConnectRestore.IncludeOlderFiles`, and `RestoreBackup` returns `ErrOlderFiles`, wrapped, where it's needed.
+
+The rest of the rules: [Which files does restore --all use?](restoring.md#which-files-does-restore---all-use). A backup
+needs no new permission.
+
 **Restoring users (changed).** A user's settings for each channel, which the backup already held, are now restored
 (https://github.com/sethkor/connect-backup/issues/265). Before, a restore in place set every channel's after contact work
 time to the voice one, so restore again any user it changed, from a backup made before that restore. A user the backup

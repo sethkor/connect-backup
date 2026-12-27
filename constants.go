@@ -43,6 +43,7 @@ const (
 	AgentStatuses          ConnectElement = "agent-statuses"
 	PhoneNumbers           ConnectElement = "phone-numbers"
 	Instance               ConnectElement = "instance"
+	Manifest               ConnectElement = "manifest" // what the last backup saw (manifest.go)
 	Lambdas                ConnectElement = "lambdas"
 	LexBots                ConnectElement = "lex-bots"
 	LexV2Bots              ConnectElement = "lex-v2-bots"

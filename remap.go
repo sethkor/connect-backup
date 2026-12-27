@@ -7,19 +7,16 @@ package connect_backup
 // more than one, refuses the restore before it changes anything.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +25,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 // ErrUnmapped is returned, wrapped, when a backed-up object has no single match in the instance restored into
@@ -45,6 +41,9 @@ type objectRef struct {
 	id, arn, name, own, source, parent string
 	modified                           time.Time
 	system, saved                      bool
+	// changed is when the object says it was last changed, and written when its file was, zero when not known: which of
+	// an object's files is the newest (newer)
+	changed, written time.Time
 }
 
 // objectIndex is a set of objects of one type, by ID and by name
@@ -330,7 +329,15 @@ type mapper struct {
 	all    bool // a whole-backup restore
 	listed bool
 	read   func(ctx context.Context, source string) ([]byte, error)
-	files  func(ctx context.Context, folder string) ([]string, error)
+	files  func(ctx context.Context, folder string) ([]folderFile, error)
+
+	// manifest is the backup's, nil when it has none or it isn't to be used (manifest_restore.go). older is the files
+	// passed over for each type, and unwritten the IDs of the objects the last backup saw that no file has.
+	manifest         *manifest
+	manifestRead     bool
+	older            map[ConnectElement][]folderFile
+	unwritten        map[ConnectElement][]string
+	readManifestOnce func(ctx context.Context) error
 }
 
 // mapper returns cr's mapper, made on first use. sourceARN, any ARN of the backed-up object, names the instance the
@@ -346,9 +353,11 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 			created: map[ConnectElement]map[string]string{},
 			waiting: map[string]bool{}, restored: map[string]bool{},
 			read:  cr.readSource,
-			files: cr.listFolder,
-			all:   cr.all,
+			files: cr.listBackup,
+			older: map[ConnectElement][]folderFile{}, unwritten: map[ConnectElement][]string{},
+			all: cr.all,
 		}
+		cr.m.readManifestOnce = func(ctx context.Context) error { return cr.readManifest(ctx, cr.m) }
 		if cr.DryRun {
 			cr.m.out = cr.output()
 		}
@@ -600,48 +609,32 @@ func (m *mapper) sourceRef(ctx context.Context, element ConnectElement, id strin
 	return r, nil
 }
 
-// sourceIndex reads every backed-up object of element, once
+// sourceIndex reads every backed-up object of element (chooseFiles), once
 func (m *mapper) sourceIndex(ctx context.Context, element ConnectElement) (*objectIndex, error) {
 	if x := m.sources[element]; x != nil {
 		return x, nil
 	}
-	files, err := m.files(ctx, joinSource(m.root, string(element)))
+	if err := m.readManifestOnce(ctx); err != nil {
+		return nil, err
+	}
+	refs, stale, err := m.chooseFiles(ctx, element)
 	if err != nil {
-		return nil, fmt.Errorf("could not list the backup's %s: %w", element, err)
+		return nil, err
 	}
 	x := newObjectIndex()
-	var groups []objectRef
-	for _, f := range files {
-		data, err := m.read(ctx, f)
-		if err != nil {
+	if element == UserHierarchyGroups {
+		if x, err = m.groupIndex(ctx, refs); err != nil {
 			return nil, err
 		}
-		// A backup written into a folder an older version used keeps that version's list of the type, such as
-		// prompts/prompts.json or quick-connects/quick-connects.json: a JSON array, not an object of the type
-		if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
-			continue
-		}
-		r, err := backedUpRef(element, data)
-		if err != nil {
-			err = fmt.Errorf("%s: %w", f, err)
-			switch element {
-			case PhoneNumbers:
-				err = hideNumber(f, err)
-			case EmailAddresses:
-				err = hideAddress(f, err)
-			}
-			return nil, err
-		}
-		r.source = f
-		if element == UserHierarchyGroups {
-			groups = append(groups, r)
-		} else {
+	} else {
+		for _, r := range refs {
 			x.add(r)
 		}
 	}
-	if element == UserHierarchyGroups {
-		if x, err = m.groupIndex(ctx, groups); err != nil {
-			return nil, err
+	// By ID only: what a file names may have been deleted since, but a name is the current object's
+	for _, r := range stale {
+		if _, ok := x.byID[r.id]; !ok {
+			x.byID[r.id] = r
 		}
 	}
 	m.sources[element] = x
@@ -718,7 +711,7 @@ func backedUpRef(element ConnectElement, data []byte) (objectRef, error) {
 		_ = json.Unmarshal(top[k], &s)
 		return s
 	}
-	r := objectRef{id: str(f.id), arn: str(f.arn), name: str(f.name)}
+	r := objectRef{id: str(f.id), arn: str(f.arn), name: str(f.name), changed: changedTime(top)}
 	r.own = r.name
 	switch element {
 	case SecurityProfiles:
@@ -1220,39 +1213,12 @@ func joinSource(root string, names ...string) string {
 	return filepath.Join(append([]string{root}, names...)...)
 }
 
-// listFolder lists the backup files (.json) in a backup folder, sorted: none when it isn't there
+// listFolder is listBackup's names
 func (cr *ConnectRestore) listFolder(ctx context.Context, folder string) ([]string, error) {
-	var files []string
-	if bucket, key, ok := s3Object(folder); ok {
-		prefix, _ := cleanS3Key(key + "/")
-		p := s3.NewListObjectsV2Paginator(cr.s3API(), &s3.ListObjectsV2Input{
-			Bucket: aws.String(bucket), Prefix: aws.String(prefix), Delimiter: aws.String("/"),
-		})
-		for p.HasMorePages() {
-			page, err := p.NextPage(ctx)
-			if err != nil {
-				return nil, err
-			}
-			for _, o := range page.Contents {
-				if k := aws.ToString(o.Key); strings.HasSuffix(k, jsonExtn) {
-					files = append(files, "s3://"+bucket+"/"+k)
-				}
-			}
-		}
-	} else {
-		entries, err := os.ReadDir(folder)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), jsonExtn) {
-				files = append(files, filepath.Join(folder, e.Name()))
-			}
-		}
+	files, err := cr.listBackup(ctx, folder)
+	var names []string
+	for _, f := range files {
+		names = append(names, f.name)
 	}
-	sort.Strings(files)
-	return files, nil
+	return names, err
 }

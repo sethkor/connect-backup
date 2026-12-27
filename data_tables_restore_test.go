@@ -633,6 +633,7 @@ func TestRestoreBackupDataTables(t *testing.T) {
 	f = otherTables()
 	if _, err = restoreTableBackup(t, f, root, func(cr *ConnectRestore) {
 		cr.RestoreDataTableValues, cr.IntoAnotherInstance, cr.CreateMissing = true, true, true
+		cr.IncludeOlderFiles = true // the backup has no manifest
 	}); err != nil {
 		t.Fatal(err)
 	}
