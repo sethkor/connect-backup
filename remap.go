@@ -792,7 +792,7 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 				}
 			})
 	case FlowModules:
-		err = eachPage(ctx, connect.NewListContactFlowModulesPaginator(m.svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+		err = eachPage(ctx, listModules(m.svc, in),
 			func(o *connect.ListContactFlowModulesOutput) {
 				for _, v := range o.ContactFlowModulesSummaryList {
 					add(v.Id, v.Arn, v.Name)

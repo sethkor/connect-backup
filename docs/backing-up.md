@@ -6,7 +6,7 @@
   describe a flow that was never published.
 - [X] **Raw call flows** (with `--flows-raw`): each flow's and module's content alone in `flows-raw/`, as readable JSON
   without Connect's own metadata ([What is the Raw Flow?](#what-is-the-raw-flow)).
-- [X] **Flow modules:** one file each in `flows-module/`, as `DescribeContactFlowModule` gives it.
+- [X] **Flow modules:** one file each in `flows-module/`, as `DescribeContactFlowModule` gives it, archived ones included.
 - [X] **Flow and flow module aliases and published versions:** one file in `flow-versions/` for each flow, and in
   `flow-module-versions/` for each module, that has any, holding its aliases under `Aliases`, as
   `ListContactFlowAliases` gives them, and the versions they point at under `Versions`, as `DescribeContactFlow` gives

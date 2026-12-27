@@ -172,7 +172,7 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 	calls := cb.flowModuleVersionCalls()
 	var errs []error
 	var pass versionsPass
-	pages := connect.NewListContactFlowModulesPaginator(cb.Svc, &connect.ListContactFlowModulesInput{InstanceId: cb.ConnectInstance.Id})
+	pages := listModules(cb.Svc, cb.ConnectInstance.Id)
 	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowModulesOutput]{pages, &pass.denied}, func(o *connect.ListContactFlowModulesOutput) {
 		for _, v := range o.ContactFlowModulesSummaryList {
 			if pass.denied {

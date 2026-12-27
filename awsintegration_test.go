@@ -2132,7 +2132,8 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
-	// A module archived in the instance and in the backup: its content goes back while it's archived, unless Connect refuses
+	// A module archived in the instance: a list leaves it out unless it's asked for archived ones, and Connect takes its
+	// content but not its name, description or state until it's active. Its backup may be archived or not.
 	t.Run("archived flow module restored in place", func(t *testing.T) {
 		name := "cbit-archived-module"
 		in := aws.String(e.source)
@@ -2145,30 +2146,37 @@ func TestAWSIntegration(t *testing.T) {
 				t.Errorf("delete %s: %v", name, err)
 			}
 		})
-		var id *string
-		if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(e.connect, &connect.ListContactFlowModulesInput{InstanceId: in}),
-			func(o *connect.ListContactFlowModulesOutput) {
+		// As a backup lists them
+		find := func() (id *string) {
+			if err := eachPage(ctx, listModules(e.connect, in), func(o *connect.ListContactFlowModulesOutput) {
 				for _, m := range o.ContactFlowModulesSummaryList {
 					if aws.ToString(m.Name) == name {
 						id = m.Id
 					}
 				}
 			}); err != nil || id == nil {
-			t.Fatalf("list %s: %v, %v", name, aws.ToString(id), err)
+				t.Fatalf("list %s: %v, %v", name, aws.ToString(id), err)
+			}
+			return id
 		}
-		if _, err := e.connect.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
-			InstanceId: in, ContactFlowModuleId: id, State: types.ContactFlowModuleStateArchived,
-		}); err != nil {
-			t.Fatal(err)
+		id := find()
+		archive := func() {
+			if _, err := e.connect.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+				InstanceId: in, ContactFlowModuleId: id, State: types.ContactFlowModuleStateArchived,
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		listed := false
-		if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(e.connect, &connect.ListContactFlowModulesInput{InstanceId: in}),
-			func(o *connect.ListContactFlowModulesOutput) {
-				for _, m := range o.ContactFlowModulesSummaryList {
-					listed = listed || aws.ToString(m.Id) == *id
-				}
-			}); err != nil || !listed {
-			t.Errorf("the archived module is listed as a backup lists them: %v, %v, want true", listed, err)
+		archive()
+		find()
+		// What a backup reads of it besides
+		if err := eachPage(ctx, connect.NewListContactFlowModuleAliasesPaginator(e.connect, &connect.ListContactFlowModuleAliasesInput{
+			InstanceId: in, ContactFlowModuleId: id}), func(*connect.ListContactFlowModuleAliasesOutput) {}); err != nil {
+			t.Errorf("list the archived module's aliases: %v", err)
+		}
+		if err := eachPage(ctx, connect.NewListContactFlowModuleVersionsPaginator(versionLister{e.connect}, &connect.ListContactFlowModuleVersionsInput{
+			InstanceId: in, ContactFlowModuleId: id}), func(*connect.ListContactFlowModuleVersionsOutput) {}); err != nil {
+			t.Errorf("list the archived module's versions: %v", err)
 		}
 		describe := func() *types.ContactFlowModule {
 			out, err := e.connect.DescribeContactFlowModule(ctx, &connect.DescribeContactFlowModuleInput{InstanceId: in, ContactFlowModuleId: id})
@@ -2177,25 +2185,84 @@ func TestAWSIntegration(t *testing.T) {
 			}
 			return out.ContactFlowModule
 		}
-		want := *describe()
-		want.Content = aws.String(changedModuleContent)
+		for _, state := range []types.ContactFlowModuleState{types.ContactFlowModuleStateArchived, types.ContactFlowModuleStateActive} {
+			want := *describe()
+			want.State = state
+			want.Content = aws.String(changedModuleContent)
+			want.Description = aws.String("backed up " + string(state))
+			want.Tags = map[string]string{"cbit-archived": string(state)}
+			fw := &FileWriter{BasePath: t.TempDir()}
+			if err := fw.init(e.source); err != nil {
+				t.Fatal(err)
+			}
+			if err := fw.write(want); err != nil {
+				t.Fatal(err)
+			}
+			cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Element: FlowModules, ConnectSvc: e.connect, S3Svc: e.s3,
+				Source: filepath.Join(fw.path, string(FlowModules), safeFileName(name))}
+			if err := cr.Restore(ctx); err != nil {
+				t.Errorf("restore, %s in the backup: %v", state, err)
+				continue
+			}
+			got := describe()
+			if got.State != state || aws.ToString(got.Description) != *want.Description || got.Tags["cbit-archived"] != string(state) ||
+				!reflect.DeepEqual(contentLogic(t, aws.ToString(got.Content)), contentLogic(t, changedModuleContent)) {
+				t.Errorf("%s in the backup: state %s, description %q, tags %v and content %s after the restore", state, got.State,
+					aws.ToString(got.Description), got.Tags, aws.ToString(got.Content))
+			}
+		}
+	})
+
+	// An archived flow: ListContactFlows has no state to ask for, so it has to be in the list as it is
+	t.Run("archived flow listed, and restored in place", func(t *testing.T) {
+		name, key := "cbit-archived-flow", src+"flows/"+safeFileName(seedPlainFlow)
+		in := aws.String(e.source)
+		remove := func(ctx context.Context, id string) error {
+			_, err := e.connect.DeleteContactFlow(ctx, &connect.DeleteContactFlowInput{InstanceId: in, ContactFlowId: aws.String(id)})
+			return err
+		}
+		id, _, err := findFlow(ctx, e.connect, in, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != "" {
+			if err := remove(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.restore(t, e.source, Flows, key, name)
+		if id, _, err = findFlow(ctx, e.connect, in, name); err != nil || id == "" {
+			t.Fatalf("find %s: %q, %v", name, id, err)
+		}
+		made := id
+		t.Cleanup(func() {
+			if err := remove(context.Background(), made); err != nil {
+				t.Errorf("delete %s: %v", name, err)
+			}
+		})
+		if _, err := e.connect.UpdateContactFlowMetadata(ctx, &connect.UpdateContactFlowMetadataInput{
+			InstanceId: in, ContactFlowId: aws.String(made), ContactFlowState: types.ContactFlowStateArchived,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if id, _, err := findFlow(ctx, e.connect, in, name); err != nil || id != made {
+			t.Errorf("the archived flow in the list a backup reads: %q, %v, want %q", id, err, made)
+		}
+		out, err := e.connect.DescribeContactFlow(ctx, &connect.DescribeContactFlowInput{InstanceId: in, ContactFlowId: aws.String(made)})
+		if err != nil {
+			t.Fatal(err)
+		}
 		fw := &FileWriter{BasePath: t.TempDir()}
 		if err := fw.init(e.source); err != nil {
 			t.Fatal(err)
 		}
-		if err := fw.write(want); err != nil {
+		if err := fw.write(*out.ContactFlow); err != nil {
 			t.Fatal(err)
 		}
-		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Element: FlowModules, ConnectSvc: e.connect, S3Svc: e.s3,
-			Source: filepath.Join(fw.path, string(FlowModules), safeFileName(name))}
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Element: Flows, ConnectSvc: e.connect, S3Svc: e.s3,
+			Source: filepath.Join(fw.path, string(Flows), safeFileName(name))}
 		if err := cr.Restore(ctx); err != nil {
-			t.Fatalf("restore: %v", err)
-		}
-		got := describe()
-		if got.State != types.ContactFlowModuleStateArchived ||
-			!reflect.DeepEqual(contentLogic(t, aws.ToString(got.Content)), contentLogic(t, changedModuleContent)) {
-			t.Errorf("state %s and content %s after the restore, want it archived with the changed content", got.State,
-				aws.ToString(got.Content))
+			t.Errorf("restore the archived flow: %v", err)
 		}
 	})
 

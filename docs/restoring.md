@@ -258,7 +258,9 @@ and state (active or archived) it has now: change those in Connect, or use `--cr
 ## How are flow modules restored?
 From a module's file in `flows-module/`; a file that isn't a module's (a flow's, say) is refused before any change. In
 place, by the module's ID, restore puts back its name, description and state (active or archived) with
-`UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
+`UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. Connect refuses to
+change the name, description and state of a module that's archived, so restore makes it active first, and archives it again
+if the backup's is, or if the change fails: flows can use it in between. A module
 backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
 backup's content, description, settings and external invocation setting, archived if the backup is. The external
 invocation setting isn't restored in place (Connect has no call to change it). Its versions and aliases are restored
