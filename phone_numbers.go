@@ -186,7 +186,7 @@ func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phone
 	}
 
 	byFlow := map[string]types.ContactFlowSummary{}
-	err = eachPage(ctx, connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{InstanceId: in}),
+	err = eachPage(ctx, listFlows(cb.Svc, in),
 		func(o *connect.ListContactFlowsOutput) {
 			for _, f := range o.ContactFlowSummaryList {
 				for _, k := range []*string{f.Id, f.Arn} {
@@ -196,6 +196,9 @@ func (cb ConnectBackup) phoneNumberFlows(ctx context.Context) (map[string]*phone
 				}
 			}
 		})
+	if onlyArchivedDenied(err) { // the backup of the flows says so
+		err = nil
+	}
 	for _, a := range byNumber {
 		if f, ok := byFlow[*a.FlowId]; ok {
 			a.FlowArn, a.FlowName = f.Arn, f.Name

@@ -169,3 +169,25 @@ func TestListFlowsOnce(t *testing.T) {
 		t.Errorf("listed %q, want %q", ids, want)
 	}
 }
+
+// numberToArchived has a phone number routed to the archived flow
+type numberToArchived struct{ *fakeConnect }
+
+func (f numberToArchived) ListFlowAssociations(context.Context, *connect.ListFlowAssociationsInput, ...func(*connect.Options)) (*connect.ListFlowAssociationsOutput, error) {
+	return &connect.ListFlowAssociationsOutput{FlowAssociationSummaryList: []types.FlowAssociationSummary{
+		{ResourceId: aws.String("number"), FlowId: aws.String(testFlowID)}}}, nil
+}
+
+// TestPhoneNumberArchivedFlow checks a number routed to an archived flow is backed up with the flow's name, and without it,
+// and no second error, when archived flows may not be searched for
+func TestPhoneNumberArchivedFlow(t *testing.T) {
+	fake := &fakeConnect{flowArchived: true, errs: map[string]error{}}
+	cb := ConnectBackup{Svc: numberToArchived{fake}, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	for _, want := range []string{"example-flow", ""} {
+		flows, err := cb.phoneNumberFlows(context.Background())
+		if err != nil || flows["number"] == nil || aws.ToString(flows["number"].FlowName) != want {
+			t.Errorf("phoneNumberFlows() = %+v, %v, want the flow's name %q", flows["number"], err, want)
+		}
+		fake.errs["SearchContactFlows"] = &types.AccessDeniedException{}
+	}
+}
