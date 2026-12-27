@@ -1098,7 +1098,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{"backup to a bad URL", []string{"backup", "--s3", "s3://bad host/"}, "invalid URL"},
 		{"the ACL without --s3", []string{"backup", "--bucket-owner-full-control"}, "applies only to a backup to S3"},
 		{"the ACL with --file", []string{"backup", "--file", t.TempDir(), "--s3", "s3://" + testBucket,
-			"--bucket-owner-full-control"}, "applies only to a backup to S3"},
+			"--bucket-owner-full-control"}, "--file and --s3 can't be used together"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1219,9 +1219,5 @@ func TestCheckBackupFlags(t *testing.T) {
 		if err := checkBackupFlags(tt.file, tt.s3, tt.owner, tt.ndjson); (err != nil) != tt.wantErr {
 			t.Errorf("%s: checkBackupFlags() = %v, want error %v", tt.name, err, tt.wantErr)
 		}
-	}
-	// The pair is what's wrong, whatever else is given
-	if err := checkBackupFlags("backup", dest, true, false); err == nil || !strings.Contains(err.Error(), "--file and --s3 can't be used together") {
-		t.Errorf("file and s3 with the ACL: checkBackupFlags() = %v, want the pair refused", err)
 	}
 }
