@@ -4,7 +4,7 @@
 # First it refuses a commit whose checks that don't run here aren't green: its zizmor and CodeQL runs on master, and
 # its Integration (AWS) run (or that of a master commit it differs from only in *.md files), all
 # finished successfully (.github/scripts/release-gate.sh; one still running fails too, but for an Integration (AWS) run
-# of code whose last finished run passed: release once it passes).
+# of code whose last finished run passed: release once it passes), or while CodeQL has an open alert on master.
 # The CI checks run again on that commit, then the workflow tags it and GoReleaser builds the binaries, archives and
 # checksums, and makes a draft release with notes generated from the merged pull requests (.github/release.yml). A
 # signed build provenance attestation of every archive goes to GitHub's attestation store and is attached as
@@ -355,7 +355,7 @@ jobs:
     permissions: {}
     steps:
       - name: Open the winget pull request
-        # Last, as it is the one that waits on Microsoft: pushes the manifest GoReleaser wrote to the fork of
+        # In a job of its own, beside the tap's: pushes the manifest GoReleaser wrote to the fork of
         # microsoft/winget-pkgs owned by the account named in WINGET_FORK_OWNER (a variable of the release
         # environment), as one commit on microsoft's master on a branch connect-backup-<version>, and opens its pull
         # request to microsoft/winget-pkgs.
