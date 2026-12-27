@@ -12,7 +12,7 @@ on:
     branches: [master]
   workflow_dispatch:
 
-permissions: read-all
+permissions: {}
 
 jobs:
   analysis:
