@@ -121,6 +121,16 @@ func redactPhoneConfig(p *types.UserPhoneConfig) *types.UserPhoneConfig {
 		DeskPhoneNumber: redactString(p.DeskPhoneNumber)}
 }
 
+// redactPhoneNumbers is a user's phone settings for each channel with their desk phone numbers redacted
+func redactPhoneNumbers(configs []types.PhoneNumberConfig) []types.PhoneNumberConfig {
+	var shown []types.PhoneNumberConfig
+	for _, c := range configs {
+		shown = append(shown, types.PhoneNumberConfig{Channel: c.Channel, PhoneType: c.PhoneType,
+			PhoneNumber: redactString(c.PhoneNumber)})
+	}
+	return shown
+}
+
 func (d *dryRunConnect) CreateUser(_ context.Context, in *connect.CreateUserInput, _ ...func(*connect.Options)) (*connect.CreateUserOutput, error) {
 	shown := *in
 	if shown.Password != nil {
@@ -128,6 +138,7 @@ func (d *dryRunConnect) CreateUser(_ context.Context, in *connect.CreateUserInpu
 	}
 	shown.IdentityInfo = redactIdentity(in.IdentityInfo)
 	shown.PhoneConfig = redactPhoneConfig(in.PhoneConfig)
+	shown.PhoneNumberConfigs = redactPhoneNumbers(in.PhoneNumberConfigs)
 	id := d.madeID()
 	return dryRun(d, "CreateUser", &shown, &connect.CreateUserOutput{UserId: id, UserArn: aws.String("arn:dry-run:" + *id)})
 }
@@ -140,6 +151,12 @@ func (d *dryRunConnect) UpdateUserIdentityInfo(_ context.Context, in *connect.Up
 
 func (d *dryRunConnect) UpdateUserSecurityProfiles(_ context.Context, in *connect.UpdateUserSecurityProfilesInput, _ ...func(*connect.Options)) (*connect.UpdateUserSecurityProfilesOutput, error) {
 	return dryRun(d, "UpdateUserSecurityProfiles", in, &connect.UpdateUserSecurityProfilesOutput{})
+}
+
+func (d *dryRunConnect) UpdateUserConfig(_ context.Context, in *connect.UpdateUserConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserConfigOutput, error) {
+	shown := *in
+	shown.PhoneNumberConfigs = redactPhoneNumbers(in.PhoneNumberConfigs)
+	return dryRun(d, "UpdateUserConfig", &shown, &connect.UpdateUserConfigOutput{})
 }
 
 func (d *dryRunConnect) UpdateUserPhoneConfig(_ context.Context, in *connect.UpdateUserPhoneConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error) {

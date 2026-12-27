@@ -45,6 +45,14 @@ func (f *fakeConnect) UpdateUserSecurityProfiles(_ context.Context, in *connect.
 	return &connect.UpdateUserSecurityProfilesOutput{}, nil
 }
 
+func (f *fakeConnect) UpdateUserConfig(_ context.Context, in *connect.UpdateUserConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserConfigOutput, error) {
+	if err := f.errs["UpdateUserConfig"]; err != nil {
+		return nil, err
+	}
+	f.calls = append(f.calls, in)
+	return &connect.UpdateUserConfigOutput{}, nil
+}
+
 func (f *fakeConnect) UpdateUserPhoneConfig(_ context.Context, in *connect.UpdateUserPhoneConfigInput, _ ...func(*connect.Options)) (*connect.UpdateUserPhoneConfigOutput, error) {
 	if err := f.errs["UpdateUserPhoneConfig"]; err != nil {
 		return nil, err
