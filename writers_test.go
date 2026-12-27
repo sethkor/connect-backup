@@ -386,6 +386,59 @@ func TestS3KeysMatchOldLayout(t *testing.T) {
 	}
 }
 
+// TestFailedRewriteKeepsLastFile checks a write that stops part-way (a full disk) leaves the last backup's file as it
+// was, for each kind of file FileWriter rewrites, and nothing else in the folder
+// (https://github.com/sethkor/connect-backup/issues/263)
+func TestFailedRewriteKeepsLastFile(t *testing.T) {
+	fw := &FileWriter{BasePath: t.TempDir()}
+	if err := fw.init(testInstanceID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		file  string
+		write func() error
+	}{
+		{"flows/example-flow.json", func() error { return fw.write(testFlow()) }},
+		{"flows-raw/example-flow.json", func() error { return fw.writeFlowString("example-flow", testFlowContent) }},
+		{"prompts/example-prompt.wav", func() error { return fw.writePromptAudio("example-prompt", testAudio) }},
+	} {
+		t.Run(tt.file, func(t *testing.T) {
+			name := filepath.Join(fw.path, filepath.FromSlash(tt.file))
+			if err := tt.write(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() { writeTo = (*os.File).Write })
+			writeTo = func(f *os.File, b []byte) (int, error) {
+				n, err := f.Write(b[:len(b)/2])
+				return n, errors.Join(err, &fs.PathError{Op: "write", Path: f.Name(), Err: errBoom})
+			}
+			if err := tt.write(); !errors.Is(err, errBoom) {
+				t.Errorf("the failed write gave %v, want it to wrap %v", err, errBoom)
+			}
+
+			after, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(after, before) {
+				t.Errorf("the last backup's file holds %q, want it left as %q", after, before)
+			}
+			entries, err := os.ReadDir(filepath.Dir(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 {
+				t.Errorf("the folder holds %v, want only the last backup's file", entries)
+			}
+		})
+	}
+}
+
 // TestWriteFileTightensBeforeWriting checks a file an older version wrote 0644 is 0600 before its new content goes
 // in, so the new content is never readable by others (https://github.com/sethkor/connect-backup/issues/81)
 func TestWriteFileTightensBeforeWriting(t *testing.T) {

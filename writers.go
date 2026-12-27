@@ -302,6 +302,9 @@ func tighten(name string, mode os.FileMode) error {
 	return chmod(name, mode)
 }
 
+// writeTo is a backup file's write; tests replace it to make one fail part-way
+var writeTo = (*os.File).Write
+
 // writeFile writes a backup file, owner-only. WriteFile keeps an existing file's mode, so a file an older version
 // wrote 0644 is tightened before its new content goes in. A failure is reported to r once per process with the folder,
 // not the file: file names hold usernames.
@@ -315,7 +318,12 @@ func writeFile(fileName string, data []byte, r Reporter) error {
 		reporterOr(r).message(slog.LevelWarn, "Could not set mode "+backupFileMode.String()+" on backup files in "+
 			filepath.Dir(fileName)+" (logged once, the backup goes on): "+reason.Error())
 	}
-	return os.WriteFile(fileName, data, backupFileMode)
+	f, err := os.OpenFile(fileName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, backupFileMode)
+	if err != nil {
+		return err
+	}
+	_, err = writeTo(f, data)
+	return errors.Join(err, f.Close())
 }
 
 func (s3w *S3Writer) init(instance string) error {
