@@ -286,7 +286,9 @@ check may need an action added to it. It needs:
   `connect:DeletePrompt`, `connect:DeleteQuickConnect`,
   `connect:DeleteTaskTemplate`, `connect:DeleteTestCase`, `connect:DeleteUser`, `connect:DeleteWorkspace`,
   `connect:DescribeInstanceAttribute`, `connect:DisassociateLambdaFunction`,
-  `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`.
+  `connect:DisassociateRoutingProfileQueues` and `connect:UntagResource`. The tests delete one user only, the copy they
+  make, `cbit-agent-copy`, but `connect:DeleteUser` lets the role delete any user of the instances it may reach: give it
+  the test instances alone.
 
 Where the role is denied an optional one, the check is skipped, saying so, as above.
 
