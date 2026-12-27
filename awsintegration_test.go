@@ -2132,6 +2132,73 @@ func TestAWSIntegration(t *testing.T) {
 		}
 	})
 
+	// A module archived in the instance and in the backup: its content goes back while it's archived, unless Connect refuses
+	t.Run("archived flow module restored in place", func(t *testing.T) {
+		name := "cbit-archived-module"
+		in := aws.String(e.source)
+		if err := deleteModule(ctx, e.connect, in, name); err != nil {
+			t.Fatal(err)
+		}
+		e.restore(t, e.source, FlowModules, src+"flows-module/"+safeFileName(seedModule), name)
+		t.Cleanup(func() {
+			if err := deleteModule(context.Background(), e.connect, in, name); err != nil {
+				t.Errorf("delete %s: %v", name, err)
+			}
+		})
+		var id *string
+		if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(e.connect, &connect.ListContactFlowModulesInput{InstanceId: in}),
+			func(o *connect.ListContactFlowModulesOutput) {
+				for _, m := range o.ContactFlowModulesSummaryList {
+					if aws.ToString(m.Name) == name {
+						id = m.Id
+					}
+				}
+			}); err != nil || id == nil {
+			t.Fatalf("list %s: %v, %v", name, aws.ToString(id), err)
+		}
+		if _, err := e.connect.UpdateContactFlowModuleMetadata(ctx, &connect.UpdateContactFlowModuleMetadataInput{
+			InstanceId: in, ContactFlowModuleId: id, State: types.ContactFlowModuleStateArchived,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		listed := false
+		if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(e.connect, &connect.ListContactFlowModulesInput{InstanceId: in}),
+			func(o *connect.ListContactFlowModulesOutput) {
+				for _, m := range o.ContactFlowModulesSummaryList {
+					listed = listed || aws.ToString(m.Id) == *id
+				}
+			}); err != nil || !listed {
+			t.Errorf("the archived module is listed as a backup lists them: %v, %v, want true", listed, err)
+		}
+		describe := func() *types.ContactFlowModule {
+			out, err := e.connect.DescribeContactFlowModule(ctx, &connect.DescribeContactFlowModuleInput{InstanceId: in, ContactFlowModuleId: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out.ContactFlowModule
+		}
+		want := *describe()
+		want.Content = aws.String(changedModuleContent)
+		fw := &FileWriter{BasePath: t.TempDir()}
+		if err := fw.init(e.source); err != nil {
+			t.Fatal(err)
+		}
+		if err := fw.write(want); err != nil {
+			t.Fatal(err)
+		}
+		cr := ConnectRestore{ConnectInstanceId: in, Config: e.cfg, Element: FlowModules, ConnectSvc: e.connect, S3Svc: e.s3,
+			Source: filepath.Join(fw.path, string(FlowModules), safeFileName(name))}
+		if err := cr.Restore(ctx); err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+		got := describe()
+		if got.State != types.ContactFlowModuleStateArchived ||
+			!reflect.DeepEqual(contentLogic(t, aws.ToString(got.Content)), contentLogic(t, changedModuleContent)) {
+			t.Errorf("state %s and content %s after the restore, want it archived with the changed content", got.State,
+				aws.ToString(got.Content))
+		}
+	})
+
 	t.Run("user restored in place", func(t *testing.T) {
 		in, user := aws.String(e.source), aws.String(s.userID)
 		if _, err := e.connect.UpdateUserIdentityInfo(ctx, &connect.UpdateUserIdentityInfoInput{
@@ -3645,21 +3712,23 @@ func backupNames(t *testing.T, e *awsEnv, prefix string, element ConnectElement)
 
 // deleteModule deletes the flow module called name, if it's there
 func deleteModule(ctx context.Context, svc *connect.Client, in *string, name string) error {
-	var ids []*string
-	err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
-		func(o *connect.ListContactFlowModulesOutput) {
+	// By state, as a list that asks for none may leave out the archived ones
+	ids := map[string]bool{}
+	for _, state := range types.ContactFlowModuleState("").Values() {
+		if err := eachPage(ctx, connect.NewListContactFlowModulesPaginator(svc, &connect.ListContactFlowModulesInput{InstanceId: in,
+			ContactFlowModuleState: state}), func(o *connect.ListContactFlowModulesOutput) {
 			for _, m := range o.ContactFlowModulesSummaryList {
 				if aws.ToString(m.Name) == name {
-					ids = append(ids, m.Id)
+					ids[aws.ToString(m.Id)] = true
 				}
 			}
-		})
-	if err != nil {
-		return err
+		}); err != nil {
+			return err
+		}
 	}
-	for _, id := range ids {
+	for id := range ids {
 		if _, err := svc.DeleteContactFlowModule(ctx, &connect.DeleteContactFlowModuleInput{
-			InstanceId: in, ContactFlowModuleId: id,
+			InstanceId: in, ContactFlowModuleId: aws.String(id),
 		}); err != nil {
 			return err
 		}

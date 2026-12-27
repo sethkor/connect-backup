@@ -344,3 +344,6 @@ func (cr *ConnectRestore) readJSON(ctx context.Context, source string, destinati
 	}
 	return nil
 }
+
+// maxBackupFile is the most of a backup file restore reads. Tests make it smaller.
+var maxBackupFile int64 = 256 << 20

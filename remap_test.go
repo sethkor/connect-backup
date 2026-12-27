@@ -658,6 +658,63 @@ func TestMapContent(t *testing.T) {
 	}
 }
 
+// TestMapContentOtherIDs checks an ARN of the backed-up instance whose ID restore can't match is refused into another
+// instance, rather than sent with that instance's prefix and this one's ID, but for one worked out as the flow runs
+func TestMapContentOtherIDs(t *testing.T) {
+	cr := ConnectRestore{ConnectInstanceId: aws.String(targetInstanceID), IntoAnotherInstance: true, Source: filepath.Join(goldenBackup, "flows", "x.json"),
+		ConnectSvc: targetFrom(t, Queues)}
+	m := cr.mapper(aws.String(testInstanceArn))
+	for _, id := range []string{"/queue/basic-queue", "/queue/agent/example.user", "/view/form_1"} {
+		content := `{"Id":"` + testInstanceArn + id + `"}`
+		if got, err := m.mapContent(context.Background(), &content); !errors.Is(err, ErrUnmapped) || !strings.Contains(err.Error(), id) {
+			t.Errorf("mapContent(%s) = %v, %v, want ErrUnmapped naming it", content, aws.ToString(got), err)
+		}
+	}
+	for _, rest := range []string{"/queue/$.Attributes.queue", "/queue/*", "/queue/{{$.Attributes.queue}}",
+		"/queue/agent/{{$.Attributes.agent}}", "/queue/basic-{{$.Attributes.queue}}", ""} {
+		content := `{"Id":"` + testInstanceArn + rest + `"}`
+		got, err := m.mapContent(context.Background(), &content)
+		if want := `{"Id":"` + targetInstanceArn + rest + `"}`; err != nil || *got != want {
+			t.Errorf("mapContent(%s) = %v, %v, want %s", content, aws.ToString(got), err, want)
+		}
+	}
+}
+
+// TestBackupRootOfRelativeSource checks a file named from inside its folder has the backup's root, not that folder, as its
+// root
+func TestBackupRootOfRelativeSource(t *testing.T) {
+	flows := filepath.Join("backup", "flows", "Sales.json")
+	for source, want := range map[string]string{"Sales.json": "..", filepath.Join("flows", "Sales.json"): ".", flows: "backup",
+		filepath.Join("..", "Sales.json"): filepath.Join("..", ".."), "s3://bucket/a/flows/Sales.json": "s3://bucket/a"} {
+		cr := ConnectRestore{Source: source}
+		if got := cr.backupRoot(); got != want {
+			t.Errorf("backupRoot() of %s = %s, want %s", source, got, want)
+		}
+	}
+}
+
+// TestReadSourceTooLarge checks a file larger than a backup writes is refused, from a folder and from S3
+func TestReadSourceTooLarge(t *testing.T) {
+	old := maxBackupFile
+	t.Cleanup(func() { maxBackupFile = old })
+	maxBackupFile = 10
+	s3Fake := newFakeS3()
+	cr := ConnectRestore{S3Svc: s3Fake}
+	file := filepath.Join(t.TempDir(), "a.json")
+	for size, ok := range map[int]bool{10: true, 11: false} {
+		data := bytes.Repeat([]byte("x"), size)
+		s3Fake.objects[testBucket+"\x00a.json"] = data
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range []string{file, "s3://" + testBucket + "/a.json"} {
+			if got, err := cr.readSource(context.Background(), source); (err == nil) != ok || ok && len(got) != size {
+				t.Errorf("%d bytes: readSource(%s) = %d bytes, %v", size, source, len(got), err)
+			}
+		}
+	}
+}
+
 // TestMapHierarchyGroupByPath matches a group by its path of names, not its name alone
 func TestMapHierarchyGroupByPath(t *testing.T) {
 	target := &fakeTarget{objects: map[ConnectElement][]objectRef{UserHierarchyGroups: {
@@ -675,16 +732,44 @@ func TestMapHierarchyGroupByPath(t *testing.T) {
 	}
 }
 
-// TestDryRunMakesNoChange checks the dry run's client catches every Connect call that isn't a read: one it missed
-// would reach the embedded client, here nil, and panic
+// connectReads are ConnectAPI's calls that change nothing, which a dry run makes. A new one is added here once its API
+// reference says so: a name that starts with Get or Search doesn't.
+var connectReads = []string{
+	"DescribeAgentStatus", "DescribeAuthenticationProfile", "DescribeContactFlow", "DescribeContactFlowModule",
+	"DescribeDataTable", "DescribeEmailAddress", "DescribeEvaluationForm", "DescribeExtractionDefinition",
+	"DescribeHoursOfOperation", "DescribeInstance", "DescribeMetric", "DescribeNotification",
+	"DescribePhoneNumber", "DescribePredefinedAttribute", "DescribePrompt", "DescribeQueue",
+	"DescribeQuickConnect", "DescribeRoutingProfile", "DescribeRule", "DescribeSecurityProfile",
+	"DescribeTestCase", "DescribeTrafficDistributionGroup", "DescribeUser", "DescribeUserHierarchyGroup",
+	"DescribeUserHierarchyStructure", "DescribeView", "DescribeVocabulary", "DescribeWorkspace",
+	"GetCrossRegionRouting", "GetPromptFile", "GetTaskTemplate", "GetTrafficDistribution", "ListAgentStatuses",
+	"ListApprovedOrigins", "ListAttachedFilesConfigurations", "ListAuthenticationProfiles", "ListBots",
+	"ListChildHoursOfOperations", "ListContactFlowAliases", "ListContactFlowModuleAliases",
+	"ListContactFlowModuleVersions", "ListContactFlowModules", "ListContactFlowVersions", "ListContactFlows",
+	"ListDataTableAttributes", "ListDataTablePrimaryValues", "ListDataTableValues", "ListDataTables",
+	"ListDefaultVocabularies", "ListEvaluationForms", "ListExtractionDefinitions", "ListFlowAssociations",
+	"ListHoursOfOperationOverrides", "ListHoursOfOperations", "ListInstanceAttributes",
+	"ListInstanceStorageConfigs", "ListInstances", "ListIntegrationAssociations", "ListLambdaFunctions",
+	"ListLexBots", "ListMetrics", "ListNotifications", "ListPhoneNumbersV2", "ListPredefinedAttributes",
+	"ListPrompts", "ListQueueEmailAddresses", "ListQueueQuickConnects", "ListQueues", "ListQuickConnects",
+	"ListRoutingProfileManualAssignmentQueues", "ListRoutingProfileQueues", "ListRoutingProfiles", "ListRules",
+	"ListSecurityKeys", "ListSecurityProfileAIAgents", "ListSecurityProfileApplications",
+	"ListSecurityProfileFlowModules", "ListSecurityProfilePermissions", "ListSecurityProfiles",
+	"ListTaskTemplates", "ListTestCases", "ListTrafficDistributionGroupUsers", "ListTrafficDistributionGroups",
+	"ListUseCases", "ListUserHierarchyGroups", "ListUserProficiencies", "ListUsers", "ListViewVersions",
+	"ListViews", "ListWorkspaceMedia", "ListWorkspacePages", "ListWorkspaces", "SearchEmailAddresses",
+	"SearchVocabularies", "SearchWorkspaceAssociations",
+}
+
+// TestDryRunMakesNoChange checks the dry run's client catches every Connect call that isn't a read (connectReads): one it
+// missed would reach the embedded client, here nil, and panic
 func TestDryRunMakesNoChange(t *testing.T) {
 	d := &dryRunConnect{out: &bytes.Buffer{}}
 	api := reflect.TypeOf((*ConnectAPI)(nil)).Elem()
 	v := reflect.ValueOf(d)
 	for i := 0; i < api.NumMethod(); i++ {
 		method := api.Method(i)
-		if strings.HasPrefix(method.Name, "List") || strings.HasPrefix(method.Name, "Describe") ||
-			strings.HasPrefix(method.Name, "Get") || strings.HasPrefix(method.Name, "Search") {
+		if slices.Contains(connectReads, method.Name) {
 			continue
 		}
 		func() {

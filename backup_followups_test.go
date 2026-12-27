@@ -133,6 +133,7 @@ func TestPromptAudioNewest(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	logged := captureLog(t)
 	for _, tt := range []struct {
 		wavAge, otherAge time.Duration
 		want             string
@@ -146,6 +147,10 @@ func TestPromptAudioNewest(t *testing.T) {
 		if got, err := cr.promptAudioSource(context.Background()); err != nil || got != tt.want {
 			t.Errorf(".wav %v old and .bin %v: %q, %v, want %q", tt.wavAge, tt.otherAge, got, err, tt.want)
 		}
+		if want := "using " + filepath.Base(tt.want); !strings.Contains(logged.String(), want) {
+			t.Errorf("log %q, want it to say it's guessing: %q", logged, want)
+		}
+		logged.Reset()
 	}
 }
 

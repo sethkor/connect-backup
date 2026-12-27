@@ -441,23 +441,25 @@ func TestRestoreTrafficDistributionUsers(t *testing.T) {
 	}
 }
 
-// TestRestoreTrafficDistributionUserFails checks an agent that can't be associated, a conflict included, is an error,
-// and that the distribution is restored all the same
+// TestRestoreTrafficDistributionUserFails checks an agent that can't be associated, a conflict included, is an error, and
+// that no calls move and no extra is taken out then: the group is left, but where the agent is gone, whom no restore could add
 func TestRestoreTrafficDistributionUserFails(t *testing.T) {
-	for _, refusal := range []error{&types.ResourceNotFoundException{Message: aws.String("fake: no such user")},
-		&types.ResourceConflictException{Message: aws.String("fake: conflict")}} {
+	for _, tt := range []struct {
+		refusal error
+		calls   int
+	}{{&types.ResourceNotFoundException{Message: aws.String("fake: no such user")}, 3},
+		{&types.ResourceConflictException{Message: aws.String("fake: conflict")}, 1},
+		{&types.ThrottlingException{Message: aws.String("fake: slow down")}, 1}} {
 		captureLog(t)
-		dst := &fakeConnect{traffic: fakeTraffic{users: []string{testUserID}, distribution: testDistribution(0, 0, true, true)},
-			errs: map[string]error{"AssociateTrafficDistributionGroupUser": refusal}}
-		err := restoreTraffic(dst, goldenTraffic(testTDGID), nil)
+		dst := &fakeConnect{traffic: fakeTraffic{users: []string{testUserID, "00000000-0000-0000-0000-0000000000d9"}, distribution: testDistribution(0, 0, true, true)},
+			errs: map[string]error{"AssociateTrafficDistributionGroupUser": tt.refusal}}
+		err := restoreTraffic(dst, goldenTraffic(testTDGID), func(cr *ConnectRestore) { cr.RemoveExtras = true })
 		if err == nil || !strings.Contains(err.Error(), testTDGUserID) {
-			t.Errorf("%T: restore = %v, want an error naming the agent", refusal, err)
+			t.Errorf("%T: restore = %v, want an error naming the agent", tt.refusal, err)
 		}
-		if n := len(dst.calls); n != 2 {
-			t.Fatalf("%T: calls %s, want the associate and the update", refusal, describeCalls(dst.calls))
-		}
-		if _, ok := dst.calls[1].(*connect.UpdateTrafficDistributionInput); !ok {
-			t.Errorf("%T: the distribution wasn't restored: %s", refusal, describeCalls(dst.calls))
+		if n := len(dst.calls); n != tt.calls {
+			t.Errorf("%T: calls %s, want %d: the associate, and the extra agent's removal and the update only for an agent who's gone", tt.refusal,
+				describeCalls(dst.calls), tt.calls)
 		}
 	}
 }
