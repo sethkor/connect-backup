@@ -109,8 +109,8 @@ func TestVersionCallsArchived(t *testing.T) {
 	}
 }
 
-// TestRestoreFlowMadeBefore checks a flow an earlier restore made, and was stopped before publishing, is archived if the
-// backup's is
+// TestRestoreFlowMadeBefore checks a flow that was only saved, which an earlier restore that stopped may have made, is left
+// active though the backup's is archived, and that's said
 func TestRestoreFlowMadeBefore(t *testing.T) {
 	flow := testFlow()
 	flow.State = types.ContactFlowStateArchived
@@ -125,11 +125,12 @@ func TestRestoreFlowMadeBefore(t *testing.T) {
 		x := newObjectIndex()
 		x.add(objectRef{id: testFlowID, name: "example-flow", own: "example-flow", saved: saved})
 		cr.mapper(flow.Arn).targets[Flows] = x
+		logged := captureLog(t)
 		if err := cr.restoreFlow(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if fake.flowArchived != saved {
-			t.Errorf("saved %v: archived %v after the restore", saved, fake.flowArchived)
+		if said := strings.Contains(logged.String(), "left active"); fake.flowArchived || said != saved {
+			t.Errorf("saved %v: archived %v after the restore, log %q", saved, fake.flowArchived, logged)
 		}
 	}
 }
@@ -148,14 +149,14 @@ func TestDryRunArchivedFlow(t *testing.T) {
 	}
 }
 
-// bothLists has the flow in the search for archived ones too, as a search that's behind would
+// bothLists has the flow in the search for archived ones too, as a search that's behind would, and another twice
 type bothLists struct{ *fakeConnect }
 
 func (f bothLists) SearchContactFlows(context.Context, *connect.SearchContactFlowsInput, ...func(*connect.Options)) (*connect.SearchContactFlowsOutput, error) {
-	return &connect.SearchContactFlowsOutput{ContactFlows: []types.ContactFlow{testFlow(), {Id: aws.String("other")}}}, nil
+	return &connect.SearchContactFlowsOutput{ContactFlows: []types.ContactFlow{testFlow(), {Id: aws.String("other")}, {Id: aws.String("other")}}}, nil
 }
 
-// TestListFlowsOnce checks a flow in both lists is listed once
+// TestListFlowsOnce checks a flow in both lists, or twice in one, is listed once
 func TestListFlowsOnce(t *testing.T) {
 	var ids []string
 	if err := eachPage(context.Background(), listFlows(bothLists{&fakeConnect{}}, aws.String(testInstanceID)), func(o *connect.ListContactFlowsOutput) {

@@ -45,15 +45,13 @@ func (p *chainedPages[O]) NextPage(ctx context.Context, opts ...func(*connect.Op
 	return page, nil
 }
 
-// notListed drops the archived items whose ID an active one had: one whose state changed since, or that a search still
+// notListed drops the archived items whose ID was listed before: one whose state changed since, or that a search still
 // has as it was. It returns what's left of a page.
 func notListed[T any](seen map[string]bool, page []T, archived func(T) bool, id func(T) *string) []T {
 	return slices.DeleteFunc(page, func(v T) bool {
-		if !archived(v) {
-			seen[aws.ToString(id(v))] = true
-			return false
-		}
-		return seen[aws.ToString(id(v))]
+		again := archived(v) && seen[aws.ToString(id(v))]
+		seen[aws.ToString(id(v))] = true
+		return again
 	})
 }
 

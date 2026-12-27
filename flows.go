@@ -278,13 +278,14 @@ func (cr *ConnectRestore) restoreFlow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// It keeps the state it had, unless this restore made it (stub), or one before it that stopped did, and left it saved
-	made := m.madeNow[Flows][aws.ToString(id)]
-	if x := m.targets[Flows]; x != nil && cr.CreateMissing {
-		made = made || x.byID[aws.ToString(id)].saved
-	}
-	if m.woken[aws.ToString(id)] || made && stateArchived(theFlow.State) {
+	// It keeps the state it had, unless this restore made it (stub)
+	if m.woken[aws.ToString(id)] || m.madeNow[Flows][aws.ToString(id)] && stateArchived(theFlow.State) {
 		return wrapf(m.archive(ctx, Flows, id), "flow %q is restored", aws.ToString(theFlow.Name))
+	}
+	// One that was only saved may be a restore's that stopped before this, or someone's work: it isn't ours to archive
+	if x := m.targets[Flows]; x != nil && x.byID[aws.ToString(id)].saved && stateArchived(theFlow.State) {
+		m.say("Flow %q is archived in the backup, and is left active: archive it in Connect if an earlier restore made it",
+			aws.ToString(theFlow.Name))
 	}
 	return nil
 }
