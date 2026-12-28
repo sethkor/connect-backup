@@ -75,10 +75,12 @@ connect-backup --instance <target-id> restore --into-another-instance --all --cr
   a new object with the name you give; `--create-missing`, with `--all`, makes each object the instance has none of the
   same name for, and without it `--all` refuses, naming them all.
 - **`--all` checks everything first,** and changes nothing if an object or a reference can't be matched. After that it
-  stops at its first failure, with what it restored before that left changed. The exceptions are prompts, email
-  addresses, vocabularies, custom metrics, test cases and flow versions: one that can't be restored is skipped, the
-  rest is restored, and the restore exits non-zero listing what it skipped. So on a non-zero exit read the output and
-  say what was and wasn't restored. Never run it again blind.
+  stops at its first failure, with what it restored before that left changed. Some things are exceptions, which
+  nothing later in the restore depends on: prompts, email addresses, vocabularies and their defaults, custom metrics,
+  test cases, flow versions and aliases, data table values and the instance's integration config. One of those that
+  can't be restored is skipped, the rest is restored, and the restore exits non-zero listing what it skipped. So on a
+  non-zero exit read the output, which says which of the two happened, and say what was and wasn't restored. Never
+  run it again blind.
 - **Into another instance, objects are matched by name,** and those of the same name there are overwritten. Some
   things don't come across: restore never claims or releases a phone number; Lex bots named in flows aren't mapped, so
   point those flows at the target's bots by hand afterwards; a Lambda function a flow calls must exist under the same
