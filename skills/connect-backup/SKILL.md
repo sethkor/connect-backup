@@ -42,8 +42,9 @@ connect-backup --instance <instance-id> backup --ndjson
 - **Only published flows** are backed up: the AWS API can't describe a flow that was never published.
 - **Other options:** `--flow-name` backs up one flow alone (into a whole backup's folder, `restore --all` passes that
   file over until the next whole backup: restore it with `--type`), `--versions` every published version of each flow
-  and module, `--flows-raw` also writes each flow's content as readable JSON (for reading and diffs: restore uses the files
-  in `flows/`), and `--bucket-owner-full-control`, with `--s3` only, is for another account's bucket that uses ACLs.
+  and module, `--flows-raw` also writes each flow's content as readable JSON (for reading and diffs: restore uses the
+  files in `flows/`), and `--bucket-owner-full-control`, with `--s3` only, is for another account's bucket that uses
+  ACLs.
 - **A backup holds user records** (names, email addresses). Keep it somewhere private, and don't paste its content, or
   a restore's output, which names users, into an issue, a commit or a chat.
 
@@ -52,10 +53,11 @@ connect-backup --instance <instance-id> backup --ndjson
 A restore changes a live contact centre: it overwrites the object it finds, and the only way back is to restore an older
 backup. Before any restore:
 
-1. **Run it with `--dry-run` first,** with the same arguments. It reads the backup and the instance, prints how each
-   object maps and each call that would change the instance, and changes nothing. Show the person what it would
-   change, and run it without `--dry-run` only once they've asked for that. A dry run can't tell that Connect would
-   refuse a call, or that the role lacks a permission the real restore needs.
+1. **Run it with `--dry-run` first,** with every other option and argument the same, or it previews another restore than
+   the one you'll run. It reads the backup and the instance, prints how each object maps and each call that would change
+   the instance, and changes nothing. Show the person what it would change, and run it without `--dry-run` only once
+   they've asked for that. A dry run can't tell that Connect would refuse a call, or that the role lacks a permission
+   the real restore needs.
 2. **Check `--instance`.** Restore writes into the instance it names. It refuses to write into another instance than
    the one the backup came from unless `--into-another-instance` is given, which is what stops a mistyped ID. Add that
    option only when copying to another instance is what was asked for, never to get past the refusal. A dry run goes
@@ -65,7 +67,7 @@ backup. Before any restore:
 ```
 connect-backup --instance <instance-id> restore --type flows --dry-run ./backups/<instance-id>/flows/Sales.json
 connect-backup --instance <instance-id> restore --type flows ./backups/<instance-id>/flows/Sales.json
-connect-backup --instance <target-id> restore --all --dry-run s3://<bucket>/<prefix>/<source-id>
+connect-backup --instance <target-id> restore --into-another-instance --all --create-missing --dry-run s3://<bucket>/<prefix>/<source-id>
 connect-backup --instance <target-id> restore --into-another-instance --all --create-missing s3://<bucket>/<prefix>/<source-id>
 ```
 
@@ -75,12 +77,11 @@ connect-backup --instance <target-id> restore --into-another-instance --all --cr
   a new object with the name you give; `--create-missing`, with `--all`, makes each object the instance has none of the
   same name for, and without it `--all` refuses, naming them all.
 - **`--all` checks everything first,** and changes nothing if an object or a reference can't be matched. After that it
-  stops at its first failure, with what it restored before that left changed. Some things are exceptions, which
-  nothing later in the restore depends on: prompts, email addresses, vocabularies and their defaults, custom metrics,
-  test cases, flow versions and aliases, data table values and the instance's integration config. One of those that
-  can't be restored is skipped, the rest is restored, and the restore exits non-zero listing what it skipped. So on a
-  non-zero exit read the output, which says which of the two happened, and say what was and wasn't restored. Never
-  run it again blind.
+  stops at its first failure, with what it restored before that left changed. Some things are exceptions: prompts,
+  email addresses, vocabularies and their defaults, custom metrics, test cases, flow versions and aliases, data table
+  values and the instance's integration config. One of those that can't be restored is skipped, the rest is restored,
+  and the restore exits non-zero listing what it skipped. So on a non-zero exit read the output, which says which of
+  the two happened, and say what was and wasn't restored. Never run it again blind.
 - **Into another instance, objects are matched by name,** and those of the same name there are overwritten. Some
   things don't come across: restore never claims or releases a phone number; Lex bots named in flows aren't mapped, so
   point those flows at the target's bots by hand afterwards; a Lambda function a flow calls must exist under the same
