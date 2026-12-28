@@ -29,6 +29,11 @@ Thanks for your interest in connect-backup.
   `roundtrip_test.go`, and the IAM actions it calls to the policies in `lambda/template.yaml` and
   `docs/iam-policy.md`. What it backs up and how it restores go in `docs/backing-up.md` and `docs/restoring.md`, and
   anything a user must change in `docs/upgrading.md`; the README stays short.
+- **The agent skill stays true:** a change that makes a line of
+  [skills/connect-backup/SKILL.md](skills/connect-backup/SKILL.md) wrong fixes it in the same pull request.
+  `cmd/skill_test.go` checks only that its command lines parse, that the options and restore types it names exist, and
+  that its header and the marketplace file are well formed: whether a sentence is true is for review. Keep it to one
+  page: `--help` and `docs/` have the rest.
 - **A backup says what it's doing through its reporter** (`reporter.go`), never `log` or `fmt`. A new type calls
   `cb.start` first, then for each item one of `cb.wrote` (its write's result), `cb.describeFailed`, `cb.skipf` or
   `cb.item`, or `cb.done` for a type with one file: they count it for the summary too. For the backup's manifest, a type
@@ -59,9 +64,10 @@ connect-backup calls, and [zizmor](https://github.com/zizmorcore/zizmor) checks 
 Go code; its findings go to the Security tab. Test coverage (the total, each package's and the 15 least-covered
 functions) is in the summary of the `test (ubuntu-latest)` job; locally, `go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1` gives the total.
 
-A pull request that changes only documentation (Markdown files, `LICENSE`, the issue forms) skips the Go steps: the
-CI jobs still run and pass, so the required checks report, but they build and test nothing (CodeQL still runs, so
-Scorecard's SAST check counts every pull request). Mixing docs with any other file runs everything.
+A pull request that changes only documentation (Markdown files outside `skills/`, `LICENSE`, the issue forms) skips
+the Go steps: the CI jobs still run and pass, so the required checks report, but they build and test nothing (CodeQL
+still runs, so Scorecard's SAST check counts every pull request). Mixing docs with any other file runs everything, and
+so does a change under `skills/`, whose page `cmd/skill_test.go` checks.
 
 The `lint` job also checks that each link within the docs leads to a file and heading that exist: on every pull request,
 a documentation-only one included, on a push to `master`, weekly, and in a release's checks, so a broken link stops a

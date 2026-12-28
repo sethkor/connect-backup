@@ -1,0 +1,14 @@
+{
+  "name": "connect-backup",
+  "description": "The connect-backup skill for Claude Code, from connect-backup's own repository",
+  "owner": {"name": "sethkor"},
+  "plugins": [
+    {
+      "name": "connect-backup",
+      "source": "./skills/connect-backup",
+      "description": "Teaches Claude to use the connect-backup CLI to back up and restore Amazon Connect instances",
+      "homepage": "https://github.com/sethkor/connect-backup",
+      "license": "MIT"
+    }
+  ]
+}
