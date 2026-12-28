@@ -21,6 +21,7 @@ A tool to back up and restore Amazon Connect instances. A backup goes to a folde
 | [IAM policy](docs/iam-policy.md) | The permissions a backup and each kind of restore need |
 | [Upgrading](docs/upgrading.md) | What to change for each version |
 | [FAQ](docs/faq.md) | The Connect console's exports, CloudFormation, saved flows, dynamic IDs |
+| [Agent skill](skills/connect-backup/SKILL.md) | One page for AI coding tools: the commands, and what to check before a restore ([installing it](#using-connect-backup-with-ai-tools)) |
 
 ## Install
 **Mac or Linux** (amd64 or arm64), with [Homebrew](https://brew.sh/):
@@ -150,6 +151,28 @@ What to change for each version, and how to upgrade a deployed Lambda: [Upgradin
 Common questions are in the [FAQ](docs/faq.md). Found a bug, or want a feature? [Open an
 issue](https://github.com/sethkor/connect-backup/issues). For provisioning Lex bots from YAML or JSON, see
 [Lexbelt](https://github.com/sethkor/lexbelt).
+
+## Using connect-backup with AI tools
+
+AI coding tools don't know connect-backup, so they guess at its options, or run a restore without looking at what it
+would change. The skill in [skills/connect-backup](skills/connect-backup/SKILL.md) tells them when to use it, the
+commands, and what to check before a restore: a dry run first, the instance it writes into, and the options that
+remove or overwrite more. It's one page in the [Agent Skills](https://agentskills.io) format; connect-backup itself is
+installed separately ([Install](#install)).
+
+In Claude Code:
+
+```
+/plugin marketplace add sethkor/connect-backup
+/plugin install connect-backup@connect-backup
+```
+
+To update it, run `/plugin marketplace update connect-backup`, then `claude plugin update connect-backup@connect-backup`
+in a shell. For another tool that reads Agent Skills, copy the `skills/connect-backup` folder to where that tool looks
+for them.
+
+It's advice to a model, not a safeguard: what a tool can do to your instance is up to the credentials you give it, so
+give it [only the permissions it needs](docs/iam-policy.md). A role that can only back up can't restore.
 
 ## Contributing and security
 

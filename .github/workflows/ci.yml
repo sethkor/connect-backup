@@ -3,10 +3,10 @@
 # the job summary), golangci-lint, and govulncheck for known vulnerabilities in the code paths connect-backup actually
 # calls. govulncheck reads the Go vulnerability database, so the workflow also runs weekly: a new advisory can turn an
 # unchanged tree red.
-# A pull request that changes only documentation (the changes job's list) skips the Go steps: its jobs still run and
-# pass, so the required checks report, but each says "docs only" and does nothing else, except that lint still checks
-# that the links within the docs resolve. Every other event, and any pull request touching anything else, runs
-# everything; so does a pull request whose changes job fails.
+# A pull request that changes only documentation (the changes job's list, which leaves out skills/) skips the Go
+# steps: its jobs still run and pass, so the required checks report, but each says "docs only" and does nothing else,
+# except that lint still checks that the links within the docs resolve. Every other event, and any pull request
+# touching anything else, runs everything; so does a pull request whose changes job fails.
 # No secrets and a read-only token: pull requests from forks run here too, so nothing in this file may need more
 # (never pull_request_target). GitHub-hosted runners only: a public repository must have no self-hosted runner at
 # all, since a fork's pull request could name one itself. Self-contained: no reusable workflows from other
@@ -33,7 +33,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Whether the Go checks need to run: "false" only for a pull request whose every changed file is documentation.
+  # Whether the Go checks need to run: "false" only for a pull request whose every changed file is documentation
+  # outside skills/.
   # The jobs below skip their steps, not themselves: a skipped matrix job reports under its unexpanded name, never as
   # the required "test (ubuntu-latest)", so the pull request would wait forever. They run even if this job fails
   # (!cancelled()), and then run everything, since its output is empty rather than "false".
@@ -60,8 +61,10 @@ jobs:
           # x.md still lists its old name and runs everything
           files=$(git diff --no-renames --name-only HEAD^1 HEAD)
           printf 'Changed files:\n%s\n' "$files"
-          # Documentation: Markdown anywhere, LICENSE, and the issue forms (zizmor still checks .github/)
-          if [ -n "$files" ] && ! grep -qvE '\.md$|^LICENSE$|^\.github/ISSUE_TEMPLATE/' <<<"$files"; then
+          # Documentation: Markdown anywhere but skills/, LICENSE, and the issue forms (zizmor still checks .github/).
+          # skills/ counts as code: cmd/skill_test.go checks the skill's commands, options and types against the CLI's.
+          if [ -n "$files" ] && ! grep -qE '^skills/' <<<"$files" &&
+            ! grep -qvE '\.md$|^LICENSE$|^\.github/ISSUE_TEMPLATE/' <<<"$files"; then
             echo "Documentation only: the Go checks are skipped"
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
