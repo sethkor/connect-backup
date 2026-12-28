@@ -175,7 +175,10 @@ func TestSkillRestoreTypes(t *testing.T) {
 }
 
 // The skill's header is what the Agent Skills format asks for (https://agentskills.io/specification), and the Claude
-// Code marketplace file points at the skill's folder.
+// Code marketplace file points at the skill's folder. That folder is the whole plugin: Claude Code loads a plugin with
+// SKILL.md at its root, no skills/ folder and no skills key as a single skill, and needs no plugin.json, as the entry
+// is its manifest (https://code.claude.com/docs/en/plugins-reference, "Standard layout" and "Marketplace entries and
+// the manifest"). So the entry must have no skills key, and the folder no skills/ of its own.
 func TestSkillPackaging(t *testing.T) {
 	text, opened := strings.CutPrefix(readRootFile(t, skillFile), "---\n")
 	header, _, ok := strings.Cut(text, "\n---\n")
@@ -199,12 +202,21 @@ func TestSkillPackaging(t *testing.T) {
 	}
 
 	var market struct {
-		Plugins []struct{ Name, Source string }
+		Plugins []struct {
+			Name, Source string
+			Skills       json.RawMessage
+		}
 	}
 	if err := json.Unmarshal([]byte(readRootFile(t, marketplaceFile)), &market); err != nil {
 		t.Fatal(err)
 	}
 	if len(market.Plugins) != 1 || market.Plugins[0].Source != "./"+dir {
-		t.Errorf("%s's plugins are %+v, not the skill's folder alone", marketplaceFile, market.Plugins)
+		t.Fatalf("%s's plugins are %+v, not the skill's folder alone", marketplaceFile, market.Plugins)
+	}
+	if market.Plugins[0].Skills != nil {
+		t.Errorf("%s's entry has a skills key: without one, the folder's SKILL.md loads as its single skill", marketplaceFile)
+	}
+	if _, err := os.Stat("../" + dir + "/skills"); err == nil {
+		t.Errorf("%s has a skills folder: with one, Claude Code doesn't load its SKILL.md as the plugin's single skill", dir)
 	}
 }
