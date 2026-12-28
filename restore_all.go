@@ -175,6 +175,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if err := cr.checkManifest(ctx, m); err != nil {
 		return err
 	}
+	if err := cr.checkHierarchy(ctx, m); err != nil {
+		return err
+	}
 	if err := cr.checkMissing(ctx, m); err != nil {
 		return err
 	}
@@ -222,6 +225,35 @@ func (m *mapper) skip(err error) {
 	} else {
 		log.Printf("skipped: %v", err)
 	}
+}
+
+// checkHierarchy refuses hierarchy group files beside a structure with no levels: they're an earlier backup's, of groups
+// since deleted, and Connect can't make a group without its level. It's before checkMissing, whose advice to make the
+// groups would be wrong.
+func (cr *ConnectRestore) checkHierarchy(ctx context.Context, m *mapper) error {
+	if !m.hasCommon(UserHierarchyStructure) {
+		return nil
+	}
+	source := joinSource(m.root, filepathOf(hierarchyStructureFile)...)
+	var s types.HierarchyStructure
+	if err := cr.readJSON(ctx, source, &s); err != nil {
+		if isNotFound(err) {
+			return nil // no hierarchy in the backup
+		}
+		return err
+	}
+	if s != (types.HierarchyStructure{}) {
+		return nil
+	}
+	groups, err := m.sourceIndex(ctx, UserHierarchyGroups)
+	if err != nil {
+		return err
+	}
+	if n := len(groups.list); n > 0 {
+		return fmt.Errorf("the backup's hierarchy structure %s has no levels, so its %d files in %s/ are from an earlier "+
+			"backup: delete them, then restore again", source, n, UserHierarchyGroups)
+	}
+	return nil
 }
 
 // checkMissing refuses, without CreateMissing, a backup holding objects the instance has no match for, naming them all,
@@ -321,11 +353,13 @@ var integrationSteps = map[ConnectElement]bool{StorageConfigs: true, ApprovedOri
 // sameInstanceOnly are the integration config types a whole-backup restore restores only into the instance the backup
 // came from: storage configs would point another instance at the backed-up instance's buckets and streams, and
 // approved origins and security keys would let the backed-up instance's web sites embed it, and the tokens signed
-// with its keys in
-var sameInstanceOnly = map[ConnectElement]bool{StorageConfigs: true, ApprovedOrigins: true, SecurityKeys: true}
+// with its keys in, and integration associations would join it to the backed-up instance's Customer Profiles, Cases or
+// Wisdom domain
+var sameInstanceOnly = map[ConnectElement]bool{StorageConfigs: true, ApprovedOrigins: true, SecurityKeys: true,
+	IntegrationAssociations: true}
 
 // integrationStep restores one integration config file of the backup: a backup taken before it was backed up has none,
-// and is passed over. Storage configs, approved origins and security keys go only into the instance the backup came
+// and is passed over. Storage configs, approved origins, security keys and integration associations go only into the instance the backup came
 // from (sameInstanceOnly): into another, they're restored only on request (restore --type <type>).
 func (cr *ConnectRestore) integrationStep(ctx context.Context, m *mapper, element ConnectElement) error {
 	// m.source.id is empty where the backup doesn't say which instance it came from: these aren't restored then
@@ -387,16 +421,7 @@ func (cr *ConnectRestore) backupStep(ctx context.Context, m *mapper, step backup
 		}
 		if s == (types.HierarchyStructure{}) {
 			// The instance had no hierarchy: Connect gives it a structure with no levels. One the target has is left as it is.
-			// Group files are then an earlier backup's, of groups since deleted, and Connect can't make a group without its
-			// level: that's refused here, in the check pass, rather than partway.
-			groups, err := m.sourceIndex(ctx, UserHierarchyGroups)
-			if err != nil {
-				return err
-			}
-			if n := len(groups.list); n > 0 {
-				return fmt.Errorf("the backup's hierarchy structure %s has no levels, so its %d files in %s/ are from an earlier "+
-					"backup: delete them, then restore again", source, n, UserHierarchyGroups)
-			}
+			// checkHierarchy has refused group files beside it.
 			m.say("%s: not restored, as the backed-up instance had no hierarchy", step.element)
 			return nil
 		}

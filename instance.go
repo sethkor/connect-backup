@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -137,9 +138,11 @@ func errAlreadyDone(err error, wantGone bool) bool {
 // by key: it associates each backed-up one Connect doesn't list. Each listed one the backup doesn't hold (an extra,
 // added since the backup) is kept, and logged, unless cr.RemoveExtras (restore --remove-extras) is set: then it's
 // disassociated, after the associations, so the instance ends exactly as backed up. One that fails is logged and the
-// rest still go ahead; every failure is returned.
-func restoreAssociations[T any](cr *ConnectRestore, what string, backedUp, current []T, key func(T) string,
-	associate, disassociate func(T) error) error {
+// rest still go ahead; every failure is returned. An associate Connect answers with a conflict is there already only if
+// list, which lists the instance's again, now has it: a conflict may as well be another change under way. No extra is
+// disassociated after an errNotAdded, which would leave a traffic distribution group with fewer agents than either.
+func restoreAssociations[T any](cr *ConnectRestore, what string, backedUp, current []T, list func() ([]T, error),
+	key func(T) string, associate, disassociate func(T) error) error {
 	have := map[string]bool{}
 	for _, c := range current {
 		have[key(c)] = true
@@ -153,10 +156,25 @@ func restoreAssociations[T any](cr *ConnectRestore, what string, backedUp, curre
 			continue
 		}
 		cr.progressf("Associating %s %s", what, k)
-		if err := associate(b); err != nil && !errAlreadyDone(err, false) {
+		err := associate(b)
+		var conflict *types.ResourceConflictException
+		if errors.As(err, &conflict) {
+			now, listErr := list()
+			if listErr != nil {
+				err = errors.Join(err, fmt.Errorf("could not check whether it's there already: %w", listErr))
+			} else if slices.ContainsFunc(now, func(c T) bool { return key(c) == k }) {
+				err = nil
+			}
+		} else if errAlreadyDone(err, false) {
+			err = nil
+		}
+		if err != nil {
 			log.Printf("Warning: could not associate %s %s: %v", what, k, err)
 			errs = append(errs, fmt.Errorf("could not associate %s %s: %w", what, k, err))
 		}
+	}
+	if err := errors.Join(errs...); errors.Is(err, errNotAdded) {
+		return err
 	}
 	for _, c := range current {
 		k := key(c)
@@ -251,16 +269,20 @@ func (cr *ConnectRestore) restoreLambdas(ctx context.Context) error {
 		backedUp[i] = aws.ToString(cr.associationRestoreRef(aws.String(f)))
 	}
 	svc := cr.connectAPI()
-	var current []string
-	err := eachPage(ctx, connect.NewListLambdaFunctionsPaginator(svc, &connect.ListLambdaFunctionsInput{
-		InstanceId: cr.ConnectInstanceId,
-	}), func(o *connect.ListLambdaFunctionsOutput) {
-		current = append(current, o.LambdaFunctions...)
-	})
+	list := func() ([]string, error) {
+		var all []string
+		err := eachPage(ctx, connect.NewListLambdaFunctionsPaginator(svc, &connect.ListLambdaFunctionsInput{
+			InstanceId: cr.ConnectInstanceId,
+		}), func(o *connect.ListLambdaFunctionsOutput) {
+			all = append(all, o.LambdaFunctions...)
+		})
+		return all, err
+	}
+	current, err := list()
 	if err != nil {
 		return fmt.Errorf("could not list Lambda functions: %w", err)
 	}
-	return restoreAssociations(cr, "Lambda function", backedUp, current, func(f string) string { return f },
+	return restoreAssociations(cr, "Lambda function", backedUp, current, list, func(f string) string { return f },
 		func(f string) error {
 			_, err := svc.AssociateLambdaFunction(ctx, &connect.AssociateLambdaFunctionInput{
 				InstanceId: cr.ConnectInstanceId, FunctionArn: aws.String(f),
@@ -288,16 +310,20 @@ func (cr *ConnectRestore) restoreLexBots(ctx context.Context) error {
 		backedUp[i].Name = cr.associationRestoreRef(b.Name)
 	}
 	svc := cr.connectAPI()
-	var current []types.LexBot
-	err := eachPage(ctx, connect.NewListLexBotsPaginator(svc, &connect.ListLexBotsInput{
-		InstanceId: cr.ConnectInstanceId,
-	}), func(o *connect.ListLexBotsOutput) {
-		current = append(current, o.LexBots...)
-	})
+	list := func() ([]types.LexBot, error) {
+		var all []types.LexBot
+		err := eachPage(ctx, connect.NewListLexBotsPaginator(svc, &connect.ListLexBotsInput{
+			InstanceId: cr.ConnectInstanceId,
+		}), func(o *connect.ListLexBotsOutput) {
+			all = append(all, o.LexBots...)
+		})
+		return all, err
+	}
+	current, err := list()
 	if err != nil {
 		return fmt.Errorf("could not list Lex bots: %w", err)
 	}
-	return restoreAssociations(cr, "Lex V1 bot", backedUp, current,
+	return restoreAssociations(cr, "Lex V1 bot", backedUp, current, list,
 		func(b types.LexBot) string { return aws.ToString(b.Name) + " in " + aws.ToString(b.LexRegion) },
 		func(b types.LexBot) error {
 			_, err := svc.AssociateLexBot(ctx, &connect.AssociateLexBotInput{
@@ -326,20 +352,24 @@ func (cr *ConnectRestore) restoreLexV2Bots(ctx context.Context) error {
 		backedUp[i].AliasArn = cr.associationRestoreRef(b.AliasArn)
 	}
 	svc := cr.connectAPI()
-	var current []types.LexV2Bot
-	err := eachPage(ctx, connect.NewListBotsPaginator(svc, &connect.ListBotsInput{
-		InstanceId: cr.ConnectInstanceId, LexVersion: types.LexVersionV2,
-	}), func(o *connect.ListBotsOutput) {
-		for _, v := range o.LexBots {
-			if v.LexV2Bot != nil {
-				current = append(current, *v.LexV2Bot)
+	list := func() ([]types.LexV2Bot, error) {
+		var all []types.LexV2Bot
+		err := eachPage(ctx, connect.NewListBotsPaginator(svc, &connect.ListBotsInput{
+			InstanceId: cr.ConnectInstanceId, LexVersion: types.LexVersionV2,
+		}), func(o *connect.ListBotsOutput) {
+			for _, v := range o.LexBots {
+				if v.LexV2Bot != nil {
+					all = append(all, *v.LexV2Bot)
+				}
 			}
-		}
-	})
+		})
+		return all, err
+	}
+	current, err := list()
 	if err != nil {
 		return fmt.Errorf("could not list Lex V2 bots: %w", err)
 	}
-	return restoreAssociations(cr, "Lex V2 bot", backedUp, current,
+	return restoreAssociations(cr, "Lex V2 bot", backedUp, current, list,
 		func(b types.LexV2Bot) string { return aws.ToString(b.AliasArn) },
 		func(b types.LexV2Bot) error {
 			_, err := svc.AssociateBot(ctx, &connect.AssociateBotInput{

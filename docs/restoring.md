@@ -125,7 +125,10 @@ the flag. Any other failure to read it refuses the restore.
   phone number by the number and an email address by the address. In flow and module content, every ARN of the backed-up instance's objects is rewritten
   to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
   function's in the backup's account and Region to the function of the same name in the target's account and Region,
-  which must be associated with the target. ARNs in other accounts and dynamic values are left as they are.
+  which must be associated with the target. ARNs in other accounts and dynamic values are left as they are. An ARN of the
+  backed-up instance's whose ID isn't one Connect gives (`.../queue/my-queue`) can't be matched, so it's refused, but not one
+  worked out as the flow runs (with `$`, `*` or `{{...}}` in its ID). Rules, task templates, metrics, test cases and
+  data tables have their ARNs mapped the same way.
   A flow or module named with a version number or an alias (`<flow>:2`, `<flow>:<alias ID>`) is mapped to the target
   flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
 
@@ -154,10 +157,12 @@ conditions name flows, users, forms, extraction definitions, queues and task tem
 name views, and which are assigned to users and routing profiles), with `--data-table-values` the data tables' values, then the security profiles whole, and last phone numbers, each routed to its flow once the flows are
 published (a number the target hasn't claimed is skipped, named by its ID), and the vocabularies and each language's
 default. It first makes the email addresses the target lacks, then restores the instance's integration config in `common/` (a file the backup lacks is passed over), but
-for the storage configs, approved origins and security keys when the target is another instance, or the backup doesn't
-say which it came from: storage configs would point it at the backed-up instance's buckets and streams, and origins and
-keys would let the backed-up instance's web sites embed it, so each is skipped, logged, and restored there only with
-`--type instance-storage-configs`, `--type approved-origins` or `--type security-keys`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
+for the storage configs, approved origins, security keys and integration associations when the target is another
+instance, or the backup doesn't say which it came from: storage configs would point it at the backed-up instance's
+buckets and streams, origins and keys would let the backed-up instance's web sites embed it, and integration associations
+would join it to the backed-up instance's Customer Profiles, Cases or Wisdom domain, so each is skipped, logged, and
+restored there only with `--type instance-storage-configs`, `--type approved-origins`, `--type security-keys` or `--type
+integration-associations`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Nor traffic
 distribution groups or notifications, which it logs that it leaves alone ([why](#how-are-traffic-distribution-groups-restored), and
 [for notifications](#how-are-notifications-restored)). Flows the target doesn't have are first made saved, not
@@ -246,10 +251,18 @@ backup, not a lone copy of the profile's file. Restore reads both before it chan
 queues, associates those the backup holds that it doesn't have and updates the priority and delay of the rest; queues
 added since the backup are left.
 
+## How are flows restored?
+In place, by the flow's ID (in another instance, by its name), restore puts back its content and tags, and publishes it. The flow keeps the name, description
+and state (active or archived) it has now: change those in Connect, or use `--create` to make a new flow from the backup,
+archived if the backup's is. Connect refuses any change to an archived flow, so restore makes it active first, and archives it
+again once it's restored or if that fails: calls can reach it in between.
+
 ## How are flow modules restored?
 From a module's file in `flows-module/`; a file that isn't a module's (a flow's, say) is refused before any change. In
 place, by the module's ID, restore puts back its name, description and state (active or archived) with
-`UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. A module
+`UpdateContactFlowModuleMetadata`, and its content and settings with `UpdateContactFlowModuleContent`. Connect refuses
+any change to a module that's archived, so restore makes it active first, and archives it last if the backup's is, or if the
+restore fails: flows can use it in between. A module
 backed up with no description or settings keeps the ones it has. With `--create` it makes a new module with the
 backup's content, description, settings and external invocation setting, archived if the backup is. The external
 invocation setting isn't restored in place (Connect has no call to change it). Its versions and aliases are restored
@@ -601,8 +614,8 @@ of the backup is restored, and the restore exits non-zero naming it, as for prom
   replaces the instance's config of the same storage type (S3, Kinesis stream, Firehose), or is associated where there's
   none. Switching a resource type to another storage type (contact trace records from a Kinesis stream to Firehose,
   say) is left to the console: Connect may refuse the second config. A Kinesis video stream config that differs is
-  skipped, logged: Connect lists its prefix with the instance's alias added and adds it again to a prefix it's given,
-  so it can't be sent back unchanged. A config the backup doesn't hold is never disassociated, `--remove-extras` or not:
+  left, with the rest restored, and the restore exits non-zero saying so: Connect lists its prefix with the instance's
+  alias added and adds it again to a prefix it's given, so it can't be sent back unchanged. A config the backup doesn't hold is never disassociated, `--remove-extras` or not:
   that would stop recordings or records being kept. **The buckets and streams must exist first:** before any change,
   restore checks each bucket, Kinesis stream and Firehose stream a change names (`HeadBucket`, `DescribeStreamSummary`,
   `DescribeDeliveryStream`), and refuses the restore, naming every one that doesn't exist. A check that can't tell
@@ -618,7 +631,7 @@ prompt restored over is the one of its name there. If a prompt's audio has chang
 files are there: restore uses the one the manifest gives. Where the manifest doesn't name it (the last backup couldn't
 download the audio), where there's no manifest, or with `--include-older-files`, it uses the one written last, and of two of
 the same time the `.wav`. That's a guess: copying a folder can lose the times, and a backup to S3 doesn't write audio again
-that's already there. Backing up again with v0.16.0 or later records which it is.
+that's already there, so restore says which file it used. Backing up again with v0.16.0 or later records which it is.
 
 Connect takes a prompt's audio only from S3. The `CreatePrompt` API reference describes `S3Uri` as "The URI for the
 S3 bucket where the prompt is stored. You can provide S3 pre-signed URLs returned by the GetPromptFile API instead of
@@ -683,8 +696,9 @@ Region they were moved away from. Restore each group's file from `traffic-distri
   refused, `UPDATE_IN_PROGRESS` included, which is temporary: try again later. Its name, description and tags aren't restored.
 - **Agents first.** Those the group lacks are associated, before any calls move. One added since the backup is kept, and
   logged; `--remove-extras` takes it out. In another instance they're matched by username, and one with no match
-  refuses the restore. One Connect refuses (a deleted user, say) is logged, the rest and the distribution are still
-  restored, and the restore exits non-zero.
+  refuses the restore. If Connect won't add one, the rest are still added, the distribution is left as it is, so no calls
+  move to a group without its agents, and the restore exits non-zero: run it again. One deleted since the backup can't be
+  added at all, so the distribution is still restored, and the restore exits non-zero.
 - **Then the distribution**, if it differs: each Region's share of the calls and of the agents, and for the default group
   which Regions take sign-ins and queued callbacks (Connect lets no other group set those). The group must be between the
   same two Regions as the backup's, or the restore is refused.
@@ -709,7 +723,8 @@ fonts; its images; its pages; who it's assigned to; who can see it; then its tag
 - **Everything it names is matched first.** In another instance, each page's view and each assigned user and routing
   profile is the one of the same name there. In a page's `InputData`, the ARNs and the IDs on their own of backed-up
   objects are mapped too. One that can't be matched, an ID the backup doesn't know included, refuses the restore before
-  anything changes. A page showing one of Connect's own views shows the same one there.
+  anything changes. Another service's ARN (a Cases domain's, say) is left as backed up, with no warning. A page showing
+  one of Connect's own views shows the same one there.
 - **No one is shown a half-restored workspace.** A new one is hidden (`NONE`) as soon as it's made, and gets the backup's
   visibility last. If a part fails, the rest is still restored, but the workspace isn't shown to more people than before.
   The error says what was and wasn't restored, and the visibility it was left with, and the restore exits non-zero.
@@ -721,7 +736,9 @@ fonts; its images; its pages; who it's assigned to; who can see it; then its tag
   fails nothing else is changed.
 - **Images** are restored from the backup's copy. The links to them in the backed-up theme may be dead, so restore never
   writes them. Changing the theme's colours or fonts sends the workspace's own links back with them, unless one is signed
-  or too long. An image the backup names but doesn't hold is left as it is, with a warning.
+  or too long: Connect may then drop that image, so it's imported again, from the backup or else as the workspace has it.
+  If it can't be read first, the theme is left as it is and the restore says so. An image the backup names but doesn't
+  hold is left as it is, with a warning.
 - **Pages** are matched by name. A new workspace may already have its system pages (`HOME`, `AGENT_EXPERIENCE`): one
   that's there is updated, and one that isn't is made. A page the backup doesn't hold is kept.
 - **Assignments** the workspace lacks are added, and Connect's answer is checked for each. One the backup doesn't hold is

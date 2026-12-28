@@ -88,6 +88,10 @@ func (f *fakeConnect) ListQuickConnects(_ context.Context, _ *connect.ListQuickC
 	return &connect.ListQuickConnectsOutput{}, f.call("ListQuickConnects")
 }
 
+func (f *fakeConnect) SearchContactFlows(_ context.Context, _ *connect.SearchContactFlowsInput, _ ...func(*connect.Options)) (*connect.SearchContactFlowsOutput, error) {
+	return &connect.SearchContactFlowsOutput{}, f.call("SearchContactFlows")
+}
+
 func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
 	return &connect.ListContactFlowsOutput{ContactFlowSummaryList: []types.ContactFlowSummary{{
 		Id: aws.String(testFlowID), Name: aws.String("example-flow"),

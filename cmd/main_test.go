@@ -265,6 +265,10 @@ func (f *fakeConnect) ListPhoneNumbersV2(_ context.Context, _ *connect.ListPhone
 	return &connect.ListPhoneNumbersV2Output{}, f.call("ListPhoneNumbersV2")
 }
 
+func (f *fakeConnect) SearchContactFlows(_ context.Context, _ *connect.SearchContactFlowsInput, _ ...func(*connect.Options)) (*connect.SearchContactFlowsOutput, error) {
+	return &connect.SearchContactFlowsOutput{}, f.call("SearchContactFlows")
+}
+
 func (f *fakeConnect) ListContactFlows(_ context.Context, _ *connect.ListContactFlowsInput, _ ...func(*connect.Options)) (*connect.ListContactFlowsOutput, error) {
 	if err := f.call("ListContactFlows"); err != nil {
 		return nil, err
@@ -1098,7 +1102,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{"backup to a bad URL", []string{"backup", "--s3", "s3://bad host/"}, "invalid URL"},
 		{"the ACL without --s3", []string{"backup", "--bucket-owner-full-control"}, "applies only to a backup to S3"},
 		{"the ACL with --file", []string{"backup", "--file", t.TempDir(), "--s3", "s3://" + testBucket,
-			"--bucket-owner-full-control"}, "applies only to a backup to S3"},
+			"--bucket-owner-full-control"}, "--file and --s3 can't be used together"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

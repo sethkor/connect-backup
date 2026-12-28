@@ -227,7 +227,7 @@ func (cr *ConnectRestore) siblingSource(element ConnectElement, fileName string)
 	if bucket, key, ok := s3Object(cr.Source); ok {
 		return "s3://" + bucket + "/" + path.Join(path.Dir(path.Dir(key)), string(element), fileName)
 	}
-	return filepath.Join(filepath.Dir(filepath.Dir(cr.Source)), string(element), fileName)
+	return filepath.Join(filepath.Dir(cr.Source), "..", string(element), fileName)
 }
 
 // cleanS3Key cleans an s3:// source's key as aws-sdk-go v1 did when it cleaned the request path (path.Clean of the key
@@ -304,6 +304,19 @@ func (cr *ConnectRestore) readSource(ctx context.Context, source string) ([]byte
 	return data, cr.sourceError(source, err)
 }
 
+// maxBackupFile is the most of a backup file restore reads: far more than any backup writes, so that a file that isn't
+// one's can't fill the memory. Tests make it smaller.
+var maxBackupFile int64 = 256 << 20
+
+// readCapped is all of r, which mustn't hold more than maxBackupFile
+func readCapped(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBackupFile+1))
+	if err == nil && int64(len(data)) > maxBackupFile {
+		return nil, fmt.Errorf("it's over %d bytes, more than a backup's file holds", maxBackupFile)
+	}
+	return data, err
+}
+
 func (cr *ConnectRestore) readFile(ctx context.Context, source string) ([]byte, error) {
 	if bucket, key, ok := s3Object(source); ok {
 		key, ok = cleanS3Key(key)
@@ -317,7 +330,7 @@ func (cr *ConnectRestore) readFile(ctx context.Context, source string) ([]byte, 
 		if err != nil {
 			return nil, fmt.Errorf("could not read source %s from S3: %w", source, err)
 		}
-		data, err := io.ReadAll(result.Body)
+		data, err := readCapped(result.Body)
 		_ = result.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf("could not read source %s from S3: %w", source, err)
@@ -325,9 +338,14 @@ func (cr *ConnectRestore) readFile(ctx context.Context, source string) ([]byte, 
 		return data, nil
 	}
 
-	data, err := os.ReadFile(source)
+	f, err := os.Open(source)
 	if err != nil {
 		return nil, fmt.Errorf("could not read source from file: %w", err)
+	}
+	data, err := readCapped(f)
+	_ = f.Close()
+	if err != nil {
+		return nil, fmt.Errorf("could not read source %s from file: %w", source, err)
 	}
 	return data, nil
 }

@@ -300,6 +300,8 @@ type mapper struct {
 	// in-place pass needn't put back what's in that file again. Another file of the same object (from before it was
 	// renamed, or since) is still restored.
 	madeFrom map[string]string
+	// woken has the IDs of the target's archived flows and modules this restore has made active, until they're archived again
+	woken map[string]bool
 	// madeNow holds the target IDs of the objects this restore made (made), which a whole-backup restore's in-place
 	// pass needn't restore again
 	madeNow map[ConnectElement]map[string]bool
@@ -784,15 +786,19 @@ func (m *mapper) targetIndex(ctx context.Context, element ConnectElement) (*obje
 				}
 			})
 	case Flows:
-		err = eachPage(ctx, connect.NewListContactFlowsPaginator(m.svc, &connect.ListContactFlowsInput{InstanceId: in}),
+		err = eachPage(ctx, listFlows(m.svc, in),
 			func(o *connect.ListContactFlowsOutput) {
 				for _, v := range o.ContactFlowSummaryList {
 					x.add(objectRef{id: aws.ToString(v.Id), arn: aws.ToString(v.Arn), name: aws.ToString(v.Name),
 						own: aws.ToString(v.Name), saved: v.ContactFlowStatus == types.ContactFlowStatusSaved})
 				}
 			})
+		if onlyArchivedDenied(err) {
+			m.say("Archived flows in the instance aren't looked for, so one of them is taken as missing: %v", err)
+			err = nil
+		}
 	case FlowModules:
-		err = eachPage(ctx, connect.NewListContactFlowModulesPaginator(m.svc, &connect.ListContactFlowModulesInput{InstanceId: in}),
+		err = eachPage(ctx, listModules(m.svc, in),
 			func(o *connect.ListContactFlowModulesOutput) {
 				for _, v := range o.ContactFlowModulesSummaryList {
 					add(v.Id, v.Arn, v.Name)
@@ -1069,6 +1075,12 @@ var (
 	// the object's type and ID when it's an object's, and any version or alias after it
 	connectARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `instance/` + uuidPart +
 		`(?:/((?:[a-z-]+/)*?[a-z-]+)/` + uuidPart + `(:[0-9A-Za-z$_-]+)?)?`)
+	// otherObjectPattern is the ARN of an instance's object, whatever its ID: partition, Region, account, instance ID,
+	// type and ID
+	otherObjectPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `instance/` + uuidPart +
+		`/((?:[a-z-]+/)+)([^\s"'\\,;(){}<>/]+)`)
+	// startsUUID is an ID connectARNPattern takes
+	startsUUID = regexp.MustCompile(`^` + uuidPart)
 	// phoneARNPattern is a phone number's ARN, which isn't under an instance
 	phoneARNPattern = regexp.MustCompile(arnPart + `connect:` + arnAccount + `phone-number/` + uuidPart)
 	// lambdaARNPattern is a Lambda function's ARN: partition, Region, account, name, then any version or alias
@@ -1089,6 +1101,22 @@ func (m *mapper) mapContent(ctx context.Context, content *string) (*string, erro
 		var err error
 		if target, err = m.targetInstance(ctx); err != nil {
 			return nil, err
+		}
+	}
+	if !m.sameInstance() {
+		// An ID connectARNPattern doesn't take leaves an ARN of the target's with the source's ID in it. One that's worked
+		// out as the flow runs ($.Attributes.queue) is right in either, and so is one of Connect's own metrics, which have
+		// names, the same in every instance.
+		for _, at := range otherObjectPattern.FindAllStringIndex(*content, -1) {
+			g := otherObjectPattern.FindStringSubmatch((*content)[at[0]:at[1]])
+			// {{$.Attributes.queue}}, on its own or after what the pattern took for the ID (queue/agent/{{...}})
+			if rest := (*content)[at[1]:]; strings.HasPrefix(rest, "{{") || strings.HasPrefix(rest, "/{{") {
+				continue
+			}
+			if (g[4] == m.source.id || m.source.id == "" && g[4] == m.target.id) && !startsUUID.MatchString(g[6]) &&
+				!strings.ContainsAny(g[6], "$*") && g[5] != "metric/" {
+				errs = append(errs, fmt.Errorf("%w: %s: its ID isn't one restore can match", ErrUnmapped, g[0]))
+			}
 		}
 	}
 	mapped := connectARNPattern.ReplaceAllStringFunc(*content, func(s string) string {
@@ -1219,7 +1247,8 @@ func (cr *ConnectRestore) backupRoot() string {
 	if bucket, key, ok := s3Object(cr.Source); ok {
 		return "s3://" + bucket + "/" + path.Dir(path.Dir(key))
 	}
-	return filepath.Dir(filepath.Dir(cr.Source))
+	// Not Dir of Dir, which for a file given from inside its folder (Sales.json) is that folder
+	return filepath.Join(filepath.Dir(cr.Source), "..")
 }
 
 // joinSource is a file or folder name under a backup folder or s3:// prefix

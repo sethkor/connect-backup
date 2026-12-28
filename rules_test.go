@@ -116,9 +116,11 @@ func noSourceIDs(t *testing.T, writes []any) {
 // by ARN, and task template, by ID, its task's flow, its notification's users and its automated evaluation's form become the target's
 func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 	queueARN := testInstanceArn + "/queue/" + testQueueID
+	// The ID in another service's ARN isn't one of Connect's
+	const otherServiceARN = "arn:aws:wisdom:us-east-1:000000000000:assistant/11111111-1111-1111-1111-1111111111fe"
 	source := copyBackupWith(t, Rules, "example-rule", func(r *types.Rule) {
 		r.Function = aws.String(`{"Operands":["` + testQueueID + `","` + queueARN + `","queue:` + testQueueID + `","` +
-			testTaskTemplateID + `"]}`)
+			testTaskTemplateID + `","` + otherServiceARN + `"]}`)
 		r.Actions[1].SendNotificationAction.Exclusion = &types.NotificationRecipientType{UserIds: []string{testUserID}}
 		r.Actions = append(r.Actions, types.RuleAction{ActionType: types.ActionTypeSubmitAutoEvaluation,
 			SubmitAutoEvaluationAction: &types.SubmitAutoEvaluationActionDefinition{
@@ -139,7 +141,7 @@ func TestRestoreRuleIntoAnotherInstance(t *testing.T) {
 		t.Errorf("updated rule %s, want the target's %s", aws.ToString(in.RuleId), targetID(testRuleID))
 	}
 	want := `{"Operands":["` + targetID(testQueueID) + `","` + targetInstanceArn + "/queue/" + targetID(testQueueID) +
-		`","queue:` + targetID(testQueueID) + `","` + targetID(testTaskTemplateID) + `"]}`
+		`","queue:` + targetID(testQueueID) + `","` + targetID(testTaskTemplateID) + `","` + otherServiceARN + `"]}`
 	if got := aws.ToString(in.Function); got != want {
 		t.Errorf("rule's conditions\ngot:  %s\nwant: %s", got, want)
 	}

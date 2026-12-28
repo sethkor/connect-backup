@@ -143,6 +143,44 @@ func TestRestoreWorkspaceInPlace(t *testing.T) {
 	}
 }
 
+// TestRestoreWorkspaceKeepsOwnImage checks a new theme doesn't lose the workspace's own image where the backup doesn't hold
+// it and the link to it can't be written back: it's imported again after the theme, or the theme is left when it can't be read
+func TestRestoreWorkspaceKeepsOwnImage(t *testing.T) {
+	source := copyBackupWith(t, Workspaces, "example-workspace", func(b *workspaceBackup) {
+		b.Theme.Light.Palette = &types.WorkspaceThemePalette{Canvas: &types.PaletteCanvas{PageBackground: aws.String("#ffffff")}}
+		b.Media = nil
+	})
+	target := &fakeTarget{workspace: changedWorkspace()}
+	if _, err := restoreWorkspaceFrom(target, source, nil); err != nil {
+		t.Fatal(err)
+	}
+	theme := slices.Index(target.writeNames(), "UpdateWorkspaceTheme")
+	if theme < 0 || theme+1 == len(target.writes) {
+		t.Fatalf("calls %q, want the theme updated and an image after it", target.writeNames())
+	}
+	want := &connect.ImportWorkspaceMediaInput{InstanceId: aws.String(testInstanceID), WorkspaceId: aws.String(testWorkspaceID),
+		MediaType:   types.MediaTypeImageLogoLightFavicon,
+		MediaSource: aws.String("data:image/x-icon;base64," + base64.StdEncoding.EncodeToString([]byte(testFavicon)))}
+	if !reflect.DeepEqual(target.writes[theme+1], any(want)) {
+		t.Errorf("after the theme: %s, want %s", describeCalls(target.writes[theme+1:theme+2]), describeCalls([]any{want}))
+	}
+
+	unlisted := changedWorkspace()
+	unlisted.media = unlisted.media[:1]
+	denied := changedWorkspace()
+	denied.errs = map[string]error{"ListWorkspaceMedia": errBoom}
+	for name, w := range map[string]fakeTargetWorkspace{"not listed": unlisted, "can't be listed": denied} {
+		target := &fakeTarget{workspace: w}
+		_, err := restoreWorkspaceFrom(target, source, nil)
+		if err == nil || !strings.Contains(err.Error(), "its theme is left as it is") {
+			t.Errorf("%s: Restore() = %v, want the theme left", name, err)
+		}
+		if slices.Contains(target.writeNames(), "UpdateWorkspaceTheme") {
+			t.Errorf("%s: the theme was updated: %q", name, target.writeNames())
+		}
+	}
+}
+
 // TestRestoreWorkspaceAssignedToNoOne keeps who a workspace is assigned to when the backup has no one, and says so
 func TestRestoreWorkspaceAssignedToNoOne(t *testing.T) {
 	target := &fakeTarget{workspace: restoredWorkspace()}
@@ -314,8 +352,10 @@ func TestRestoreWorkspaceAssignedAlready(t *testing.T) {
 // TestRestoreWorkspacePageThere updates a page Connect says is there, though it didn't list it, and gives both errors
 // when that fails too
 func TestRestoreWorkspacePageThere(t *testing.T) {
-	conflict := &types.DuplicateResourceException{Message: aws.String("there already")}
-	for _, fails := range []error{nil, errBoom} {
+	there := aws.String("there already")
+	for _, tt := range []struct{ conflict, fails error }{{&types.DuplicateResourceException{Message: there}, nil},
+		{&types.DuplicateResourceException{Message: there}, errBoom}, {&types.ResourceConflictException{Message: there}, nil}} {
+		conflict, fails := tt.conflict, tt.fails
 		target := &fakeTarget{workspace: restoredWorkspace()}
 		target.workspace.pages = testWorkspacePages()[:1]
 		target.workspace.errs = map[string]error{"CreateWorkspacePage": conflict, "UpdateWorkspacePage": fails}
@@ -388,10 +428,12 @@ var workspaceNames = []ConnectElement{Workspaces, Views, Users, RoutingProfiles,
 // TestRestoreWorkspaceIntoAnotherInstance maps each page's view, one of Connect's own among them, the ARN and the ID in
 // its InputData, and who the workspace is assigned to
 func TestRestoreWorkspaceIntoAnotherInstance(t *testing.T) {
+	const otherServiceARN = "arn:aws:cases:us-east-1:000000000000:domain/11111111-1111-1111-1111-1111111111fe"
 	target := targetFrom(t, append(slices.Clone(workspaceNames), DataTables, Metrics)...)
 	source := copyBackupWith(t, Workspaces, "example-workspace", func(b *workspaceBackup) {
 		b.Pages[0].ResourceArn = aws.String("arn:aws:connect:us-east-1:aws:view/example-managed")
-		b.Pages[1].InputData = aws.String(`{"queue":"` + testInstanceArn + "/queue/" + testQueueID + `","user":"` + testUserID + `","table":"` + testDataTableID + `","metric":"` + testEditedMetricID + `"}`)
+		b.Pages[1].InputData = aws.String(`{"queue":"` + testInstanceArn + "/queue/" + testQueueID + `","user":"` + testUserID + `","table":"` + testDataTableID + `","metric":"` + testEditedMetricID +
+			`","domain":"` + otherServiceARN + `"}`)
 	})
 	if _, err := restoreWorkspaceFrom(target, source, intoTarget); err != nil {
 		t.Fatal(err)
@@ -420,7 +462,7 @@ func TestRestoreWorkspaceIntoAnotherInstance(t *testing.T) {
 		t.Errorf("the page shows %s, want %s", aws.ToString(page.ResourceArn), want)
 	}
 	if want := `{"queue":"` + targetInstanceArn + "/queue/" + targetID(testQueueID) + `","user":"` + targetID(testUserID) +
-		`","table":"` + targetID(testDataTableID) + `","metric":"` + targetID(testEditedMetricID) + `"}`; aws.ToString(page.InputData) != want {
+		`","table":"` + targetID(testDataTableID) + `","metric":"` + targetID(testEditedMetricID) + `","domain":"` + otherServiceARN + `"}`; aws.ToString(page.InputData) != want {
 		t.Errorf("the page's InputData is %s, want %s", aws.ToString(page.InputData), want)
 	}
 }

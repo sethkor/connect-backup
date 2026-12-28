@@ -273,12 +273,10 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			IntoAnotherInstance:    *c.intoAnother,
 			RestoreDataTableValues: *c.tableValues,
 		}
-		if *c.republish || *c.createMissing {
-			// Ctrl-C ends the restore once a flow with an old version's content has its current content back
-			var stop context.CancelFunc
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-			defer stop()
-		}
+		// Ctrl-C ends the restore once a flow with an old version's content has its current content back, and an archived
+		// flow or module that was made active to be restored is archived again
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		if *c.all {
 			return cr.RestoreBackup(ctx)
 		}
@@ -386,18 +384,19 @@ func renameFlows(ctx context.Context, svc connect_backup.ConnectAPI, instanceID 
 	return cb.ApplyRenameFlows(ctx, renames)
 }
 
-// checkBackupFlags refuses --bucket-owner-full-control unless the backup goes to S3 (--s3): no ACL applies to a file or to stdout, so the flag would be silently ignored. --ndjson is refused with
-// either: it's how a backup to stdout is written. --file and --s3 are refused together, and an --s3 that names no bucket
+// checkBackupFlags refuses backup flags that don't go together: --file with --s3, as a backup goes to one place;
+// --bucket-owner-full-control without --s3, as no ACL applies to a file or to stdout, so it would be ignored; and --ndjson
+// with either of --file and --s3, as it's how a backup to stdout is written. It also refuses an --s3 that names no bucket
 // here, before the instance is read rather than at the first object put.
 func checkBackupFlags(file string, s3 *url.URL, bucketOwnerFullControl, ndjson bool) error {
 	if ndjson && (s3 != nil || file != "") {
 		return errors.New("--ndjson applies only to a backup to stdout: use it without --file and --s3")
 	}
-	if bucketOwnerFullControl && (s3 == nil || file != "") {
-		return errors.New("--bucket-owner-full-control applies only to a backup to S3: use it with --s3 and without --file")
-	}
 	if s3 != nil && file != "" {
 		return errors.New("--file and --s3 can't be used together: back up to one, then the other")
+	}
+	if bucketOwnerFullControl && s3 == nil {
+		return errors.New("--bucket-owner-full-control applies only to a backup to S3: use it with --s3 and without --file")
 	}
 	if s3 != nil && (s3.Scheme != "s3" || s3.Host == "") {
 		return fmt.Errorf("--s3 %q isn't an S3 URL: give s3://<bucket>, or s3://<bucket>/<prefix>", s3)

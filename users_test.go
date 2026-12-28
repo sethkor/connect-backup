@@ -296,17 +296,25 @@ func TestDryRunRedactsUserData(t *testing.T) {
 	if _, err := d.UpdateUserConfig(ctx, &connect.UpdateUserConfigInput{PhoneNumberConfigs: numbers}); err != nil {
 		t.Fatal(err)
 	}
+	quick := &types.QuickConnectConfig{QuickConnectType: types.QuickConnectTypePhoneNumber,
+		PhoneConfig: &types.PhoneNumberQuickConnectConfig{PhoneNumber: aws.String("+15555550102")}}
+	if _, err := d.CreateQuickConnect(ctx, &connect.CreateQuickConnectInput{QuickConnectConfig: quick}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.UpdateQuickConnectConfig(ctx, &connect.UpdateQuickConnectConfigInput{QuickConnectConfig: quick}); err != nil {
+		t.Fatal(err)
+	}
 	for _, secret := range []string{"Secret", "secret", "+1555555"} {
 		if strings.Contains(out.String(), secret) {
 			t.Errorf("dry run printed %q:\n%s", secret, out.String())
 		}
 	}
-	if n := strings.Count(out.String(), redacted); n != 14 {
-		t.Errorf("%d fields redacted, want 14 (5 identity fields twice, each desk phone twice):\n%s", n, out.String())
+	if n := strings.Count(out.String(), redacted); n != 16 {
+		t.Errorf("%d fields redacted, want 16 (5 identity fields, each desk phone and the quick connect's number, all twice):\n%s", n, out.String())
 	}
 	// The caller's input is left as it was
 	if aws.ToString(identity.FirstName) != "Secretfirst" || aws.ToString(phone.DeskPhoneNumber) != "+15555550100" ||
-		aws.ToString(numbers[0].PhoneNumber) != "+15555550101" {
+		aws.ToString(numbers[0].PhoneNumber) != "+15555550101" || aws.ToString(quick.PhoneConfig.PhoneNumber) != "+15555550102" {
 		t.Error("the dry run changed the call's input")
 	}
 }

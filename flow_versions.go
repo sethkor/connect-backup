@@ -151,7 +151,7 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 	calls := cb.flowVersionCalls()
 	var errs []error
 	var pass versionsPass
-	pages := connect.NewListContactFlowsPaginator(cb.Svc, &connect.ListContactFlowsInput{InstanceId: cb.ConnectInstance.Id})
+	pages := listFlows(cb.Svc, cb.ConnectInstance.Id)
 	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowsOutput]{pages, &pass.denied}, func(o *connect.ListContactFlowsOutput) {
 		for _, v := range o.ContactFlowSummaryList {
 			if pass.denied {
@@ -163,6 +163,9 @@ func (cb ConnectBackup) backupFlowVersions(ctx context.Context) error {
 	if err == nil && pass.denied {
 		return errors.Join(errs...) // not every one was tried
 	}
+	if onlyArchivedDenied(err) { // the backup of the flows has said so
+		err = nil
+	}
 	return errors.Join(append(errs, cb.listed(FlowVersions, err, "list flows for their versions"))...)
 }
 
@@ -172,7 +175,7 @@ func (cb ConnectBackup) backupFlowModuleVersions(ctx context.Context) error {
 	calls := cb.flowModuleVersionCalls()
 	var errs []error
 	var pass versionsPass
-	pages := connect.NewListContactFlowModulesPaginator(cb.Svc, &connect.ListContactFlowModulesInput{InstanceId: cb.ConnectInstance.Id})
+	pages := listModules(cb.Svc, cb.ConnectInstance.Id)
 	err := eachPage(ctx, pagesUntil[*connect.ListContactFlowModulesOutput]{pages, &pass.denied}, func(o *connect.ListContactFlowModulesOutput) {
 		for _, v := range o.ContactFlowModulesSummaryList {
 			if pass.denied {

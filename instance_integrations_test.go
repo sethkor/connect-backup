@@ -419,11 +419,16 @@ func TestRestoreStorageConfigsRefusesMissingBucket(t *testing.T) {
 	data := storageData(t, map[types.InstanceStorageResourceType][]types.InstanceStorageConfig{
 		types.InstanceStorageResourceTypeChatTranscripts: {s3Storage(testBucket, "restored/ChatTranscripts")},
 		types.InstanceStorageResourceTypeCallRecordings:  {s3Storage(testMissingBucket, "restored/CallRecordings")},
+		types.InstanceStorageResourceTypeMediaStreams: {{StorageType: types.StorageTypeKinesisVideoStream,
+			KinesisVideoStreamConfig: &types.KinesisVideoStreamConfig{Prefix: aws.String("example-other")}}},
 	})
 	dst := &fakeConnect{}
 	err := restoreIntegration(t, StorageConfigs, data, dst, testInstanceID, false)
 	if err == nil || !strings.Contains(err.Error(), testMissingBucket) || !strings.Contains(err.Error(), "CALL_RECORDINGS") {
 		t.Errorf("Restore() = %v, want an error naming %s and its resource type", err, testMissingBucket)
+	}
+	if err != nil && !strings.Contains(err.Error(), "video stream prefix") {
+		t.Errorf("Restore() = %v, want it to name the video stream config too", err)
 	}
 	checkCalls(t, "missing bucket", dst.calls, nil)
 }
@@ -524,7 +529,7 @@ func init() {
 }
 
 // TestRestoreStorageConfigsSkipsVideoStream checks a Kinesis video stream config that differs from the instance's is
-// skipped, not sent: Connect adds the instance's alias to the prefix it's given, so the backed-up prefix can't be
+// an error, not sent, and that the rest of the file is restored: Connect adds the instance's alias to the prefix it's given, so the backed-up prefix can't be
 // sent back as it is
 func TestRestoreStorageConfigsSkipsVideoStream(t *testing.T) {
 	media := testStorageConfigs()[types.InstanceStorageResourceTypeMediaStreams][0]
@@ -533,8 +538,9 @@ func TestRestoreStorageConfigsSkipsVideoStream(t *testing.T) {
 		types.InstanceStorageResourceTypeMediaStreams: {media},
 	})
 	dst := &fakeConnect{}
-	if err := restoreIntegration(t, StorageConfigs, data, dst, testInstanceID, false); err != nil {
-		t.Fatal(err)
+	err := restoreIntegration(t, StorageConfigs, data, dst, testInstanceID, false)
+	if err == nil || !strings.Contains(err.Error(), "video stream prefix") {
+		t.Errorf("Restore() = %v, want an error saying the video stream config isn't restored", err)
 	}
 	checkCalls(t, "video stream", dst.calls, nil)
 }
@@ -662,8 +668,8 @@ func TestRestoreAuthenticationProfileIPRanges(t *testing.T) {
 }
 
 // TestRestoreBackupOriginsAndKeysOwnInstanceOnly checks restore --all associates the backed-up approved origins and
-// security keys in the instance the backup came from, and into another instance skips them, saying so, as it does
-// storage configs
+// security keys in the instance the backup came from, and into another instance skips them, and the integration
+// associations, saying so, as it does storage configs
 func TestRestoreBackupOriginsAndKeysOwnInstanceOnly(t *testing.T) {
 	for _, target := range []string{testInstanceID, targetInstanceID} {
 		dst := &fakeConnect{integrationsFake: &fakeIntegrations{origins: []string{"https://example.net"},
@@ -674,7 +680,7 @@ func TestRestoreBackupOriginsAndKeysOwnInstanceOnly(t *testing.T) {
 		m := cr.mapper(aws.String(testInstanceArn))
 		var logged strings.Builder
 		log.SetOutput(&logged)
-		for _, element := range []ConnectElement{ApprovedOrigins, SecurityKeys} {
+		for _, element := range []ConnectElement{ApprovedOrigins, SecurityKeys, IntegrationAssociations} {
 			if err := cr.integrationStep(context.Background(), m, element); err != nil {
 				log.SetOutput(os.Stderr)
 				t.Fatalf("%s into %s: %v", element, target, err)
@@ -692,7 +698,7 @@ func TestRestoreBackupOriginsAndKeysOwnInstanceOnly(t *testing.T) {
 				&connect.AssociateSecurityKeyInput{InstanceId: in, Key: aws.String(testSecurityKeyPEM)},
 			}
 		} else {
-			for _, element := range []ConnectElement{ApprovedOrigins, SecurityKeys} {
+			for _, element := range []ConnectElement{ApprovedOrigins, SecurityKeys, IntegrationAssociations} {
 				if msg := "Skipped " + string(element) + ": not restored into another instance by --all"; !strings.Contains(logged.String(), msg) {
 					t.Errorf("into another instance, log %q lacks %q", logged.String(), msg)
 				}

@@ -263,16 +263,20 @@ func (cr *ConnectRestore) restoreApprovedOrigins(ctx context.Context) error {
 		}
 	}
 	svc := cr.connectAPI()
-	var current []string
-	err := eachPage(ctx, connect.NewListApprovedOriginsPaginator(svc, &connect.ListApprovedOriginsInput{
-		InstanceId: cr.ConnectInstanceId,
-	}), func(o *connect.ListApprovedOriginsOutput) {
-		current = append(current, o.Origins...)
-	})
+	list := func() ([]string, error) {
+		var all []string
+		err := eachPage(ctx, connect.NewListApprovedOriginsPaginator(svc, &connect.ListApprovedOriginsInput{
+			InstanceId: cr.ConnectInstanceId,
+		}), func(o *connect.ListApprovedOriginsOutput) {
+			all = append(all, o.Origins...)
+		})
+		return all, err
+	}
+	current, err := list()
 	if err != nil {
 		return fmt.Errorf("could not list approved origins: %w", err)
 	}
-	return restoreAssociations(cr, "approved origin", backedUp, current, func(o string) string { return o },
+	return restoreAssociations(cr, "approved origin", backedUp, current, list, func(o string) string { return o },
 		func(o string) error {
 			_, err := svc.AssociateApprovedOrigin(ctx, &connect.AssociateApprovedOriginInput{
 				InstanceId: cr.ConnectInstanceId, Origin: aws.String(o),
@@ -301,17 +305,21 @@ func (cr *ConnectRestore) restoreSecurityKeys(ctx context.Context) error {
 		}
 	}
 	svc := cr.connectAPI()
-	var current []types.SecurityKey
-	err := eachPage(ctx, connect.NewListSecurityKeysPaginator(svc, &connect.ListSecurityKeysInput{
-		InstanceId: cr.ConnectInstanceId,
-	}), func(o *connect.ListSecurityKeysOutput) {
-		current = append(current, o.SecurityKeys...)
-	})
+	list := func() ([]types.SecurityKey, error) {
+		var all []types.SecurityKey
+		err := eachPage(ctx, connect.NewListSecurityKeysPaginator(svc, &connect.ListSecurityKeysInput{
+			InstanceId: cr.ConnectInstanceId,
+		}), func(o *connect.ListSecurityKeysOutput) {
+			all = append(all, o.SecurityKeys...)
+		})
+		return all, err
+	}
+	current, err := list()
 	if err != nil {
 		return fmt.Errorf("could not list security keys: %w", err)
 	}
 	// Matched by the PEM, named in the log by a short SHA-256 of it
-	return restoreAssociations(cr, "security key", backedUp, current, securityKeyName,
+	return restoreAssociations(cr, "security key", backedUp, current, list, securityKeyName,
 		func(k types.SecurityKey) error {
 			_, err := svc.AssociateSecurityKey(ctx, &connect.AssociateSecurityKeyInput{
 				InstanceId: cr.ConnectInstanceId, Key: k.Key,
@@ -435,6 +443,7 @@ func (cr *ConnectRestore) restoreUseCases(ctx context.Context, svc ConnectAPI, w
 		}
 	}
 	return restoreAssociations(cr, "use case of integration association "+what, backedUp, current,
+		func() ([]types.UseCase, error) { return cr.listUseCases(ctx, svc, id) },
 		func(u types.UseCase) string { return string(u.UseCaseType) },
 		func(u types.UseCase) error {
 			_, err := svc.CreateUseCase(ctx, &connect.CreateUseCaseInput{
@@ -754,8 +763,8 @@ func storageConfigBody(c types.InstanceStorageConfig) string {
 // configs. A backed-up config the instance has already, the same in all but its association ID, is left alone; one
 // it hasn't replaces (UpdateInstanceStorageConfig) a config of the same storage type the backup doesn't hold, or is
 // associated if there's none (Connect may refuse that where the instance has a config of another storage type: a
-// switch of storage type is left to the console). A Kinesis video stream config that differs is skipped, logged
-// (planStorage). A config the backup doesn't hold is never disassociated, --remove-extras or not:
+// switch of storage type is left to the console). A Kinesis video stream config that differs is left, and is an error,
+// with the rest restored (planStorage). A config the backup doesn't hold is never disassociated, --remove-extras or not:
 // that would stop recordings or records being kept. A resource type the file doesn't hold is left alone. Every
 // bucket, Kinesis stream and Firehose stream a change names is checked first (lookUpStorageTarget): one that doesn't
 // exist refuses the restore before any change, naming every one. A change that fails is logged and the rest still go
@@ -778,6 +787,7 @@ func (cr *ConnectRestore) restoreStorageConfigs(ctx context.Context) error {
 	}
 	svc := cr.connectAPI()
 	var changes []storageChange
+	var errs []error
 	for _, b := range backedUp {
 		var current []types.InstanceStorageConfig
 		err := eachPage(ctx, connect.NewListInstanceStorageConfigsPaginator(svc, &connect.ListInstanceStorageConfigsInput{
@@ -788,7 +798,8 @@ func (cr *ConnectRestore) restoreStorageConfigs(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("could not list the storage configs of %s: %w", b.ResourceType, err)
 		}
-		changes = append(changes, planStorage(b, current)...)
+		more, skipped := planStorage(b, current)
+		changes, errs = append(changes, more...), append(errs, skipped...)
 	}
 	var missing []error
 	for _, c := range changes {
@@ -798,9 +809,8 @@ func (cr *ConnectRestore) restoreStorageConfigs(ctx context.Context) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("instance-storage-configs: nothing restored, the target's storage must exist first: %w",
-			errors.Join(missing...))
+			errors.Join(append(missing, errs...)...))
 	}
-	var errs []error
 	for _, c := range changes {
 		config := c.config
 		config.AssociationId = nil
@@ -826,8 +836,9 @@ func (cr *ConnectRestore) restoreStorageConfigs(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// planStorage is the changes that give one resource type the backed-up configs, given the instance's (current)
-func planStorage(b storageConfigsBackup, current []types.InstanceStorageConfig) []storageChange {
+// planStorage is the changes that give one resource type the backed-up configs, given the instance's (current), and an
+// error for each config restore can't give it
+func planStorage(b storageConfigsBackup, current []types.InstanceStorageConfig) ([]storageChange, []error) {
 	used := make([]bool, len(current))
 	var rest []types.InstanceStorageConfig
 	for _, want := range b.StorageConfigs {
@@ -843,12 +854,14 @@ func planStorage(b storageConfigsBackup, current []types.InstanceStorageConfig) 
 		}
 	}
 	var changes []storageChange
+	var skipped []error
 	for _, want := range rest {
 		if want.StorageType == types.StorageTypeKinesisVideoStream {
 			// Connect lists a video stream config's prefix with the instance's alias added to it, and adds it again
 			// to a prefix it's given, so sending the backed-up one back would change it
-			log.Printf("Skipped the %s storage config for %s: it differs from the instance's, but restore can't send a "+
-				"video stream prefix back unchanged: set it in the Connect console", want.StorageType, b.ResourceType)
+			skipped = append(skipped, fmt.Errorf("the %s storage config for %s isn't restored: it differs from the instance's, "+
+				"but restore can't send a video stream prefix back unchanged: set it in the Connect console", want.StorageType,
+				b.ResourceType))
 			continue
 		}
 		change := storageChange{resourceType: b.ResourceType, config: want}
@@ -860,7 +873,7 @@ func planStorage(b storageConfigsBackup, current []types.InstanceStorageConfig) 
 		}
 		changes = append(changes, change)
 	}
-	return changes
+	return changes, skipped
 }
 
 // errNotAnARN is a storage config's stream ARN that can't be read

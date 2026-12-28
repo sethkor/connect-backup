@@ -163,7 +163,7 @@ func TestRestoreAssociationsAlreadyDone(t *testing.T) {
 	dst := &fakeConnect{
 		commonFake: &fakeCommon{lambdas: []string{testFunctionC}},
 		errs: map[string]error{
-			"AssociateLambdaFunction":    &types.ResourceConflictException{Message: aws.String("already associated")},
+			"AssociateLambdaFunction":    &types.DuplicateResourceException{Message: aws.String("already associated")},
 			"DisassociateLambdaFunction": &types.ResourceNotFoundException{Message: aws.String("not associated")},
 		},
 	}
@@ -172,6 +172,32 @@ func TestRestoreAssociationsAlreadyDone(t *testing.T) {
 	}
 	if len(dst.calls) != 2 {
 		t.Errorf("restore calls %s, want an associate and a disassociate", describeCalls(dst.calls))
+	}
+}
+
+// conflictLambdas answers an associate with a conflict, listing the function from then on when added is set
+type conflictLambdas struct {
+	*fakeConnect
+	added bool
+}
+
+func (f conflictLambdas) AssociateLambdaFunction(_ context.Context, in *connect.AssociateLambdaFunctionInput, _ ...func(*connect.Options)) (*connect.AssociateLambdaFunctionOutput, error) {
+	if f.added {
+		f.commonFake.lambdas = append(f.commonFake.lambdas, aws.ToString(in.FunctionArn))
+	}
+	return nil, &types.ResourceConflictException{Message: aws.String("fake: conflict")}
+}
+
+// TestRestoreAssociationsConflict checks a conflict counts as done only when the instance then lists the association
+func TestRestoreAssociationsConflict(t *testing.T) {
+	for _, added := range []bool{true, false} {
+		dst := conflictLambdas{&fakeConnect{commonFake: &fakeCommon{lambdas: []string{testFunctionC}}}, added}
+		cr := ConnectRestore{ConnectInstanceId: aws.String(testInstanceID), Element: Lambdas, ConnectSvc: dst,
+			Source: writeCommon(t, string(Lambdas)+jsonExtn, `["`+testFunctionA+`"]`, testInstanceID)}
+		err := cr.Restore(context.Background())
+		if added && err != nil || !added && (err == nil || !strings.Contains(err.Error(), "fake: conflict")) {
+			t.Errorf("listed after the conflict %v: Restore() = %v", added, err)
+		}
 	}
 }
 

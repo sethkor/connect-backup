@@ -163,6 +163,12 @@ func TestBackupNoHierarchy(t *testing.T) {
 			if err := cr.RestoreBackup(context.Background()); err == nil || !strings.Contains(err.Error(), "from an earlier backup") {
 				t.Errorf("with a group left: RestoreBackup() = %v, want it refused", err)
 			}
+			// Nor is the advice to make the group, which would then be refused
+			cr.CreateMissing = false
+			if err := cr.RestoreBackup(context.Background()); err == nil || !strings.Contains(err.Error(), "from an earlier backup") {
+				t.Errorf("with a group left, without CreateMissing: RestoreBackup() = %v, want the files refused", err)
+			}
+			cr.CreateMissing = true
 			if len(target.writes) != 0 {
 				t.Errorf("with a group left: %d writes before it was refused", len(target.writes))
 			}

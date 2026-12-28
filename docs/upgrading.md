@@ -51,6 +51,30 @@ manifest needs no new permission.
   second had replaced the first. The first is now kept and the second counts as failed.
 - `--file` with `--s3`, where `--s3` was ignored. An `--s3` that isn't an S3 URL is now refused at once too.
 
+**Restores that now stop or say so (changed).**
+- `restore --all` into another instance leaves out the integration associations, as it does storage configs, approved
+  origins and security keys: they'd join it to the backed-up instance's Customer Profiles, Cases or Wisdom domain. Restore
+  them there with `--type integration-associations --into-another-instance`.
+- A Kinesis video stream config that differs and can't be restored makes the restore exit non-zero, with the rest restored.
+- A traffic distribution group's calls aren't moved if an agent couldn't be added to it, and with `--remove-extras`
+  no agent is taken out of it then. They still are if the agent was deleted, or the restore runs in the group's other
+  Region, where Connect can't add one.
+- Into another instance, a flow (or a module, rule or other object with ARNs in it) naming an object of the backed-up one
+  by an ID restore can't match is refused. It used to be sent with an ARN that names nothing.
+- A workspace's theme isn't changed where that could lose an image neither the backup nor the restore can read.
+- A Lambda function, Lex bot, approved origin, security key, use case or traffic distribution group's agent that Connect
+  answers with a conflict counts as there only if the instance then lists it.
+- A backup file over 256 MiB is refused.
+
+**Archived flows and flow modules (fixed).** A backup left them out, and said nothing: Connect's lists give only the active
+ones. They're now backed up, with their versions and aliases, so the next backup may write more files. Finding archived
+flows needs `connect:SearchContactFlows`: deploy the new `lambda/template.yaml`, or add it to your own policy
+([IAM policy](iam-policy.md)). Without it a backup fails for the archived flows and still writes the rest.
+A restore over an archived flow or module failed; it's now made active and restored, and archived again (a module, if the
+backup's is archived). For a flow that needs `connect:DescribeContactFlow` and `connect:UpdateContactFlowMetadata`, for a
+module `connect:DescribeContactFlowModule` too, and `--create` or `--create-missing` of an archived flow needs the second.
+Ctrl-C now stops any restore once such a flow or module is archived again. In Go, `ConnectAPI` has `SearchContactFlows` and `UpdateContactFlowMetadata` too.
+
 **Prompt audio (changed).** With more than one audio file beside a prompt's, a restore uses the one the manifest names, which
 a backup with v0.16.0 records. Until then, or with `--include-older-files`, it uses the one written last, which in S3 can be
 the wrong one. Before, it used the `.wav`, or refused if none was.
