@@ -133,9 +133,9 @@ the flag. Any other failure to read it refuses the restore.
   flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
 
 Some things in flow and module content aren't mapped into another instance, and are left as backed up, with no warning:
-- **Lex bots.** The backup holds only a Lex V2 bot's alias ARN (`common/lex-v2-bots.json`). The bot and alias IDs in it
-  differ in each account and Region, and it has no name to match by. Lex V1 bots aren't mapped either. After the
-  restore, point each flow or module that names a bot at the target's own by hand.
+- **Lex bots.** A flow names a Lex V2 bot by its alias ARN, whose bot and alias IDs differ in each account and Region.
+  `common/lex-v2-bots.json` says which bot and alias each ARN was, by name, but restore doesn't match them yet. Lex V1
+  bots aren't mapped either. After the restore, point each flow or module that names a bot at the target's own by hand.
 - **Any other service's ARN,** an S3 object's, say: only Connect's and Lambda's are mapped.
 - **IDs on their own.** Only ARNs are mapped, so an ID that isn't part of one stays the backed-up instance's.
 

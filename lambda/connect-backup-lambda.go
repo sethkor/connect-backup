@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/lexmodelsv2"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/sethkor/connect-backup"
 )
@@ -38,12 +39,14 @@ type Request struct {
 type handler struct {
 	loadConfig func(ctx context.Context, profile, region string) (aws.Config, error)
 	connect    func(aws.Config) connect_backup.ConnectAPI
+	lex        func(aws.Config) connect_backup.LexAPI
 	s3         func(aws.Config) connect_backup.S3API
 }
 
 var awsHandler = handler{
 	loadConfig: connect_backup.LoadAWSConfig,
 	connect:    func(cfg aws.Config) connect_backup.ConnectAPI { return connect.NewFromConfig(cfg) },
+	lex:        func(cfg aws.Config) connect_backup.LexAPI { return lexmodelsv2.NewFromConfig(cfg) },
 	s3:         func(cfg aws.Config) connect_backup.S3API { return s3.NewFromConfig(cfg) },
 }
 
@@ -119,6 +122,7 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 		Id: &instanceId,
 	},
 		Svc: svc,
+		Lex: h.lex(cfg),
 		TheWriter: &connect_backup.S3Writer{
 			Destination:            *s3Url,
 			Config:                 cfg,

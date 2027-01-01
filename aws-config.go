@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/lexmodelsv2"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
@@ -271,6 +272,13 @@ type ConnectAPI interface {
 	BatchUpdateDataTableValue(context.Context, *connect.BatchUpdateDataTableValueInput, ...func(*connect.Options)) (*connect.BatchUpdateDataTableValueOutput, error)
 	CreateNotification(context.Context, *connect.CreateNotificationInput, ...func(*connect.Options)) (*connect.CreateNotificationOutput, error)
 	UpdateNotificationContent(context.Context, *connect.UpdateNotificationContentInput, ...func(*connect.Options)) (*connect.UpdateNotificationContentOutput, error)
+}
+
+// LexAPI is the Lex V2 calls connect-backup makes, to read the names of an instance's bots. *lexmodelsv2.Client is one;
+// tests use a fake.
+type LexAPI interface {
+	DescribeBot(context.Context, *lexmodelsv2.DescribeBotInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error)
+	DescribeBotAlias(context.Context, *lexmodelsv2.DescribeBotAliasInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

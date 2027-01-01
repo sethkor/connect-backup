@@ -69,7 +69,7 @@ func TestBuildPrefix(t *testing.T) {
 		{lambdaStrings{}, "common/lambdas.json"},
 		{types.LexBot{}, "common/lex-bots.json"},
 		{[]types.LexBot{}, "common/lex-bots.json"},
-		{[]types.LexV2Bot{}, "common/lex-v2-bots.json"},
+		{[]lexV2BotBackup{}, "common/lex-v2-bots.json"},
 		{[]storageConfigsBackup{}, "common/instance-storage-configs.json"},
 		{approvedOrigins{}, "common/approved-origins.json"},
 		{[]types.SecurityKey{}, "common/security-keys.json"},

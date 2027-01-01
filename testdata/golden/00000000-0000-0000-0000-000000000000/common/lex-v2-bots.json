@@ -1,1 +1,1 @@
-[{"AliasArn":"arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS"}]
+[{"AliasArn":"arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS","AliasName":"live","BotName":"ExampleV2Bot","BotVersion":"3"}]

@@ -14,9 +14,9 @@ Thanks for your interest in connect-backup.
 - **One change per pull request**, with its tests and docs in the same pull request.
 - **New features come with tests.** Tests must run without AWS credentials or network access (the integration tests
   below aside, behind their build tag): stub the AWS API rather than calling it. `fakes_test.go` has in-memory fakes
-  of the Connect and S3 clients (each resource's fake Connect methods are in its `fakes_<resource>_test.go`), which
-  `ConnectBackup.Svc`, `S3Writer.S3Client` and `ConnectRestore`'s `ConnectSvc` and `S3Svc` accept in place of real
-  ones. The command (`cmd/`) and the Lambda (`lambda/`) take their clients the same way (`run`'s `deps`, the Lambda's
+  of the Connect and S3 clients (each resource's fake Connect methods are in its `fakes_<resource>_test.go`), and
+  `fakes_lex_test.go` one of Lex's, which `ConnectBackup.Svc` and `Lex`, `S3Writer.S3Client` and `ConnectRestore`'s
+  `ConnectSvc` and `S3Svc` accept in place of real ones. The command (`cmd/`) and the Lambda (`lambda/`) take their clients the same way (`run`'s `deps`, the Lambda's
   `handler`), with small fakes of their own in their test files, since Go tests can't import another package's.
   `roundtrip_test.go` backs the whole fake instance up and restores every file of each type `restore` handles: a
   new restore type adds its expected calls there.
@@ -158,7 +158,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   its columns, keys and values), custom metric, notification, workspace (with its pages, assignments and images), test case
   and extraction definition, that `common/lambdas.json`
   names the test function, that
-  `common/lex-v2-bots.json` holds the bots Connect lists, at least one, that
+  `common/lex-v2-bots.json` holds the bots Connect lists, at least one (by ARN: the role can't call Lex, so these
+  backups have no Lex client and leave the names out), that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`

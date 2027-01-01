@@ -145,7 +145,10 @@
   reads it to tell which instance the backup came from.
 - [X] **Instance Attributes:** `common/attributes.json`
 - [X] **Lambda Functions ARN:** `common/lambdas.json`
-- [X] **Lex Bots:** V1 bots (name and region) in `common/lex-bots.json`, V2 bots (alias ARN) in `common/lex-v2-bots.json`
+- [X] **Lex Bots** the instance uses, not the bots themselves: V1 bots (name and region) in `common/lex-bots.json`, V2
+  bots in `common/lex-v2-bots.json`, each with its alias ARN, the bot's and the alias's names, and the bot version the
+  alias pointed to. The names come from Lex. Where Lex has no such bot or alias in the
+  backup's account and Region (it was deleted, say), they're left out, with a warning; any other failure to read them counts the file as failed ([When something fails](#when-something-fails)).
 - [X] **Instance storage configs** (where call recordings, chat transcripts, scheduled reports, contact trace records,
   agent events, media streams and the rest go): `common/instance-storage-configs.json`, one entry per resource type
   that has any, with its configs as `ListInstanceStorageConfigs` gives them. A resource type Connect refuses to list
@@ -299,14 +302,16 @@ non-zero.
 content, a queue without its quick connects or email addresses, a traffic distribution group without its agents, a data table
 without its columns, keys or values, a custom metric without its published definition, a workspace
 without its pages, assignments or images, a test case without its published content, a phone
-number without its flow's name, the integration associations without one's use cases) doesn't replace the file the last
+number without its flow's name, the integration associations without one's use cases, the
+Lex V2 bots without one's names) doesn't replace the file the last
 backup wrote for it: that file is kept, even though the rest of the item may have changed since, and the item is counted
 as failed until a backup reads all of it. Where there's no file yet, what could be read is written, without the part
 that's missing: a restore leaves a user's proficiencies, a queue's quick connects and email addresses and an integration
 association's use cases as the instance has them, and a number without its flow's name is restored by the flow's ID, or
 in another instance refused unless the backup has the flow's own file, to take the name from. A later backup that can't
 read it either keeps that file. So act on these failures: until a missing permission is granted, the file stays as it
-was when they began. In S3 this needs no more than `s3:PutObject`.
+was when they began. For the Lex V2 bots, all in one file, that
+means a bot added to the instance since isn't in the backup. In S3 this needs no more than `s3:PutObject`.
 
 **Two names that differ only in case** (`Sales` and `sales`) are one file on macOS and Windows by default. The first is
 written, or the last backup's file of it kept, and the second counts as failed: rename one of them, or back up to S3 or a

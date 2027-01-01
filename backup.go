@@ -29,6 +29,7 @@ import (
 // rest couldn't be written. That failure is returned once, not for each item left.
 type ConnectBackup struct {
 	Svc             ConnectAPI
+	Lex             LexAPI // gives Lex V2 bots their names; nil leaves the names out of the backup
 	TheWriter       Writer
 	RawFlow         bool
 	AllVersions     bool // back up every published version of each flow and flow module, not only those aliased
