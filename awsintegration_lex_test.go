@@ -250,6 +250,38 @@ func (e *lexTest) exports(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// checkKept checks the role may not replace the draft of the instance's own bot with an import that names it. An import gives
+// the bot's name, not its ID, so only a try shows that a deny on its ARN covers it. It's given the bot's own export, so one
+// Lex takes changes nothing.
+func (e *lexTest) checkKept(ctx context.Context, t *testing.T, file string, d lexV2BotDefinition) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), safeName(d.fileStem()+"-"+aws.ToString(d.Aliases[0].BotVersion), zipExtn)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	importID, err := (&lexBotRestore{cr: &ConnectRestore{}, lex: e.lex, region: e.cfg.Region}).send(ctx, data)
+	e.failed(t, "upload the bot's export", err)
+	_, err = e.lex.StartImport(ctx, &lexmodelsv2.StartImportInput{ImportId: importID, MergeStrategy: lextypes.MergeStrategyOverwrite,
+		ResourceSpecification: &lextypes.ImportResourceSpecification{BotImportSpecification: &lextypes.BotImportSpecification{
+			BotName: d.BotName, RoleArn: d.RoleArn, DataPrivacy: d.DataPrivacy, ErrorLogSettings: d.ErrorLogSettings,
+			IdleSessionTTLInSeconds: d.IdleSessionTTLInSeconds,
+		}}})
+	if errorCode(err) == "AccessDeniedException" {
+		return
+	}
+	e.failed(t, "an import over the instance's own bot, which should be denied", err)
+	var status lextypes.ImportStatus
+	e.failed(t, "wait for the import over the instance's own bot", e.wait(ctx, func() (bool, error) {
+		i, err := e.lex.DescribeImport(ctx, &lexmodelsv2.DescribeImportInput{ImportId: importID})
+		if err != nil {
+			return false, notYet(err)
+		}
+		status = i.ImportStatus
+		return status != lextypes.ImportStatusInProgress, nil
+	}))
+	t.Errorf("Lex took an import over the instance's own bot, which then was %s: the role must be denied it", status)
+}
+
 // addVersion gives bot botID a second version, whose only language isn't the first's, and an alias on it. It returns the
 // alias's ARN, made from that of another of the bot's.
 func (e *lexTest) addVersion(ctx context.Context, botID, aliasArn string) (string, error) {
@@ -322,7 +354,8 @@ func (e *lexTest) addVersion(ctx context.Context, botID, aliasArn string) (strin
 // TestAWSLexBots backs up the definition of the source instance's Lex V2 bot and restores it as a bot of its own, gives
 // that a second version in another language, backs it up, deletes it and restores it under its own name; then what named
 // the deleted bot's alias is pointed at the new one's (https://github.com/sethkor/connect-backup/issues/289). Lex is real,
-// and the instance but for its list of bots (lexInstance). The instance's bot is only read. It's skipped where the role is
+// and the instance but for its list of bots (lexInstance). The instance's bot is only read,
+// and the role must be denied an import over it. It's skipped where the role is
 // denied Lex.
 func TestAWSLexBots(t *testing.T) {
 	e := &lexTest{awsEnv: newAWSEnv(t)}
@@ -361,6 +394,8 @@ func TestAWSLexBots(t *testing.T) {
 		now, err := e.exports(ctx)
 		return err == nil && !slices.ContainsFunc(now, func(id string) bool { return !slices.Contains(before, id) }), err
 	}))
+
+	e.checkKept(ctx, t, file, d)
 
 	name := lexMadePrefix + e.run
 	first := [2]string{lexFirstLocale, "Hello"}
