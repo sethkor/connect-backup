@@ -27,6 +27,10 @@ type ConnectRestore struct {
 	// ConnectSvc and S3Svc, when set, replace the clients made from Config (a caller's own clients, or fakes in tests)
 	ConnectSvc ConnectAPI
 	S3Svc      S3API
+	// LexSvc is the same, for a restore of a Lex V2 bot's definition, the only one that calls Lex
+	LexSvc LexRestoreAPI
+	// LexRoleArn is the IAM role a restored Lex V2 bot gets, in place of the one it had. One from another account needs it.
+	LexRoleArn string
 	// DryRun reads the backup and the instance and prints the mapping and each call that would change the instance,
 	// to Out (stdout when nil), instead of making it
 	DryRun bool
@@ -61,7 +65,7 @@ type ConnectRestore struct {
 	all, stub bool
 	// onlyValues has a data table's restore leave its definition, which a whole-backup restore has restored already
 	onlyValues bool
-	// sleep, when set, replaces sleepContext as the wait between looks at a vocabulary Connect is making (tests)
+	// sleep, when set, replaces sleepContext as the wait between looks at what Connect or Lex is making (tests)
 	sleep func(context.Context, time.Duration) error
 	// checking is set for the silent dry run a whole-backup restore makes before it changes anything
 	checking bool
@@ -100,7 +104,8 @@ var RestoreTypes = []ConnectElement{Flows, FlowModules, Queues, QuickConnects, R
 	SecurityProfiles, AgentStatuses, PredefinedAttributes, TaskTemplates, Views, StorageConfigs, ApprovedOrigins,
 	SecurityKeys, IntegrationAssociations, AuthenticationProfiles, AttachedFilesConfigurations, EvaluationForms, Rules,
 	Vocabularies, DefaultVocabularies, FlowVersions, FlowModuleVersions, EmailAddresses,
-	TrafficDistributionGroups, Metrics, TestCases, ExtractionDefinitions, Workspaces, DataTables, Notifications}
+	TrafficDistributionGroups, Metrics, TestCases, ExtractionDefinitions, Workspaces, DataTables, Notifications,
+	LexV2Definitions}
 
 // RestoreTypeNames is RestoreTypes as strings, for restore --type
 func RestoreTypeNames() []string {
@@ -203,6 +208,8 @@ func (cr *ConnectRestore) Restore(ctx context.Context) error {
 		return cr.restoreDataTable(ctx)
 	case Notifications:
 		return cr.restoreNotification(ctx)
+	case LexV2Definitions:
+		return cr.restoreLexV2Definition(ctx)
 
 	default:
 		return fmt.Errorf("%w: %q, the supported types are %s", ErrUnsupportedRestoreType, cr.Element,

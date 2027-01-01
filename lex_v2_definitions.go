@@ -39,7 +39,7 @@ const maxLexExport = 50 << 20
 const zipExtn = ".zip"
 
 // lexV2BotDefinition is a bot's file in lex-v2-bot-definitions/: its role and aliases, which Lex's export leaves
-// out of its zip, and its other settings. Restore doesn't read it. Tags aren't in it.
+// out of its zip, and its other settings. Tags aren't in it.
 type lexV2BotDefinition struct {
 	BotId                   *string
 	BotName                 *string
@@ -109,7 +109,7 @@ func groupLexV2Bots(bots []types.LexV2Bot) []*lexV2BotAliases {
 
 // backupAllLexV2Definitions backs up the definitions of the bots of the instances with these IDs, once every instance is
 // otherwise backed up: Lex can take minutes to export one, so a backup that runs out of time (a Lambda's) has everything
-// else by then. Their manifests don't list them, as restore doesn't read them. A backup that's stopped first is an error.
+// else by then. Their manifests don't list them, as restore --all passes over them. A backup that's stopped first is an error.
 func (cb ConnectBackup) backupAllLexV2Definitions(ctx context.Context, ids []*string) error {
 	var errs []error
 	for _, id := range ids {

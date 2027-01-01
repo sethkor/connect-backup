@@ -40,7 +40,12 @@ instance with no Lex V2 bot needs neither.
 ([what it keeps](backing-up.md)). It needs [more Lex permissions](iam-policy.md), which aren't read-only. The template gives the Lambda's role those only with its `lexBots` parameter `true`. In
 Go, it's `ConnectBackup.LexDefinitions`.
 
-Restores are unchanged, and this version and older ones restore each other's files. In Go, set `ConnectBackup.Lex` to a
+**A Lex V2 bot can be restored from those (new).** `restore --type lex-v2-bot-definitions` makes a new bot from its backed-up
+definition, with its versions and aliases, and associates it with the instance
+([how](restoring.md#how-do-i-restore-a-lex-v2-bots-definition)). It needs [Lex permissions](iam-policy.md) no other restore
+does. `restore --all` leaves these files alone, and says so. In Go, `ConnectRestore` has `LexSvc` and `LexRoleArn` for it.
+
+Other restores are unchanged, and this version and older ones restore each other's files. In Go, set `ConnectBackup.Lex` to a
 `lexmodelsv2` client; without one, the names are left out.
 
 ## To v0.16.0 (from v0.15.0)

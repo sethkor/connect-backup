@@ -274,7 +274,7 @@ type ConnectAPI interface {
 	UpdateNotificationContent(context.Context, *connect.UpdateNotificationContentInput, ...func(*connect.Options)) (*connect.UpdateNotificationContentOutput, error)
 }
 
-// LexAPI is the Lex V2 calls connect-backup makes: to read the names of an instance's bots, and with
+// LexAPI is the Lex V2 calls a backup makes: to read the names of an instance's bots, and with
 // ConnectBackup.LexDefinitions to export them. *lexmodelsv2.Client is one;
 // tests use a fake.
 type LexAPI interface {
@@ -283,6 +283,22 @@ type LexAPI interface {
 	CreateExport(context.Context, *lexmodelsv2.CreateExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error)
 	DescribeExport(context.Context, *lexmodelsv2.DescribeExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeExportOutput, error)
 	DeleteExport(context.Context, *lexmodelsv2.DeleteExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DeleteExportOutput, error)
+}
+
+// LexRestoreAPI is the Lex V2 calls a restore of a bot's definition makes. *lexmodelsv2.Client is one; tests use a fake.
+type LexRestoreAPI interface {
+	ListBots(context.Context, *lexmodelsv2.ListBotsInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.ListBotsOutput, error)
+	CreateUploadUrl(context.Context, *lexmodelsv2.CreateUploadUrlInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateUploadUrlOutput, error)
+	StartImport(context.Context, *lexmodelsv2.StartImportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.StartImportOutput, error)
+	DescribeImport(context.Context, *lexmodelsv2.DescribeImportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeImportOutput, error)
+	BuildBotLocale(context.Context, *lexmodelsv2.BuildBotLocaleInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.BuildBotLocaleOutput, error)
+	DescribeBotLocale(context.Context, *lexmodelsv2.DescribeBotLocaleInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotLocaleOutput, error)
+	DeleteBotLocale(context.Context, *lexmodelsv2.DeleteBotLocaleInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DeleteBotLocaleOutput, error)
+	CreateBotVersion(context.Context, *lexmodelsv2.CreateBotVersionInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateBotVersionOutput, error)
+	DescribeBotVersion(context.Context, *lexmodelsv2.DescribeBotVersionInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotVersionOutput, error)
+	CreateBotAlias(context.Context, *lexmodelsv2.CreateBotAliasInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateBotAliasOutput, error)
+	UpdateBotAlias(context.Context, *lexmodelsv2.UpdateBotAliasInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.UpdateBotAliasOutput, error)
+	DescribeBotAlias(context.Context, *lexmodelsv2.DescribeBotAliasInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

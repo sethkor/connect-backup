@@ -43,8 +43,8 @@ connect-backup --instance <instance-id> backup --ndjson
 - **Other options:** `--flow-name` backs up one flow alone (into a whole backup's folder, `restore --all` passes that
   file over until the next whole backup: restore it with `--type`), `--versions` every published version of each flow
   and module, `--flows-raw` also writes each flow's content as readable JSON (for reading and diffs: restore uses the
-  files in `flows/`), `--lex-bots` also saves the definitions of the Lex V2 bots the instance uses (`restore` doesn't
-  read them: they're imported into Lex by hand), and `--bucket-owner-full-control`, with `--s3` only, is for another account's bucket that uses
+  files in `flows/`), `--lex-bots` also saves the definitions of the Lex V2 bots the instance uses (each is
+  restored on its own, as a new bot), and `--bucket-owner-full-control`, with `--s3` only, is for another account's bucket that uses
   ACLs.
 - **A backup holds user records** (names, email addresses). Keep it somewhere private, and don't paste its content, or
   a restore's output, which names users, into an issue, a commit or a chat.
@@ -90,7 +90,11 @@ connect-backup --instance <target-id> restore --into-another-instance --all --cr
   `lex-v2-bots` and `attributes` restore only into the instance they came from. There `--all` also skips the storage
   configs, approved origins, security keys and integration associations, which would tie the target to the source's
   buckets, web sites and domains: each is restored only on purpose, with its own `--type`.
-- **`--type` only, never with `--all`:** `traffic-distribution-groups` and `notifications`.
+- **`--type` only, never with `--all`:** `traffic-distribution-groups`, `notifications` and `lex-v2-bot-definitions`. The last
+  always makes a new bot, with new ARNs, in the instance's account: afterwards point the flows at it by hand, and let Lex
+  invoke its Lambda functions. From another account it needs `--lex-role`. If it says the bot is left
+  unfinished, that bot is to be deleted before another try; if it says the bot is restored but an alias couldn't be
+  associated, keep the bot and associate the alias in Connect.
 - **Prompts** get new audio only from a backup in S3. From a local folder `--all` skips each prompt whose audio would
   have to be written, with a warning, and exits non-zero.
 - **Options that remove or overwrite more.** Use one only when its effect is what was asked for, and say what it will

@@ -65,6 +65,8 @@ You can restore AWS Connect elements you have previously backed up:
   data tables restored?](#how-are-data-tables-restored))
 - [X] **Notifications**, one that hasn't expired, or the content of one the instance still has: `--type notifications`,
   never with `--all` ([How are notifications restored?](#how-are-notifications-restored))
+- [X] **A Lex V2 bot's definition**, from a backup with `--lex-bots`, always as a new bot: `--type lex-v2-bot-definitions`,
+  never with `--all` ([How do I restore a Lex V2 bot's definition?](#how-do-i-restore-a-lex-v2-bots-definition))
 
 Associations the instance has and the backup doesn't (Lambda functions, Lex bots, approved origins, security keys,
 integration associations and their use cases, a traffic distribution group's agents, a workspace's assignments: added since the backup) are kept, and logged; `--remove-extras` removes
@@ -164,8 +166,8 @@ would join it to the backed-up instance's Customer Profiles, Cases or Wisdom dom
 restored there only with `--type instance-storage-configs`, `--type approved-origins`, `--type security-keys` or `--type
 integration-associations`, and `--into-another-instance`. Not the instance's own Lambda functions, Lex
 bots and attributes in `common/`: restore those with `--type`, into the instance they came from. Nor traffic
-distribution groups or notifications, which it logs that it leaves alone ([why](#how-are-traffic-distribution-groups-restored), and
-[for notifications](#how-are-notifications-restored)). Flows the target doesn't have are first made saved, not
+distribution groups, notifications or Lex V2 bots' definitions, which it logs that it leaves alone ([why](#how-are-traffic-distribution-groups-restored),
+[for notifications](#how-are-notifications-restored) and [for bots](#how-do-i-restore-a-lex-v2-bots-definition)). Flows the target doesn't have are first made saved, not
 published (Connect doesn't check saved content), so queues can name their outbound flows and flows can name each
 other; every flow's content is then written, which publishes it, once everything it names exists. Connect
 refuses a quick connect naming a flow that's only saved, so one naming a flow the restore makes, or an earlier
@@ -554,24 +556,51 @@ flow module or task template that does so needs the item to be there already: `-
 three after those, so it stops before it changes anything. Restore the item first, with `--type` and `--create`.
 
 ## How do I restore a Lex V2 bot's definition?
-`restore` doesn't: a backup with `--lex-bots` keeps what Lex needs for you to do it, in `lex-v2-bot-definitions/`
-([what's in it](backing-up.md)). For a bot that was deleted, or to make it in another account or Region:
+From its `.json` in `lex-v2-bot-definitions/`, which a backup with `--lex-bots` makes ([what's in it](backing-up.md)),
+with the `.zip` files beside it:
 
-1. Find the zips to use: the `.json` has each alias's `BotVersion`, which ends the name of its version's `.zip`. Ignore
-   zips of other versions, which earlier backups left. But if the last backup warned that one of the bot's aliases is gone
-   from Lex, the `.json` is from before that, and an alias may have moved to a newer version since: check the backup's
-   `common/lex-v2-bots.json`, which has each remaining alias's current one.
-2. In the Lex V2 console, import the `.zip` as a new bot. The name, IAM role, session timeout and child-directed setting
-   it asks for are in the `.json`; in another account, give a role of that account.
-3. Build each of its languages, then create a version. Its number is a new one, not the old version's.
-4. If the aliases are on more than one version, import the next `.zip` over the new bot, and do step 3 again.
-5. Create each alias in the `.json`, pointing at the new version made from its old one, with its Lambda function for each
-   language, its conversation logs and its sentiment analysis setting.
-6. Associate each alias with the Connect instance, and point the flows that used the old one at it: the new bot and
-   aliases have new IDs, so new ARNs.
+```
+connect-backup --instance <instance ID> restore --type lex-v2-bot-definitions <backup>/lex-v2-bot-definitions/<bot>.json
+```
 
-Importing over a bot that's still there changes its draft, which other instances and applications may share: import it
-under another name to compare them first.
+**It always makes a new bot,** and never changes one that's there, which other instances and applications may use. The bot
+gets its old name, or the one you give with `--create`; if Lex has a bot of that name, the restore is refused. To go back
+to an old definition of a bot you still have, restore it under another name, compare them, and move the flows over.
+
+The restore reads and checks everything first, then:
+
+1. imports each version the backed-up aliases point to, oldest first, builds its languages and publishes it. Its number is
+   a new one. An alias on the draft has the new bot's draft.
+2. makes each backed-up alias on the version made from its old one, with its Lambda functions, conversation logs and sentiment
+   analysis setting. The test alias (`TestBotAlias`), which every bot has, is only given its settings.
+3. associates those aliases with the instance, and prints each one's old and new ARN.
+
+Builds can take minutes each; one thing not done in 20 minutes fails. A restore that fails or is stopped after the bot is
+made leaves it unfinished, and names it: delete it in Lex before you try again. But if only
+associating an alias fails, the bot is whole: keep it, and associate the alias the error names in Connect. An alias on the draft
+needs the draft to build, so one that was backed up half-edited can fail the restore. `--dry-run` does all the checks and prints
+the plan. The role needs [Lex's import permissions](iam-policy.md).
+
+**What's left to you:**
+- **Flows.** The new bot and aliases have new IDs, so new ARNs. Point each flow and flow module that names an old one at
+  the new one.
+- **Lambda functions' policies.** A function must let Lex (`lexv2.amazonaws.com`) invoke it for the new alias's ARN. The
+  restore warns of each function an alias calls, and doesn't check that it exists or change its policy.
+- **The IAM role** isn't made. Without `--lex-role <role ARN>` the bot gets the role it had, which must still exist.
+- **Tags** aren't in the backup.
+- **A network of bots** is refused: make it in Lex.
+
+**Into another instance** (with `--into-another-instance`), the bot is made in that instance's account and Region. From
+another account it needs `--lex-role` with a role of the new account. When the account or Region changes:
+- a Lambda function in the bot's old account and Region becomes the one of the same name in the new
+- conversation logs are left out, with a warning, as their log groups and buckets are the old account's or Region's
+- anything else the bot's own content names there, such as a Kendra index or a Bedrock knowledge base, is restored as it is,
+  with a warning: change it in Lex
+
+**Which version.** The `.json` has each alias's `BotVersion`, and the restore uses the `.zip` files of those, not others that
+earlier backups left. But if the last backup warned that one of the bot's aliases is gone from Lex, the `.json` is from
+before that, and an alias may have moved to a newer version since: the backup's `common/lex-v2-bots.json` has each
+remaining alias's current one.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to
