@@ -65,7 +65,8 @@ type lexArchive struct {
 // arnPattern is any ARN in a bot's files: a Bedrock model's, a Kendra index's and the like
 var arnPattern = regexp.MustCompile(`arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]*:[^\s"'\\<>,]+`)
 
-// readLexArchive reads what a restore needs to know of an export. A bot's files are in <bot>/BotLocales/<locale>/.
+// readLexArchive reads what a restore needs to know of an export. A bot's files are in <bot>/BotLocales/<locale>/
+// (https://docs.aws.amazon.com/lexv2/latest/dg/import-export-format.html), found here under any folder above that too.
 func readLexArchive(data []byte) (lexArchive, error) {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -75,8 +76,9 @@ func readLexArchive(data []byte) (lexArchive, error) {
 	left := int64(maxLexArchive)
 	for _, f := range z.File {
 		parts := strings.Split(f.Name, "/")
-		if len(parts) > 3 && parts[1] == "BotLocales" && !slices.Contains(a.locales, parts[2]) {
-			a.locales = append(a.locales, parts[2])
+		// Not the first part, which is the bot's name, whatever that is
+		if i := slices.Index(parts[1:], "BotLocales") + 1; i > 0 && i+2 < len(parts) && !slices.Contains(a.locales, parts[i+1]) {
+			a.locales = append(a.locales, parts[i+1])
 		}
 		if !strings.HasSuffix(f.Name, jsonExtn) {
 			continue
@@ -263,6 +265,11 @@ func (r *lexBotRestore) chooseTarget(ctx context.Context) error {
 	r.region = aws.ToString(r.d.Region)
 	if source != r.target.id && (source != "" || r.cr.IntoAnotherInstance) {
 		r.region = r.target.region
+	} else if source == "" && r.region != r.target.region {
+		// It may be another instance's bot, whose alias this one couldn't use, or its own in another Region
+		return fmt.Errorf("bot %q was in %s and the instance is in %s, and the backup doesn't say which instance it came from "+
+			"(common/instance.json): restore it from its place in a whole backup, or to make it in %s add --into-another-instance",
+			r.name, r.region, r.target.region, r.target.region)
 	}
 	if r.role = r.cr.LexRoleArn; r.role != "" {
 		role, err := arn.Parse(r.role)
