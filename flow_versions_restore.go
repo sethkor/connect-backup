@@ -469,7 +469,8 @@ func (m *mapper) targetAlias(ctx context.Context, v *flowVersions, targetID stri
 }
 
 // matchVersion is the target's number for the backed-up version n: in the backed-up flow itself the same number, if
-// it's still there (a version never changes), else the newest version of the same content. When the target has none,
+// it's still there (a version never changes), else the newest version of the same content, or else of that content as it
+// was before the Lex V2 bots it names were made again. When the target has none,
 // it's false, with the version's content mapped to the target.
 func (m *mapper) matchVersion(ctx context.Context, v *flowVersions, targetID string, n int64) (int64, bool, versionContent, error) {
 	none := versionContent{}
@@ -502,14 +503,25 @@ func (m *mapper) matchVersion(ctx context.Context, v *flowVersions, targetID str
 	}
 	v.matching[n] = true
 	defer delete(v.matching, n)
-	strict := m.strict
-	m.strict = true
+	// Mapping can come back here for a version this one names, so both are put back as they were
+	strict, keep := m.strict, m.lexAliases.keep
+	m.strict, m.lexAliases.keep = true, false
 	mapped, err := m.mapContent(ctx, c.content)
-	m.strict = strict
+	// A version restored before the bot it names was made again still names the old one. It's the same version: a version
+	// never changes, and making it again would take --republish-versions.
+	var older *versionContent
+	if err == nil && m.movesLexAlias(*c.content) {
+		m.lexAliases.keep = true
+		o := c
+		o.content, err = m.mapContent(ctx, c.content)
+		older = &o
+	}
+	m.strict, m.lexAliases.keep = strict, keep
 	if err != nil {
 		return 0, false, none, fmt.Errorf("could not map version %d of %s: %w", n, v.label(), err)
 	}
 	c.content = mapped
+	var olderVersion int64
 	numbers := slices.Clone(v.targetVersions)
 	slices.Sort(numbers)
 	slices.Reverse(numbers)
@@ -530,6 +542,16 @@ func (m *mapper) matchVersion(ctx context.Context, v *flowVersions, targetID str
 			m.logf("%s: backup version %d → target version %d", v.label(), n, t)
 			return t, true, none, nil
 		}
+		if older != nil && olderVersion == 0 && sameVersion(have, *older) {
+			olderVersion = t
+		}
+	}
+	if olderVersion != 0 {
+		v.numbers[n] = olderVersion
+		m.logf("%s: backup version %d → target version %d", v.label(), n, olderVersion)
+		m.warn("%s: version %d, the backup's version %d, names a Lex V2 bot alias that's been replaced: a version can't be changed, "+
+			"so publish a new one to use the new bot", v.label(), olderVersion, n)
+		return olderVersion, true, none, nil
 	}
 	return 0, false, c, nil
 }

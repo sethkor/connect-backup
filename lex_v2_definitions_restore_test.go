@@ -27,7 +27,8 @@ import (
 // there's none, a version is made only of built languages, and an alias only on a version there is. Everything it makes
 // takes a look or two to be there. calls has each change it was asked for, and regions each call's Region.
 type fakeLexTarget struct {
-	t *testing.T
+	LexRestoreAPI // DescribeBot, which a bot's restore doesn't call
+	t             *testing.T
 	// bots are the names of the bots there already
 	bots []string
 	// errs makes a call fail, by its name; failed has what it makes fail after it's started, by the call that started it
@@ -706,7 +707,9 @@ func TestRestoreLexPolicy(t *testing.T) {
 		"DeleteIntent", "CreateSlotType", "UpdateSlotType", "DeleteSlotType", "CreateSlot", "UpdateSlot", "DeleteSlot",
 		"CreateCustomVocabulary", "UpdateCustomVocabulary", "DeleteCustomVocabulary"}
 	for i := range api.NumMethod() {
-		want = append(want, api.Method(i).Name)
+		if name := api.Method(i).Name; name != "DescribeBot" { // only to map what names a bot, which has its own row
+			want = append(want, name)
+		}
 	}
 	for _, name := range want {
 		if !slices.Contains(allowed, name) {

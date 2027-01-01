@@ -27,7 +27,8 @@ type ConnectRestore struct {
 	// ConnectSvc and S3Svc, when set, replace the clients made from Config (a caller's own clients, or fakes in tests)
 	ConnectSvc ConnectAPI
 	S3Svc      S3API
-	// LexSvc is the same, for a restore of a Lex V2 bot's definition, the only one that calls Lex
+	// LexSvc is the same, for a restore of a Lex V2 bot's definition or of anything that names a bot, the only ones that
+	// call Lex
 	LexSvc LexRestoreAPI
 	// LexRoleArn is the IAM role a restored Lex V2 bot gets, in place of the one it had. One from another account needs it.
 	LexRoleArn string

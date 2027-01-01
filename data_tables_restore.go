@@ -381,6 +381,8 @@ func (m *mapper) tableValues(ctx context.Context, b dataTableBackup) ([]tableVal
 	var errs []error
 	seen := map[string]bool{}
 	bareIDs := 0
+	m.lexAliases.met = map[string]bool{}
+	defer func() { m.lexAliases.met = nil }()
 	// Mapping prints the names of what it maps, which here would be part of a value
 	shown := m.out
 	m.out = io.Discard
@@ -423,6 +425,10 @@ func (m *mapper) tableValues(ctx context.Context, b dataTableBackup) ([]tableVal
 		return nil, err
 	}
 	m.out = shown
+	if n := len(m.lexAliases.met); n > 0 {
+		m.warn("data table %q: its values name %d Lex V2 bot aliases that couldn't be matched: they're restored as backed up",
+			aws.ToString(b.Name), n)
+	}
 	if bareIDs > 0 {
 		m.warn("data table %q: %d values are an ID on its own, which restore can't map: they're restored as backed up",
 			aws.ToString(b.Name), bareIDs)
