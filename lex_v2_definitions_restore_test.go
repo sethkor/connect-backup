@@ -425,6 +425,44 @@ func TestRestoreLexDefinitionNotAnExport(t *testing.T) {
 	}
 }
 
+// TestReadLexArchiveLocales checks an export's languages are found whatever its bot is called, and under another folder
+func TestReadLexArchiveLocales(t *testing.T) {
+	for _, folder := range []string{"ExampleV2Bot", "BotLocales", "export/ExampleV2Bot"} {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		_, err := z.Create(folder + "/BotLocales/en_US/BotLocale.json")
+		if err = errors.Join(err, z.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if a, err := readLexArchive(b.Bytes()); err != nil || !slices.Equal(a.locales, []string{"en_US"}) {
+			t.Errorf("in %s: languages %q, %v, want en_US", folder, a.locales, err)
+		}
+	}
+}
+
+// TestRestoreLexDefinitionUnknownInstance checks a bot from another Region, in a backup that doesn't say which instance it's
+// from, is refused before anything is made, unless it's said to be another's
+func TestRestoreLexDefinitionUnknownInstance(t *testing.T) {
+	captureLog(t)
+	d := testLexDefinition()
+	d.Region = aws.String("eu-west-2")
+	lex := &fakeLexTarget{}
+	cr, _ := lexRestore(t, d, testInstanceID, lex)
+	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(cr.Source)), "common", "instance.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cr.Restore(context.Background()); err == nil || !strings.Contains(err.Error(), "--into-another-instance") || len(lex.calls) > 0 {
+		t.Errorf("Restore() = %v with calls %q, want it refused", err, lex.calls)
+	}
+	cr.IntoAnotherInstance, cr.m = true, nil
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if lex.regions[0] != "us-east-1" {
+		t.Errorf("made in %s, want the instance's Region", lex.regions[0])
+	}
+}
+
 // TestRestoreLexDefinitionElsewhere checks a bot from another account and Region is made in the instance's, with the role
 // given, its Lambda function the one of the same name there, and a warning of what can't come across
 func TestRestoreLexDefinitionElsewhere(t *testing.T) {
