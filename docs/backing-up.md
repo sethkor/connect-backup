@@ -161,9 +161,10 @@
     versions the instance doesn't use. A backup to stdout has the JSON alone.
   - Each backup asks Lex for new exports, waits for them and deletes them from Lex once they're downloaded. One it
     can't delete gives a warning, and Lex keeps it for seven days. They come last, after everything else (every
-    instance's), as each can take minutes: one not done in five fails. Ctrl-C deletes the one being made; a second ends
-    the backup at once. `--lex-bots` can't be used with `--flow-name`. This needs [more permissions](iam-policy.md),
-    which aren't read-only.
+    instance's), as each can take minutes: one not done in five fails, as does one not
+    done, or not begun, a minute before the Lambda's time limit. Ctrl-C deletes the one being made; a second ends the
+    backup at once. `--lex-bots` can't be used with `--flow-name`. This needs [more permissions](iam-policy.md), which
+    aren't read-only.
   - Restore doesn't read these files:
     [how to restore a bot by hand](restoring.md#how-do-i-restore-a-lex-v2-bots-definition).
 - [X] **Instance storage configs** (where call recordings, chat transcripts, scheduled reports, contact trace records,

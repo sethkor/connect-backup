@@ -24,6 +24,14 @@ var (
 	lexExportPoll    = 2 * time.Second
 )
 
+// lexCallTimeout is how long the calls that make and delete an export may take, whether or not the backup is stopped.
+// lexCleanUpTime is kept for them before the backup's deadline, if it has one: a Lambda is ended at its own, and an export
+// it was waiting for would be left in Lex. It's both calls' longest, and ten seconds for the backup to report and end.
+const (
+	lexCallTimeout = 25 * time.Second
+	lexCleanUpTime = 2*lexCallTimeout + 10*time.Second
+)
+
 // maxLexExport caps one export's size in bytes, as maxPromptAudio does a prompt's: it's held in memory, a Lambda's included
 const maxLexExport = 50 << 20
 
@@ -221,11 +229,17 @@ func (cb ConnectBackup) backupLexV2Definition(ctx context.Context, g *lexV2BotAl
 // after it's made, a backup that's being stopped included; one that can't be is left there, with a warning.
 func (cb ConnectBackup) exportLexV2Bot(ctx context.Context, g *lexV2BotAliases, version string) ([]byte, error) {
 	inRegion := func(o *lexmodelsv2.Options) { o.Region = g.region }
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-lexCleanUpTime))
+		defer cancel()
 	}
-	// A backup that's stopped still waits for this answer: without the export's ID it couldn't be deleted
-	createCtx, cancelCreate := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("the backup is stopped, or has too little time left: %w", err)
+	}
+	// A backup that's stopped still waits for this answer: without the export's ID it couldn't be deleted. One Lex makes but
+	// doesn't answer for in time is left there, for the seven days it keeps it.
+	createCtx, cancelCreate := context.WithTimeout(context.WithoutCancel(ctx), lexCallTimeout)
 	defer cancelCreate()
 	made, err := cb.Lex.CreateExport(createCtx, &lexmodelsv2.CreateExportInput{
 		FileFormat: lextypes.ImportExportFileFormatLexJson,
@@ -237,7 +251,7 @@ func (cb ConnectBackup) exportLexV2Bot(ctx context.Context, g *lexV2BotAliases, 
 		return nil, err
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lexCallTimeout)
 		defer cancel()
 		_, err := cb.Lex.DeleteExport(ctx, &lexmodelsv2.DeleteExportInput{ExportId: made.ExportId}, inRegion)
 		if err != nil && !notFound(err) {

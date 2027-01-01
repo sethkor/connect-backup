@@ -221,6 +221,32 @@ func TestBackupLexDefinitionTimeout(t *testing.T) {
 	}
 }
 
+// TestBackupLexDefinitionDeadline checks an export is given up on, and deleted, while there's still time to before the
+// backup's deadline (a Lambda's), and that none is begun with less than that left
+func TestBackupLexDefinitionDeadline(t *testing.T) {
+	for name, tt := range map[string]struct {
+		left time.Duration
+		made int
+	}{
+		"reached while waiting": {lexCleanUpTime + 2*time.Second, 1},
+		"too close to begin":    {lexCleanUpTime / 2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), tt.left)
+			defer cancel()
+			lex := &fakeLex{exportStates: []lextypes.ExportStatus{lextypes.ExportStatusInProgress}}
+			_, counts, err := backupDefinitions(t, ctx, lex, t.TempDir(), lexV2ArnPrefix+"BOTA/ONE")
+			if !errors.Is(err, context.DeadlineExceeded) || counts.failed[LexV2Definitions] != 1 || ctx.Err() != nil {
+				t.Errorf("error %v, %d failed, the backup's own context %v, want %v, 1 and no error", err,
+					counts.failed[LexV2Definitions], ctx.Err(), context.DeadlineExceeded)
+			}
+			if made, deleted := countCalls(lex.calls, "CreateExport"), countCalls(lex.calls, "DeleteExport"); made != tt.made || deleted != tt.made {
+				t.Errorf("%d exports made, %d deleted, want %d of each", made, deleted, tt.made)
+			}
+		})
+	}
+}
+
 // TestBackupLexDefinitionIncomplete checks an export left in Lex isn't a failure, a deleted bot is skipped with the others
 // still backed up, and a bot whose alias can't be read fails and keeps its file
 func TestBackupLexDefinitionIncomplete(t *testing.T) {
