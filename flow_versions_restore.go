@@ -503,8 +503,9 @@ func (m *mapper) matchVersion(ctx context.Context, v *flowVersions, targetID str
 	}
 	v.matching[n] = true
 	defer delete(v.matching, n)
-	strict := m.strict
-	m.strict = true
+	// Mapping can come back here for a version this one names, so both are put back as they were
+	strict, keep := m.strict, m.lexAliases.keep
+	m.strict, m.lexAliases.keep = true, false
 	mapped, err := m.mapContent(ctx, c.content)
 	// A version restored before the bot it names was made again still names the old one. It's the same version: a version
 	// never changes, and making it again would take --republish-versions.
@@ -513,10 +514,9 @@ func (m *mapper) matchVersion(ctx context.Context, v *flowVersions, targetID str
 		m.lexAliases.keep = true
 		o := c
 		o.content, err = m.mapContent(ctx, c.content)
-		m.lexAliases.keep = false
 		older = &o
 	}
-	m.strict = strict
+	m.strict, m.lexAliases.keep = strict, keep
 	if err != nil {
 		return 0, false, none, fmt.Errorf("could not map version %d of %s: %w", n, v.label(), err)
 	}

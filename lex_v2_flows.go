@@ -84,7 +84,7 @@ func (m *mapper) mapLexAliases(ctx context.Context, content string) (string, err
 	return mapped, stopped
 }
 
-// movesLexAlias reports whether content, which has been mapped, names an alias that another has taken the place of
+// movesLexAlias reports whether backed-up content, once mapContent has mapped it, names an alias that another has taken the place of
 func (m *mapper) movesLexAlias(content string) bool {
 	for _, old := range lexAliasPattern.FindAllString(content, -1) {
 		if now, ok := m.lexAliases.mapped[old]; ok && now != old {
