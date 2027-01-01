@@ -186,8 +186,8 @@ func (e *lexTest) restore(ctx context.Context, t *testing.T, file, newName strin
 	return aliases
 }
 
-// check checks bot botID's aliases are want's, by name, each on a version with that language and no other, which has the
-// intent named. It returns each alias's ARN by name.
+// check checks aliases, by ARN, are those of want, by name, and a bot's called botName, each on a version with that language
+// and no other, which has the intent named. It returns each alias's ARN by name.
 func (e *lexTest) check(ctx context.Context, t *testing.T, botName string, aliases []string, want map[string][2]string) map[string]string {
 	t.Helper()
 	arns := map[string]string{}
