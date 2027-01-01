@@ -56,6 +56,7 @@ func TestNDJSONGolden(t *testing.T) {
 	var out bytes.Buffer
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
+		Lex:             &fakeLex{},
 		TheWriter:       &NDJSONWriter{Out: &out},
 		RawFlow:         true,
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},

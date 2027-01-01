@@ -50,7 +50,9 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 	errV1 = cb.done(LexBots, errV1)
 
 	// Lex V2 bots come only from ListBots with LexVersion V2. A failure here (an IAM role without connect:ListBots,
-	// say) doesn't stop the V1 bots being written: both errors are returned.
+	// say) doesn't stop the V1 bots being written: both errors are returned. When Lex doesn't give a bot's names
+	// (nameLexV2Bots), the file is counted as failed, and written without them only where there's no file yet
+	// (writeItem).
 	var v2Outputs []types.LexV2Bot
 	errV2 := eachPage(ctx, connect.NewListBotsPaginator(cb.Svc, &connect.ListBotsInput{
 		InstanceId: cb.ConnectInstance.Id,
@@ -63,7 +65,8 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 		}
 	})
 	if errV2 == nil {
-		errV2 = wrapf(cb.TheWriter.write(v2Outputs), "write lex v2 bots")
+		named, namesErr := cb.nameLexV2Bots(ctx, v2Outputs)
+		errV2 = errors.Join(namesErr, wrapf(cb.writeItem(named, namesErr == nil), "write lex v2 bots"))
 	} else {
 		errV2 = wrapf(errV2, "list lex v2 bots")
 	}

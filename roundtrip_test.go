@@ -953,6 +953,7 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 	base := t.TempDir()
 	cb := ConnectBackup{
 		Svc:             src,
+		Lex:             &fakeLex{},
 		TheWriter:       &FileWriter{BasePath: base},
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},
 	}

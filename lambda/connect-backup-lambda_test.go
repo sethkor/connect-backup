@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/lexmodelsv2"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/sethkor/connect-backup"
@@ -36,6 +37,7 @@ var errBoom = errors.New("boom: the Connect call failed")
 // packages can't import.)
 type fakeConnect struct {
 	connect_backup.ConnectAPI
+	bots  []types.LexBotConfig // the Lex V2 bots ListBots gives
 	errs  map[string]error
 	calls []string
 }
@@ -73,7 +75,7 @@ func (f *fakeConnect) ListLexBots(_ context.Context, _ *connect.ListLexBotsInput
 }
 
 func (f *fakeConnect) ListBots(_ context.Context, _ *connect.ListBotsInput, _ ...func(*connect.Options)) (*connect.ListBotsOutput, error) {
-	return &connect.ListBotsOutput{}, f.call("ListBots")
+	return &connect.ListBotsOutput{LexBots: f.bots}, f.call("ListBots")
 }
 
 func (f *fakeConnect) ListPrompts(_ context.Context, _ *connect.ListPromptsInput, _ ...func(*connect.Options)) (*connect.ListPromptsOutput, error) {
@@ -253,16 +255,28 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	return &s3.PutObjectOutput{}, nil
 }
 
+// fakeLex is Lex giving every bot and alias the same names, or failing every call with err
+type fakeLex struct{ err error }
+
+func (f *fakeLex) DescribeBot(_ context.Context, _ *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
+	return &lexmodelsv2.DescribeBotOutput{BotName: aws.String("ExampleV2Bot")}, f.err
+}
+
+func (f *fakeLex) DescribeBotAlias(_ context.Context, _ *lexmodelsv2.DescribeBotAliasInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error) {
+	return &lexmodelsv2.DescribeBotAliasOutput{BotAliasName: aws.String("live"), BotVersion: aws.String("3")}, f.err
+}
+
 // testHandler is a handler on fakes, recording what it was asked for
 type testHandler struct {
 	connect   *fakeConnect
+	lex       *fakeLex
 	s3        *fakeS3
 	configErr error
 	loaded    bool
 }
 
 func newTestHandler() *testHandler {
-	return &testHandler{connect: &fakeConnect{}, s3: &fakeS3{}}
+	return &testHandler{connect: &fakeConnect{}, lex: &fakeLex{}, s3: &fakeS3{}}
 }
 
 func (th *testHandler) handle(req Request) (Response, error) {
@@ -272,6 +286,7 @@ func (th *testHandler) handle(req Request) (Response, error) {
 			return aws.Config{}, th.configErr
 		},
 		connect: func(aws.Config) connect_backup.ConnectAPI { return th.connect },
+		lex:     func(aws.Config) connect_backup.LexAPI { return th.lex },
 		s3:      func(aws.Config) connect_backup.S3API { return th.s3 },
 	}.handle(context.Background(), req)
 }
@@ -424,6 +439,18 @@ func TestHandlePermissionHint(t *testing.T) {
 		if got := strings.Contains(out.String(), "README.md#upgrading"); got != tt.want {
 			t.Errorf("%v: hint %v, want %v, in the log %s", tt.err, got, tt.want, out.String())
 		}
+	}
+}
+
+// TestHandleLexNames checks an invocation asks Lex for the names of the instance's V2 bots
+func TestHandleLexNames(t *testing.T) {
+	clearEnv(t)
+	th := newTestHandler()
+	th.connect.bots = []types.LexBotConfig{{LexV2Bot: &types.LexV2Bot{
+		AliasArn: aws.String("arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS")}}}
+	th.lex.err = errBoom
+	if _, err := th.handle(Request{S3DestURL: "s3://" + testBucket}); !errors.Is(err, errBoom) {
+		t.Errorf("handle() = %v, want Lex's %v", err, errBoom)
 	}
 }
 

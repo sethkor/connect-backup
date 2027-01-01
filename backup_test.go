@@ -64,6 +64,7 @@ func TestBackupGolden(t *testing.T) {
 	out := t.TempDir()
 	cb := ConnectBackup{
 		Svc:             &fakeConnect{},
+		Lex:             &fakeLex{},
 		TheWriter:       &FileWriter{BasePath: out},
 		RawFlow:         true,
 		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)},

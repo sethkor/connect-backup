@@ -34,6 +34,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.1 h1:YHa55VEST44T/k
 github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.21.1/go.mod h1:e2avU4sku31Fd81PAyi7mZ5cE6QomvW4pROC+OlpWUY=
 github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.2 h1:emeCqvjfVHd8DAAThKhAcnnUA34cC9JCCK9x0QfPX88=
 github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.2/go.mod h1:C7mI0sORlJgZpSbk2ss5U0Fbe2/hvl7uHp1qQbGIQxQ=
+github.com/aws/aws-sdk-go-v2/service/lexmodelsv2 v1.74.2 h1:Y/zjhkmrPAKcbekWJWJJN34HLFSvr3ptxQcyxMCn8oo=
+github.com/aws/aws-sdk-go-v2/service/lexmodelsv2 v1.74.2/go.mod h1:UucL9In1vcj/fODiSc18jzHvmmwth0G9Sf+Ank+pkkQ=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2 h1:jO7hvXoAXf6woah01UPuZLRGGokzwtgl3/nEQUP64yc=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2/go.mod h1:zS8vAaB0Krd3q9F6Rx4q7IQD62w3vc/FBLK++tjXaSM=
 github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 h1:MG3WCNKQcQtY36lc/gNTcqjzRcMoa/7y65X2BRaXF6Q=

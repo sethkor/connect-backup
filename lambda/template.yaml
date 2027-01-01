@@ -204,6 +204,14 @@ Resources:
                 - !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow
               Action:
+                - lex:DescribeBot # a Lex V2 bot's name, in the Region its alias's ARN names
+              Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot/*"
+            - Effect: Allow
+              Action:
+                - lex:DescribeBotAlias # its alias's name and version
+              Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot-alias/*"
+            - Effect: Allow
+              Action:
                 - connect:DescribeAuthenticationProfile
               Resource: !Sub ["arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${Instance}/authentication-profile/*", {Instance: !If [OneInstance, !Ref connectInstanceId, "*"]}]
             - Effect: Allow

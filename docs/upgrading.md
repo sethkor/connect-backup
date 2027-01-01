@@ -22,6 +22,22 @@ make sam-deploy
 A Lambda you don't upgrade goes on as before, without what the new version adds. If you only use the command line, or
 your role is made some other way, add the entry's actions to that role instead.
 
+## To v0.17.0 (from v0.16.0)
+**Lex V2 bots are backed up with their names (new permissions).** `common/lex-v2-bots.json` now has each bot's name, its
+alias's name and the version the alias pointed to, beside the alias ARN. Reading them takes two actions that earlier
+versions didn't need:
+
+- `lex:DescribeBot` on `arn:aws:lex:*:<account>:bot/*`
+- `lex:DescribeBotAlias` on `arn:aws:lex:*:<account>:bot-alias/*`
+
+Add them to the role before you upgrade ([IAM policy](iam-policy.md)), or deploy the new `lambda/template.yaml`. Without
+them, a backup of an instance with a Lex V2 bot reports a failure and exits non-zero, and keeps the
+`common/lex-v2-bots.json` already there, so a bot added since isn't in it. Everything else is still backed up, and an
+instance with no Lex V2 bot needs neither.
+
+Restores are unchanged, and this version and older ones restore each other's files. In Go, set `ConnectBackup.Lex` to a
+`lexmodelsv2` client; without one, the names are left out.
+
 ## To v0.16.0 (from v0.15.0)
 **`restore --all` uses only the last backup's files (changed).** Each backup now writes a manifest of what it saw,
 `common/manifest.json`, and `restore --all` passes over any file it doesn't list: one left from before an object was

@@ -13,6 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/connect v1.224.1
 	github.com/aws/aws-sdk-go-v2/service/firehose v1.54.2
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.2
+	github.com/aws/aws-sdk-go-v2/service/lexmodelsv2 v1.74.2
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.2
 	github.com/aws/smithy-go v1.31.2
 	github.com/sethvargo/go-password v0.4.0

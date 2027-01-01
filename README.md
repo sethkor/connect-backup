@@ -141,7 +141,7 @@ To back up on a schedule, deploy the Lambda in this repository with [AWS SAM](ht
 [Running backups as a Lambda](docs/lambda.md).
 
 ## IAM Policy
-A backup only reads from Connect. The policy it needs, and what each kind of restore adds, are in
+A backup only reads from Connect and Lex. The policy it needs, and what each kind of restore adds, are in
 [IAM policy](docs/iam-policy.md).
 
 ## Upgrading
@@ -149,8 +149,7 @@ What to change for each version, and how to upgrade a deployed Lambda: [Upgradin
 
 ## FAQ
 Common questions are in the [FAQ](docs/faq.md). Found a bug, or want a feature? [Open an
-issue](https://github.com/sethkor/connect-backup/issues). For provisioning Lex bots from YAML or JSON, see
-[Lexbelt](https://github.com/sethkor/lexbelt).
+issue](https://github.com/sethkor/connect-backup/issues).
 
 ## Using connect-backup with AI tools
 

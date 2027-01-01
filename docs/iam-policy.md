@@ -86,6 +86,14 @@ Lambda): the template leaves it out, since its own bucket is in the same account
 #                - !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/*"
             - Effect: Allow
               Action:
+                - lex:DescribeBot # a Lex V2 bot's name, in the Region its alias's ARN names
+              Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot/*"
+            - Effect: Allow
+              Action:
+                - lex:DescribeBotAlias # its alias's name and version
+              Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot-alias/*"
+            - Effect: Allow
+              Action:
                 - connect:DescribeAuthenticationProfile
               Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/*/authentication-profile/*"
 #              Resource: !Sub "arn:aws:connect:${AWS::Region}:${AWS::AccountId}:instance/${connectInstanceId}/authentication-profile/*"

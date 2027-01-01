@@ -21,6 +21,8 @@ func TestPermissionHint(t *testing.T) {
 	}{
 		{"denied", denied, "0.10.0", "/blob/v0.10.0/README.md#upgrading"},
 		{"denied among others", errors.Join(errBoom, denied), "0.10.0", "/blob/v0.10.0/README.md#upgrading"},
+		{"denied by Lex", errors.Join(&types.ResourceNotFoundException{}, fmt.Errorf("describe bot: %w", errLexDenied)),
+			"0.10.0", "/blob/v0.10.0/README.md#upgrading"},
 		{"a local build", denied, "dev-local-version", "/blob/master/README.md#upgrading"},
 		{"a snapshot", denied, "0.10.1-next", "/blob/master/README.md#upgrading"},
 		{"another failure", errBoom, "0.10.0", ""},

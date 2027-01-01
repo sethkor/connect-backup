@@ -17,8 +17,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/lexmodelsv2"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/sethkor/connect-backup"
 )
 
@@ -45,6 +47,7 @@ var errBoom = errors.New("boom: the Connect call failed")
 // fakes are in its _test files, which other packages can't import.)
 type fakeConnect struct {
 	connect_backup.ConnectAPI
+	bots   []types.LexBotConfig // the Lex V2 bots ListBots gives
 	errs   map[string]error
 	calls  []string
 	inputs []interface{}
@@ -95,7 +98,7 @@ func (f *fakeConnect) ListLexBots(_ context.Context, _ *connect.ListLexBotsInput
 }
 
 func (f *fakeConnect) ListBots(_ context.Context, _ *connect.ListBotsInput, _ ...func(*connect.Options)) (*connect.ListBotsOutput, error) {
-	return &connect.ListBotsOutput{}, f.call("ListBots")
+	return &connect.ListBotsOutput{LexBots: f.bots}, f.call("ListBots")
 }
 
 func (f *fakeConnect) ListPrompts(_ context.Context, _ *connect.ListPromptsInput, _ ...func(*connect.Options)) (*connect.ListPromptsOutput, error) {
@@ -413,9 +416,21 @@ func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
+// fakeLex is Lex giving every bot and alias the same names, or failing every call with err
+type fakeLex struct{ err error }
+
+func (f *fakeLex) DescribeBot(_ context.Context, _ *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
+	return &lexmodelsv2.DescribeBotOutput{BotName: aws.String("ExampleV2Bot")}, f.err
+}
+
+func (f *fakeLex) DescribeBotAlias(_ context.Context, _ *lexmodelsv2.DescribeBotAliasInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error) {
+	return &lexmodelsv2.DescribeBotAliasOutput{BotAliasName: aws.String("live"), BotVersion: aws.String("3")}, f.err
+}
+
 // testRun is one run of the command line against fakes
 type testRun struct {
 	connect    *fakeConnect
+	lex        *fakeLex
 	s3         *fakeS3
 	stderr     bytes.Buffer
 	stdin      string // the answer to a confirmation
@@ -428,7 +443,7 @@ type testRun struct {
 }
 
 func newTestRun() *testRun {
-	return &testRun{connect: &fakeConnect{}, s3: newFakeS3()}
+	return &testRun{connect: &fakeConnect{}, lex: &fakeLex{}, s3: newFakeS3()}
 }
 
 func (r *testRun) run(args ...string) int {
@@ -447,6 +462,10 @@ func (r *testRun) deps() deps {
 		connect: func(cfg aws.Config) connect_backup.ConnectAPI {
 			r.clientsFor = append(r.clientsFor, cfg)
 			return r.connect
+		},
+		lex: func(cfg aws.Config) connect_backup.LexAPI {
+			r.clientsFor = append(r.clientsFor, cfg)
+			return r.lex
 		},
 		s3: func(cfg aws.Config) connect_backup.S3API {
 			r.clientsFor = append(r.clientsFor, cfg)
@@ -597,8 +616,8 @@ func TestRunBackupToS3(t *testing.T) {
 				t.Errorf("owner %v: %s put with ACL %q, want %q", owner, key, p.ACL, wantACL)
 			}
 		}
-		if len(r.clientsFor) != 2 {
-			t.Errorf("owner %v: %d clients made, want Connect and S3", owner, len(r.clientsFor))
+		if len(r.clientsFor) != 3 {
+			t.Errorf("owner %v: %d clients made, want Connect, Lex and S3", owner, len(r.clientsFor))
 		}
 		for _, cfg := range r.clientsFor {
 			if cfg.Region != "us-east-1" {
@@ -956,6 +975,41 @@ func TestRunPermissionHint(t *testing.T) {
 		if got := strings.Contains(logs.String(), "README.md#upgrading"); got != tt.want {
 			t.Errorf("%v: hint %v, want %v, in the log %q", tt.err, got, tt.want, logs.String())
 		}
+	}
+}
+
+// testLexBots is one Lex V2 bot, as ListBots gives it
+var testLexBots = []types.LexBotConfig{{LexV2Bot: &types.LexV2Bot{
+	AliasArn: aws.String("arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS")}}}
+
+// TestRunLexNames checks a backup asks Lex for the names of the instance's V2 bots, and one Lex denies fails with the
+// permission hint
+func TestRunLexNames(t *testing.T) {
+	r := newTestRun()
+	r.connect.bots = testLexBots
+	out := t.TempDir()
+	if code := r.run("--instance", testInstanceID, "backup", "--file", out); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
+	}
+	got, err := os.ReadFile(filepath.Join(out, testInstanceID, "common", "lex-v2-bots.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"AliasName":"live","BotName":"ExampleV2Bot"`) {
+		t.Errorf("lex-v2-bots.json has no names: %s", got)
+	}
+
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r = newTestRun()
+	r.connect.bots = testLexBots
+	r.lex.err = &smithy.GenericAPIError{Code: "AccessDeniedException"}
+	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir()); code != 1 {
+		t.Errorf("denied by Lex: exit %d, want 1", code)
+	}
+	if !strings.Contains(logs.String(), "README.md#upgrading") {
+		t.Errorf("denied by Lex: no hint in the log %q", logs.String())
 	}
 }
 

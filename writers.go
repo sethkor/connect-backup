@@ -256,7 +256,7 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(Lambdas) + jsonExtn
 	case types.LexBot, []types.LexBot:
 		objectPrefix = common + separator + string(LexBots) + jsonExtn
-	case []types.LexV2Bot:
+	case []lexV2BotBackup:
 		objectPrefix = common + separator + string(LexV2Bots) + jsonExtn
 	case []storageConfigsBackup:
 		objectPrefix = common + separator + string(StorageConfigs) + jsonExtn

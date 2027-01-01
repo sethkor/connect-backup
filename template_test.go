@@ -87,6 +87,47 @@ func TestTemplateActions(t *testing.T) {
 	}
 }
 
+var lexAction = regexp.MustCompile(`(?m)^ +- lex:([A-Za-z0-9]+)`)
+
+// TestTemplateLexActions checks the Lambda's role, and the backup's IAM policy in the docs, allow each Lex call a backup can
+// make (LexAPI's methods) and no others
+func TestTemplateLexActions(t *testing.T) {
+	api := reflect.TypeFor[LexAPI]()
+	var want []string
+	for i := range api.NumMethod() {
+		want = append(want, api.Method(i).Name)
+	}
+	slices.Sort(want)
+	policy, err := os.ReadFile(filepath.Join("docs", "iam-policy.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup, _, ok := strings.Cut(string(policy), "\n## For a restore")
+	if !ok {
+		t.Fatal("docs/iam-policy.md has no section for a restore after the backup's")
+	}
+	template, err := os.ReadFile(filepath.Join("lambda", "template.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range map[string]string{"docs/iam-policy.md": backup, "lambda/template.yaml": string(template)} {
+		var allowed []string
+		for _, m := range lexAction.FindAllStringSubmatch(text, -1) {
+			allowed = append(allowed, m[1])
+		}
+		slices.Sort(allowed)
+		if !slices.Equal(allowed, want) {
+			t.Errorf("%s allows the Lex actions %q, want %q", file, allowed, want)
+		}
+		// In any Region: a bot is looked up in its own
+		for _, resource := range []string{"bot/*", "bot-alias/*"} {
+			if want := `"arn:aws:lex:*:${AWS::AccountId}:` + resource + `"`; !strings.Contains(text, want) {
+				t.Errorf("%s doesn't allow the Lex actions on %s", file, want)
+			}
+		}
+	}
+}
+
 // TestDeployQuotesParameters checks make sam-deploy and its example give SAM each value in both kinds of quotes: it takes
 // an empty one without them as no value, which leaves the stack's old one, and cuts one at a space
 func TestDeployQuotesParameters(t *testing.T) {
