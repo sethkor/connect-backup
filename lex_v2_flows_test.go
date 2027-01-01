@@ -265,6 +265,12 @@ func TestTableValuesLexAlias(t *testing.T) {
 	value := func(attribute, v string) types.DataTableValueSummary {
 		return types.DataTableValueSummary{AttributeName: aws.String(attribute), Value: aws.String(v), RecordId: aws.String("one")}
 	}
+	// A flow met it first, with its own warning
+	flow := unknown
+	if _, err := m.mapContent(context.Background(), &flow); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
 	got, err := m.tableValues(context.Background(), dataTableBackup{DataTable: types.DataTable{Name: aws.String("example-table")},
 		Attributes: []types.DataTableAttribute{}, Values: []types.DataTableValueSummary{value("a", testLexV2AliasArn), value("b", unknown)}})
 	if err != nil {

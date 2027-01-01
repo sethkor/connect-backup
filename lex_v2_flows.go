@@ -25,6 +25,7 @@ type lexAliasName struct{ bot, alias string }
 
 // lexAliases is what a restore has read of the bot aliases of the backup and the target, each once, when first needed
 type lexAliases struct {
+	client LexRestoreAPI // made when first needed
 	// listed are the aliases associated with the target
 	listed []string
 	// named are those of them each name is, and backedUp the name of each alias in the backup
@@ -33,9 +34,10 @@ type lexAliases struct {
 	backedUp  map[string]lexAliasName
 	// listErr, backedUpErr and namesErr are why one of those couldn't be read: it isn't asked for again
 	listErr, backedUpErr, namesErr error
-	// mapped is what each ARN met so far becomes: itself when it stays. left counts those that stay as they can't be matched.
-	mapped map[string]string
-	left   int
+	// mapped is what each ARN met so far becomes: itself when it stays. unmatched are those that stay as they can't be
+	// matched, and met, when it isn't nil, gathers those of them in the content being mapped.
+	mapped         map[string]string
+	unmatched, met map[string]bool
 	// keep has every ARN stay, to compare content with what was restored before its bot was made again (matchVersion)
 	keep bool
 }
@@ -50,6 +52,11 @@ func (m *mapper) mapLexAliases(ctx context.Context, content string) (string, err
 		if stopped != nil {
 			return old
 		}
+		defer func() {
+			if m.lexAliases.met != nil && m.lexAliases.unmatched[old] {
+				m.lexAliases.met[old] = true
+			}
+		}()
 		if now, ok := m.lexAliases.mapped[old]; ok {
 			return now
 		}
@@ -60,7 +67,10 @@ func (m *mapper) mapLexAliases(ctx context.Context, content string) (string, err
 		if err != nil {
 			m.warn("Lex V2 bot alias %s is left as it is in what names it: %v", old, err)
 			now = old
-			m.lexAliases.left++
+			if m.lexAliases.unmatched == nil {
+				m.lexAliases.unmatched = map[string]bool{}
+			}
+			m.lexAliases.unmatched[old] = true
 		} else if now != old {
 			name := m.lexAliases.backedUp[old]
 			m.say("Lex V2 bot %q, alias %q: backup %s → %s in what names it", name.bot, name.alias, old, now)
@@ -195,7 +205,10 @@ func (m *mapper) describeLexAlias(ctx context.Context, aliasARN string) (lexAlia
 		return lexAliasName{}, errors.New("it isn't a bot alias's ARN")
 	}
 	inRegion := func(o *lexmodelsv2.Options) { o.Region = region }
-	lex := m.lex()
+	if m.lexAliases.client == nil {
+		m.lexAliases.client = m.lex()
+	}
+	lex := m.lexAliases.client
 	alias, err := lex.DescribeBotAlias(ctx, &lexmodelsv2.DescribeBotAliasInput{BotId: aws.String(botID), BotAliasId: aws.String(aliasID)}, inRegion)
 	if err != nil {
 		return lexAliasName{}, err
