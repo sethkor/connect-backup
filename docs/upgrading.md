@@ -49,7 +49,8 @@ does. `restore --all` leaves these files alone, and says so. In Go, `ConnectRest
 instance doesn't have now gets the instance's alias of the same bot and alias names
 ([how](restoring.md#how-are-lex-v2-bots-in-flows-mapped)). Before, it was left as backed up, with no warning. Restoring one that
 names a bot calls `connect:ListBots`, `lex:DescribeBotAlias` and `lex:DescribeBot`. Without those permissions it's left as before, with a warning
-if the bots can't be listed or named.
+if the bots can't be listed or named. In Go, set `ConnectRestore.LexSvc` if you set `ConnectSvc`: without it, a Lex client is made
+from `Config`.
 
 Other restores are unchanged, and this version and older ones restore each other's files. In Go, set `ConnectBackup.Lex` to a
 `lexmodelsv2` client; without one, the names are left out.

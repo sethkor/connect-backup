@@ -120,14 +120,16 @@ are refused in another instance even with the flag. A file that names no instanc
 `common/instance.json`, with a warning, but storage configs, approved origins and security keys are then refused without
 the flag. Any other failure to read it refuses the restore.
 
-- **The same instance:** objects are named by their backed-up IDs, as they always were.
+- **The same instance:** objects are named by their backed-up IDs, as they always were, but for a
+  [Lex V2 bot that was made again](#how-are-lex-v2-bots-in-flows-mapped).
 - **Another instance:** each object, and everything it refers to, is the object of the same name there. The backed-up
   object's name is read from the backup (so a single file is restored from its place in a whole backup, folder or S3
   prefix); the target's objects are listed. A hierarchy group is matched by its path of names from the top level, a
   phone number by the number and an email address by the address. In flow and module content, every ARN of the backed-up instance's objects is rewritten
   to the target object's ARN, a phone number's in the backup's account and Region to the target's number, and a Lambda
   function's in the backup's account and Region to the function of the same name in the target's account and Region,
-  which must be associated with the target. ARNs in other accounts and dynamic values are left as they are. An ARN of the
+  which must be associated with the target. Other ARNs in other accounts, but for
+  [Lex V2 bots'](#how-are-lex-v2-bots-in-flows-mapped), and dynamic values are left as they are. An ARN of the
   backed-up instance's whose ID isn't one Connect gives (`.../queue/my-queue`) can't be matched, so it's refused, but not one
   worked out as the flow runs (with `$`, `*` or `{{...}}` in its ID). Rules, task templates, metrics, test cases and
   data tables have their ARNs mapped the same way.
@@ -137,7 +139,7 @@ the flag. Any other failure to read it refuses the restore.
 Some things in flow and module content aren't mapped into another instance, and are left as backed up, with no warning:
 - **Lex V1 bots.** A V1 bot is named by its name and Region: after the restore, point what names one at the target's own by
   hand. A Lex V2 bot is mapped ([how](#how-are-lex-v2-bots-in-flows-mapped)).
-- **Any other service's ARN,** an S3 object's, say: only Connect's and Lambda's are mapped.
+- **Any other service's ARN,** an S3 object's, say: only Connect's, Lambda's and Lex V2 bots' are mapped.
 - **IDs on their own.** Only ARNs are mapped, so an ID that isn't part of one stays the backed-up instance's.
 
 A name the target has no object for, or has more than one of (or that the backup has twice, but for a
@@ -606,11 +608,14 @@ remaining alias's current one.
 A flow names a Lex V2 bot by its alias's ARN. A bot that's made again has new IDs, and so has the same bot in another account
 or Region. So for each alias a restored flow, flow module or anything else names, in the same instance or another:
 
-- one the instance still has, and Lex too, is kept
+- one the instance still has, and Lex too, is kept. If Lex can't be asked (the role isn't allowed to), it's kept with no
+  warning.
 - otherwise the restore looks up its bot's and alias's names in the backup's `common/lex-v2-bots.json`, and uses the alias of
   those names associated with the instance. It prints the old and new ARN.
 - when there's none, or more than one, or the names can't be read, the ARN is left as backed up, with a warning. Connect may
-  then refuse to publish the flow.
+  then refuse to publish the flow. For a data table's values, only how many were left is said.
+- a flow version restored before its bot was made again is still matched, and keeps naming the old bot, with a warning: a
+  version can't be changed.
 
 So restore or associate the bots first, then the flows. A bot restored under another name (`--create`) isn't matched, nor is
 anything from a backup made before v0.17.0, which has no names: point those at the bot by hand.

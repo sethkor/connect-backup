@@ -31,12 +31,20 @@ type lexAliases struct {
 	named     map[lexAliasName][]string
 	namesRead bool
 	backedUp  map[string]lexAliasName
-	// mapped is what each ARN met so far becomes: itself when it stays
+	// listErr, backedUpErr and namesErr are why one of those couldn't be read: it isn't asked for again
+	listErr, backedUpErr, namesErr error
+	// mapped is what each ARN met so far becomes: itself when it stays. left counts those that stay as they can't be matched.
 	mapped map[string]string
+	left   int
+	// keep has every ARN stay, to compare content with what was restored before its bot was made again (matchVersion)
+	keep bool
 }
 
 // mapLexAliases maps each Lex V2 bot alias's ARN in content to the target's. It fails only when ctx ends.
 func (m *mapper) mapLexAliases(ctx context.Context, content string) (string, error) {
+	if m.lexAliases.keep {
+		return content, nil
+	}
 	var stopped error
 	mapped := lexAliasPattern.ReplaceAllStringFunc(content, func(old string) string {
 		if stopped != nil {
@@ -52,6 +60,7 @@ func (m *mapper) mapLexAliases(ctx context.Context, content string) (string, err
 		if err != nil {
 			m.warn("Lex V2 bot alias %s is left as it is in what names it: %v", old, err)
 			now = old
+			m.lexAliases.left++
 		} else if now != old {
 			name := m.lexAliases.backedUp[old]
 			m.say("Lex V2 bot %q, alias %q: backup %s → %s in what names it", name.bot, name.alias, old, now)
@@ -65,9 +74,22 @@ func (m *mapper) mapLexAliases(ctx context.Context, content string) (string, err
 	return mapped, stopped
 }
 
+// movesLexAlias reports whether content, which has been mapped, names an alias that another has taken the place of
+func (m *mapper) movesLexAlias(content string) bool {
+	for _, old := range lexAliasPattern.FindAllString(content, -1) {
+		if now, ok := m.lexAliases.mapped[old]; ok && now != old {
+			return true
+		}
+	}
+	return false
+}
+
 // lexAlias is the target's ARN for the backed-up alias old: itself when the target has it, and Lex too
 func (m *mapper) lexAlias(ctx context.Context, old string) (string, error) {
 	x := &m.lexAliases
+	if x.listErr != nil {
+		return "", x.listErr
+	}
 	if x.listed == nil {
 		listed := []string{}
 		if err := eachPage(ctx, connect.NewListBotsPaginator(m.svc, &connect.ListBotsInput{
@@ -79,7 +101,8 @@ func (m *mapper) lexAlias(ctx context.Context, old string) (string, error) {
 				}
 			}
 		}); err != nil {
-			return "", fmt.Errorf("could not list the bots of instance %s: %w", m.target.id, err)
+			x.listErr = fmt.Errorf("could not list the bots of instance %s: %w", m.target.id, err)
+			return "", x.listErr
 		}
 		x.listed = listed
 	}
@@ -114,6 +137,9 @@ func (m *mapper) lexAlias(ctx context.Context, old string) (string, error) {
 // backedUpLexAlias is what the backup says the alias old was called
 func (m *mapper) backedUpLexAlias(ctx context.Context, old string) (lexAliasName, error) {
 	x := &m.lexAliases
+	if x.backedUpErr != nil {
+		return lexAliasName{}, x.backedUpErr
+	}
 	if x.backedUp == nil {
 		source := joinSource(m.root, common, string(LexV2Bots)+jsonExtn)
 		data, err := m.read(ctx, source)
@@ -122,7 +148,8 @@ func (m *mapper) backedUpLexAlias(ctx context.Context, old string) (lexAliasName
 			err = decodeBackup(data, &bots)
 		}
 		if err != nil {
-			return lexAliasName{}, fmt.Errorf("its name isn't known: %w", err)
+			x.backedUpErr = fmt.Errorf("its name isn't known: %w", err)
+			return lexAliasName{}, x.backedUpErr
 		}
 		x.backedUp = map[string]lexAliasName{}
 		for _, b := range bots {
@@ -142,7 +169,7 @@ func (m *mapper) backedUpLexAlias(ctx context.Context, old string) (lexAliasName
 func (m *mapper) nameLexAliases(ctx context.Context) error {
 	x := &m.lexAliases
 	if x.namesRead {
-		return nil
+		return x.namesErr
 	}
 	named := map[lexAliasName][]string{}
 	for _, l := range x.listed {
@@ -151,7 +178,9 @@ func (m *mapper) nameLexAliases(ctx context.Context) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("could not read the name of instance %s's alias %s: %w", m.target.id, l, err)
+			x.namesErr = fmt.Errorf("could not read the name of instance %s's alias %s: %w", m.target.id, l, err)
+			x.namesRead = true
+			return x.namesErr
 		}
 		named[name] = append(named[name], l)
 	}
