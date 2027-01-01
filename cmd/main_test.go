@@ -416,8 +416,18 @@ func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
-// fakeLex is Lex giving every bot and alias the same names, or failing every call with err
-type fakeLex struct{ err error }
+// fakeLex is Lex giving every bot and alias the same names, or failing every call with err. It can't export: exports counts
+// the times it was asked to.
+type fakeLex struct {
+	connect_backup.LexAPI
+	err     error
+	exports int
+}
+
+func (f *fakeLex) CreateExport(_ context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
+	f.exports++
+	return nil, errBoom
+}
 
 func (f *fakeLex) DescribeBot(_ context.Context, _ *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
 	return &lexmodelsv2.DescribeBotOutput{BotName: aws.String("ExampleV2Bot")}, f.err
@@ -998,10 +1008,18 @@ func TestRunLexNames(t *testing.T) {
 	if !strings.Contains(string(got), `"AliasName":"live","BotName":"ExampleV2Bot"`) {
 		t.Errorf("lex-v2-bots.json has no names: %s", got)
 	}
+	if r.lex.exports != 0 {
+		t.Errorf("%d exports asked for without --lex-bots, want none", r.lex.exports)
+	}
 
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r = newTestRun()
+	r.connect.bots = testLexBots
+	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir(), "--lex-bots"); code != 1 || r.lex.exports != 1 {
+		t.Errorf("--lex-bots: exit %d, %d exports asked for, want 1 (the fake can't export) and 1", code, r.lex.exports)
+	}
 	r = newTestRun()
 	r.connect.bots = testLexBots
 	r.lex.err = &smithy.GenericAPIError{Code: "AccessDeniedException"}

@@ -64,7 +64,8 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 			}
 		}
 	})
-	if errV2 == nil {
+	listed := errV2 == nil
+	if listed {
 		named, namesErr := cb.nameLexV2Bots(ctx, v2Outputs)
 		errV2 = errors.Join(namesErr, wrapf(cb.writeItem(named, namesErr == nil), "write lex v2 bots"))
 	} else {
@@ -72,7 +73,11 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 	}
 	errV2 = cb.done(LexV2Bots, errV2)
 
-	return errors.Join(errV1, errV2)
+	var errDefinitions error
+	if cb.LexDefinitions && listed {
+		errDefinitions = cb.backupLexV2Definitions(ctx, v2Outputs)
+	}
+	return errors.Join(errV1, errV2, errDefinitions)
 }
 
 func (cb ConnectBackup) backupInstance(ctx context.Context) error {

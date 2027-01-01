@@ -119,6 +119,7 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Data tables | Yes | Their definitions; their values only with `--data-table-values` |
 | Notifications | Yes | With `--type` only, not `--all`; never one that has expired |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
+| The Lex V2 bots' own definitions | With `--lex-bots` | No: [import them into Lex](docs/restoring.md#how-do-i-restore-a-lex-v2-bots-definition) |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |
 
 The detail for each is in [Backing up](docs/backing-up.md) and [Restoring](docs/restoring.md). A backup holds user
@@ -141,8 +142,8 @@ To back up on a schedule, deploy the Lambda in this repository with [AWS SAM](ht
 [Running backups as a Lambda](docs/lambda.md).
 
 ## IAM Policy
-A backup only reads from Connect and Lex. The policy it needs, and what each kind of restore adds, are in
-[IAM policy](docs/iam-policy.md).
+A backup only reads from Connect and Lex, but for `--lex-bots`, which has Lex make exports and deletes them. The
+policy it needs, and what each kind of restore adds, are in [IAM policy](docs/iam-policy.md).
 
 ## Upgrading
 What to change for each version, and how to upgrade a deployed Lambda: [Upgrading](docs/upgrading.md).

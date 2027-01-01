@@ -1,0 +1,219 @@
+package connect_backup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/aws/aws-sdk-go-v2/service/lexmodelsv2"
+	lextypes "github.com/aws/aws-sdk-go-v2/service/lexmodelsv2/types"
+)
+
+// Lex V2 bots' own definitions, with ConnectBackup.LexDefinitions. Lex exports one version of a bot (its locales, intents,
+// slots and slot types) as a zip, which is kept as it comes. The bot's own settings and its aliases aren't in the zip, so
+// they go in a JSON file beside it. An export is a resource Lex makes, and keeps until it's deleted, so each is deleted
+// once it's downloaded.
+
+// How long an export may take, and how long to wait before each look at it. Tests shorten the wait.
+const lexExportTimeout = 5 * time.Minute
+
+var lexExportPoll = 2 * time.Second
+
+// maxLexExport caps one export's size in bytes, so an answer that never ends can't fill the memory
+const maxLexExport = 200 << 20
+
+// zipExtn is an export's extension
+const zipExtn = ".zip"
+
+// lexV2BotDefinition is a bot's file in lex-v2-bot-definitions/: what Lex's export leaves out of its zip. Restore doesn't
+// read it. Tags aren't in it.
+type lexV2BotDefinition struct {
+	BotId                   *string
+	BotName                 *string
+	Region                  *string
+	Description             *string
+	RoleArn                 *string
+	BotType                 lextypes.BotType
+	BotMembers              []lextypes.BotMember
+	DataPrivacy             *lextypes.DataPrivacy
+	ErrorLogSettings        *lextypes.ErrorLogSettings
+	IdleSessionTTLInSeconds *int32
+	// Aliases are the bot's aliases the instance uses, not every one it has
+	Aliases []lexV2AliasDefinition
+}
+
+// lexV2AliasDefinition is one alias: its settings are its own, not its version's
+type lexV2AliasDefinition struct {
+	AliasArn                  *string
+	BotAliasId                *string
+	BotAliasName              *string
+	BotVersion                *string
+	Description               *string
+	BotAliasLocaleSettings    map[string]lextypes.BotAliasLocaleSettings // each locale's Lambda function
+	ConversationLogSettings   *lextypes.ConversationLogSettings
+	SentimentAnalysisSettings *lextypes.SentimentAnalysisSettings
+}
+
+// fileStem is what the bot's files are named for. A name is one bot's in its account and Region; the ID tells a bot made
+// again under an old name apart, and the Region a bot replicated to another, which keeps its ID.
+func (d lexV2BotDefinition) fileStem() string {
+	return aws.ToString(d.BotName) + "-" + aws.ToString(d.BotId) + "-" + aws.ToString(d.Region)
+}
+
+// archiveWriter is a Writer that can keep a bot's export. FileWriter and S3Writer are; StdoutWriter and NDJSONWriter
+// aren't, so a backup to stdout writes the bots' settings only and exports nothing.
+type archiveWriter interface {
+	// writeArchive writes a file that isn't JSON, by its type's folder and its name
+	writeArchive(kind ConnectElement, file, contentType string, data []byte) error
+}
+
+// lexV2BotAliases is one bot, and those of its aliases that the instance uses
+type lexV2BotAliases struct {
+	region, botID string
+	aliasArns     []string
+}
+
+// groupLexV2Bots gathers the instance's aliases by bot, in the order Connect lists them. An ARN that isn't an alias's is
+// left out: nameLexV2Bots, which sees the same list first, has warned of it.
+func groupLexV2Bots(bots []types.LexV2Bot) []*lexV2BotAliases {
+	var groups []*lexV2BotAliases
+	byKey := map[string]*lexV2BotAliases{}
+	for _, b := range bots {
+		region, botID, _, ok := parseLexV2AliasArn(aws.ToString(b.AliasArn))
+		if !ok {
+			continue
+		}
+		g := byKey[region+"/"+botID]
+		if g == nil {
+			g = &lexV2BotAliases{region: region, botID: botID}
+			byKey[region+"/"+botID] = g
+			groups = append(groups, g)
+		}
+		g.aliasArns = append(g.aliasArns, aws.ToString(b.AliasArn))
+	}
+	return groups
+}
+
+// backupLexV2Definitions writes each of the instance's Lex V2 bots to lex-v2-bot-definitions/: its settings, and an export
+// of each version its aliases point to. One that fails is counted as failed, and the rest go on.
+func (cb ConnectBackup) backupLexV2Definitions(ctx context.Context, bots []types.LexV2Bot) error {
+	cb.start(LexV2Definitions, "Lex V2 Bot Definitions")
+	if cb.Lex == nil {
+		return cb.done(LexV2Definitions, errors.New("back up Lex V2 bots' definitions: no Lex client (ConnectBackup.Lex)"))
+	}
+	aw, keepsArchives := cb.TheWriter.(archiveWriter)
+	if !keepsArchives {
+		cb.warnf("Lex V2 bots aren't exported to stdout: only their settings are written")
+	}
+	var errs []error
+	for _, g := range groupLexV2Bots(bots) {
+		errs = append(errs, cb.backupLexV2Definition(ctx, g, aw))
+	}
+	return errors.Join(errs...)
+}
+
+// backupLexV2Definition writes one bot's settings, then, when aw isn't nil, an export of each version its aliases point
+// to. A bot or alias deleted from Lex is skipped. When an alias can't be read, the bot's file is counted as failed, and
+// written without that alias only where there's no file yet (writeItem); the versions of the others are still exported.
+func (cb ConnectBackup) backupLexV2Definition(ctx context.Context, g *lexV2BotAliases, aw archiveWriter) error {
+	what := "Lex V2 bot " + g.botID + " in " + g.region
+	inRegion := func(o *lexmodelsv2.Options) { o.Region = g.region }
+	bot, err := cb.Lex.DescribeBot(ctx, &lexmodelsv2.DescribeBotInput{BotId: aws.String(g.botID)}, inRegion)
+	if err != nil {
+		return cb.describeFailed(LexV2Definitions, err, "describe %s", what)
+	}
+	d := lexV2BotDefinition{BotId: aws.String(g.botID), BotName: bot.BotName, Region: aws.String(g.region),
+		Description: bot.Description, RoleArn: bot.RoleArn, BotType: bot.BotType, BotMembers: bot.BotMembers,
+		DataPrivacy: bot.DataPrivacy, ErrorLogSettings: bot.ErrorLogSettings,
+		IdleSessionTTLInSeconds: bot.IdleSessionTTLInSeconds, Aliases: []lexV2AliasDefinition{}}
+
+	var aliasErrs []error
+	var versions []string
+	seen := map[string]bool{}
+	for _, aliasArn := range g.aliasArns {
+		_, _, aliasID, _ := parseLexV2AliasArn(aliasArn)
+		a, err := cb.Lex.DescribeBotAlias(ctx, &lexmodelsv2.DescribeBotAliasInput{
+			BotId: aws.String(g.botID), BotAliasId: aws.String(aliasID),
+		}, inRegion)
+		if notFound(err) {
+			cb.warnf("Lex has no alias %s of %s: its settings aren't backed up", aliasID, what)
+			continue
+		}
+		if err != nil {
+			aliasErrs = append(aliasErrs, fmt.Errorf("describe alias %s of %s: %w", aliasID, what, err))
+			continue
+		}
+		d.Aliases = append(d.Aliases, lexV2AliasDefinition{AliasArn: aws.String(aliasArn), BotAliasId: aws.String(aliasID),
+			BotAliasName: a.BotAliasName, BotVersion: a.BotVersion, Description: a.Description,
+			BotAliasLocaleSettings: a.BotAliasLocaleSettings, ConversationLogSettings: a.ConversationLogSettings,
+			SentimentAnalysisSettings: a.SentimentAnalysisSettings})
+		if v := aws.ToString(a.BotVersion); v != "" && !seen[v] {
+			seen[v] = true
+			versions = append(versions, v)
+		}
+	}
+	aliasErr := errors.Join(aliasErrs...)
+	errs := []error{cb.done(LexV2Definitions, errors.Join(aliasErr,
+		wrapf(cb.writeItem(d, aliasErr == nil), "write %s's settings", what)))}
+	if aw == nil {
+		return errors.Join(errs...)
+	}
+	for _, v := range versions {
+		archive, err := cb.exportLexV2Bot(ctx, g, v)
+		if err == nil {
+			err = aw.writeArchive(LexV2Definitions, safeName(d.fileStem()+"-"+v, zipExtn), "application/zip", archive)
+		}
+		errs = append(errs, cb.item(LexV2Definitions, wrapf(err, "export version %s of %s", v, what), "version %s of %s", v, what))
+	}
+	return errors.Join(errs...)
+}
+
+// exportLexV2Bot has Lex export one version of a bot, and returns the zip. The export is deleted from Lex whatever happens
+// after it's made, a backup that's being stopped included; one that can't be is left there, with a warning.
+func (cb ConnectBackup) exportLexV2Bot(ctx context.Context, g *lexV2BotAliases, version string) ([]byte, error) {
+	inRegion := func(o *lexmodelsv2.Options) { o.Region = g.region }
+	made, err := cb.Lex.CreateExport(ctx, &lexmodelsv2.CreateExportInput{
+		FileFormat: lextypes.ImportExportFileFormatLexJson,
+		ResourceSpecification: &lextypes.ExportResourceSpecification{BotExportSpecification: &lextypes.BotExportSpecification{
+			BotId: aws.String(g.botID), BotVersion: aws.String(version),
+		}},
+	}, inRegion)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_, err := cb.Lex.DeleteExport(ctx, &lexmodelsv2.DeleteExportInput{ExportId: made.ExportId}, inRegion)
+		if err != nil && !notFound(err) {
+			cb.warnf("Could not delete export %s of Lex V2 bot %s in %s, which is left in Lex: %v",
+				aws.ToString(made.ExportId), g.botID, g.region, err)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(ctx, lexExportTimeout)
+	defer cancel()
+	for {
+		e, err := cb.Lex.DescribeExport(ctx, &lexmodelsv2.DescribeExportInput{ExportId: made.ExportId}, inRegion)
+		if err != nil {
+			return nil, err
+		}
+		switch e.ExportStatus {
+		case lextypes.ExportStatusCompleted:
+			d, err := download(ctx, aws.ToString(e.DownloadUrl), maxLexExport, "a bot's export")
+			return d.data, wrapf(err, "download it")
+		case lextypes.ExportStatusInProgress:
+		default:
+			return nil, fmt.Errorf("the export is %s: %s", e.ExportStatus, strings.Join(e.FailureReasons, "; "))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("the export didn't finish: %w", ctx.Err())
+		case <-time.After(lexExportPoll):
+		}
+	}
+}

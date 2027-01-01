@@ -274,11 +274,15 @@ type ConnectAPI interface {
 	UpdateNotificationContent(context.Context, *connect.UpdateNotificationContentInput, ...func(*connect.Options)) (*connect.UpdateNotificationContentOutput, error)
 }
 
-// LexAPI is the Lex V2 calls connect-backup makes, to read the names of an instance's bots. *lexmodelsv2.Client is one;
+// LexAPI is the Lex V2 calls connect-backup makes: to read the names of an instance's bots, and with
+// ConnectBackup.LexDefinitions to export them. *lexmodelsv2.Client is one;
 // tests use a fake.
 type LexAPI interface {
 	DescribeBot(context.Context, *lexmodelsv2.DescribeBotInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error)
 	DescribeBotAlias(context.Context, *lexmodelsv2.DescribeBotAliasInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error)
+	CreateExport(context.Context, *lexmodelsv2.CreateExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error)
+	DescribeExport(context.Context, *lexmodelsv2.DescribeExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeExportOutput, error)
+	DeleteExport(context.Context, *lexmodelsv2.DeleteExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DeleteExportOutput, error)
 }
 
 // S3API is the S3 calls connect-backup makes. *s3.Client is one; tests use a fake.

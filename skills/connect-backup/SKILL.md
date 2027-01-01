@@ -19,7 +19,7 @@ It uses AWS credentials as the AWS CLI does. `--profile` and `--region` choose t
 
 ## Backing up
 
-A backup only reads from Connect and Lex.
+A backup only reads from Connect and Lex, but for `--lex-bots`, which has Lex make exports and deletes them.
 
 ```
 connect-backup --instance <instance-id> backup --file ./backups
@@ -43,7 +43,8 @@ connect-backup --instance <instance-id> backup --ndjson
 - **Other options:** `--flow-name` backs up one flow alone (into a whole backup's folder, `restore --all` passes that
   file over until the next whole backup: restore it with `--type`), `--versions` every published version of each flow
   and module, `--flows-raw` also writes each flow's content as readable JSON (for reading and diffs: restore uses the
-  files in `flows/`), and `--bucket-owner-full-control`, with `--s3` only, is for another account's bucket that uses
+  files in `flows/`), `--lex-bots` also saves the definitions of the Lex V2 bots the instance uses (`restore` doesn't
+  read them: they're imported into Lex by hand), and `--bucket-owner-full-control`, with `--s3` only, is for another account's bucket that uses
   ACLs.
 - **A backup holds user records** (names, email addresses). Keep it somewhere private, and don't paste its content, or
   a restore's output, which names users, into an issue, a commit or a chat.
@@ -119,7 +120,7 @@ connect-backup --instance <instance-id> rename-flows --yes
 ## IAM
 
 A backup needs read access to Connect, with `ds:DescribeDirectories`, `lex:DescribeBot` and `lex:DescribeBotAlias` where
-the instance has Lex V2 bots, and for a backup to S3 `s3:PutObject` (and
+the instance has Lex V2 bots (with `--lex-bots`, `lex:CreateExport`, `lex:DescribeExport` and `lex:DeleteExport` too), and for a backup to S3 `s3:PutObject` (and
 `s3:GetObject`, so prompt audio that hasn't changed isn't put again). A restore and
 `rename-flows` need more, by type and option: [IAM policy](https://github.com/sethkor/connect-backup/blob/master/docs/iam-policy.md)
 has both lists. A new version can need actions the last one didn't

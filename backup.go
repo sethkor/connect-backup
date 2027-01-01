@@ -32,6 +32,7 @@ type ConnectBackup struct {
 	Lex             LexAPI // gives Lex V2 bots their names; nil leaves the names out of the backup
 	TheWriter       Writer
 	RawFlow         bool
+	LexDefinitions  bool // back up the definitions of the instance's Lex V2 bots too, which needs Lex
 	AllVersions     bool // back up every published version of each flow and flow module, not only those aliased
 	ConnectInstance types.Instance
 	// Reporter takes the backup's progress and summary. Nil logs them as plain lines, through the log package.

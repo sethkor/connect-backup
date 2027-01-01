@@ -29,6 +29,9 @@ type Request struct {
 	// Versions backs up every published version of each flow and flow module, not only those an alias points at
 	// (VERSIONS when omitted, false when neither is set)
 	Versions *bool `json:"Versions" yaml:"Versions"`
+	// LexBots backs up the definitions of the Lex V2 bots the instance uses too (LEX_BOTS when omitted, false when neither
+	// is set)
+	LexBots *bool `json:"LexBots" yaml:"LexBots"`
 	// BucketOwnerFullControl puts the objects with the bucket-owner-full-control ACL (BUCKET_OWNER_FULL_CONTROL when
 	// omitted, false when neither is set)
 	BucketOwnerFullControl *bool `json:"BucketOwnerFullControl" yaml:"BucketOwnerFullControl"`
@@ -104,9 +107,10 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 
 	flowsRaw := boolSetting("FlowsRaw", backupRequest.FlowsRaw, "FLOWS_RAW")
 	versions := boolSetting("Versions", backupRequest.Versions, "VERSIONS")
+	lexBots := boolSetting("LexBots", backupRequest.LexBots, "LEX_BOTS")
 	bucketOwnerFullControl := boolSetting("BucketOwnerFullControl", backupRequest.BucketOwnerFullControl,
 		"BUCKET_OWNER_FULL_CONTROL")
-	logger.Info("Settings", "FlowsRaw", flowsRaw, "Versions", versions, "BucketOwnerFullControl", bucketOwnerFullControl)
+	logger.Info("Settings", "FlowsRaw", flowsRaw, "Versions", versions, "LexBots", lexBots, "BucketOwnerFullControl", bucketOwnerFullControl)
 
 	//connectSvc := connect.New(sess)
 	//result, err := connectSvc.DescribeInstance(&connect.DescribeInstanceInput{
@@ -129,9 +133,10 @@ func (h handler) handle(ctx context.Context, backupRequest Request) (Response, e
 			BucketOwnerFullControl: bucketOwnerFullControl,
 			S3Client:               h.s3(cfg),
 		},
-		RawFlow:     flowsRaw,
-		AllVersions: versions,
-		Reporter:    connect_backup.SlogReporter(logger),
+		RawFlow:        flowsRaw,
+		AllVersions:    versions,
+		LexDefinitions: lexBots,
+		Reporter:       connect_backup.SlogReporter(logger),
 	}
 
 	return runBackup(ctx, cb)
