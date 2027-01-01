@@ -251,8 +251,8 @@ func (e *lexTest) exports(ctx context.Context) ([]string, error) {
 }
 
 // checkKept checks the role may not replace the draft of the instance's own bot with an import that names it. An import gives
-// the bot's name, not its ID, so only a try shows that a deny on its ARN covers it. It's given the bot's own export, so one
-// Lex takes changes nothing.
+// the bot's name, not its ID, so only a try shows that a deny on its ARN covers it. It's given the
+// export of the version the bot's alias uses, so one Lex takes costs least: the draft becomes that version, and isn't built.
 func (e *lexTest) checkKept(ctx context.Context, t *testing.T, file string, d lexV2BotDefinition) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), safeName(d.fileStem()+"-"+aws.ToString(d.Aliases[0].BotVersion), zipExtn)))

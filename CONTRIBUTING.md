@@ -296,8 +296,9 @@ It needs, in the test account's Region:
 - on `*`, `lex:ListBots`, `lex:CreateUploadUrl` and `lex:ListExports`;
 - `iam:PassRole` on the source bot's role, to `lexv2.amazonaws.com`.
 
-Deny it every write but the exports on the source instance's own bot. The test tries an import over that bot, of its own
-export, and fails if Lex takes it. Without `lex:DescribeBot` the test is skipped, saying
+Deny it every write but the exports on the source instance's own bot. Do that before you allow
+any write: the test tries an import over that bot, of its own export, and fails if Lex takes it. The bot's draft is then
+that export's version, not built, until you put it back; the version its alias uses doesn't change. Without `lex:DescribeBot` the test is skipped, saying
 so; with it, any other action missing fails the test.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
