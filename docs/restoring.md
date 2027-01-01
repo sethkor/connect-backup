@@ -580,7 +580,7 @@ Builds can take minutes each; one thing not done in 20 minutes fails. A restore 
 made leaves it unfinished, and names it: delete it in Lex before you try again. But if only
 associating an alias fails, the bot is whole: keep it, and associate the alias the error names in Connect. An alias on the draft
 needs the draft to build, so one that was backed up half-edited can fail the restore. `--dry-run` does all the checks and prints
-the plan. The role needs [Lex's import permissions](iam-policy.md).
+the plan. Your credentials need [Lex's import permissions](iam-policy.md).
 
 **What's left to you:**
 - **Flows.** The new bot and aliases have new IDs, so new ARNs. Flows already in the instance still name the old ones: point
