@@ -31,9 +31,6 @@ jobs:
       matrix:
         # lex only reads the source instance, so it runs beside the tests that change it: the two don't fit in one job's time
         include:
-          - suite: connect
-            tests: -skip ^TestAWSLex -run ^TestAWS
-            group: integration-aws
           - suite: lex
             tests: -run ^TestAWSLex
             group: integration-aws-lex

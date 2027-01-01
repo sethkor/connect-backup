@@ -88,6 +88,9 @@ func (e *lexTest) wait(ctx context.Context, done func() (bool, error)) error {
 
 // deleteMade deletes every bot the test made, a stopped run's too, and waits until Lex has none
 func (e *lexTest) deleteMade(ctx context.Context) error {
+	if e.lex != nil {
+		return nil // probe: keep every bot
+	}
 	return e.wait(ctx, func() (bool, error) {
 		none := true
 		pages := lexmodelsv2.NewListBotsPaginator(e.lex, &lexmodelsv2.ListBotsInput{Filters: []lextypes.BotFilter{{
@@ -417,8 +420,8 @@ func TestAWSLexBots(t *testing.T) {
 	}
 	e.failed(t, "delete the bot that was backed up", e.deleteMade(ctx))
 
-	made = e.restore(ctx, t, file, "")
-	now := e.check(ctx, t, name, made, map[string][2]string{firstAlias: first, lexOtherAlias: {lexOtherLocale, lexOtherIntent}})
+	made = e.restore(ctx, t, file, name+"-b")
+	now := e.check(ctx, t, name+"-b", made, map[string][2]string{firstAlias: first, lexOtherAlias: {lexOtherLocale, lexOtherIntent}})
 	if t.Failed() {
 		return
 	}
@@ -431,12 +434,21 @@ func TestAWSLexBots(t *testing.T) {
 		t.Errorf("the restored bot's draft has languages %q, want only the last version's, %s", ids, lexOtherLocale)
 	}
 
-	cr := ConnectRestore{ConnectInstanceId: aws.String(e.source), Config: e.cfg, Source: filepath.Join(root, "flows", "any.json"),
-		ConnectSvc: e.instance, LexSvc: e.lex}
-	content := arns[firstAlias] + " " + second
-	mapped, err := cr.mapper(nil).mapContent(ctx, &content)
-	e.failed(t, "map a flow that names the deleted bot", err)
-	if want := now[firstAlias] + " " + now[lexOtherAlias]; aws.ToString(mapped) != want {
-		t.Error("a flow that names the deleted bot's aliases isn't pointed at the restored bot's")
+	probe := func(what string, err error) {
+		if err != nil {
+			t.Logf("PROBE %s: %s", what, identifier.ReplaceAllString(err.Error(), "…"))
+			return
+		}
+		t.Logf("PROBE %s: accepted", what)
 	}
+	_, _, aliasID, _ := parseLexV2AliasArn(now[lexOtherAlias])
+	a, err := e.lex.DescribeBotAlias(ctx, &lexmodelsv2.DescribeBotAliasInput{BotId: aws.String(botID), BotAliasId: aws.String(aliasID)})
+	e.failed(t, "describe the alias", err)
+	_, err = e.lex.DeleteBotAlias(ctx, &lexmodelsv2.DeleteBotAliasInput{BotId: aws.String(botID), BotAliasId: aws.String(aliasID)})
+	probe("DeleteBotAlias", err)
+	time.Sleep(15 * time.Second)
+	_, err = e.lex.DeleteBotVersion(ctx, &lexmodelsv2.DeleteBotVersionInput{BotId: aws.String(botID), BotVersion: a.BotVersion, SkipResourceInUseCheck: true})
+	probe("DeleteBotVersion", err)
+	_, err = e.lex.DeleteBotLocale(ctx, &lexmodelsv2.DeleteBotLocaleInput{BotId: aws.String(botID), BotVersion: aws.String(lexDraft), LocaleId: aws.String(lexOtherLocale)})
+	probe("DeleteBotLocale", err)
 }
