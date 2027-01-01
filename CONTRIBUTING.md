@@ -84,8 +84,9 @@ by hand, never on a pull request: it assumes a role, through GitHub's OIDC token
 environment, that may use only Connect in ap-southeast-2 in that account, the test bucket, and the test function's
 permission for Connect (add or remove it, for `connect.amazonaws.com` only), and can't create or delete instances,
 claim numbers or start contacts. The environment's `CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the role (a
-secret because it holds the account ID, which only secrets are masked for in the public logs). One run at a time, the
-rest waiting their turn: every run changes the same instances.
+secret because it holds the account ID, which only secrets are masked for in the public logs). It has two jobs, side by
+side: `connect`, every test but one, and `lex`, the Lex V2 bots' own (below). One run of each at a time, the rest waiting
+their turn: every run changes the same instances, or Lex's test bots.
 
 **On a pull request, run it once, last.** A push to the pull request's own branch doesn't start it. Once the review has
 passed, its findings are fixed and the branch is up to date with `master`, push that commit to `itest/<branch>`:
@@ -278,6 +279,24 @@ changed, restored in place, deleted and made again. Connect shows one to its rec
 recipient is the seeded user, whom no one signs in as, never the instance, which is everyone. That needs the
 `notifications` actions of the restore IAM table and `connect:DeleteNotification`; without them it's skipped, saying so.
 The next run deletes one a stopped run left.
+
+**Lex V2 bots.** `TestAWSLexBots` (`awsintegration_lex_test.go`) calls Lex itself. It backs up the definition of the source
+instance's bot (one alias, on a version in `en_AU` with an intent `Hello`, made outside this repo) and restores it as a new
+bot, `cbit-lex-RUN`; gives that a second version, in another language, and an alias on it; backs it up, deletes it and
+restores it under its own name; then checks each alias is on a version with its own language alone, and that what named the
+deleted bot's aliases is pointed at the restored ones. It deletes the bots it makes, and any a stopped run left. The
+instance's own bot is only read and exported. No alias is really associated with the instance: that needs Lex's resource
+policy actions, and a role with those could let any account use a bot, so `lexInstance` stands in for Connect's list.
+
+It needs, in the test account's Region:
+
+- on `bot/*` and `bot-alias/*`, the `lex:` actions of `backup --lex-bots` and `restore --type lex-v2-bot-definitions`
+  ([IAM policy](docs/iam-policy.md)), `lex:ListBotLocales` and `lex:ListIntents`;
+- on `*`, `lex:ListBots`, `lex:CreateUploadUrl` and `lex:ListExports`;
+- `iam:PassRole` on the source bot's role, to `lexv2.amazonaws.com`.
+
+Deny it every write but the exports on the source instance's own bot. Without `lex:DescribeBot` the test is skipped, saying
+so; with it, any other action missing fails the test.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:

@@ -25,11 +25,21 @@ jobs:
   integration-aws:
     runs-on: ubuntu-latest
     environment: aws-integration
-    # One run at a time, whatever the branch: every run seeds, changes and restores the same two instances. A run
+    strategy:
+      fail-fast: false
+      matrix:
+        # lex only reads the source instance, so it runs beside the tests that change it: the two don't fit in one job's time
+        include:
+          - suite: connect
+            tests: -skip ^TestAWSLex -run ^TestAWS
+          - suite: lex
+            tests: -run ^TestAWSLex
+    # One run of each suite at a time, whatever the branch: every connect run seeds, changes and restores the same two
+    # instances, and a lex run first deletes the bots a stopped one left. A run
     # in progress is never cancelled, and queue: max keeps up to 100 waiting their turn rather than cancelling all but
     # the newest: each was asked for, or is master's.
     concurrency:
-      group: integration-aws
+      group: integration-aws-${{ matrix.suite }}
       queue: max
       cancel-in-progress: false
     permissions:
@@ -83,4 +93,8 @@ jobs:
           done
       - name: Tests
         timeout-minutes: 25
-        run: go test -tags awsintegration -count=1 -timeout 24m -v -run '^TestAWS' .
+        env:
+          TESTS: ${{ matrix.tests }}
+        # TESTS is two or four words
+        # shellcheck disable=SC2086
+        run: go test -tags awsintegration -count=1 -timeout 24m -v $TESTS .
