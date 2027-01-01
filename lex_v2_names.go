@@ -14,7 +14,8 @@ import (
 
 // lexV2BotBackup is one entry of common/lex-v2-bots.json: the bot alias as Connect's ListBots gives it, its ARN alone,
 // and what Lex calls it. The IDs in the ARN differ in each account and Region; the names say which bot it was. A
-// restore of the bots reads only the ARN, and one of what names a bot reads the names (lex_v2_flows.go). A name Lex didn't give is left out.
+// restore of the bots reads only the ARN, and one of what names a bot reads the names (lex_v2_flows.go). A name Lex
+// didn't give is left out.
 type lexV2BotBackup struct {
 	types.LexV2Bot
 	// BotName and AliasName are the bot's and the alias's names in Lex

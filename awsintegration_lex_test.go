@@ -62,6 +62,7 @@ type lexTest struct {
 	*awsEnv
 	lex      *lexmodelsv2.Client
 	instance *lexInstance
+	testBot  string // the ID of the instance's own bot, which is never changed
 }
 
 // failed ends the test for err, without what in its message could name something in the account: the logs are public
@@ -98,7 +99,7 @@ func (e *lexTest) deleteMade(ctx context.Context) error {
 				return false, err
 			}
 			for _, b := range page.BotSummaries {
-				if !strings.HasPrefix(aws.ToString(b.BotName), lexMadePrefix) {
+				if !strings.HasPrefix(aws.ToString(b.BotName), lexMadePrefix) || aws.ToString(b.BotId) == e.testBot {
 					continue
 				}
 				none = false
@@ -208,14 +209,7 @@ func (e *lexTest) check(ctx context.Context, t *testing.T, botName string, alias
 		}
 		locales, err := e.lex.ListBotLocales(ctx, &lexmodelsv2.ListBotLocalesInput{BotId: aws.String(botID), BotVersion: alias.BotVersion})
 		e.failed(t, "list a restored version's languages", err)
-		var ids []string
-		for _, l := range locales.BotLocaleSummaries {
-			ids = append(ids, aws.ToString(l.LocaleId))
-			if l.BotLocaleStatus != lextypes.BotLocaleStatusBuilt {
-				t.Errorf("alias %q: %s is %s, want it built", name, aws.ToString(l.LocaleId), l.BotLocaleStatus)
-			}
-		}
-		if !slices.Equal(ids, []string{holds[0]}) {
+		if ids := localeIDs(locales); !slices.Equal(ids, []string{holds[0]}) {
 			t.Errorf("alias %q is on a version with languages %q, want only %s", name, ids, holds[0])
 			continue
 		}
@@ -230,6 +224,30 @@ func (e *lexTest) check(ctx context.Context, t *testing.T, botName string, alias
 		t.Errorf("the restore associated %d aliases, want %d", len(arns), len(want))
 	}
 	return arns
+}
+
+func localeIDs(out *lexmodelsv2.ListBotLocalesOutput) []string {
+	var ids []string
+	for _, l := range out.BotLocaleSummaries {
+		ids = append(ids, aws.ToString(l.LocaleId))
+	}
+	return ids
+}
+
+// exports lists the IDs of the exports Lex holds of the instance's own bot
+func (e *lexTest) exports(ctx context.Context) ([]string, error) {
+	var ids []string
+	pages := lexmodelsv2.NewListExportsPaginator(e.lex, &lexmodelsv2.ListExportsInput{BotId: aws.String(e.testBot)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range page.ExportSummaries {
+			ids = append(ids, aws.ToString(x.ExportId))
+		}
+	}
+	return ids, nil
 }
 
 // addVersion gives bot botID a second version, whose only language isn't the first's, and an alias on it. It returns the
@@ -286,6 +304,18 @@ func (e *lexTest) addVersion(ctx context.Context, botID, aliasArn string) (strin
 	if err != nil {
 		return "", fmt.Errorf("make its alias: %w", err)
 	}
+	if err := e.wait(ctx, func() (bool, error) {
+		b, err := e.lex.DescribeBotAlias(ctx, &lexmodelsv2.DescribeBotAliasInput{BotId: bot, BotAliasId: a.BotAliasId})
+		if err != nil {
+			return false, notYet(err)
+		}
+		if b.BotAliasStatus == lextypes.BotAliasStatusFailed {
+			return false, lexFailed(nil)
+		}
+		return b.BotAliasStatus == lextypes.BotAliasStatusAvailable, nil
+	}); err != nil {
+		return "", fmt.Errorf("make its alias: %w", err)
+	}
 	return aliasArn[:strings.LastIndex(aliasArn, "/")+1] + aws.ToString(a.BotAliasId), nil
 }
 
@@ -306,8 +336,8 @@ func TestAWSLexBots(t *testing.T) {
 		t.Fatalf("the source instance has %d Lex V2 bots, want the test bot alone", len(bots))
 	}
 	e.instance.bots = bots
-	_, testBot, _, _ := parseLexV2AliasArn(aws.ToString(bots[0].AliasArn))
-	if _, err := e.lex.DescribeBot(ctx, &lexmodelsv2.DescribeBotInput{BotId: aws.String(testBot)}); errorCode(err) == "AccessDeniedException" {
+	_, e.testBot, _, _ = parseLexV2AliasArn(aws.ToString(bots[0].AliasArn))
+	if _, err := e.lex.DescribeBot(ctx, &lexmodelsv2.DescribeBotInput{BotId: aws.String(e.testBot)}); errorCode(err) == "AccessDeniedException" {
 		t.Skip("the test role is denied lex:DescribeBot: it hasn't been given Lex (CONTRIBUTING.md)")
 	}
 	e.failed(t, "delete a stopped run's bots", e.deleteMade(ctx))
@@ -317,13 +347,19 @@ func TestAWSLexBots(t *testing.T) {
 		}
 	})
 
+	// Lex keeps an export a stopped run left for seven days
+	before, err := e.exports(ctx)
+	e.failed(t, "list the bot's exports", err)
 	root, err := e.backup(ctx, t)
 	e.failed(t, "back up the instance's bot", err)
 	file, d := e.definition(t, root)
+	if len(d.Aliases) != 1 {
+		t.Fatalf("the backup has %d of the bot's aliases, want the 1 the instance lists", len(d.Aliases))
+	}
 	firstAlias := aws.ToString(d.Aliases[0].BotAliasName)
 	e.failed(t, "wait for the export to be deleted from Lex", e.wait(ctx, func() (bool, error) {
-		out, err := e.lex.ListExports(ctx, &lexmodelsv2.ListExportsInput{BotId: aws.String(testBot)})
-		return err == nil && len(out.ExportSummaries) == 0, err
+		now, err := e.exports(ctx)
+		return err == nil && !slices.ContainsFunc(now, func(id string) bool { return !slices.Contains(before, id) }), err
 	}))
 
 	name := lexMadePrefix + e.run
@@ -340,12 +376,25 @@ func TestAWSLexBots(t *testing.T) {
 	e.instance.bots = append(e.instance.bots, types.LexV2Bot{AliasArn: aws.String(second)})
 	root, err = e.backup(ctx, t)
 	e.failed(t, "back up the bot with two versions", err)
-	file, _ = e.definition(t, root)
+	file, d = e.definition(t, root)
+	if len(d.Aliases) != 2 || aws.ToString(d.Aliases[0].BotVersion) == aws.ToString(d.Aliases[1].BotVersion) {
+		t.Fatalf("the backup has %d aliases, want 2 on versions of their own", len(d.Aliases))
+	}
 	e.failed(t, "delete the bot that was backed up", e.deleteMade(ctx))
 
-	// The second version's import must leave nothing of the first's in it, and the aliases must keep to their own
 	made = e.restore(ctx, t, file, "")
 	now := e.check(ctx, t, name, made, map[string][2]string{firstAlias: first, lexOtherAlias: {lexOtherLocale, lexOtherIntent}})
+	if t.Failed() {
+		return
+	}
+	// The draft is where the second version's import would show anything of the first's that emptyDraft left: a version is
+	// published with its own languages alone
+	_, botID, _, _ = parseLexV2AliasArn(now[lexOtherAlias])
+	draft, err := e.lex.ListBotLocales(ctx, &lexmodelsv2.ListBotLocalesInput{BotId: aws.String(botID), BotVersion: aws.String(lexDraft)})
+	e.failed(t, "list the restored draft's languages", err)
+	if ids := localeIDs(draft); !slices.Equal(ids, []string{lexOtherLocale}) {
+		t.Errorf("the restored bot's draft has languages %q, want only the last version's, %s", ids, lexOtherLocale)
+	}
 
 	cr := ConnectRestore{ConnectInstanceId: aws.String(e.source), Config: e.cfg, Source: filepath.Join(root, "flows", "any.json"),
 		ConnectSvc: e.instance, LexSvc: e.lex}

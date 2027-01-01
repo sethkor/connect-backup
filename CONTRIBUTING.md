@@ -81,8 +81,9 @@ returns), so `awsintegration_test.go` runs against two real Connect instances in
 `awsintegration` build tag: `go test ./...` never builds it. CI runs it in
 [integration-aws.yml](.github/workflows/integration-aws.yml) on a push to `master` or an `itest/` branch (below) and
 by hand, never on a pull request: it assumes a role, through GitHub's OIDC token for the `aws-integration`
-environment, that may use only Connect in ap-southeast-2 in that account, the test bucket, and the test function's
-permission for Connect (add or remove it, for `connect.amazonaws.com` only), and can't create or delete instances,
+environment, that may use only Connect in ap-southeast-2 in that account, the test bucket, the test function's
+permission for Connect (add or remove it, for `connect.amazonaws.com` only), and, once it's given them, the Lex V2 actions
+below, and can't create or delete instances,
 claim numbers or start contacts. The environment's `CONNECT_BACKUP_INTEGRATION_ROLE_ARN` secret names the role (a
 secret because it holds the account ID, which only secrets are masked for in the public logs). It has two jobs, side by
 side: `connect`, every test but one, and `lex`, the Lex V2 bots' own (below). One run of each at a time, the rest waiting
@@ -136,8 +137,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   `connect.amazonaws.com` with the caller's `lambda:AddPermission`. The role may add or remove that policy only for that
   principal, but Lambda has no condition key for the grant's source, so the role could let any account's Connect invoke
   the function; the function only logs a contact ID, and the test account owner accepts that. The test Lex V2 bot is
-  made and associated with the source instance outside this repo: the role has no Lex permissions and can't associate
-  bots, so the bots are only restored over themselves, with no change to make. The source also gets a prompt
+  made and associated with the source instance outside this repo: the role can't associate
+  bots, so here the bots are only restored over themselves, with no change to make. The source also gets a prompt
   (`cbit prompt`) with half a second of tone the seeder generates, uploads to `RUN/seed/prompt.wav` and gives Connect by
   its S3 URI, only when the prompt is missing or differs (where the role is denied the upload or the prompt its
   checks are skipped, with the error's code alone, as its message can hold the account ID); a prompt copy a stopped run left is
@@ -160,8 +161,8 @@ pull request, a maintainer reads the code first, since the run gives it the test
   its columns, keys and values), custom metric, notification, workspace (with its pages, assignments and images), test case
   and extraction definition, that `common/lambdas.json`
   names the test function, that
-  `common/lex-v2-bots.json` holds the bots Connect lists, at least one (by ARN: the role can't call Lex, so these
-  backups have no Lex client and leave the names out), that
+  `common/lex-v2-bots.json` holds the bots Connect lists, at least one (by ARN: these
+  backups have no Lex client, so they leave the names out), that
   `common/approved-origins.json` holds the origins Connect lists and that each other integration config file in
   `common/` (storage configs, security keys, integration associations, authentication profiles, attached files
   configurations) reads back (the role may be denied `connect:ListInstanceStorageConfigs`, `connect:ListSecurityKeys`
@@ -291,7 +292,7 @@ policy actions, and a role with those could let any account use a bot, so `lexIn
 It needs, in the test account's Region:
 
 - on `bot/*` and `bot-alias/*`, the `lex:` actions of `backup --lex-bots` and `restore --type lex-v2-bot-definitions`
-  ([IAM policy](docs/iam-policy.md)), `lex:ListBotLocales` and `lex:ListIntents`;
+  ([IAM policy](docs/iam-policy.md));
 - on `*`, `lex:ListBots`, `lex:CreateUploadUrl` and `lex:ListExports`;
 - `iam:PassRole` on the source bot's role, to `lexv2.amazonaws.com`.
 
@@ -406,7 +407,8 @@ can't open a pull request on a repository its owner isn't a member of. That acco
 repositories, so a leaked token, until someone revokes it, could:
 
 - push branches to any of them; one pushed here (an `itest/` one, or one built on an older commit) can run its
-  code in `integration-aws.yml` with the AWS test role, which reaches the test instances and the test bucket;
+  code in `integration-aws.yml` with the AWS test role, which reaches the test instances, the test bucket and, once it's
+  given Lex, the test account's Lex V2 bots;
 - publish a release outside this workflow, on a tag that already exists. Such a release has no attestation from this
   workflow on `master`, so README.md's "Verifying a download" fails it.
 
