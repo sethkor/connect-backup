@@ -1173,6 +1173,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},
 		{"backup to a bad URL", []string{"backup", "--s3", "s3://bad host/"}, "invalid URL"},
 		{"the ACL without --s3", []string{"backup", "--bucket-owner-full-control"}, "applies only to a backup to S3"},
+		{"--lex-bots with one flow", []string{"backup", "--lex-bots", "--flow-name", "example-flow"}, "--lex-bots applies to a whole backup"},
 		{"the ACL with --file", []string{"backup", "--file", t.TempDir(), "--s3", "s3://" + testBucket,
 			"--bucket-owner-full-control"}, "--file and --s3 can't be used together"},
 	}

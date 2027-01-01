@@ -33,7 +33,7 @@ A setting you take out again keeps the value the stack has: to undo one, set it 
 | `lexBots` | `false` | `true` also backs up the definitions of the Lex V2 bots the instance uses ([what it keeps](backing-up.md)), and lets the role make and delete exports of the account's Lex V2 bots |
 | `functionName` | `ConnectBackup` | The function's name. A second stack in one account and Region needs another |
 
-- **Old versions.** The bucket is versioned, and each backup puts every JSON file again, changed or not, so versions add up
+- **Old versions.** The bucket is versioned, and each backup puts every JSON file (and Lex bot export) again, changed or not, so versions add up
   with each run. They're what you restore an earlier state from, so set `oldVersionDays` to how far back you may need to
   go. S3 then deletes older ones for good.
 - **Alarm.** It's a CloudWatch alarm on the function's errors, which CloudWatch bills for. A backup fails when any item

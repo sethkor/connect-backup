@@ -34,7 +34,7 @@ func backupDefinitions(t *testing.T, ctx context.Context, lex LexAPI, out string
 	}
 	cb := ConnectBackup{Svc: &fakeConnect{commonFake: &fakeCommon{lexV2Bots: bots}}, Lex: lex, LexDefinitions: true,
 		TheWriter: fw, ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}, tally: newTally()}
-	err := cb.backupLex(ctx)
+	err := cb.backupLexV2Definitions(ctx)
 	folder := filepath.Join(out, testInstanceID, string(LexV2Definitions))
 	files := map[string]string{}
 	for _, name := range listFiles(t, folder) {
@@ -97,14 +97,22 @@ func TestBackupLexDefinitions(t *testing.T) {
 	}
 }
 
-// TestBackupLexDefinitionsOff checks nothing is exported unless it's asked for
-func TestBackupLexDefinitionsOff(t *testing.T) {
-	lex := &fakeLex{}
-	if _, _, err := backupLexV2(t, t.TempDir(), lex, testLexV2AliasArn); err != nil {
+// TestBackupLexDefinitionsLast checks the definitions are backed up once the rest is, its manifest included
+func TestBackupLexDefinitionsLast(t *testing.T) {
+	out, exported := t.TempDir(), false
+	lex := &fakeLex{onDescribeExport: func() {
+		exported = true
+		if _, err := os.Stat(filepath.Join(out, testInstanceID, common, "manifest.json")); err != nil {
+			t.Errorf("no manifest yet as a bot is exported: %v", err)
+		}
+	}}
+	cb := ConnectBackup{Svc: &fakeConnect{}, Lex: lex, LexDefinitions: true, TheWriter: &FileWriter{BasePath: out},
+		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	if err := cb.Backup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if n := countCalls(lex.calls, "CreateExport"); n != 0 {
-		t.Errorf("%d exports made, want none", n)
+	if !exported {
+		t.Error("no bot was exported")
 	}
 }
 
@@ -172,6 +180,21 @@ func TestBackupLexDefinitionStopped(t *testing.T) {
 	}
 }
 
+// TestBackupLexDefinitionTimeout checks an export that never finishes is given up on, and deleted
+func TestBackupLexDefinitionTimeout(t *testing.T) {
+	old := lexExportTimeout
+	lexExportTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { lexExportTimeout = old })
+	lex := &fakeLex{exportStates: []lextypes.ExportStatus{lextypes.ExportStatusInProgress}}
+	_, counts, err := backupDefinitions(t, context.Background(), lex, t.TempDir(), lexV2ArnPrefix+"BOTA/ONE")
+	if !errors.Is(err, context.DeadlineExceeded) || counts.failed[LexV2Definitions] != 1 {
+		t.Errorf("error %v, %d failed, want %v and 1", err, counts.failed[LexV2Definitions], context.DeadlineExceeded)
+	}
+	if n := countCalls(lex.calls, "DeleteExport"); n != 1 {
+		t.Errorf("%d exports deleted, want 1", n)
+	}
+}
+
 // TestBackupLexDefinitionIncomplete checks an export left in Lex isn't a failure, a deleted bot is skipped with the others
 // still backed up, and a bot whose alias can't be read fails and keeps its file
 func TestBackupLexDefinitionIncomplete(t *testing.T) {
@@ -192,12 +215,24 @@ func TestBackupLexDefinitionIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, _, err := backupDefinitions(t, context.Background(), &fakeLex{errs: map[string]error{"DescribeBotAlias": errLexDenied}}, out, a)
+	two := lexV2ArnPrefix + "BOTA/TWO"
+	lex := &fakeLex{errs: map[string]error{"DescribeBotAlias BOTA/TWO": errLexDenied}}
+	after, counts, err := backupDefinitions(t, context.Background(), lex, out, a, two)
 	if !errors.Is(err, errLexDenied) || !errors.Is(err, errKept) {
 		t.Errorf("an alias that can't be read: %v, want %v and %v", err, errLexDenied, errKept)
 	}
 	if after[definitionStem+".json"] != before[definitionStem+".json"] {
 		t.Errorf("the last backup's file was replaced: %s", after[definitionStem+".json"])
+	}
+	if counts.failed[LexV2Definitions] != 1 || countCalls(lex.calls, "CreateExport BOTA/3") != 1 {
+		t.Errorf("%d failed, calls %q, want 1 and the other alias's version exported", counts.failed[LexV2Definitions], lex.calls)
+	}
+
+	lex = &fakeLex{errs: map[string]error{"DescribeBotAlias BOTA/TWO": gone}}
+	after, counts, err = backupDefinitions(t, context.Background(), lex, out, a, two)
+	if err != nil || counts.skipped[LexV2Definitions] != 1 || after[definitionStem+".json"] != before[definitionStem+".json"] {
+		t.Errorf("a deleted alias: %v, %d skipped, file %s, want no error, 1 and the last backup's", err,
+			counts.skipped[LexV2Definitions], after[definitionStem+".json"])
 	}
 }
 
@@ -210,7 +245,7 @@ func TestBackupLexDefinitionsToStdout(t *testing.T) {
 	if err := cb.prepare(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
-	if err := cb.backupLex(context.Background()); err != nil {
+	if err := cb.backupLexV2Definitions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), `"`+string(LexV2Definitions)+`/`) {
@@ -230,12 +265,17 @@ func TestBackupLexDefinitionsToS3(t *testing.T) {
 	if err := cb.prepare(testInstanceID); err != nil {
 		t.Fatal(err)
 	}
-	if err := cb.backupLex(context.Background()); err != nil {
+	if err := cb.backupLexV2Definitions(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	stem := testBucket + "\x00prefix/" + testInstanceID + "/" + string(LexV2Definitions) + "/ExampleV2Bot-EXAMPLEBOT-us-east-1"
 	if got := string(f.objects[stem+"-3.zip"]); got != testAudioContent {
 		t.Errorf("the zip holds %q, want %q", got, testAudioContent)
+	}
+	for _, p := range f.puts {
+		if key := aws.ToString(p.Key); strings.HasSuffix(key, ".zip") && aws.ToString(p.ContentType) != "application/zip" {
+			t.Errorf("%s put with content type %q, want application/zip", key, aws.ToString(p.ContentType))
+		}
 	}
 	if len(f.objects[stem+".json"]) == 0 {
 		t.Error("no settings beside the zip")

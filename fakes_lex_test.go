@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -13,7 +14,7 @@ import (
 var errLexDenied = &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "not authorized to perform lex:DescribeBot"}
 
 // fakeLex gives every bot and alias the same names. errs makes a call fail: the error under the method's name, or under
-// "<method> <bot ID>", is its answer. calls records each call as "<method> <bot ID>", or "<method> <bot ID>/<alias ID>",
+// "<method> <bot ID>" (or an alias's, as calls has it), is its answer. calls records each call as "<method> <bot ID>", or "<method> <bot ID>/<alias ID>",
 // and regions the Region each was sent to.
 type fakeLex struct {
 	errs    map[string]error
@@ -55,7 +56,7 @@ func (f *fakeLex) DescribeBot(_ context.Context, in *lexmodelsv2.DescribeBotInpu
 func (f *fakeLex) DescribeBotAlias(_ context.Context, in *lexmodelsv2.DescribeBotAliasInput, optFns ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error) {
 	id := aws.ToString(in.BotId)
 	f.record("DescribeBotAlias "+id+"/"+aws.ToString(in.BotAliasId), optFns)
-	if err := f.answer("DescribeBotAlias", id); err != nil {
+	if err := cmp.Or(f.answer("DescribeBotAlias", id), f.errs["DescribeBotAlias "+id+"/"+aws.ToString(in.BotAliasId)]); err != nil {
 		return nil, err
 	}
 	return &lexmodelsv2.DescribeBotAliasOutput{BotId: in.BotId, BotAliasId: in.BotAliasId,

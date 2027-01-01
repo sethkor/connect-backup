@@ -154,13 +154,14 @@
   `lex-v2-bot-definitions/`:
   - `<bot name>-<bot ID>-<Region>-<version>.zip`: Lex's own export (its JSON format) of each version an alias the instance
     uses points to, with its languages, intents, slots and slot types.
-  - `<bot name>-<bot ID>-<Region>.json`: what the export leaves out. That's the bot's settings (its IAM role's ARN, session
-    timeout and child-directed setting) and those aliases' (their Lambda functions, conversation logs and sentiment
-    analysis). Tags aren't in it.
+  - `<bot name>-<bot ID>-<Region>.json`: what the export leaves out: the bot's IAM role's ARN, and those aliases with
+    their Lambda functions, conversation logs and sentiment analysis. It has the bot's other settings too. Tags aren't in
+    it. When one of the aliases has been deleted from Lex, the last backup's file is kept, as it may have that alias.
   - The Lambda functions' code, the IAM role and anything else a bot refers to aren't backed up, nor are aliases and
     versions the instance doesn't use. A backup to stdout has the JSON alone.
-  - Each backup asks Lex for new exports, waits for them and deletes them from Lex once they're downloaded. One it can't
-    delete is left in Lex, with a warning. This needs [more permissions](iam-policy.md), which aren't read-only.
+  - Each backup asks Lex for new exports, waits for them and deletes them from Lex once they're downloaded. One it
+    can't delete gives a warning, and Lex keeps it for seven days. They come last, after everything else, as each can
+    take minutes: one not done in five fails. `--lex-bots` can't be used with `--flow-name`. This needs [more permissions](iam-policy.md), which aren't read-only.
   - Restore doesn't read these files:
     [how to restore a bot by hand](restoring.md#how-do-i-restore-a-lex-v2-bots-definition).
 - [X] **Instance storage configs** (where call recordings, chat transcripts, scheduled reports, contact trace records,

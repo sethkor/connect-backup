@@ -120,7 +120,7 @@ connect-backup --instance <instance-id> rename-flows --yes
 ## IAM
 
 A backup needs read access to Connect, with `ds:DescribeDirectories`, `lex:DescribeBot` and `lex:DescribeBotAlias` where
-the instance has Lex V2 bots (with `--lex-bots`, `lex:CreateExport`, `lex:DescribeExport` and `lex:DeleteExport` too), and for a backup to S3 `s3:PutObject` (and
+the instance has Lex V2 bots (more with `--lex-bots`: `docs/iam-policy.md`), and for a backup to S3 `s3:PutObject` (and
 `s3:GetObject`, so prompt audio that hasn't changed isn't put again). A restore and
 `rename-flows` need more, by type and option: [IAM policy](https://github.com/sethkor/connect-backup/blob/master/docs/iam-policy.md)
 has both lists. A new version can need actions the last one didn't

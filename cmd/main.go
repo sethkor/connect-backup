@@ -200,6 +200,10 @@ func run(ctx context.Context, args []string, d deps) int {
 			c.app.Errorf("%s", err)
 			return 1
 		}
+		if *c.lexBots && *c.flowName != "" {
+			c.app.Errorf("%s", "--lex-bots applies to a whole backup: use it without --flow-name")
+			return 1
+		}
 	}
 	if command == c.restore.FullCommand() {
 		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.olderFiles, *c.republish, *c.tableValues); err != nil {

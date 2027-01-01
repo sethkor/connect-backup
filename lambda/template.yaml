@@ -226,6 +226,16 @@ Resources:
                   - lex:CreateExport
                   - lex:DescribeExport
                   - lex:DeleteExport
+                  # What Lex reads to make the export
+                  - lex:DescribeBotLocale
+                  - lex:ListBotLocales
+                  - lex:DescribeIntent
+                  - lex:ListIntents
+                  - lex:DescribeSlotType
+                  - lex:ListSlotTypes
+                  - lex:DescribeSlot
+                  - lex:ListSlots
+                  - lex:DescribeCustomVocabulary
                 Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot/*"
               - !Ref AWS::NoValue
             - Effect: Allow

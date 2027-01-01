@@ -557,12 +557,15 @@ three after those, so it stops before it changes anything. Restore the item firs
 `restore` doesn't: a backup with `--lex-bots` keeps what Lex needs for you to do it, in `lex-v2-bot-definitions/`
 ([what's in it](backing-up.md)). For a bot that was deleted, or to make it in another account or Region:
 
-1. In the Lex V2 console, import the bot's `.zip` as a new bot. The name, IAM role, session timeout and child-directed
-   setting it asks for are in the bot's `.json`; in another account, give a role of that account.
-2. Build each of its languages, then create a version.
-3. Create each alias in the `.json`, pointing at that version, with its Lambda function for each language, its
-   conversation logs and its sentiment analysis setting.
-4. Associate each alias with the Connect instance, and point the flows that used the old one at it: the new bot and
+1. Find the zips to use: the `.json` has each alias's `BotVersion`, which ends the name of its version's `.zip`. Ignore
+   zips of other versions, which earlier backups left.
+2. In the Lex V2 console, import the `.zip` as a new bot. The name, IAM role, session timeout and child-directed setting
+   it asks for are in the `.json`; in another account, give a role of that account.
+3. Build each of its languages, then create a version. Its number is a new one, not the old version's.
+4. If the aliases are on more than one version, import the next `.zip` over the new bot, and do step 3 again.
+5. Create each alias in the `.json`, pointing at the new version made from its old one, with its Lambda function for each
+   language, its conversation logs and its sentiment analysis setting.
+6. Associate each alias with the Connect instance, and point the flows that used the old one at it: the new bot and
    aliases have new IDs, so new ARNs.
 
 Importing over a bot that's still there changes its draft, which other instances and applications may share: import it

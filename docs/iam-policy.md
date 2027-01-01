@@ -14,8 +14,9 @@ of every prompt's audio each run. Without it the audio is put every time, as the
 `s3:PutObjectAcl` is needed as well only with `--bucket-owner-full-control` (or `BucketOwnerFullControl` for the
 Lambda): the template leaves it out, since its own bucket is in the same account.
 
-The three `lex:…Export` actions are needed only with `--lex-bots` (`LexBots` for the Lambda), and aren't read-only: the
-template gives them only with its `lexBots` parameter `true`.
+The statement with `lex:CreateExport` is needed only with `--lex-bots` (`LexBots` for the Lambda), and isn't read-only: the
+template gives it only with its `lexBots` parameter `true`. The backup calls its three `…Export` actions itself. The rest are
+what AWS's own policy for exporting a bot allows.
 
 ```
             - Effect: Allow
@@ -100,6 +101,16 @@ template gives them only with its `lexBots` parameter `true`.
                 - lex:CreateExport
                 - lex:DescribeExport
                 - lex:DeleteExport
+                # What Lex reads to make the export
+                - lex:DescribeBotLocale
+                - lex:ListBotLocales
+                - lex:DescribeIntent
+                - lex:ListIntents
+                - lex:DescribeSlotType
+                - lex:ListSlotTypes
+                - lex:DescribeSlot
+                - lex:ListSlots
+                - lex:DescribeCustomVocabulary
               Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot/*"
             - Effect: Allow
               Action:
