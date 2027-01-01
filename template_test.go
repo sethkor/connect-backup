@@ -114,7 +114,8 @@ func TestTemplateLexActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, conditional, _ := strings.Cut(string(template), "            - !If\n              - BackUpLexBots\n")
+	// A Windows checkout's lines end in CRLF
+	_, conditional, _ := strings.Cut(strings.ReplaceAll(string(template), "\r\n", "\n"), "            - !If\n              - BackUpLexBots\n")
 	conditional, _, ok = strings.Cut(conditional, "              - !Ref AWS::NoValue\n")
 	if got := len(lexAction.FindAllString(conditional, -1)); !ok || got != len(want)-2 {
 		t.Errorf("lambda/template.yaml allows %d Lex actions only with lexBots, want %d: all but DescribeBot and DescribeBotAlias",
