@@ -65,7 +65,7 @@ type ConnectRestore struct {
 	all, stub bool
 	// onlyValues has a data table's restore leave its definition, which a whole-backup restore has restored already
 	onlyValues bool
-	// sleep, when set, replaces sleepContext as the wait between looks at a vocabulary Connect is making (tests)
+	// sleep, when set, replaces sleepContext as the wait between looks at what Connect or Lex is making (tests)
 	sleep func(context.Context, time.Duration) error
 	// checking is set for the silent dry run a whole-backup restore makes before it changes anything
 	checking bool

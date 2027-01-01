@@ -45,6 +45,13 @@ const (
 	lexRestorePoll = 5 * time.Second
 )
 
+// An export is sent to a link that's good for five minutes, so one try gets a little less. A failed one is tried again, with
+// a new link: by a later version, starting again would cost every build before it.
+const (
+	lexUploadTimeout = 4 * time.Minute
+	lexUploadTries   = 3
+)
+
 // maxLexArchive caps what one export's files may hold unzipped, so one that isn't Lex's can't fill the memory
 const maxLexArchive = 1 << 30
 
@@ -68,8 +75,8 @@ func readLexArchive(data []byte) (lexArchive, error) {
 	left := int64(maxLexArchive)
 	for _, f := range z.File {
 		parts := strings.Split(f.Name, "/")
-		if i := slices.Index(parts, "BotLocales"); i >= 0 && i+2 < len(parts) && !slices.Contains(a.locales, parts[i+1]) {
-			a.locales = append(a.locales, parts[i+1])
+		if len(parts) > 3 && parts[1] == "BotLocales" && !slices.Contains(a.locales, parts[2]) {
+			a.locales = append(a.locales, parts[2])
 		}
 		if !strings.HasSuffix(f.Name, jsonExtn) {
 			continue
@@ -331,7 +338,7 @@ func (r *lexBotRestore) printPlan() {
 	for _, v := range r.versions {
 		then := "and publish it as a new version"
 		if v == lexDraft {
-			then = "and leave it as the draft"
+			then = "and leave it as the draft (a draft that can't be built fails the restore)"
 		}
 		r.m.logf("would import version %s, build %s %s", v, strings.Join(r.archives[v].locales, ", "), then)
 	}
@@ -411,19 +418,17 @@ func (r *lexBotRestore) makeVersion(ctx context.Context, v string) error {
 
 // importDraft has Lex import an export as the bot's draft: the first makes the bot, and fails if there's one of its name
 func (r *lexBotRestore) importDraft(ctx context.Context, data []byte) error {
-	up, err := r.lex.CreateUploadUrl(ctx, &lexmodelsv2.CreateUploadUrlInput{}, r.inRegion)
+	importID, err := r.send(ctx, data)
 	if err != nil {
 		return err
-	}
-	if err := upload(ctx, aws.ToString(up.UploadUrl), data); err != nil {
-		return fmt.Errorf("upload it: %w", err)
 	}
 	strategy := lextypes.MergeStrategyFailOnConflict
 	if r.botID != "" {
 		strategy = lextypes.MergeStrategyOverwrite
 	}
+	// Set even for an import Lex refuses outright: an answer that's lost may be to one it began
 	r.importing = true
-	if _, err := r.lex.StartImport(ctx, &lexmodelsv2.StartImportInput{ImportId: up.ImportId, MergeStrategy: strategy,
+	if _, err := r.lex.StartImport(ctx, &lexmodelsv2.StartImportInput{ImportId: importID, MergeStrategy: strategy,
 		ResourceSpecification: &lextypes.ImportResourceSpecification{BotImportSpecification: &lextypes.BotImportSpecification{
 			BotName: aws.String(r.name), RoleArn: aws.String(r.role), DataPrivacy: r.d.DataPrivacy,
 			ErrorLogSettings: r.d.ErrorLogSettings, IdleSessionTTLInSeconds: r.d.IdleSessionTTLInSeconds,
@@ -432,7 +437,7 @@ func (r *lexBotRestore) importDraft(ctx context.Context, data []byte) error {
 	}
 	id := ""
 	err = r.wait(ctx, func() (bool, error) {
-		i, err := r.lex.DescribeImport(ctx, &lexmodelsv2.DescribeImportInput{ImportId: up.ImportId}, r.inRegion)
+		i, err := r.lex.DescribeImport(ctx, &lexmodelsv2.DescribeImportInput{ImportId: importID}, r.inRegion)
 		if err != nil {
 			return false, notYet(err)
 		}
@@ -451,6 +456,23 @@ func (r *lexBotRestore) importDraft(ctx context.Context, data []byte) error {
 	}
 	r.botID = id
 	return nil
+}
+
+// send uploads an export for an import, and returns the import's ID
+func (r *lexBotRestore) send(ctx context.Context, data []byte) (*string, error) {
+	for try := 1; ; try++ {
+		up, err := r.lex.CreateUploadUrl(ctx, &lexmodelsv2.CreateUploadUrlInput{}, r.inRegion)
+		if err != nil {
+			return nil, err
+		}
+		if err = upload(ctx, aws.ToString(up.UploadUrl), data); err == nil {
+			return up.ImportId, nil
+		}
+		if try == lexUploadTries || ctx.Err() != nil {
+			return nil, fmt.Errorf("upload it: %w", err)
+		}
+		r.cr.progressf("Uploading it again: %v", err)
+	}
 }
 
 // build builds one language of the draft
@@ -651,7 +673,9 @@ func upload(ctx context.Context, presigned string, data []byte) error {
 	if err != nil {
 		return redact(err, presigned)
 	}
-	resp, err := promptAudioHTTP.Do(req)
+	client := *promptAudioHTTP
+	client.Timeout = lexUploadTimeout
+	resp, err := client.Do(req)
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {

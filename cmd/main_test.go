@@ -1386,7 +1386,7 @@ func TestRunRestoreLexDefinition(t *testing.T) {
 		want string
 	}{
 		"a name that's taken": {[]string{"--type", "lex-v2-bot-definitions", "--lex-role", role, "--create", "Taken", source}, 1, `bot "Taken"`},
-		"another name":        {[]string{"--type", "lex-v2-bot-definitions", "--lex-role", role, "--dry-run", source}, 0, ""},
+		"a dry run":           {[]string{"--type", "lex-v2-bot-definitions", "--lex-role", role, "--dry-run", source}, 0, ""},
 		"no role":             {[]string{"--type", "lex-v2-bot-definitions", source}, 1, "--lex-role"},
 		"another type":        {[]string{"--type", "lex-v2-bots", "--lex-role", role, source}, 1, "--lex-role applies to"},
 		"--all":               {[]string{"--all", "--lex-role", role, folder}, 1, "--lex-role applies to"},

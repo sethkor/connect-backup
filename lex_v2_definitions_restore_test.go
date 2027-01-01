@@ -33,6 +33,10 @@ type fakeLexTarget struct {
 	// errs makes a call fail, by its name; failed has what it makes fail after it's started, by the call that started it
 	errs   map[string]error
 	failed map[string]bool
+	// uploadFails is how many uploads fail before one works, and strays has imports after the first be another bot
+	uploadFails, uploads int
+	strays               bool
+	imports              int
 
 	calls, regions []string
 	uploaded       []byte
@@ -98,6 +102,7 @@ func (f *fakeLexTarget) StartImport(_ context.Context, in *lexmodelsv2.StartImpo
 	for _, locale := range a.locales {
 		f.draft[locale] = lextypes.BotLocaleStatusNotBuilt
 	}
+	f.imports++
 	return &lexmodelsv2.StartImportOutput{}, f.call("StartImport", f.draftOf, optFns)
 }
 
@@ -105,6 +110,9 @@ func (f *fakeLexTarget) DescribeImport(_ context.Context, _ *lexmodelsv2.Describ
 	out := &lexmodelsv2.DescribeImportOutput{ImportStatus: lextypes.ImportStatusInProgress}
 	if f.ready() {
 		out.ImportStatus, out.ImportedResourceId = lextypes.ImportStatusCompleted, aws.String(testNewBotID)
+		if f.strays && f.imports > 1 {
+			out.ImportedResourceId = aws.String("THEIRBOT")
+		}
 		if f.failed["StartImport"] {
 			out.ImportStatus, out.FailureReasons = lextypes.ImportStatusFailed, []string{"example reason"}
 		}
@@ -272,8 +280,9 @@ func lexRestore(t *testing.T, d lexV2BotDefinition, instance string, lex *fakeLe
 		}
 		var err error
 		lex.uploaded, err = io.ReadAll(r.Body)
+		lex.uploads++
 		status := http.StatusOK
-		if lex.failed["upload"] {
+		if lex.failed["upload"] || lex.uploads <= lex.uploadFails {
 			status = http.StatusForbidden
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(r.URL.String())), Request: r}, err
@@ -532,6 +541,72 @@ func TestRestoreLexDefinitionNotAssociated(t *testing.T) {
 	}
 	if len(dst.calls) != 3 {
 		t.Errorf("%d aliases tried, want 3", len(dst.calls))
+	}
+}
+
+// TestRestoreLexDefinitionAnotherBot checks a later import that Lex made into another bot than the restore's stops it there
+func TestRestoreLexDefinitionAnotherBot(t *testing.T) {
+	captureLog(t)
+	lex := &fakeLexTarget{strays: true}
+	cr, dst := lexRestore(t, testLexDefinition(), testInstanceID, lex)
+	err := cr.Restore(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `as bot "THEIRBOT"`) || !strings.Contains(err.Error(), testNewBotID+" in us-east-1, is left unfinished") {
+		t.Errorf("Restore() = %v, want it to name both bots", err)
+	}
+	if last := lex.calls[len(lex.calls)-1]; last != "StartImport version-10" || len(dst.calls) > 0 {
+		t.Errorf("it went on after the import: %q, %s", lex.calls, describeCalls(dst.calls))
+	}
+}
+
+// TestRestoreLexDefinitionUploadsAgain checks an upload that fails is tried again
+func TestRestoreLexDefinitionUploadsAgain(t *testing.T) {
+	captureLog(t)
+	lex := &fakeLexTarget{uploadFails: lexUploadTries - 1}
+	cr, _ := lexRestore(t, testLexDefinition(), testInstanceID, lex)
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := 3 + lex.uploadFails; lex.uploads != want {
+		t.Errorf("%d uploads, want %d: three versions, and the failed ones again", lex.uploads, want)
+	}
+}
+
+// TestRestoreLexDefinitionFromS3 checks the bot's file and its exports are read from a backup in S3
+func TestRestoreLexDefinitionFromS3(t *testing.T) {
+	captureLog(t)
+	lex := &fakeLexTarget{}
+	cr, dst := lexRestore(t, testLexDefinition(), testInstanceID, lex)
+	bucket := newFakeS3()
+	root := filepath.Dir(filepath.Dir(cr.Source))
+	for _, file := range []string{"common/instance.json", string(LexV2Definitions) + "/ExampleV2Bot-BOTA-us-east-1.json",
+		string(LexV2Definitions) + "/ExampleV2Bot-BOTA-us-east-1-9.zip", string(LexV2Definitions) + "/ExampleV2Bot-BOTA-us-east-1-10.zip",
+		string(LexV2Definitions) + "/ExampleV2Bot-BOTA-us-east-1-DRAFT.zip"} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bucket.objects[testBucket+"\x00prefix/"+testInstanceID+"/"+file] = data
+	}
+	cr.S3Svc = bucket
+	cr.Source = "s3://" + testBucket + "/prefix/" + testInstanceID + "/" + string(LexV2Definitions) + "/ExampleV2Bot-BOTA-us-east-1.json"
+	if err := cr.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lex.versions) != 2 || len(dst.calls) != 3 {
+		t.Errorf("%d versions made and %d aliases associated, want 2 and 3", len(lex.versions), len(dst.calls))
+	}
+}
+
+// TestLexRestoreWaitEnds checks a wait for something Lex never finishes ends
+func TestLexRestoreWaitEnds(t *testing.T) {
+	waited := time.Duration(0)
+	r := &lexBotRestore{cr: &ConnectRestore{sleep: func(_ context.Context, d time.Duration) error {
+		waited += d
+		return nil
+	}}}
+	err := r.wait(context.Background(), func() (bool, error) { return false, nil })
+	if err == nil || waited != lexRestoreWait {
+		t.Errorf("wait() = %v after %s, want an error after %s", err, waited, lexRestoreWait)
 	}
 }
 

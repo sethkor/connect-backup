@@ -27,7 +27,7 @@ import (
 // can fetch the audio until it expires), so it never goes into a log line or an error: a failed download says only
 // the HTTP status or the network error's cause, with the URL taken out. promptAudioTimeout caps one download, from
 // the request to the last byte; downloads run one at a time, so a backup with many slow ones can outlast a Lambda's
-// timeout (the template's is 300 s), and the timeout is then the one to raise.
+// timeout (the template's is 300 s), and the timeout is then the one to raise. An upload has its own (lexUploadTimeout).
 const promptAudioTimeout = 2 * time.Minute
 
 // maxPromptAudio caps one prompt's audio, in bytes: Connect takes prompt files up to 50 MB. Tests lower it.

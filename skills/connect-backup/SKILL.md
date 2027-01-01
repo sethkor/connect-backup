@@ -92,8 +92,9 @@ connect-backup --instance <target-id> restore --into-another-instance --all --cr
   buckets, web sites and domains: each is restored only on purpose, with its own `--type`.
 - **`--type` only, never with `--all`:** `traffic-distribution-groups`, `notifications` and `lex-v2-bot-definitions`. The last
   always makes a new bot, with new ARNs, in the instance's account: afterwards point the flows at it by hand, and let Lex
-  invoke its Lambda functions. From another account it needs `--lex-role`. If it fails part way, it names the unfinished bot
-  to delete first.
+  invoke its Lambda functions. From another account it needs `--lex-role`. If it says the bot is left
+  unfinished, that bot is to be deleted before another try; if it says the bot is restored but an alias couldn't be
+  associated, keep the bot and associate the alias in Connect.
 - **Prompts** get new audio only from a backup in S3. From a local folder `--all` skips each prompt whose audio would
   have to be written, with a warning, and exits non-zero.
 - **Options that remove or overwrite more.** Use one only when its effect is what was asked for, and say what it will
