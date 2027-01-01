@@ -285,8 +285,10 @@ type LexAPI interface {
 	DeleteExport(context.Context, *lexmodelsv2.DeleteExportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DeleteExportOutput, error)
 }
 
-// LexRestoreAPI is the Lex V2 calls a restore of a bot's definition makes. *lexmodelsv2.Client is one; tests use a fake.
+// LexRestoreAPI is the Lex V2 calls a restore makes: of a bot's definition, and to read the names of the bots that flows
+// name. *lexmodelsv2.Client is one; tests use a fake.
 type LexRestoreAPI interface {
+	DescribeBot(context.Context, *lexmodelsv2.DescribeBotInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error)
 	ListBots(context.Context, *lexmodelsv2.ListBotsInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.ListBotsOutput, error)
 	CreateUploadUrl(context.Context, *lexmodelsv2.CreateUploadUrlInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateUploadUrlOutput, error)
 	StartImport(context.Context, *lexmodelsv2.StartImportInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.StartImportOutput, error)

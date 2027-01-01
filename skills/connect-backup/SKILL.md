@@ -84,14 +84,15 @@ connect-backup --instance <target-id> restore --into-another-instance --all --cr
   and the restore exits non-zero listing what it skipped. So on a non-zero exit read the output, which says which of
   the two happened, and say what was and wasn't restored. Never run it again blind.
 - **Into another instance, objects are matched by name,** and those of the same name there are overwritten. Some
-  things don't come across: restore never claims or releases a phone number; Lex bots named in flows aren't mapped, so
-  point those flows at the target's bots by hand afterwards; a Lambda function a flow calls must exist under the same
+  things don't come across: restore never claims or releases a phone number; a Lex V2 bot named in a flow
+  becomes the target's bot and alias of the same names, which must be associated with it first (one that can't be matched is
+  left as it was, with a warning), and Lex V1 bots aren't mapped; a Lambda function a flow calls must exist under the same
   name in the target's account and Region, associated with the target; and the types `lambdas`, `lex-bots`,
   `lex-v2-bots` and `attributes` restore only into the instance they came from. There `--all` also skips the storage
   configs, approved origins, security keys and integration associations, which would tie the target to the source's
   buckets, web sites and domains: each is restored only on purpose, with its own `--type`.
 - **`--type` only, never with `--all`:** `traffic-distribution-groups`, `notifications` and `lex-v2-bot-definitions`. The last
-  always makes a new bot, with new ARNs, in the instance's account: afterwards point the flows at it by hand, and let Lex
+  always makes a new bot, with new ARNs, in the instance's account: afterwards restore the flows that name it, or point them at it by hand, and let Lex
   invoke its Lambda functions. From another account it needs `--lex-role`. If it says the bot is left
   unfinished, that bot is to be deleted before another try; if it says the bot is restored but an alias couldn't be
   associated, keep the bot and associate the alias in Connect.

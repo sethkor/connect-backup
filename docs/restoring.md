@@ -135,9 +135,8 @@ the flag. Any other failure to read it refuses the restore.
   flow's own number or alias, from the backup's `flow-versions/` or `flow-module-versions/`; `$LATEST` stays as it is.
 
 Some things in flow and module content aren't mapped into another instance, and are left as backed up, with no warning:
-- **Lex bots.** A flow names a Lex V2 bot by its alias ARN, whose bot and alias IDs differ in each account and Region.
-  `common/lex-v2-bots.json` says which bot and alias each ARN was, by name, but restore doesn't match them yet. Lex V1
-  bots aren't mapped either. After the restore, point each flow or module that names a bot at the target's own by hand.
+- **Lex V1 bots.** A V1 bot is named by its name and Region: after the restore, point what names one at the target's own by
+  hand. A Lex V2 bot is mapped ([how](#how-are-lex-v2-bots-in-flows-mapped)).
 - **Any other service's ARN,** an S3 object's, say: only Connect's and Lambda's are mapped.
 - **IDs on their own.** Only ARNs are mapped, so an ID that isn't part of one stays the backed-up instance's.
 
@@ -582,8 +581,9 @@ needs the draft to build, so one that was backed up half-edited can fail the res
 the plan. The role needs [Lex's import permissions](iam-policy.md).
 
 **What's left to you:**
-- **Flows.** The new bot and aliases have new IDs, so new ARNs. Point each flow and flow module that names an old one at
-  the new one.
+- **Flows.** The new bot and aliases have new IDs, so new ARNs. Flows already in the instance still name the old ones: point
+  them at the new ones, or restore them from the backup, which [does that](#how-are-lex-v2-bots-in-flows-mapped) for a bot of
+  the same name.
 - **Lambda functions' policies.** A function must let Lex (`lexv2.amazonaws.com`) invoke it for the new alias's ARN. The
   restore warns of each function an alias calls, and doesn't check that it exists or change its policy.
 - **The IAM role** isn't made. Without `--lex-role <role ARN>` the bot gets the role it had, which must still exist.
@@ -601,6 +601,19 @@ another account it needs `--lex-role` with a role of the new account. When the a
 earlier backups left. But if the last backup warned that one of the bot's aliases is gone from Lex, the `.json` is from
 before that, and an alias may have moved to a newer version since: the backup's `common/lex-v2-bots.json` has each
 remaining alias's current one.
+
+## How are Lex V2 bots in flows mapped?
+A flow names a Lex V2 bot by its alias's ARN. A bot that's made again has new IDs, and so has the same bot in another account
+or Region. So for each alias a restored flow, flow module or anything else names, in the same instance or another:
+
+- one the instance still has, and Lex too, is kept
+- otherwise the restore looks up its bot's and alias's names in the backup's `common/lex-v2-bots.json`, and uses the alias of
+  those names associated with the instance. It prints the old and new ARN.
+- when there's none, or more than one, or the names can't be read, the ARN is left as backed up, with a warning. Connect may
+  then refuse to publish the flow.
+
+So restore or associate the bots first, then the flows. A bot restored under another name (`--create`) isn't matched, nor is
+anything from a backup made before v0.17.0, which has no names: point those at the bot by hand.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

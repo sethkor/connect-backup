@@ -316,6 +316,9 @@ type mapper struct {
 	// calls name those (numberRef)
 	groupNumbers map[string]*string
 	lambdas      []string // the Lambda functions associated with the target, once listed
+	// lex returns the Lex client to read bots' names with, and lexAliases is what has been read (lex_v2_flows.go)
+	lex        func() LexRestoreAPI
+	lexAliases lexAliases
 
 	// flowVersions are the backed-up flows' and modules' versions and aliases, by flow ID, nil for one with none
 	// (flow_versions_restore.go). versioned is set for a whole-backup restore, which restores them and until then
@@ -358,6 +361,7 @@ func (cr *ConnectRestore) mapper(sourceARN *string) *mapper {
 			created:      map[ConnectElement]map[string]string{},
 			groupNumbers: map[string]*string{},
 			waiting:      map[string]bool{}, restored: map[string]bool{},
+			lex:   cr.lexRestoreAPI,
 			read:  cr.readSource,
 			files: cr.listBackup,
 			older: map[ConnectElement][]folderFile{}, unwritten: map[ConnectElement][]string{},
@@ -1089,10 +1093,19 @@ var (
 
 // mapContent maps the ARNs in a flow's or module's content: each of the backed-up instance's objects to the target's
 // object of the same name, a phone number in the backup's account and Region to the target's number, and a Lambda
-// function there to the function of the same name associated with the target. Any other ARN (another account's, a Lex
+// function there to the function of the same name associated with the target. A Lex V2 bot alias's is mapped in the same
+// instance too, as a bot made again has another (mapLexAliases). Any other ARN (another account's, a Lex V1
 // bot's) is left as it is. Every ARN that can't be mapped is reported, together.
 func (m *mapper) mapContent(ctx context.Context, content *string) (*string, error) {
-	if content == nil || (m.sameInstance() && !m.versioned && !m.restoringVersions) {
+	if content == nil {
+		return nil, nil
+	}
+	named, err := m.mapLexAliases(ctx, *content)
+	if err != nil {
+		return nil, err
+	}
+	content = &named
+	if m.sameInstance() && !m.versioned && !m.restoringVersions {
 		return content, nil
 	}
 	var errs []error

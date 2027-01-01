@@ -35,7 +35,9 @@ type fakeTarget struct {
 	// parents is each hierarchy group's parent group, by ID
 	parents map[string]string
 	lambdas []string
-	writes  []any
+	// lexAliases are the ARNs of the Lex V2 bot aliases associated with the instance
+	lexAliases []string
+	writes     []any
 	// identity is DescribeInstance's IdentityManagementType: CONNECT_MANAGED when not set
 	identity types.DirectoryType
 	n        int
@@ -112,6 +114,14 @@ func (f *fakeTarget) DescribeInstance(context.Context, *connect.DescribeInstance
 
 func (f *fakeTarget) ListLambdaFunctions(context.Context, *connect.ListLambdaFunctionsInput, ...func(*connect.Options)) (*connect.ListLambdaFunctionsOutput, error) {
 	return &connect.ListLambdaFunctionsOutput{LambdaFunctions: f.lambdas}, nil
+}
+
+func (f *fakeTarget) ListBots(context.Context, *connect.ListBotsInput, ...func(*connect.Options)) (*connect.ListBotsOutput, error) {
+	out := &connect.ListBotsOutput{}
+	for _, a := range f.lexAliases {
+		out.LexBots = append(out.LexBots, types.LexBotConfig{LexV2Bot: &types.LexV2Bot{AliasArn: aws.String(a)}})
+	}
+	return out, nil
 }
 
 func (f *fakeTarget) ListHoursOfOperations(context.Context, *connect.ListHoursOfOperationsInput, ...func(*connect.Options)) (*connect.ListHoursOfOperationsOutput, error) {
