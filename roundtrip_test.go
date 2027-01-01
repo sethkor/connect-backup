@@ -962,6 +962,9 @@ func TestWholeBackupRoundTrip(t *testing.T) {
 	}
 
 	for _, element := range RestoreTypes {
+		if element == LexV2Definitions {
+			continue // backed up only when asked, and restored into Lex: lex_v2_definitions_restore_test.go
+		}
 		want, ok := wantRestore[element]
 		if common, isCommon := wantRestoreCommon[element]; isCommon {
 			want, ok = common, true

@@ -119,7 +119,7 @@ warnings and errors, and `--verbose` a line for each item ([Output](docs/backing
 | Data tables | Yes | Their definitions; their values only with `--data-table-values` |
 | Notifications | Yes | With `--type` only, not `--all`; never one that has expired |
 | Lambda functions, Lex bots, instance attributes | Yes | Into the instance they came from |
-| The Lex V2 bots' own definitions | With `--lex-bots` | No: [import them into Lex](docs/restoring.md#how-do-i-restore-a-lex-v2-bots-definition) |
+| The Lex V2 bots' own definitions | With `--lex-bots` | As [a new bot](docs/restoring.md#how-do-i-restore-a-lex-v2-bots-definition), with `--type` only, not `--all` |
 | Storage configs, approved origins, security keys, integrations, authentication profiles, attached files | Yes | Yes |
 
 The detail for each is in [Backing up](docs/backing-up.md) and [Restoring](docs/restoring.md). A backup holds user

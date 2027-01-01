@@ -187,6 +187,9 @@ func (cr *ConnectRestore) restoreBackup(ctx context.Context) error {
 	if err := cr.leaveNotifications(ctx, m); err != nil {
 		return err
 	}
+	if err := cr.leaveLexDefinitions(ctx, m); err != nil {
+		return err
+	}
 	for _, step := range backupSteps {
 		if err := cr.backupStep(ctx, m, step); err != nil {
 			return err

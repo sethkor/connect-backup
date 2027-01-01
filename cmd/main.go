@@ -60,6 +60,7 @@ type cli struct {
 	dryRun        *bool
 	republish     *bool
 	tableValues   *bool
+	lexRole       *string
 	source        *string
 
 	renameFlows  *kingpin.CmdClause
@@ -105,6 +106,7 @@ func newCLI() *cli {
 	c.dryRun = c.restore.Flag("dry-run", "Print how the backup's objects map to the instance's and each call that would change it, and change nothing").Default("false").Bool()
 	c.republish = c.restore.Flag("republish-versions", "Make a flow or module version the instance lacks by publishing its old content on the flow for a moment, then the current content again: contacts reaching the flow meanwhile run the old content").Default("false").Bool()
 	c.tableValues = c.restore.Flag("data-table-values", "Restore data tables' values too, with --type data-tables or --all: adds those the instance lacks and overwrites live ones that differ from the backup, with no undo. Without it only their definitions are restored").Default("false").Bool()
+	c.lexRole = c.restore.Flag("lex-role", "With --type lex-v2-bot-definitions, the ARN of the IAM role the bot gets, instead of the one it had: needed for a bot from another account").String()
 	c.source = c.restore.Arg("json", "Location of restoration json (s3 URL or file), or with --all the backup's folder (the one named for the instance it came from)").Required().String()
 
 	c.renameFlows = app.Command("rename-flows", "Rename all demo call flows with a prefix, asking first unless --yes is given.  Defaults to just the AWS Demo flows")
@@ -121,6 +123,7 @@ type deps struct {
 	loadConfig func(ctx context.Context, profile, region string) (aws.Config, error)
 	connect    func(aws.Config) connect_backup.ConnectAPI
 	lex        func(aws.Config) connect_backup.LexAPI
+	lexRestore func(aws.Config) connect_backup.LexRestoreAPI
 	s3         func(aws.Config) connect_backup.S3API
 	// stderr, when set, takes the usage errors and usage in place of kingpin's own writers, and the progress line and
 	// rename-flows' question in place of os.Stderr
@@ -139,6 +142,7 @@ func awsDeps() deps {
 		loadConfig: connect_backup.LoadAWSConfig,
 		connect:    func(cfg aws.Config) connect_backup.ConnectAPI { return connect.NewFromConfig(cfg) },
 		lex:        func(cfg aws.Config) connect_backup.LexAPI { return lexmodelsv2.NewFromConfig(cfg) },
+		lexRestore: func(cfg aws.Config) connect_backup.LexRestoreAPI { return lexmodelsv2.NewFromConfig(cfg) },
 		s3:         func(cfg aws.Config) connect_backup.S3API { return s3.NewFromConfig(cfg) },
 		terminal:   isTerminal,
 	}
@@ -208,6 +212,10 @@ func run(ctx context.Context, args []string, d deps) int {
 	if command == c.restore.FullCommand() {
 		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.olderFiles, *c.republish, *c.tableValues); err != nil {
 			c.app.Errorf("%s", err)
+			return 1
+		}
+		if *c.lexRole != "" && *c.typ != string(connect_backup.LexV2Definitions) {
+			c.app.Errorf("%s", "--lex-role applies to a Lex V2 bot's definition: use it with --type lex-v2-bot-definitions")
 			return 1
 		}
 	}
@@ -286,6 +294,8 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			IncludeOlderFiles: *c.olderFiles,
 			RemoveExtras:      *c.removeExtras,
 			RepublishVersions: *c.republish,
+			LexSvc:            d.lexRestore(cfg),
+			LexRoleArn:        *c.lexRole,
 			Reporter:          c.reporter(command, d),
 
 			IntoAnotherInstance:    *c.intoAnother,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/aws/aws-sdk-go-v2/service/lexmodelsv2"
+	lextypes "github.com/aws/aws-sdk-go-v2/service/lexmodelsv2/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
@@ -459,6 +461,7 @@ func (f *fakeLex) DescribeBotAlias(_ context.Context, _ *lexmodelsv2.DescribeBot
 type testRun struct {
 	connect    *fakeConnect
 	lex        *fakeLex
+	lexRestore connect_backup.LexRestoreAPI
 	s3         *fakeS3
 	stderr     bytes.Buffer
 	stdin      string // the answer to a confirmation
@@ -495,6 +498,7 @@ func (r *testRun) deps() deps {
 			r.clientsFor = append(r.clientsFor, cfg)
 			return r.lex
 		},
+		lexRestore: func(aws.Config) connect_backup.LexRestoreAPI { return r.lexRestore },
 		s3: func(cfg aws.Config) connect_backup.S3API {
 			r.clientsFor = append(r.clientsFor, cfg)
 			return r.s3
@@ -934,7 +938,8 @@ func TestRunRestore(t *testing.T) {
 		"approved-origins", "security-keys", "integration-associations", "authentication-profiles",
 		"attached-files-configurations", "evaluation-forms", "rules", "vocabularies", "default-vocabularies",
 		"flow-versions", "flow-module-versions", "email-addresses", "traffic-distribution-groups", "metrics",
-		"test-cases", "extraction-definitions", "workspaces", "data-tables", "notifications"}) {
+		"test-cases", "extraction-definitions", "workspaces", "data-tables", "notifications",
+		"lex-v2-bot-definitions"}) {
 		t.Errorf("RestoreTypeNames() = %q: add the new type to this test", connect_backup.RestoreTypeNames())
 	}
 	for _, tt := range tests {
@@ -1343,5 +1348,59 @@ func TestCheckBackupFlags(t *testing.T) {
 		if err := checkBackupFlags(tt.file, tt.s3, tt.owner, tt.ndjson); (err != nil) != tt.wantErr {
 			t.Errorf("%s: checkBackupFlags() = %v, want error %v", tt.name, err, tt.wantErr)
 		}
+	}
+}
+
+// fakeLexNames has one bot, and no other answers
+type fakeLexNames struct {
+	connect_backup.LexRestoreAPI
+	name string
+}
+
+func (f fakeLexNames) ListBots(context.Context, *lexmodelsv2.ListBotsInput, ...func(*lexmodelsv2.Options)) (*lexmodelsv2.ListBotsOutput, error) {
+	return &lexmodelsv2.ListBotsOutput{BotSummaries: []lextypes.BotSummary{{BotId: aws.String("THEIRBOT"), BotName: aws.String(f.name)}}}, nil
+}
+
+// TestRunRestoreLexDefinition checks the command reaches the restore of a bot's definition, with its role and new name, and
+// refuses --lex-role for any other restore
+func TestRunRestoreLexDefinition(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "lex-v2-bot-definitions")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var export bytes.Buffer
+	z := zip.NewWriter(&export)
+	_, err := z.Create("ExampleV2Bot/BotLocales/en_US/BotLocale.json")
+	// From another account: without --lex-role it's refused
+	definition := `{"Aliases":[{"AliasArn":"arn:aws:lex:us-east-1:222222222222:bot-alias/BOTA/ONE","BotAliasId":"ONE",` +
+		`"BotAliasName":"live","BotVersion":"3"}],"BotId":"BOTA","BotName":"ExampleV2Bot","DataPrivacy":{"ChildDirected":false},"Region":"us-east-1"}`
+	source := filepath.Join(folder, "ExampleV2Bot-BOTA-us-east-1.json")
+	if err := errors.Join(err, z.Close(), os.WriteFile(source, []byte(definition), 0o600),
+		os.WriteFile(filepath.Join(folder, "ExampleV2Bot-BOTA-us-east-1-3.zip"), export.Bytes(), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	const role = "arn:aws:iam::000000000000:role/example-role"
+	for name, tt := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"a name that's taken": {[]string{"--type", "lex-v2-bot-definitions", "--lex-role", role, "--create", "Taken", source}, 1, `bot "Taken"`},
+		"another name":        {[]string{"--type", "lex-v2-bot-definitions", "--lex-role", role, "--dry-run", source}, 0, ""},
+		"no role":             {[]string{"--type", "lex-v2-bot-definitions", source}, 1, "--lex-role"},
+		"another type":        {[]string{"--type", "lex-v2-bots", "--lex-role", role, source}, 1, "--lex-role applies to"},
+		"--all":               {[]string{"--all", "--lex-role", role, folder}, 1, "--lex-role applies to"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			defer log.SetOutput(os.Stderr)
+			r := newTestRun()
+			r.lexRestore = fakeLexNames{name: "Taken"}
+			code := r.run(append([]string{"--instance", testInstanceID, "restore"}, tt.args...)...)
+			if said := logs.String() + r.stderr.String(); code != tt.code || !strings.Contains(said, tt.want) {
+				t.Errorf("exit %d, want %d, saying %q: %s", code, tt.code, tt.want, said)
+			}
+		})
 	}
 }
