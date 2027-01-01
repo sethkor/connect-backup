@@ -23,8 +23,11 @@ type fakeLex struct {
 	// exportStates are an export's status each time it's described, the last one from then on: Completed when empty
 	exportStates []lextypes.ExportStatus
 	described    int
+	// versions are the versions aliases point to, by alias ID: 3 for one not in it
+	versions map[string]string
 	// onDescribeExport, when set, is called as an export is described; deletedCtxErr is the delete's context's error
 	onDescribeExport func()
+	onCreateExport   func() // and this as one is made
 	deletedCtxErr    error
 }
 
@@ -60,7 +63,7 @@ func (f *fakeLex) DescribeBotAlias(_ context.Context, in *lexmodelsv2.DescribeBo
 		return nil, err
 	}
 	return &lexmodelsv2.DescribeBotAliasOutput{BotId: in.BotId, BotAliasId: in.BotAliasId,
-		BotAliasName: aws.String("live"), BotVersion: aws.String("3"),
+		BotAliasName: aws.String("live"), BotVersion: aws.String(cmp.Or(f.versions[aws.ToString(in.BotAliasId)], "3")),
 		BotAliasLocaleSettings: map[string]lextypes.BotAliasLocaleSettings{"en_US": {Enabled: true,
 			CodeHookSpecification: &lextypes.CodeHookSpecification{LambdaCodeHook: &lextypes.LambdaCodeHook{
 				CodeHookInterfaceVersion: aws.String("1.0"), LambdaARN: aws.String(testFunctionA)}}}}}, nil
@@ -69,10 +72,13 @@ func (f *fakeLex) DescribeBotAlias(_ context.Context, in *lexmodelsv2.DescribeBo
 // testLexRoleArn is the role every bot has
 const testLexRoleArn = "arn:aws:iam::000000000000:role/example-lex-role"
 
-func (f *fakeLex) CreateExport(_ context.Context, in *lexmodelsv2.CreateExportInput, optFns ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
+func (f *fakeLex) CreateExport(ctx context.Context, in *lexmodelsv2.CreateExportInput, optFns ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
 	bot := in.ResourceSpecification.BotExportSpecification
 	f.record("CreateExport "+aws.ToString(bot.BotId)+"/"+aws.ToString(bot.BotVersion), optFns)
-	if err := f.answer("CreateExport", aws.ToString(bot.BotId)); err != nil {
+	if f.onCreateExport != nil {
+		f.onCreateExport()
+	}
+	if err := cmp.Or(ctx.Err(), f.answer("CreateExport", aws.ToString(bot.BotId))); err != nil {
 		return nil, err
 	}
 	return &lexmodelsv2.CreateExportOutput{ExportId: aws.String("EXPORT")}, nil

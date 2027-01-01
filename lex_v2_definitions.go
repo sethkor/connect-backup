@@ -113,6 +113,7 @@ func (cb ConnectBackup) backupAllLexV2Definitions(ctx context.Context, ids []*st
 			break
 		}
 		cb.ConnectInstance.Id = id
+		reporterOr(cb.Reporter).instance("Exporting the Lex V2 bots of instance " + aws.ToString(id))
 		err := cb.prepare(aws.ToString(id))
 		if err == nil {
 			err = cb.backupLexV2Definitions(ctx)
@@ -139,6 +140,9 @@ func (cb ConnectBackup) backupLexV2Definitions(ctx context.Context) error {
 	}
 	var errs []error
 	for _, g := range groupLexV2Bots(bots) {
+		if cb.streamFailure() != nil {
+			break // which Backup returns
+		}
 		if ctx.Err() != nil {
 			errs = append(errs, wrapf(ctx.Err(), "back up the rest of the Lex V2 bots' definitions"))
 			break
@@ -217,7 +221,13 @@ func (cb ConnectBackup) backupLexV2Definition(ctx context.Context, g *lexV2BotAl
 // after it's made, a backup that's being stopped included; one that can't be is left there, with a warning.
 func (cb ConnectBackup) exportLexV2Bot(ctx context.Context, g *lexV2BotAliases, version string) ([]byte, error) {
 	inRegion := func(o *lexmodelsv2.Options) { o.Region = g.region }
-	made, err := cb.Lex.CreateExport(ctx, &lexmodelsv2.CreateExportInput{
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// A backup that's stopped still waits for this answer: without the export's ID it couldn't be deleted
+	createCtx, cancelCreate := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancelCreate()
+	made, err := cb.Lex.CreateExport(createCtx, &lexmodelsv2.CreateExportInput{
 		FileFormat: lextypes.ImportExportFileFormatLexJson,
 		ResourceSpecification: &lextypes.ExportResourceSpecification{BotExportSpecification: &lextypes.BotExportSpecification{
 			BotId: aws.String(g.botID), BotVersion: aws.String(version),

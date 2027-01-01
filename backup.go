@@ -326,12 +326,17 @@ func (cb ConnectBackup) result(errs []error) error {
 	return err
 }
 
+// unprepared is the error of an instance whose destination couldn't be readied, so nothing of it was backed up
+type unprepared struct{ error }
+
+func (e unprepared) Unwrap() error { return e.error }
+
 // backupOneInstance prepares the writer for instance id, then backs it up, its manifest last
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
 	cb.emails = &emailSearch{}
 	if err := cb.prepare(aws.ToString(id)); err != nil {
-		return wrapf(err, "instance %s: prepare the destination", aws.ToString(id))
+		return unprepared{wrapf(err, "instance %s: prepare the destination", aws.ToString(id))}
 	}
 	cb.record()
 	err := cb.backupItems(ctx)
@@ -365,8 +370,11 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 			}
 			reporterOr(cb.Reporter).instance(fmt.Sprintf("Backing up instance %s, %s", aws.ToString(v.InstanceAlias),
 				aws.ToString(v.Id)))
-			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
-			ids = append(ids, v.Id)
+			err := cb.backupOneInstance(ctx, v.Id)
+			errs = append(errs, err)
+			if !errors.As(err, new(unprepared)) {
+				ids = append(ids, v.Id)
+			}
 		}
 	})
 

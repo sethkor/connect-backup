@@ -179,16 +179,30 @@ func TestBackupLexDefinitionExportFails(t *testing.T) {
 	}
 }
 
-// TestBackupLexDefinitionStopped checks an export is deleted from Lex when the backup is stopped while waiting for it
+// TestBackupLexDefinitionStopped checks an export is deleted from Lex when the backup is stopped while it's being made, or
+// waited for, and that the bot's other version isn't exported then
 func TestBackupLexDefinitionStopped(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	lex := &fakeLex{exportStates: []lextypes.ExportStatus{lextypes.ExportStatusInProgress}, onDescribeExport: cancel}
-	_, _, err := backupDefinitions(t, ctx, lex, t.TempDir(), lexV2ArnPrefix+"BOTA/ONE")
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("error %v, want %v", err, context.Canceled)
-	}
-	if n := countCalls(lex.calls, "DeleteExport"); n != 1 || lex.deletedCtxErr != nil {
-		t.Errorf("%d exports deleted, its context's error %v, want 1 and none", n, lex.deletedCtxErr)
+	for name, hook := range map[string]func(*fakeLex, func()){
+		"being made": func(f *fakeLex, stop func()) { f.onCreateExport = stop },
+		"waited for": func(f *fakeLex, stop func()) { f.onDescribeExport = stop },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			lex := &fakeLex{exportStates: []lextypes.ExportStatus{lextypes.ExportStatusInProgress},
+				versions: map[string]string{"TWO": "4"}}
+			hook(lex, cancel)
+			_, _, err := backupDefinitions(t, ctx, lex, t.TempDir(), lexV2ArnPrefix+"BOTA/ONE", lexV2ArnPrefix+"BOTA/TWO")
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("error %v, want %v", err, context.Canceled)
+			}
+			if n := countCalls(lex.calls, "CreateExport"); n != 1 {
+				t.Errorf("%d exports made, want 1", n)
+			}
+			if n := countCalls(lex.calls, "DeleteExport"); n != 1 || lex.deletedCtxErr != nil {
+				t.Errorf("%d exports deleted, its context's error %v, want 1 and none", n, lex.deletedCtxErr)
+			}
+		})
 	}
 }
 

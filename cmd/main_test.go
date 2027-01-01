@@ -424,16 +424,27 @@ type fakeLex struct {
 	connect_backup.LexAPI
 	err     error
 	exports int
-	// onExport, when set, is called with an export's context as it's asked for
+	// onExport, when set, has an export made, and is called with the context of the wait for it. deleted counts those deleted.
 	onExport func(context.Context)
+	deleted  int
 }
 
-func (f *fakeLex) CreateExport(ctx context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
+func (f *fakeLex) CreateExport(_ context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
 	f.exports++
 	if f.onExport != nil {
-		f.onExport(ctx)
+		return &lexmodelsv2.CreateExportOutput{ExportId: aws.String("EXPORT")}, nil
 	}
 	return nil, errBoom
+}
+
+func (f *fakeLex) DescribeExport(ctx context.Context, _ *lexmodelsv2.DescribeExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeExportOutput, error) {
+	f.onExport(ctx)
+	return nil, errBoom
+}
+
+func (f *fakeLex) DeleteExport(_ context.Context, _ *lexmodelsv2.DeleteExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DeleteExportOutput, error) {
+	f.deleted++
+	return &lexmodelsv2.DeleteExportOutput{}, nil
 }
 
 func (f *fakeLex) DescribeBot(_ context.Context, _ *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
@@ -1273,8 +1284,8 @@ func TestRestoreTypeEnum(t *testing.T) {
 	}
 }
 
-// TestRunLexBotsInterrupted checks Ctrl-C stops a backup with --lex-bots through its context, so that the library can
-// delete the export Lex is making, rather than ending the program there
+// TestRunLexBotsInterrupted checks Ctrl-C stops a backup with --lex-bots through its context, so the export Lex is
+// making is deleted, rather than ending the program there
 func TestRunLexBotsInterrupted(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a process can't send itself an interrupt on Windows")
@@ -1297,8 +1308,8 @@ func TestRunLexBotsInterrupted(t *testing.T) {
 		case <-time.After(10 * time.Second):
 		}
 	}
-	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir(), "--lex-bots"); code != 1 || !stopped {
-		t.Errorf("exit %d, context stopped: %v, want 1 and true", code, stopped)
+	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir(), "--lex-bots"); code != 1 || !stopped || r.lex.deleted != 1 {
+		t.Errorf("exit %d, context stopped: %v, %d exports deleted, want 1, true and 1", code, stopped, r.lex.deleted)
 	}
 }
 
