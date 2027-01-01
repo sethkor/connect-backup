@@ -15,8 +15,8 @@ import (
 
 // Lex V2 bots' own definitions, with ConnectBackup.LexDefinitions. Lex exports one version of a bot (its locales, intents,
 // slots and slot types) as a zip, which is kept as it comes. The bot's IAM role and its aliases aren't in the zip, so they go
-// in a JSON file beside it, with the bot's other settings. An export is a resource Lex makes, and keeps until it's deleted, so each is deleted
-// once it's downloaded.
+// in a JSON file beside it, with the bot's other settings. An export is a resource Lex makes, and keeps for seven days, so each is deleted once
+// it's downloaded.
 
 // How long an export may take, and how long to wait before each look at it. Tests shorten both.
 var (
@@ -99,6 +99,29 @@ func groupLexV2Bots(bots []types.LexV2Bot) []*lexV2BotAliases {
 	return groups
 }
 
+// backupAllLexV2Definitions backs up the definitions of the bots of the instances with these IDs, once every instance is
+// otherwise backed up: Lex can take minutes to export one, so a backup that runs out of time (a Lambda's) has everything
+// else by then. Their manifests don't list them, as restore doesn't read them. A backup that's stopped first is an error.
+func (cb ConnectBackup) backupAllLexV2Definitions(ctx context.Context, ids []*string) error {
+	var errs []error
+	for _, id := range ids {
+		if cb.streamFailure() != nil {
+			break // which Backup returns
+		}
+		if ctx.Err() != nil {
+			errs = append(errs, wrapf(ctx.Err(), "back up Lex V2 bots' definitions"))
+			break
+		}
+		cb.ConnectInstance.Id = id
+		err := cb.prepare(aws.ToString(id))
+		if err == nil {
+			err = cb.backupLexV2Definitions(ctx)
+		}
+		errs = append(errs, wrapf(err, "instance %s", aws.ToString(id)))
+	}
+	return errors.Join(errs...)
+}
+
 // backupLexV2Definitions writes each of the instance's Lex V2 bots to lex-v2-bot-definitions/: its settings, and an export
 // of each version its aliases point to. One that fails is counted as failed, and the rest go on.
 func (cb ConnectBackup) backupLexV2Definitions(ctx context.Context) error {
@@ -116,6 +139,10 @@ func (cb ConnectBackup) backupLexV2Definitions(ctx context.Context) error {
 	}
 	var errs []error
 	for _, g := range groupLexV2Bots(bots) {
+		if ctx.Err() != nil {
+			errs = append(errs, wrapf(ctx.Err(), "back up the rest of the Lex V2 bots' definitions"))
+			break
+		}
 		errs = append(errs, cb.backupLexV2Definition(ctx, g, aw))
 	}
 	return errors.Join(errs...)

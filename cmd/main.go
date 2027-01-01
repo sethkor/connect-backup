@@ -260,6 +260,13 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			Reporter:       c.reporter(command, d),
 		}
 
+		if *c.lexBots {
+			// Ctrl-C ends the backup once the export Lex is making is deleted; a second ends it at once
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			context.AfterFunc(ctx, stop)
+		}
 		if *c.flowName == "" {
 			return cb.Backup(ctx)
 		}

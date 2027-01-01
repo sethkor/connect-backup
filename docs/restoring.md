@@ -558,7 +558,9 @@ three after those, so it stops before it changes anything. Restore the item firs
 ([what's in it](backing-up.md)). For a bot that was deleted, or to make it in another account or Region:
 
 1. Find the zips to use: the `.json` has each alias's `BotVersion`, which ends the name of its version's `.zip`. Ignore
-   zips of other versions, which earlier backups left.
+   zips of other versions, which earlier backups left. But if the last backup warned that one of the bot's aliases is gone
+   from Lex, the `.json` is from before that, and an alias may have moved to a newer version since: check the backup's
+   `common/lex-v2-bots.json`, which has each remaining alias's current one.
 2. In the Lex V2 console, import the `.zip` as a new bot. The name, IAM role, session timeout and child-directed setting
    it asks for are in the `.json`; in another account, give a role of that account.
 3. Build each of its languages, then create a version. Its number is a new one, not the old version's.

@@ -1,6 +1,7 @@
 package connect_backup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -97,22 +98,33 @@ func TestBackupLexDefinitions(t *testing.T) {
 	}
 }
 
-// TestBackupLexDefinitionsLast checks the definitions are backed up once the rest is, its manifest included
+// TestBackupLexDefinitionsLast checks the definitions are backed up once every instance is otherwise, its manifest included
 func TestBackupLexDefinitionsLast(t *testing.T) {
-	out, exported := t.TempDir(), false
+	out := t.TempDir()
+	var term bytes.Buffer
+	instances := func() int { return strings.Count(term.String(), "Backing up instance ") }
+	var before []int // the instances begun by each export
 	lex := &fakeLex{onDescribeExport: func() {
-		exported = true
+		before = append(before, instances())
 		if _, err := os.Stat(filepath.Join(out, testInstanceID, common, "manifest.json")); err != nil {
 			t.Errorf("no manifest yet as a bot is exported: %v", err)
 		}
 	}}
-	cb := ConnectBackup{Svc: &fakeConnect{}, Lex: lex, LexDefinitions: true, TheWriter: &FileWriter{BasePath: out},
-		ConnectInstance: types.Instance{Id: aws.String(testInstanceID)}}
+	cb := ConnectBackup{Svc: twoInstances{&fakeConnect{}}, Lex: lex, LexDefinitions: true, Reporter: TerminalReporter(&term),
+		TheWriter: &FileWriter{BasePath: out}}
 	if err := cb.Backup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !exported {
-		t.Error("no bot was exported")
+	if n := instances(); n < 2 || len(before) != n || before[0] != n {
+		t.Errorf("%d instances, those begun by each export %v, want every one begun by the first", n, before)
+	}
+
+	// Stopped before its definitions, it's an error
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cb.tally = newTally()
+	if err := cb.backupAllLexV2Definitions(ctx, []*string{aws.String(testInstanceID)}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a stopped backup: %v, want %v", err, context.Canceled)
 	}
 }
 

@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -422,10 +424,15 @@ type fakeLex struct {
 	connect_backup.LexAPI
 	err     error
 	exports int
+	// onExport, when set, is called with an export's context as it's asked for
+	onExport func(context.Context)
 }
 
-func (f *fakeLex) CreateExport(_ context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
+func (f *fakeLex) CreateExport(ctx context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
 	f.exports++
+	if f.onExport != nil {
+		f.onExport(ctx)
+	}
 	return nil, errBoom
 }
 
@@ -1263,6 +1270,35 @@ func TestRestoreTypeEnum(t *testing.T) {
 		if _, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err == nil {
 			t.Errorf("restore --type %s: Parse() gave no error", name)
 		}
+	}
+}
+
+// TestRunLexBotsInterrupted checks Ctrl-C stops a backup with --lex-bots through its context, so that the library can
+// delete the export Lex is making, rather than ending the program there
+func TestRunLexBotsInterrupted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a process can't send itself an interrupt on Windows")
+	}
+	r := newTestRun()
+	r.connect.bots = testLexBots
+	stopped := false
+	r.lex.onExport = func(ctx context.Context) {
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(os.Interrupt)
+		}
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			stopped = true
+		case <-time.After(10 * time.Second):
+		}
+	}
+	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir(), "--lex-bots"); code != 1 || !stopped {
+		t.Errorf("exit %d, context stopped: %v, want 1 and true", code, stopped)
 	}
 }
 

@@ -326,9 +326,7 @@ func (cb ConnectBackup) result(errs []error) error {
 	return err
 }
 
-// backupOneInstance prepares the writer for instance id, then backs it up, its manifest last but for
-// the Lex V2 bots' definitions: Lex can take minutes to export one, so a backup that runs out of time (a Lambda's) has
-// everything else by then. The manifest doesn't list them, as restore doesn't read them.
+// backupOneInstance prepares the writer for instance id, then backs it up, its manifest last
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
 	cb.emails = &emailSearch{}
@@ -337,11 +335,7 @@ func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error
 	}
 	cb.record()
 	err := cb.backupItems(ctx)
-	err = errors.Join(err, cb.writeManifest(ctx.Err() != nil))
-	if cb.LexDefinitions && ctx.Err() == nil {
-		err = errors.Join(err, cb.backupLexV2Definitions(ctx))
-	}
-	return wrapf(err, "instance %s", aws.ToString(id))
+	return wrapf(errors.Join(err, cb.writeManifest(ctx.Err() != nil)), "instance %s", aws.ToString(id))
 }
 
 // Backup backs up the instance whose ID ConnectInstance holds, or every instance in the account and region when the ID
@@ -358,6 +352,7 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 
 	want := aws.ToString(cb.ConnectInstance.Id)
 	var errs []error
+	var ids []*string
 	found := false
 	err := eachPage(ctx, connect.NewListInstancesPaginator(cb.Svc, &connect.ListInstancesInput{}), func(output *connect.ListInstancesOutput) {
 		for _, v := range output.InstanceSummaryList {
@@ -371,6 +366,7 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 			reporterOr(cb.Reporter).instance(fmt.Sprintf("Backing up instance %s, %s", aws.ToString(v.InstanceAlias),
 				aws.ToString(v.Id)))
 			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
+			ids = append(ids, v.Id)
 		}
 	})
 
@@ -380,6 +376,9 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 		errs = append(errs, fmt.Errorf("instance ID %s was not found in this account and region", want))
 	} else if err == nil && !found {
 		errs = append(errs, errors.New("this account has no Connect instance in this region, so nothing was backed up"))
+	}
+	if cb.LexDefinitions {
+		errs = append(errs, cb.backupAllLexV2Definitions(ctx, ids))
 	}
 	return cb.result(errs)
 }
