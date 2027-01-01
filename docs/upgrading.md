@@ -35,6 +35,11 @@ them, a backup of an instance with a Lex V2 bot reports a failure and exits non-
 `common/lex-v2-bots.json` already there, so a bot added since isn't in it. Everything else is still backed up, and an
 instance with no Lex V2 bot needs neither.
 
+**Lex V2 bots' definitions can be backed up too (new, off unless you ask).** `--lex-bots`, or `LexBots` for the
+[Lambda](lambda.md), also saves each bot the instance uses, as Lex exports it
+([what it keeps](backing-up.md)). It needs [more Lex permissions](iam-policy.md), which aren't read-only. The template gives the Lambda's role those only with its `lexBots` parameter `true`. In
+Go, it's `ConnectBackup.LexDefinitions`.
+
 Restores are unchanged, and this version and older ones restore each other's files. In Go, set `ConnectBackup.Lex` to a
 `lexmodelsv2` client; without one, the names are left out.
 

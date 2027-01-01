@@ -53,17 +53,7 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 	// say) doesn't stop the V1 bots being written: both errors are returned. When Lex doesn't give a bot's names
 	// (nameLexV2Bots), the file is counted as failed, and written without them only where there's no file yet
 	// (writeItem).
-	var v2Outputs []types.LexV2Bot
-	errV2 := eachPage(ctx, connect.NewListBotsPaginator(cb.Svc, &connect.ListBotsInput{
-		InstanceId: cb.ConnectInstance.Id,
-		LexVersion: types.LexVersionV2,
-	}), func(output *connect.ListBotsOutput) {
-		for _, v := range output.LexBots {
-			if v.LexV2Bot != nil {
-				v2Outputs = append(v2Outputs, *v.LexV2Bot)
-			}
-		}
-	})
+	v2Outputs, errV2 := cb.listLexV2Bots(ctx)
 	if errV2 == nil {
 		named, namesErr := cb.nameLexV2Bots(ctx, v2Outputs)
 		errV2 = errors.Join(namesErr, wrapf(cb.writeItem(named, namesErr == nil), "write lex v2 bots"))
@@ -73,6 +63,22 @@ func (cb ConnectBackup) backupLex(ctx context.Context) error {
 	errV2 = cb.done(LexV2Bots, errV2)
 
 	return errors.Join(errV1, errV2)
+}
+
+// listLexV2Bots lists the aliases of Lex V2 bots associated with the instance
+func (cb ConnectBackup) listLexV2Bots(ctx context.Context) ([]types.LexV2Bot, error) {
+	var bots []types.LexV2Bot
+	err := eachPage(ctx, connect.NewListBotsPaginator(cb.Svc, &connect.ListBotsInput{
+		InstanceId: cb.ConnectInstance.Id,
+		LexVersion: types.LexVersionV2,
+	}), func(output *connect.ListBotsOutput) {
+		for _, v := range output.LexBots {
+			if v.LexV2Bot != nil {
+				bots = append(bots, *v.LexV2Bot)
+			}
+		}
+	})
+	return bots, err
 }
 
 func (cb ConnectBackup) backupInstance(ctx context.Context) error {

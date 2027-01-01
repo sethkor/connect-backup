@@ -150,6 +150,23 @@
   alias pointed to. The names come from Lex, in the Region the ARN names. Where Lex has no such bot or alias in the
   backup's account (it was deleted, say), they're left out, with a warning; any other failure to read them counts
   the file as failed ([When something fails](#when-something-fails)).
+- [X] **Lex V2 bots' definitions** (with `--lex-bots`), for each Lex V2 bot the instance uses, in
+  `lex-v2-bot-definitions/`:
+  - `<bot name>-<bot ID>-<Region>-<version>.zip`: Lex's own export (its JSON format) of each version an alias the instance
+    uses points to, with its languages, intents, slots and slot types.
+  - `<bot name>-<bot ID>-<Region>.json`: what the export leaves out: the bot's IAM role's ARN, and those aliases with
+    their Lambda functions, conversation logs and sentiment analysis. It has the bot's other settings too. Tags aren't in
+    it. When one of the aliases has been deleted from Lex, the last backup's file is kept, as it may have that alias.
+  - The Lambda functions' code, the IAM role and anything else a bot refers to aren't backed up, nor are aliases and
+    versions the instance doesn't use. A backup to stdout has the JSON alone.
+  - Each backup asks Lex for new exports, waits for them and deletes them from Lex once they're downloaded. One it
+    can't delete gives a warning, and Lex keeps it for seven days. They come last, after everything else (every
+    instance's), as each can take minutes: one not done in five fails, as does one not
+    done, or not begun, a minute before the Lambda's time limit. Ctrl-C deletes the one being made; a second ends the
+    backup at once. `--lex-bots` can't be used with `--flow-name`. This needs [more permissions](iam-policy.md), which
+    aren't read-only.
+  - Restore doesn't read these files:
+    [how to restore a bot by hand](restoring.md#how-do-i-restore-a-lex-v2-bots-definition).
 - [X] **Instance storage configs** (where call recordings, chat transcripts, scheduled reports, contact trace records,
   agent events, media streams and the rest go): `common/instance-storage-configs.json`, one entry per resource type
   that has any, with its configs as `ListInstanceStorageConfigs` gives them. A resource type Connect refuses to list
@@ -215,6 +232,7 @@ your-connect-backup-workspace
        ├──workspaces
        ├──test-cases
        ├──extraction-definitions
+       ├──lex-v2-bot-definitions
        └──common
 ````
 
@@ -304,7 +322,8 @@ content, a queue without its quick connects or email addresses, a traffic distri
 without its columns, keys or values, a custom metric without its published definition, a workspace
 without its pages, assignments or images, a test case without its published content, a phone
 number without its flow's name, the integration associations without one's use cases, the
-Lex V2 bots without one's names) doesn't replace the file the last
+Lex V2 bots without one's names, a Lex V2 bot's definition without
+one of its aliases) doesn't replace the file the last
 backup wrote for it: that file is kept, even though the rest of the item may have changed since, and the item is counted
 as failed until a backup reads all of it. Where there's no file yet, what could be read is written, without the part
 that's missing: a restore leaves a user's proficiencies, a queue's quick connects and email addresses and an integration

@@ -255,8 +255,18 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	return &s3.PutObjectOutput{}, nil
 }
 
-// fakeLex is Lex giving every bot and alias the same names, or failing every call with err
-type fakeLex struct{ err error }
+// fakeLex is Lex giving every bot and alias the same names, or failing every call with err. It can't export: exports counts
+// the times it was asked to.
+type fakeLex struct {
+	connect_backup.LexAPI
+	err     error
+	exports int
+}
+
+func (f *fakeLex) CreateExport(_ context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
+	f.exports++
+	return nil, errBoom
+}
 
 func (f *fakeLex) DescribeBot(_ context.Context, _ *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
 	return &lexmodelsv2.DescribeBotOutput{BotName: aws.String("ExampleV2Bot")}, f.err
@@ -293,7 +303,7 @@ func (th *testHandler) handle(req Request) (Response, error) {
 
 // clearEnv unsets the handler's environment variables for the test
 func clearEnv(t *testing.T) {
-	for _, env := range []string{"CONNECT_INSTANCE_ID", "S3_DEST_URL", "FLOWS_RAW", "BUCKET_OWNER_FULL_CONTROL"} {
+	for _, env := range []string{"CONNECT_INSTANCE_ID", "S3_DEST_URL", "FLOWS_RAW", "VERSIONS", "LEX_BOTS", "BUCKET_OWNER_FULL_CONTROL"} {
 		t.Setenv(env, "")
 	}
 }
@@ -451,6 +461,27 @@ func TestHandleLexNames(t *testing.T) {
 	th.lex.err = errBoom
 	if _, err := th.handle(Request{S3DestURL: "s3://" + testBucket}); !errors.Is(err, errBoom) {
 		t.Errorf("handle() = %v, want Lex's %v", err, errBoom)
+	}
+}
+
+// TestHandleLexBots checks LexBots, in the event or else the environment, has the bots exported, and that it's off without
+func TestHandleLexBots(t *testing.T) {
+	yes, no := true, false
+	for _, tt := range []struct {
+		event *bool
+		env   string
+		want  int
+	}{{nil, "", 0}, {&yes, "", 1}, {nil, "true", 1}, {&no, "true", 0}} {
+		clearEnv(t)
+		t.Setenv("LEX_BOTS", tt.env)
+		th := newTestHandler()
+		th.connect.bots = []types.LexBotConfig{{LexV2Bot: &types.LexV2Bot{
+			AliasArn: aws.String("arn:aws:lex:us-east-1:000000000000:bot-alias/EXAMPLEBOT/EXAMPLEALIAS")}}}
+		// The fake can't export, so an invocation that asks it to fails
+		_, err := th.handle(Request{S3DestURL: "s3://" + testBucket, LexBots: tt.event})
+		if th.lex.exports != tt.want || (err != nil) != (tt.want > 0) {
+			t.Errorf("event %v, environment %q: %d exports, error %v, want %d", tt.event, tt.env, th.lex.exports, err, tt.want)
+		}
 	}
 }
 

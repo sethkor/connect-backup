@@ -32,6 +32,7 @@ type ConnectBackup struct {
 	Lex             LexAPI // gives Lex V2 bots their names; nil leaves the names out of the backup
 	TheWriter       Writer
 	RawFlow         bool
+	LexDefinitions  bool // back up the definitions of the instance's Lex V2 bots too, which needs Lex
 	AllVersions     bool // back up every published version of each flow and flow module, not only those aliased
 	ConnectInstance types.Instance
 	// Reporter takes the backup's progress and summary. Nil logs them as plain lines, through the log package.
@@ -325,12 +326,17 @@ func (cb ConnectBackup) result(errs []error) error {
 	return err
 }
 
+// unprepared is the error of an instance whose destination couldn't be readied, so nothing of it was backed up
+type unprepared struct{ error }
+
+func (e unprepared) Unwrap() error { return e.error }
+
 // backupOneInstance prepares the writer for instance id, then backs it up, its manifest last
 func (cb ConnectBackup) backupOneInstance(ctx context.Context, id *string) error {
 	cb.ConnectInstance.Id = id
 	cb.emails = &emailSearch{}
 	if err := cb.prepare(aws.ToString(id)); err != nil {
-		return wrapf(err, "instance %s: prepare the destination", aws.ToString(id))
+		return unprepared{wrapf(err, "instance %s: prepare the destination", aws.ToString(id))}
 	}
 	cb.record()
 	err := cb.backupItems(ctx)
@@ -351,6 +357,7 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 
 	want := aws.ToString(cb.ConnectInstance.Id)
 	var errs []error
+	var ids []*string
 	found := false
 	err := eachPage(ctx, connect.NewListInstancesPaginator(cb.Svc, &connect.ListInstancesInput{}), func(output *connect.ListInstancesOutput) {
 		for _, v := range output.InstanceSummaryList {
@@ -363,7 +370,11 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 			}
 			reporterOr(cb.Reporter).instance(fmt.Sprintf("Backing up instance %s, %s", aws.ToString(v.InstanceAlias),
 				aws.ToString(v.Id)))
-			errs = append(errs, cb.backupOneInstance(ctx, v.Id))
+			err := cb.backupOneInstance(ctx, v.Id)
+			errs = append(errs, err)
+			if !errors.As(err, new(unprepared)) {
+				ids = append(ids, v.Id)
+			}
 		}
 	})
 
@@ -373,6 +384,9 @@ func (cb ConnectBackup) Backup(ctx context.Context) error {
 		errs = append(errs, fmt.Errorf("instance ID %s was not found in this account and region", want))
 	} else if err == nil && !found {
 		errs = append(errs, errors.New("this account has no Connect instance in this region, so nothing was backed up"))
+	}
+	if cb.LexDefinitions {
+		errs = append(errs, cb.backupAllLexV2Definitions(ctx, ids))
 	}
 	return cb.result(errs)
 }

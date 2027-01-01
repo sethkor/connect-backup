@@ -45,6 +45,7 @@ type cli struct {
 	bucketOwner *bool
 	rawFlow     *bool
 	versions    *bool
+	lexBots     *bool
 	flowName    *string
 	ndjson      *bool
 
@@ -87,6 +88,7 @@ func newCLI() *cli {
 	c.bucketOwner = c.backup.Flag("bucket-owner-full-control", "With --s3, put objects with the bucket-owner-full-control ACL, for another account's bucket that uses ACLs").Default("false").Bool()
 	c.rawFlow = c.backup.Flag("flows-raw", "writes the raw flow as an unescaped json object without the encapsulating connect ContactFlow object data").Default("false").Bool()
 	c.versions = c.backup.Flag("versions", "Back up every published version of each flow and flow module, not only the versions an alias points at").Default("false").Bool()
+	c.lexBots = c.backup.Flag("lex-bots", "Back up the definitions of the Lex V2 bots the instance uses too, by having Lex export them, which needs more permissions").Default("false").Bool()
 	c.flowName = c.backup.Flag("flow-name", "name of a specific flow to backup/export").String()
 	c.ndjson = c.backup.Flag("ndjson", "Write to stdout as one JSON object per line (NDJSON), each naming its item's instance, type and file; not with --file or --s3").Default("false").Bool()
 
@@ -198,6 +200,10 @@ func run(ctx context.Context, args []string, d deps) int {
 			c.app.Errorf("%s", err)
 			return 1
 		}
+		if *c.lexBots && *c.flowName != "" {
+			c.app.Errorf("%s", "--lex-bots applies to a whole backup: use it without --flow-name")
+			return 1
+		}
 	}
 	if command == c.restore.FullCommand() {
 		if err := checkRestoreFlags(*c.typ, *c.all, *c.create, *c.createMissing, *c.olderFiles, *c.republish, *c.tableValues); err != nil {
@@ -245,14 +251,22 @@ func (c *cli) execute(ctx context.Context, command string, d deps) error {
 			ConnectInstance: types.Instance{
 				Id: c.instance,
 			},
-			TheWriter:   theWriter,
-			Svc:         d.connect(cfg),
-			Lex:         d.lex(cfg),
-			RawFlow:     *c.rawFlow,
-			AllVersions: *c.versions,
-			Reporter:    c.reporter(command, d),
+			TheWriter:      theWriter,
+			Svc:            d.connect(cfg),
+			Lex:            d.lex(cfg),
+			RawFlow:        *c.rawFlow,
+			AllVersions:    *c.versions,
+			LexDefinitions: *c.lexBots,
+			Reporter:       c.reporter(command, d),
 		}
 
+		if *c.lexBots {
+			// Ctrl-C ends the backup once the export Lex is making is deleted; a second ends it at once
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			context.AfterFunc(ctx, stop)
+		}
 		if *c.flowName == "" {
 			return cb.Backup(ctx)
 		}

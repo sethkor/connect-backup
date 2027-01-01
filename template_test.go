@@ -90,13 +90,17 @@ func TestTemplateActions(t *testing.T) {
 var lexAction = regexp.MustCompile(`(?m)^ +- lex:([A-Za-z0-9]+)`)
 
 // TestTemplateLexActions checks the Lambda's role, and the backup's IAM policy in the docs, allow each Lex call a backup can
-// make (LexAPI's methods) and no others
+// make (LexAPI's methods), with what Lex itself needs to
+// export a bot, and no others. The template allows an export only under its condition
 func TestTemplateLexActions(t *testing.T) {
 	api := reflect.TypeFor[LexAPI]()
 	var want []string
 	for i := range api.NumMethod() {
 		want = append(want, api.Method(i).Name)
 	}
+	// What Lex reads to make an export, with the caller's permissions: AWS's example policy for exporting a bot
+	want = append(want, "DescribeBotLocale", "ListBotLocales", "DescribeIntent", "ListIntents", "DescribeSlotType",
+		"ListSlotTypes", "DescribeSlot", "ListSlots", "DescribeCustomVocabulary")
 	slices.Sort(want)
 	policy, err := os.ReadFile(filepath.Join("docs", "iam-policy.md"))
 	if err != nil {
@@ -109,6 +113,13 @@ func TestTemplateLexActions(t *testing.T) {
 	template, err := os.ReadFile(filepath.Join("lambda", "template.yaml"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A Windows checkout's lines end in CRLF
+	_, conditional, _ := strings.Cut(strings.ReplaceAll(string(template), "\r\n", "\n"), "            - !If\n              - BackUpLexBots\n")
+	conditional, _, ok = strings.Cut(conditional, "              - !Ref AWS::NoValue\n")
+	if got := len(lexAction.FindAllString(conditional, -1)); !ok || got != len(want)-2 {
+		t.Errorf("lambda/template.yaml allows %d Lex actions only with lexBots, want %d: all but DescribeBot and DescribeBotAlias",
+			got, len(want)-2)
 	}
 	for file, text := range map[string]string{"docs/iam-policy.md": backup, "lambda/template.yaml": string(template)} {
 		var allowed []string

@@ -30,9 +30,10 @@ A setting you take out again keeps the value the stack has: to undo one, set it 
 | `scheduleExpression` | `rate(1 day)` | When to back up. Keep it longer than a backup takes: runs that overlap write the same objects |
 | `oldVersionDays` | `0` | Whole days to keep an object's version once a later backup has replaced it. `0` keeps them all |
 | `alarmTopicArn` | empty | An SNS topic to tell when a backup fails. Empty: no alarm |
+| `lexBots` | `false` | `true` also backs up the definitions of the Lex V2 bots the instance uses ([what it keeps](backing-up.md)), and lets the role make and delete exports of the account's Lex V2 bots |
 | `functionName` | `ConnectBackup` | The function's name. A second stack in one account and Region needs another |
 
-- **Old versions.** The bucket is versioned, and each backup puts every JSON file again, changed or not, so versions add up
+- **Old versions.** The bucket is versioned, and each backup puts every JSON file (and Lex bot export) again, changed or not, so versions add up
   with each run. They're what you restore an earlier state from, so set `oldVersionDays` to how far back you may need to
   go. S3 then deletes older ones for good.
 - **Alarm.** It's a CloudWatch alarm on the function's errors, which CloudWatch bills for. A backup fails when any item
@@ -57,6 +58,11 @@ isn't set either it's false.
 `Versions`, also a boolean, follows `--versions` on the command line: every published version of each flow and flow
 module is saved, not only those an alias points at.  If it's omitted, the environment variable `VERSIONS` is used, and
 if that isn't set either it's false.
+
+`LexBots`, also a boolean, follows `--lex-bots` on the command line: the definitions of the Lex V2 bots the instance uses
+are saved too.  If it's omitted, the environment variable `LEX_BOTS` is used, which the template sets from its `lexBots`
+parameter, and if that isn't set either it's false.  The role needs the parameter's permissions, so set that rather than
+`LexBots` alone.
 
 `BucketOwnerFullControl`, also a boolean, follows `--bucket-owner-full-control` on the command line (see
 [Writing to another account's bucket](backing-up.md#writing-to-another-accounts-bucket)).  If it's omitted, the environment variable

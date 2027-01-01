@@ -33,7 +33,7 @@ const promptAudioTimeout = 2 * time.Minute
 // maxPromptAudio caps one prompt's audio, in bytes: Connect takes prompt files up to 50 MB. Tests lower it.
 var maxPromptAudio int64 = 50 << 20
 
-// promptAudioHTTP downloads prompt audio, and workspaces' images (workspaces.go). It follows no redirects: a presigned
+// promptAudioHTTP downloads prompt audio, workspaces' images (workspaces.go) and Lex's exports (lex_v2_definitions.go). It follows no redirects: a presigned
 // S3 URL answers itself, and a redirect's error would carry the URL. Tests replace its Transport.
 var promptAudioHTTP = &http.Client{
 	Timeout:       promptAudioTimeout,
@@ -127,13 +127,14 @@ type downloaded struct {
 	urlPath     string
 }
 
-// download fetches what's at presigned, a link Connect gave for a prompt's audio or a workspace's image, limit bytes at
+// download fetches what's at presigned, a link Connect gave for a prompt's audio or a
+// workspace's image, or Lex for a bot's export, limit bytes at
 // most. what names it in the error for more ("a prompt"). No error it returns holds the URL.
 func download(ctx context.Context, presigned string, limit int64, what string) (downloaded, error) {
 	u, err := url.Parse(presigned)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		// url.Parse's error quotes the URL, so it isn't passed on
-		return downloaded{}, errors.New("the presigned URL from Connect isn't an https URL")
+		return downloaded{}, errors.New("the presigned URL isn't an https URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

@@ -34,8 +34,16 @@ Parameters:
     Type: String
     Default: ""
     Description: An SNS topic to tell when a backup fails. Empty makes no alarm.
+  lexBots:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Whether to back up the definitions of the Lex V2 bots the instance uses too. It lets the role make and delete
+      exports of the account's Lex V2 bots.
 
 Conditions:
+  BackUpLexBots: !Equals [!Ref lexBots, "true"]
   OneInstance: !Not [!Equals [!Ref connectInstanceId, ""]]
   ExpireOldVersions: !Not [!Equals [!Ref oldVersionDays, 0]]
   AlarmOnFailure: !Not [!Equals [!Ref alarmTopicArn, ""]]
@@ -123,6 +131,7 @@ Resources:
       Environment: # You can optionally override the event sent to the lambda with env vars but it's better to send events.
         Variables:
           CONNECT_INSTANCE_ID: !Ref connectInstanceId #The AWS Connect Instance ID
+          LEX_BOTS: !Ref lexBots # Back up the Lex V2 bots' definitions too
           S3_DEST_URL: !Sub "s3://${s3Bucket}" #The S3 destination for the backup as a URL e.g. s3://your-backup-bucket/prefix
       # CloudWatch Logs only (AWSLambdaBasicExecutionRole); S3 access is the backup bucket's objects only, below. SAM adds
       # the X-Ray write policy itself for Tracing: Active. docs/iam-policy.md shows these same actions.
@@ -210,6 +219,25 @@ Resources:
               Action:
                 - lex:DescribeBotAlias # its alias's name and version
               Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot-alias/*"
+            - !If
+              - BackUpLexBots
+              - Effect: Allow
+                Action: # only to back up Lex V2 bots' definitions
+                  - lex:CreateExport
+                  - lex:DescribeExport
+                  - lex:DeleteExport
+                  # What Lex reads to make the export
+                  - lex:DescribeBotLocale
+                  - lex:ListBotLocales
+                  - lex:DescribeIntent
+                  - lex:ListIntents
+                  - lex:DescribeSlotType
+                  - lex:ListSlotTypes
+                  - lex:DescribeSlot
+                  - lex:ListSlots
+                  - lex:DescribeCustomVocabulary
+                Resource: !Sub "arn:aws:lex:*:${AWS::AccountId}:bot/*"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - connect:DescribeAuthenticationProfile

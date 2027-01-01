@@ -1,7 +1,7 @@
 # Restoring
 [← README](../README.md)
 
-Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored)
+Detail on each type: [routing profile queues](#how-are-routing-profile-queues-restored) · [flow modules](#how-are-flow-modules-restored) · [flow versions and aliases](#how-are-flow-versions-and-aliases-restored) · [Lex V2 bots' definitions](#how-do-i-restore-a-lex-v2-bots-definition) · [phone numbers](#how-are-phone-numbers-restored) · [queues](#how-are-queues-restored) · [quick connects](#how-are-quick-connects-restored) · [hours of operation](#how-are-hours-of-operation-restored) · [security profiles](#how-are-security-profiles-restored) · [agent statuses](#how-are-agent-statuses-restored) · [rules and evaluation forms](#how-are-rules-and-evaluation-forms-restored) · [vocabularies](#how-are-vocabularies-restored) · [proficiency routing](#how-is-proficiency-routing-restored) · [task templates and views](#how-are-task-templates-and-views-restored) · [custom metrics, test cases and extraction definitions](#how-are-custom-metrics-test-cases-and-extraction-definitions-restored) · [instance's Lambda functions, Lex bots and attributes](#how-are-the-instances-lambda-functions-lex-bots-and-attributes-restored) · [instance's integration config](#how-is-the-instances-integration-config-restored) · [prompts](#how-are-prompts-restored) · [user hierarchy](#how-is-the-user-hierarchy-restored) · [traffic distribution groups](#how-are-traffic-distribution-groups-restored) · [workspaces](#how-are-workspaces-restored) · [data tables](#how-are-data-tables-restored) · [notifications](#how-are-notifications-restored)
 
 ## Restoration
 You can restore AWS Connect elements you have previously backed up:
@@ -552,6 +552,26 @@ the other instance: which one is meant can't be told, so the restore stops befor
 In another instance, content that names one of these three by its ARN is matched to the item of the same name. A flow,
 flow module or task template that does so needs the item to be there already: `--all --create-missing` makes these
 three after those, so it stops before it changes anything. Restore the item first, with `--type` and `--create`.
+
+## How do I restore a Lex V2 bot's definition?
+`restore` doesn't: a backup with `--lex-bots` keeps what Lex needs for you to do it, in `lex-v2-bot-definitions/`
+([what's in it](backing-up.md)). For a bot that was deleted, or to make it in another account or Region:
+
+1. Find the zips to use: the `.json` has each alias's `BotVersion`, which ends the name of its version's `.zip`. Ignore
+   zips of other versions, which earlier backups left. But if the last backup warned that one of the bot's aliases is gone
+   from Lex, the `.json` is from before that, and an alias may have moved to a newer version since: check the backup's
+   `common/lex-v2-bots.json`, which has each remaining alias's current one.
+2. In the Lex V2 console, import the `.zip` as a new bot. The name, IAM role, session timeout and child-directed setting
+   it asks for are in the `.json`; in another account, give a role of that account.
+3. Build each of its languages, then create a version. Its number is a new one, not the old version's.
+4. If the aliases are on more than one version, import the next `.zip` over the new bot, and do step 3 again.
+5. Create each alias in the `.json`, pointing at the new version made from its old one, with its Lambda function for each
+   language, its conversation logs and its sentiment analysis setting.
+6. Associate each alias with the Connect instance, and point the flows that used the old one at it: the new bot and
+   aliases have new IDs, so new ARNs.
+
+Importing over a bot that's still there changes its draft, which other instances and applications may share: import it
+under another name to compare them first.
 
 ## How are the instance's Lambda functions, Lex bots and attributes restored?
 In place only, from their own file in `common/`, named as the backup names it (`--create` is refused: there's nothing to

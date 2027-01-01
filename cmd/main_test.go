@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/connect"
@@ -416,8 +418,34 @@ func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 
-// fakeLex is Lex giving every bot and alias the same names, or failing every call with err
-type fakeLex struct{ err error }
+// fakeLex is Lex giving every bot and alias the same names, or failing every call with err. It can't export: exports counts
+// the times it was asked to.
+type fakeLex struct {
+	connect_backup.LexAPI
+	err     error
+	exports int
+	// onExport, when set, has an export made, and is called with the context of the wait for it. deleted counts those deleted.
+	onExport func(context.Context)
+	deleted  int
+}
+
+func (f *fakeLex) CreateExport(_ context.Context, _ *lexmodelsv2.CreateExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.CreateExportOutput, error) {
+	f.exports++
+	if f.onExport != nil {
+		return &lexmodelsv2.CreateExportOutput{ExportId: aws.String("EXPORT")}, nil
+	}
+	return nil, errBoom
+}
+
+func (f *fakeLex) DescribeExport(ctx context.Context, _ *lexmodelsv2.DescribeExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeExportOutput, error) {
+	f.onExport(ctx)
+	return nil, errBoom
+}
+
+func (f *fakeLex) DeleteExport(_ context.Context, _ *lexmodelsv2.DeleteExportInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DeleteExportOutput, error) {
+	f.deleted++
+	return &lexmodelsv2.DeleteExportOutput{}, nil
+}
 
 func (f *fakeLex) DescribeBot(_ context.Context, _ *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
 	return &lexmodelsv2.DescribeBotOutput{BotName: aws.String("ExampleV2Bot")}, f.err
@@ -998,10 +1026,18 @@ func TestRunLexNames(t *testing.T) {
 	if !strings.Contains(string(got), `"AliasName":"live","BotName":"ExampleV2Bot"`) {
 		t.Errorf("lex-v2-bots.json has no names: %s", got)
 	}
+	if r.lex.exports != 0 {
+		t.Errorf("%d exports asked for without --lex-bots, want none", r.lex.exports)
+	}
 
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r = newTestRun()
+	r.connect.bots = testLexBots
+	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir(), "--lex-bots"); code != 1 || r.lex.exports != 1 {
+		t.Errorf("--lex-bots: exit %d, %d exports asked for, want 1 (the fake can't export) and 1", code, r.lex.exports)
+	}
 	r = newTestRun()
 	r.connect.bots = testLexBots
 	r.lex.err = &smithy.GenericAPIError{Code: "AccessDeniedException"}
@@ -1155,6 +1191,7 @@ func TestRunUsageErrors(t *testing.T) {
 		{"backup to a folder that isn't there", []string{"backup", "--file", missing}, "does not exist"},
 		{"backup to a bad URL", []string{"backup", "--s3", "s3://bad host/"}, "invalid URL"},
 		{"the ACL without --s3", []string{"backup", "--bucket-owner-full-control"}, "applies only to a backup to S3"},
+		{"--lex-bots with one flow", []string{"backup", "--lex-bots", "--flow-name", "example-flow"}, "--lex-bots applies to a whole backup"},
 		{"the ACL with --file", []string{"backup", "--file", t.TempDir(), "--s3", "s3://" + testBucket,
 			"--bucket-owner-full-control"}, "--file and --s3 can't be used together"},
 	}
@@ -1244,6 +1281,35 @@ func TestRestoreTypeEnum(t *testing.T) {
 		if _, err := newCLI().app.Parse([]string{"restore", "--type", name, "backup.json"}); err == nil {
 			t.Errorf("restore --type %s: Parse() gave no error", name)
 		}
+	}
+}
+
+// TestRunLexBotsInterrupted checks Ctrl-C stops a backup with --lex-bots through its context, so the export Lex is
+// making is deleted, rather than ending the program there
+func TestRunLexBotsInterrupted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a process can't send itself an interrupt on Windows")
+	}
+	r := newTestRun()
+	r.connect.bots = testLexBots
+	stopped := false
+	r.lex.onExport = func(ctx context.Context) {
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(os.Interrupt)
+		}
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			stopped = true
+		case <-time.After(10 * time.Second):
+		}
+	}
+	if code := r.run("--instance", testInstanceID, "backup", "--file", t.TempDir(), "--lex-bots"); code != 1 || !stopped || r.lex.deleted != 1 {
+		t.Errorf("exit %d, context stopped: %v, %d exports deleted, want 1, true and 1", code, stopped, r.lex.deleted)
 	}
 }
 

@@ -256,6 +256,8 @@ func buildPrefix(separator string, result interface{}) (string, error) {
 		objectPrefix = common + separator + string(Lambdas) + jsonExtn
 	case types.LexBot, []types.LexBot:
 		objectPrefix = common + separator + string(LexBots) + jsonExtn
+	case lexV2BotDefinition:
+		objectPrefix = string(LexV2Definitions) + separator + safeFileName(r.fileStem())
 	case []lexV2BotBackup:
 		objectPrefix = common + separator + string(LexV2Bots) + jsonExtn
 	case []storageConfigsBackup:
@@ -318,7 +320,7 @@ func (fw *FileWriter) init(instance string) error {
 		string(Rules), string(EvaluationForms), string(Vocabularies), string(FlowVersions),
 		string(FlowModuleVersions), string(EmailAddresses), string(TrafficDistributionGroups),
 		string(DataTables), string(Metrics), string(Notifications), string(Workspaces), string(TestCases),
-		string(ExtractionDefinitions), common,
+		string(ExtractionDefinitions), string(LexV2Definitions), common,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(fw.path+dir, backupDirMode); err != nil {
@@ -462,6 +464,10 @@ func (fw *FileWriter) writePromptAudio(name string, audio promptAudio) error {
 	return nil
 }
 
+func (fw *FileWriter) writeArchive(kind ConnectElement, file, _ string, data []byte) error {
+	return fw.put(string(kind)+fw.separator+file, data)
+}
+
 func (fw *FileWriter) writeFlowString(fileName string, flow string) error {
 	//for each contact flow, write to a file with the name contact flow.
 
@@ -595,6 +601,20 @@ func (s3w *S3Writer) writePromptAudio(name string, audio promptAudio) error {
 	if err == nil {
 		s3w.manifest.audio(file)
 	}
+	return err
+}
+
+func (s3w *S3Writer) writeArchive(kind ConnectElement, file, contentType string, data []byte) error {
+	if s3w.Destination.Scheme != "s3" {
+		return errors.New("the destination URL isn't an s3:// URL")
+	}
+	_, err := s3w.s3API().PutObject(context.Background(), &s3.PutObjectInput{
+		ACL:         s3w.acl(),
+		Bucket:      aws.String(s3w.Destination.Host),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String(contentType),
+		Key:         aws.String(path.Join(s3w.path, string(kind), file)),
+	})
 	return err
 }
 
