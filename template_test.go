@@ -119,6 +119,12 @@ func TestTemplateLexActions(t *testing.T) {
 		if !slices.Equal(allowed, want) {
 			t.Errorf("%s allows the Lex actions %q, want %q", file, allowed, want)
 		}
+		// In any Region: a bot is looked up in its own
+		for _, resource := range []string{"bot/*", "bot-alias/*"} {
+			if want := `"arn:aws:lex:*:${AWS::AccountId}:` + resource + `"`; !strings.Contains(text, want) {
+				t.Errorf("%s doesn't allow the Lex actions on %s", file, want)
+			}
+		}
 	}
 }
 

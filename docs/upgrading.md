@@ -27,13 +27,13 @@ your role is made some other way, add the entry's actions to that role instead.
 alias's name and the version the alias pointed to, beside the alias ARN. Reading them takes two actions that earlier
 versions didn't need:
 
-- `lex:DescribeBot` on `arn:aws:lex:<region>:<account>:bot/*`
-- `lex:DescribeBotAlias` on `arn:aws:lex:<region>:<account>:bot-alias/*`
+- `lex:DescribeBot` on `arn:aws:lex:*:<account>:bot/*`
+- `lex:DescribeBotAlias` on `arn:aws:lex:*:<account>:bot-alias/*`
 
 Add them to the role before you upgrade ([IAM policy](iam-policy.md)), or deploy the new `lambda/template.yaml`. Without
 them, a backup of an instance with a Lex V2 bot reports a failure and exits non-zero, and keeps the
-`common/lex-v2-bots.json` already there, so a bot added since isn't in it. Everything else is still backed up, and an instance with no Lex V2 bot needs
-neither.
+`common/lex-v2-bots.json` already there, so a bot added since isn't in it. Everything else is still backed up, and an
+instance with no Lex V2 bot needs neither.
 
 Restores are unchanged, and this version and older ones restore each other's files. In Go, set `ConnectBackup.Lex` to a
 `lexmodelsv2` client; without one, the names are left out.

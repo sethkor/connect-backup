@@ -15,9 +15,10 @@ Thanks for your interest in connect-backup.
 - **New features come with tests.** Tests must run without AWS credentials or network access (the integration tests
   below aside, behind their build tag): stub the AWS API rather than calling it. `fakes_test.go` has in-memory fakes
   of the Connect and S3 clients (each resource's fake Connect methods are in its `fakes_<resource>_test.go`), and
-  `fakes_lex_test.go` one of Lex's, which `ConnectBackup.Svc` and `Lex`, `S3Writer.S3Client` and `ConnectRestore`'s
-  `ConnectSvc` and `S3Svc` accept in place of real ones. The command (`cmd/`) and the Lambda (`lambda/`) take their clients the same way (`run`'s `deps`, the Lambda's
-  `handler`), with small fakes of their own in their test files, since Go tests can't import another package's.
+  `fakes_lex_test.go` has one of the Lex client. Give them in place of the real clients: to `ConnectBackup`'s `Svc`
+  (Connect) and `Lex`, to `S3Writer.S3Client`, and to `ConnectRestore`'s `ConnectSvc` and `S3Svc`. The command (`cmd/`)
+  and the Lambda (`lambda/`) take their clients the same way (`run`'s `deps`, the Lambda's `handler`), with small fakes
+  of their own in their test files, since Go tests can't import another package's.
   `roundtrip_test.go` backs the whole fake instance up and restores every file of each type `restore` handles: a
   new restore type adds its expected calls there.
 - **A new resource type gets its own files.** Its backup and restore code go in `<resource>.go`, its tests in

@@ -54,6 +54,18 @@ func TestBackupLexV2Names(t *testing.T) {
 	}
 }
 
+// TestBackupLexV2Regions checks a bot is looked up in the Region its ARN names, and two Regions' bots of one ID apart
+func TestBackupLexV2Regions(t *testing.T) {
+	lex := &fakeLex{}
+	if _, _, err := backupLexV2(t, t.TempDir(), lex, lexV2ArnPrefix+"BOTA/ONE",
+		"arn:aws:lex:eu-west-2:000000000000:bot-alias/BOTA/ONE"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"us-east-1", "us-east-1", "eu-west-2", "eu-west-2"}; !slices.Equal(lex.regions, want) {
+		t.Errorf("calls %q sent to %q, want %q", lex.calls, lex.regions, want)
+	}
+}
+
 // TestBackupLexV2WithoutNames checks what isn't a failure: no Lex client, a bot and alias Lex no longer has, and an ARN
 // that isn't a bot alias's. Each keeps its ARN, and another bot its names.
 func TestBackupLexV2WithoutNames(t *testing.T) {
@@ -68,6 +80,7 @@ func TestBackupLexV2WithoutNames(t *testing.T) {
 		{"deleted", lexV2ArnPrefix + "BOTA/ONE",
 			&fakeLex{errs: map[string]error{"DescribeBot BOTA": gone, "DescribeBotAlias BOTA": gone}}, named},
 		{"another ARN", "arn:aws:lex:us-east-1:000000000000:bot:Example", &fakeLex{}, named},
+		{"no Region", "arn:aws:lex::000000000000:bot-alias/BOTA/ONE", &fakeLex{}, named},
 		{"not an ARN", "example", &fakeLex{}, named},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -24,33 +24,34 @@ type lexV2BotBackup struct {
 	BotVersion *string
 }
 
-// lexV2AliasIDs are the bot ID and alias ID in a Lex V2 bot alias's ARN,
+// parseLexV2AliasArn gives the Region, bot ID and alias ID in a Lex V2 bot alias's ARN,
 // arn:<partition>:lex:<Region>:<account>:bot-alias/<bot ID>/<alias ID>. ok is false for anything else.
-func lexV2AliasIDs(aliasArn string) (botID, aliasID string, ok bool) {
+func parseLexV2AliasArn(aliasArn string) (region, botID, aliasID string, ok bool) {
 	a, err := arn.Parse(aliasArn)
-	if err != nil || a.Service != "lex" {
-		return "", "", false
+	if err != nil || a.Service != "lex" || a.Region == "" {
+		return "", "", "", false
 	}
 	parts := strings.Split(a.Resource, "/")
 	if len(parts) != 3 || parts[0] != "bot-alias" || parts[1] == "" || parts[2] == "" {
-		return "", "", false
+		return "", "", "", false
 	}
-	return parts[1], parts[2], true
+	return a.Region, parts[1], parts[2], true
 }
 
-// nameLexV2Bots gives each bot alias its names and version from Lex. Without a Lex client (cb.Lex nil) they're left
-// out, and that isn't a failure. Nor is a bot or alias Lex doesn't have in the backup's account and Region (one deleted while
-// Connect still lists it, or one that belongs to another: only the IDs in the ARN are looked up), or an ARN that isn't a
-// bot alias's: a warning says so, and the entry keeps its ARN. Any other failure is returned, every one of them
-// joined, with the entries still whole but for the names Lex didn't give. Messages name a bot by its ID.
+// nameLexV2Bots gives each bot alias its names and version from Lex, in the Region its ARN names. Without a Lex client
+// (cb.Lex nil) they're left out, and that isn't a failure. Nor is a bot or alias Lex doesn't have there in the backup's
+// account (one deleted while Connect still lists it, or another account's), or an ARN that isn't a bot alias's: a warning
+// says so, and the entry keeps its ARN. Any other failure is returned, every one of them joined, with the entries still
+// whole but for the names Lex didn't give. Messages name a bot by its ID.
 func (cb ConnectBackup) nameLexV2Bots(ctx context.Context, bots []types.LexV2Bot) ([]lexV2BotBackup, error) {
 	named := make([]lexV2BotBackup, 0, len(bots))
-	// A bot's name, asked for once however many of its aliases the instance has: nil for one Lex didn't give
+	// A bot's name by Region and ID, asked for once however many of its aliases the instance has: nil for one Lex didn't
+	// give
 	names := map[string]*string{}
 	var errs []error
 	failed := func(err error, what string) {
 		if notFound(err) {
-			cb.warnf("Lex has no %s in this account and Region, though the instance lists it: backed up without what Lex says of it", what)
+			cb.warnf("Lex has no %s in this account, though the instance lists it: backed up without what Lex says of it", what)
 			return
 		}
 		errs = append(errs, fmt.Errorf("describe %s: %w", what, err))
@@ -58,29 +59,31 @@ func (cb ConnectBackup) nameLexV2Bots(ctx context.Context, bots []types.LexV2Bot
 	for _, b := range bots {
 		entry := lexV2BotBackup{LexV2Bot: b}
 		if cb.Lex != nil {
-			botID, aliasID, ok := lexV2AliasIDs(aws.ToString(b.AliasArn))
+			region, botID, aliasID, ok := parseLexV2AliasArn(aws.ToString(b.AliasArn))
 			if !ok {
 				cb.warnf("A Lex V2 bot the instance lists has an ARN that isn't a bot alias's: backed up without its names")
 				named = append(named, entry)
 				continue
 			}
+			inRegion := func(o *lexmodelsv2.Options) { o.Region = region }
 			alias, err := cb.Lex.DescribeBotAlias(ctx, &lexmodelsv2.DescribeBotAliasInput{
 				BotId: aws.String(botID), BotAliasId: aws.String(aliasID),
-			})
+			}, inRegion)
 			if err != nil {
-				failed(err, fmt.Sprintf("alias %s of Lex V2 bot %s", aliasID, botID))
+				failed(err, fmt.Sprintf("alias %s of Lex V2 bot %s in %s", aliasID, botID, region))
 			} else {
 				entry.AliasName, entry.BotVersion = alias.BotAliasName, alias.BotVersion
 			}
-			name, asked := names[botID]
+			key := region + "/" + botID
+			name, asked := names[key]
 			if !asked {
-				bot, err := cb.Lex.DescribeBot(ctx, &lexmodelsv2.DescribeBotInput{BotId: aws.String(botID)})
+				bot, err := cb.Lex.DescribeBot(ctx, &lexmodelsv2.DescribeBotInput{BotId: aws.String(botID)}, inRegion)
 				if err != nil {
-					failed(err, "Lex V2 bot "+botID)
+					failed(err, "Lex V2 bot "+botID+" in "+region)
 				} else {
 					name = bot.BotName
 				}
-				names[botID] = name
+				names[key] = name
 			}
 			entry.BotName = name
 		}

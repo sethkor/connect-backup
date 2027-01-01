@@ -147,8 +147,9 @@
 - [X] **Lambda Functions ARN:** `common/lambdas.json`
 - [X] **Lex Bots** the instance uses, not the bots themselves: V1 bots (name and region) in `common/lex-bots.json`, V2
   bots in `common/lex-v2-bots.json`, each with its alias ARN, the bot's and the alias's names, and the bot version the
-  alias pointed to. The names come from Lex. Where Lex has no such bot or alias in the
-  backup's account and Region (it was deleted, say), they're left out, with a warning; any other failure to read them counts the file as failed ([When something fails](#when-something-fails)).
+  alias pointed to. The names come from Lex, in the Region the ARN names. Where Lex has no such bot or alias in the
+  backup's account (it was deleted, say), they're left out, with a warning; any other failure to read them counts
+  the file as failed ([When something fails](#when-something-fails)).
 - [X] **Instance storage configs** (where call recordings, chat transcripts, scheduled reports, contact trace records,
   agent events, media streams and the rest go): `common/instance-storage-configs.json`, one entry per resource type
   that has any, with its configs as `ListInstanceStorageConfigs` gives them. A resource type Connect refuses to list

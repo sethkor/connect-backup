@@ -12,10 +12,20 @@ import (
 var errLexDenied = &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "not authorized to perform lex:DescribeBot"}
 
 // fakeLex gives every bot and alias the same names. errs makes a call fail: the error under the method's name, or under
-// "<method> <bot ID>", is its answer. calls records each call as "<method> <bot ID>", or "<method> <bot ID>/<alias ID>".
+// "<method> <bot ID>", is its answer. calls records each call as "<method> <bot ID>", or "<method> <bot ID>/<alias ID>",
+// and regions the Region each was sent to.
 type fakeLex struct {
-	errs  map[string]error
-	calls []string
+	errs    map[string]error
+	calls   []string
+	regions []string
+}
+
+func (f *fakeLex) record(call string, optFns []func(*lexmodelsv2.Options)) {
+	var o lexmodelsv2.Options
+	for _, fn := range optFns {
+		fn(&o)
+	}
+	f.calls, f.regions = append(f.calls, call), append(f.regions, o.Region)
 }
 
 func (f *fakeLex) answer(method, botID string) error {
@@ -25,18 +35,18 @@ func (f *fakeLex) answer(method, botID string) error {
 	return f.errs[method+" "+botID]
 }
 
-func (f *fakeLex) DescribeBot(_ context.Context, in *lexmodelsv2.DescribeBotInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
+func (f *fakeLex) DescribeBot(_ context.Context, in *lexmodelsv2.DescribeBotInput, optFns ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotOutput, error) {
 	id := aws.ToString(in.BotId)
-	f.calls = append(f.calls, "DescribeBot "+id)
+	f.record("DescribeBot "+id, optFns)
 	if err := f.answer("DescribeBot", id); err != nil {
 		return nil, err
 	}
 	return &lexmodelsv2.DescribeBotOutput{BotId: in.BotId, BotName: aws.String("ExampleV2Bot")}, nil
 }
 
-func (f *fakeLex) DescribeBotAlias(_ context.Context, in *lexmodelsv2.DescribeBotAliasInput, _ ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error) {
+func (f *fakeLex) DescribeBotAlias(_ context.Context, in *lexmodelsv2.DescribeBotAliasInput, optFns ...func(*lexmodelsv2.Options)) (*lexmodelsv2.DescribeBotAliasOutput, error) {
 	id := aws.ToString(in.BotId)
-	f.calls = append(f.calls, "DescribeBotAlias "+id+"/"+aws.ToString(in.BotAliasId))
+	f.record("DescribeBotAlias "+id+"/"+aws.ToString(in.BotAliasId), optFns)
 	if err := f.answer("DescribeBotAlias", id); err != nil {
 		return nil, err
 	}
