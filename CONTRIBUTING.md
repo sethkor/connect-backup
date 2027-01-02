@@ -358,14 +358,16 @@ trusts the cask) and deletes the formula, once. Then the Scoop manifest goes to 
 `bucket/connect-backup.json`.
 
 Another job, which doesn't wait for that one, publishes to winget. It pushes the manifest GoReleaser wrote (three files) as one commit, on
-microsoft's `master`, to a branch `connect-backup-<version>` of the fork of microsoft/winget-pkgs that the account
+the fork's own `master`, to a branch `connect-backup-<version>` of the fork of microsoft/winget-pkgs that the account
 named in the `release` environment's variable `WINGET_FORK_OWNER` owns, and opens a pull request to
 microsoft/winget-pkgs ("New package" the first time, then "New version"). `winget install sethkor.connect-backup` gets
 the version once Microsoft merges it, hours to days later. Until Microsoft has accepted the package, a release opens no
 second "New package" pull request beside another version's still-open one (a notice says so); the first release after
 that brings winget up to date. Microsoft's CLA bot asks the account, once, to agree to its Contributor License
 Agreement, and the pull request waits until it has. Until the variable and the secret `WINGET_GITHUB_TOKEN` are both
-set, the job does nothing but say so in a notice.
+set, the job does nothing but say so in a notice. The fork never needs syncing for a release: its `master` can be
+behind microsoft's, but must have no commits of its own, or the job stops. It doesn't build on microsoft's `master`,
+because GitHub refuses a token without the `workflow` scope a branch with workflow files the fork lacks.
 
 A run that fails after tagging leaves the tag. If it has no release yet, not even a draft, and no higher version has
 been tagged since, the owner's "Re-run failed jobs" goes on from there. If it has a draft, delete it and release again
