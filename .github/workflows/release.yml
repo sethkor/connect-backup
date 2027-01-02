@@ -428,8 +428,10 @@ jobs:
           # far behind, as the pull request shows only what was added since the two parted; but it mustn't have commits
           # of its own, which the pull request would bring along.
           base=$(gh api "$fork/git/ref/heads/master" --jq .object.sha)
-          parted=$(gh api "$upstream/compare/$base...master?per_page=1" --jq .merge_base_commit.sha)
-          [ "$parted" = "$base" ] || fail "$FORK_OWNER/winget-pkgs's master has commits microsoft/winget-pkgs's doesn't: sync the fork, discarding them, then re-run this job"
+          # In this direction only: the other way, GitHub works out everything the fork lacks, and gives up on that.
+          ahead=$(gh api "$upstream/compare/master...$base?per_page=1" --jq .ahead_by) ||
+            fail "comparing $FORK_OWNER/winget-pkgs's master with microsoft/winget-pkgs's"
+          [ "$ahead" = 0 ] || fail "$FORK_OWNER/winget-pkgs's master has commits microsoft/winget-pkgs's doesn't: sync the fork, discarding them, then re-run this job"
           base_tree=$(gh api "$fork/git/commits/$base" --jq .tree.sha)
           for f in "${files[@]}"; do
             jq -n --arg path "$pkg/$version/$f" --rawfile content "$dir/$f" \
