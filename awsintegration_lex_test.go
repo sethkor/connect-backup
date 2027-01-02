@@ -354,9 +354,8 @@ func (e *lexTest) addVersion(ctx context.Context, botID, aliasArn string) (strin
 // TestAWSLexBots backs up the definition of the source instance's Lex V2 bot and restores it as a bot of its own, gives
 // that a second version in another language, backs it up, deletes it and restores it under its own name; then what named
 // the deleted bot's alias is pointed at the new one's (https://github.com/sethkor/connect-backup/issues/289). Lex is real,
-// and the instance but for its list of bots (lexInstance). The instance's bot is only read,
-// and the role must be denied an import over it. It's skipped where the role is
-// denied Lex.
+// and the instance but for its list of bots (lexInstance). The instance's bot is only read, given that the role is denied
+// an import over it, which the test checks. It's skipped where the role is denied Lex.
 func TestAWSLexBots(t *testing.T) {
 	e := &lexTest{awsEnv: newAWSEnv(t)}
 	e.lex = lexmodelsv2.NewFromConfig(e.cfg)
