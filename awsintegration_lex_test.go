@@ -62,7 +62,7 @@ type lexTest struct {
 	*awsEnv
 	lex      *lexmodelsv2.Client
 	instance *lexInstance
-	testBot  string // the ID of the instance's own bot, which is never changed
+	testBot  string // the ID of the instance's own bot, which the role must be denied changing
 }
 
 // failed ends the test for err, without what in its message could name something in the account: the logs are public
@@ -250,9 +250,9 @@ func (e *lexTest) exports(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// checkKept checks the role may not replace the draft of the instance's own bot with an import that names it. An import gives
-// the bot's name, not its ID, so only a try shows that a deny on its ARN covers it. It's given the bot's own export, so one
-// Lex takes changes nothing.
+// checkKept checks the role may not replace the draft of the instance's own bot with an import that names it. An import
+// gives the bot's name, not its ID, so only a try shows that a deny on its ARN covers it. It's given the export of the
+// version the bot's alias uses, so one Lex takes costs least: the draft becomes that version, and isn't built.
 func (e *lexTest) checkKept(ctx context.Context, t *testing.T, file string, d lexV2BotDefinition) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), safeName(d.fileStem()+"-"+aws.ToString(d.Aliases[0].BotVersion), zipExtn)))
@@ -354,9 +354,8 @@ func (e *lexTest) addVersion(ctx context.Context, botID, aliasArn string) (strin
 // TestAWSLexBots backs up the definition of the source instance's Lex V2 bot and restores it as a bot of its own, gives
 // that a second version in another language, backs it up, deletes it and restores it under its own name; then what named
 // the deleted bot's alias is pointed at the new one's (https://github.com/sethkor/connect-backup/issues/289). Lex is real,
-// and the instance but for its list of bots (lexInstance). The instance's bot is only read,
-// and the role must be denied an import over it. It's skipped where the role is
-// denied Lex.
+// and the instance but for its list of bots (lexInstance). The instance's bot is only read, given that the role is denied
+// an import over it, which the test checks. It's skipped where the role is denied Lex.
 func TestAWSLexBots(t *testing.T) {
 	e := &lexTest{awsEnv: newAWSEnv(t)}
 	e.lex = lexmodelsv2.NewFromConfig(e.cfg)

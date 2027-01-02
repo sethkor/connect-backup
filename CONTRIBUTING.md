@@ -285,9 +285,10 @@ The next run deletes one a stopped run left.
 instance's bot (one alias, on a version in `en_AU` with an intent `Hello`, made outside this repo) and restores it as a new
 bot, `cbit-lex-RUN`; gives that a second version, in another language, and an alias on it; backs it up, deletes it and
 restores it under its own name; then checks each alias is on a version with its own language alone, and that what named the
-deleted bot's aliases is pointed at the restored ones. It deletes the bots it makes, and any a stopped run left. The
-instance's own bot is only read and exported. No alias is really associated with the instance: that needs Lex's resource
-policy actions, and a role with those could let any account use a bot, so `lexInstance` stands in for Connect's list.
+deleted bot's aliases is pointed at the restored ones. It deletes the bots it makes, and any a stopped run left. Given the
+deny below, the instance's own bot is only read and exported. No alias is really associated with the instance: that needs
+Lex's resource policy actions, and a role with those could let any account use a bot, so `lexInstance` stands in for
+Connect's list.
 
 It needs, in the test account's Region:
 
@@ -296,9 +297,10 @@ It needs, in the test account's Region:
 - on `*`, `lex:ListBots`, `lex:CreateUploadUrl` and `lex:ListExports`;
 - `iam:PassRole` on the source bot's role, to `lexv2.amazonaws.com`.
 
-Deny it every write but the exports on the source instance's own bot. The test tries an import over that bot, of its own
-export, and fails if Lex takes it. Without `lex:DescribeBot` the test is skipped, saying
-so; with it, any other action missing fails the test.
+Deny it every write but the exports on the source instance's own bot. Do that before you allow any write: the test
+tries an import over that bot, of its own export, and fails if Lex takes it. The bot's draft is then that export's
+version, not built, until you put it back; the version its alias uses doesn't change. Without `lex:DescribeBot` the
+test is skipped, saying so; with it, any other action missing fails the test.
 
 **The role's Connect actions.** The role is made outside this repo, so a new object in the seeder or a new restore
 check may need an action added to it. It needs:
