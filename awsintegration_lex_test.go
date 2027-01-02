@@ -62,7 +62,7 @@ type lexTest struct {
 	*awsEnv
 	lex      *lexmodelsv2.Client
 	instance *lexInstance
-	testBot  string // the ID of the instance's own bot, which is never changed
+	testBot  string // the ID of the instance's own bot, which the role must be denied changing
 }
 
 // failed ends the test for err, without what in its message could name something in the account: the logs are public

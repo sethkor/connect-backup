@@ -285,9 +285,10 @@ The next run deletes one a stopped run left.
 instance's bot (one alias, on a version in `en_AU` with an intent `Hello`, made outside this repo) and restores it as a new
 bot, `cbit-lex-RUN`; gives that a second version, in another language, and an alias on it; backs it up, deletes it and
 restores it under its own name; then checks each alias is on a version with its own language alone, and that what named the
-deleted bot's aliases is pointed at the restored ones. It deletes the bots it makes, and any a stopped run left. The
-instance's own bot is only read and exported. No alias is really associated with the instance: that needs Lex's resource
-policy actions, and a role with those could let any account use a bot, so `lexInstance` stands in for Connect's list.
+deleted bot's aliases is pointed at the restored ones. It deletes the bots it makes, and any a stopped run left. Given the
+deny below, the instance's own bot is only read and exported. No alias is really associated with the instance: that needs
+Lex's resource policy actions, and a role with those could let any account use a bot, so `lexInstance` stands in for
+Connect's list.
 
 It needs, in the test account's Region:
 
